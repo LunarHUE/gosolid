@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "routes": [
+    {
+      "id": "index",
+      "path": "/{$}",
+      "params": [],
+      "module": "src/routes/page.tsx",
+      "layouts": ["src/routes/layout.tsx"],
+      "meta": {},
+      "data": {
+        "summary": { "capability": "fleet.summary" }
+      }
+    },
+    {
+      "id": "machines-detail",
+      "path": "/machines/{id}",
+      "params": ["id"],
+      "module": "src/routes/(authed)/machines/[id]/page.tsx",
+      "layouts": ["src/routes/layout.tsx", "src/routes/(authed)/layout.tsx"],
+      "meta": {
+        "auth": { "session": "required" },
+        "peek": { "surface": "peek" }
+      },
+      "data": {
+        "summary": { "capability": "machine.get", "input": { "id": { "$param": "id" } } },
+        "detail": {
+          "capability": "graphql",
+          "input": { "query": "query M($id: ID!) { machine(id: $id) { hostname } }", "variables": { "id": { "$param": "id" } } }
+        }
+      }
+    },
+    {
+      "id": "docs",
+      "path": "/docs/{rest...}",
+      "params": ["rest"],
+      "module": "src/routes/docs/[...rest]/page.tsx",
+      "layouts": ["src/routes/layout.tsx"],
+      "meta": {},
+      "data": {}
+    }
+  ]
+}

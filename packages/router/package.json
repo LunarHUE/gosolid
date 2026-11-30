@@ -1,0 +1,65 @@
+{
+  "name": "@lunarhue/solidgo",
+  "license": "MIT",
+  "version": "0.1.0",
+  "description": "The Solid 2 router and route authoring API for SolidGo.",
+  "keywords": [
+    "solid",
+    "solid-js",
+    "router",
+    "ssr",
+    "go",
+    "typescript"
+  ],
+  "homepage": "https://github.com/LunarHUE/solidgo#readme",
+  "bugs": "https://github.com/LunarHUE/solidgo/issues",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LunarHUE/solidgo.git",
+    "directory": "packages/router"
+  },
+  "files": [
+    "dist"
+  ],
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "@lunarhue/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "peerDependencies": {
+    "solid-js": "^2.0.0",
+    "@solidjs/web": "^2.0.0",
+    "valibot": "^1.0.0"
+  },
+  "devDependencies": {
+    "@solidjs/vite-plugin": "catalog:",
+    "@solidjs/web": "catalog:",
+    "@types/node": "catalog:",
+    "solid-js": "catalog:",
+    "valibot": "catalog:"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "check:package": "publint --strict --pack npm && attw --pack . --profile esm-only",
+    "size": "size-limit"
+  },
+  "size-limit": [
+    {
+      "name": ".",
+      "path": "dist/index.js",
+      "import": "*",
+      "limit": "1 kB"
+    }
+  ]
+}

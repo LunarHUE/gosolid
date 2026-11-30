@@ -1,0 +1,64 @@
+{
+  "name": "@lunarhue/solidgo-monorepo",
+  "private": true,
+  "packageManager": "bun@1.4.2",
+  "type": "module",
+  "workspaces": {
+    "packages": [
+      "packages/*",
+      "e2e",
+      "examples/*",
+      "scripts"
+    ],
+    "catalog": {
+      "@arethetypeswrong/cli": "0.18.5",
+      "@changesets/changelog-github": "1.0.1",
+      "@changesets/cli": "3.0.3",
+      "@playwright/test": "1.65.1",
+      "@size-limit/preset-small-lib": "14.3.0",
+      "@solidjs/vite-plugin": "3.0.1",
+      "@solidjs/web": "2.0.0",
+      "@types/node": "24.19.2",
+      "jsdom": "31.0.1",
+      "oxlint": "1.94.0",
+      "oxlint-tsgolint": "7.0.2007",
+      "pkg-pr-new": "0.0.94",
+      "publint": "0.3.25",
+      "size-limit": "14.3.0",
+      "solid-js": "2.0.0",
+      "tsdown": "0.23.7",
+      "typescript": "7.0.2",
+      "valibot": "1.5.0",
+      "vite": "8.3.8",
+      "vitest": "5.1.0"
+    }
+  },
+  "scripts": {
+    "build": "bun run --filter './packages/*' build",
+    "typecheck": "tsc -p tsconfig.json && bun run --filter './packages/*' --filter './e2e' --filter './scripts' typecheck",
+    "lint": "oxlint",
+    "test": "vitest run",
+    "check:package": "bun run --filter './packages/*' check:package",
+    "check:consumer-types": "bun scripts/check-consumer-types.ts",
+    "size": "bun run --filter './packages/*' size",
+    "changeset": "changeset",
+    "version": "changeset version && bun install --lockfile-only",
+    "release:pack": "bun run build && bun scripts/pack.ts",
+    "release": "rm -rf .release && bun run release:pack --out-dir .release && changeset publish --from-pack-dir .release"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "catalog:",
+    "@changesets/changelog-github": "catalog:",
+    "@changesets/cli": "catalog:",
+    "@size-limit/preset-small-lib": "catalog:",
+    "oxlint": "catalog:",
+    "oxlint-tsgolint": "catalog:",
+    "pkg-pr-new": "catalog:",
+    "publint": "catalog:",
+    "size-limit": "catalog:",
+    "tsdown": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  }
+}

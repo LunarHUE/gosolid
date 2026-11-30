@@ -1,0 +1,53 @@
+// Package solidgo is the server SDK for SolidGo apps.
+//
+// Go owns HTTP, routing, auth and data. A [Runtime] (QuickJS by default, see
+// the engine/quickjs package) only turns a route plus its data into HTML.
+// Apps register typed [Loader], [Capability] and [Middleware] functions on an
+// [App] and mount [App.Handler] on any net/http server.
+//
+// The package has no cgo and no dependencies outside the standard library.
+package solidgo
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+)
+
+// Runtime renders a route to HTML. Implementations must be safe for
+// concurrent use; Render may be called from many goroutines at once.
+type Runtime interface {
+	// Render writes the HTML for req to out, streaming as data settles.
+	// The runtime calls loader for each data descriptor the page reads.
+	// Render must return promptly once ctx is done.
+	Render(ctx context.Context, req RenderRequest, loader LoaderFunc, out io.Writer) error
+	// Close releases engine resources. Render after Close returns an error.
+	Close() error
+}
+
+// LoaderFunc runs the capability called name with a JSON-encoded input and
+// returns a JSON-encodable result. [App.Call] is the LoaderFunc an App hands
+// to its Runtime.
+type LoaderFunc func(ctx context.Context, name string, input json.RawMessage) (any, error)
+
+// RenderRequest is everything a Runtime needs to render one response.
+type RenderRequest struct {
+	// URL is the request path plus query, e.g. "/machines/m1?tab=logs".
+	URL string
+	// BuildID identifies the deployed client bundle.
+	BuildID string
+	// Views lists the router views to render. A plain page load has one
+	// view named "page".
+	Views []ViewRequest
+}
+
+// ViewRequest names one router view and the path it shows. Apps that layer
+// several views (a page plus a peek drawer, say) return more than one from
+// the function given to [App.ResolveViews].
+type ViewRequest struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// DefaultView is the view name used when no resolver is set.
+const DefaultView = "page"

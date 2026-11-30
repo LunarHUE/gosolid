@@ -1,0 +1,177 @@
+import type { GenericSchema, InferOutput } from "valibot";
+
+// ---------------------------------------------------------------------------
+// Registries the app fills in through module augmentation.
+//
+//   declare module "@lunarhue/solidgo" {
+//     interface ServerCapabilities { "machine.get": { input: { id: string }; output: Machine } }
+//   }
+//
+// `go generate` writes ServerCapabilities and ServerMiddleware into
+// capabilities.gen.ts, and the Vite plugin writes RouteRegistry. AppMeta is the
+// app's own, for route metadata only TypeScript reads.
+// ---------------------------------------------------------------------------
+
+/** Route metadata only the client reads, such as how a peek opens. */
+// oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type
+export interface AppMeta {}
+
+/** Every route by id, with its params. The Vite plugin generates it. */
+// oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type
+export interface RouteRegistry {}
+
+/** Each Go loader or capability by name, as `{ input; output }`. */
+// oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type
+export interface ServerCapabilities {}
+
+/** Each Go middleware by name, as `{ rule; context }`. */
+// oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type
+export interface ServerMiddleware {}
+
+// ---------------------------------------------------------------------------
+// The contract with the Go server. contract/routes.json and
+// contract/data-stream.ndjson are fixtures of these shapes.
+// ---------------------------------------------------------------------------
+
+/** A JSON value. */
+export type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };
+
+/** Stands for a matched route param in a capability's input. */
+export interface ParamRef<Name extends string = string> {
+  readonly $param: Name;
+}
+
+/** One `data` entry of a route: which capability loads it, and with what input. */
+export interface DataDescriptor {
+  readonly capability: string;
+  /** A ParamRef is replaced by the matched param. Anything else is sent as it is. */
+  readonly input: { readonly [key: string]: JsonValue | ParamRef };
+}
+
+/** One route in routes.json. */
+export interface RouteEntry {
+  /** Unique and stable across builds. */
+  readonly id: string;
+  /** A Go `net/http` pattern, such as `/machines/{id}`. */
+  readonly path: string;
+  /** The names of the `{param}` segments in `path`, in order. */
+  readonly params: readonly string[];
+  /** The page file, relative to the app root. */
+  readonly module: string;
+  /** The layout files that wrap the page, outermost first. */
+  readonly layouts: readonly string[];
+  /** Middleware name to the rule this route gives it. */
+  readonly meta: { readonly [middleware: string]: JsonValue };
+  /** Data key to the capability that loads it. */
+  readonly data: { readonly [key: string]: DataDescriptor };
+}
+
+/** The route table the Vite plugin writes and the Go server embeds. */
+export interface RouteManifest {
+  readonly version: 1;
+  readonly routes: readonly RouteEntry[];
+}
+
+/** The first frame of a `/_data` stream. */
+export interface MatchFrame {
+  readonly type: "match";
+  /** A client on another build reloads instead of rendering. */
+  readonly buildId: string;
+  readonly route: string;
+  readonly params: { readonly [name: string]: string };
+}
+
+/** One loaded data key. */
+export type DataFrame =
+  | { readonly type: "data"; readonly key: string; readonly ok: true; readonly data: JsonValue }
+  | { readonly type: "data"; readonly key: string; readonly ok: false; readonly error: { readonly message: string } };
+
+/** The last frame. A stream that closes without it was cut off. */
+export interface DoneFrame {
+  readonly type: "done";
+}
+
+/** One line of a `/_data` NDJSON stream. */
+export type DataStreamFrame = MatchFrame | DataFrame | DoneFrame;
+
+// ---------------------------------------------------------------------------
+// Route authoring.
+// ---------------------------------------------------------------------------
+
+/** The name of a registered capability. */
+export type CapabilityName = Extract<keyof ServerCapabilities, string>;
+
+/** What a capability takes. */
+export type CapabilityInput<Name extends CapabilityName> = ServerCapabilities[Name] extends { readonly input: infer I }
+  ? I
+  : never;
+
+/** What a capability returns. */
+export type CapabilityOutput<Name extends CapabilityName> = ServerCapabilities[Name] extends {
+  readonly output: infer O;
+}
+  ? O
+  : never;
+
+/** A capability's input, where a string field may come from a route param instead. */
+export type BoundInput<Input> = { readonly [Key in keyof Input]: Input[Key] extends string ? Input[Key] | ParamRef : Input[Key] };
+
+/** A call to a capability, as declared in a route's `data`. */
+export interface CapabilityRef<Name extends CapabilityName = CapabilityName> extends DataDescriptor {
+  readonly capability: Name;
+}
+
+/** Middleware name to rule, plus the app's own AppMeta. */
+export type MetaInput = AppMeta & {
+  readonly [Name in keyof ServerMiddleware]?: ServerMiddleware[Name] extends { readonly rule: infer Rule } ? Rule : never;
+};
+
+/** A route's `meta` export. Returns `meta` unchanged; it only checks the type. */
+export function defineMeta<const Meta extends MetaInput>(meta: Meta): Meta {
+  return meta;
+}
+
+/** A route's `data` export. Returns `data` unchanged; it only checks the type. */
+export function defineData<const Data extends { readonly [key: string]: CapabilityRef }>(data: Data): Data {
+  return data;
+}
+
+/** Declares a call to the Go capability `name`. */
+export function cap<Name extends CapabilityName>(name: Name, input: BoundInput<CapabilityInput<Name>>): CapabilityRef<Name> {
+  // BoundInput of a JSON-shaped capability input is JSON plus ParamRefs.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return { capability: name, input: input as DataDescriptor["input"] };
+}
+
+/** Stands for the matched route param `name` in a capability's input. */
+export function param<const Name extends string>(name: Name): ParamRef<Name> {
+  return { $param: name };
+}
+
+// ---------------------------------------------------------------------------
+// Reading data in a component.
+// ---------------------------------------------------------------------------
+
+/** Where one data read is. */
+export type DataStatus = "pending" | "success" | "error";
+
+/** One data key as a page reads it. Each accessor is reactive. */
+export interface DataRead<T> {
+  /** The value, or undefined until it loads or after an error. */
+  readonly data: () => T | undefined;
+  readonly status: () => DataStatus;
+  /** The error, while status is "error". */
+  readonly error: () => Error | undefined;
+  /** Loads the key again. */
+  readonly retry: () => void;
+}
+
+/** The `data` prop a route module's `data` export gives its page. */
+export type InferData<Module> = Module extends { readonly data: infer Data }
+  ? { readonly [Key in keyof Data]: Data[Key] extends CapabilityRef<infer Name> ? DataRead<CapabilityOutput<Name>> : never }
+  : { readonly [key: string]: never };
+
+/** The parsed search params of a route module's `search` schema. */
+export type InferSearch<Module> = Module extends { readonly search: infer Schema extends GenericSchema }
+  ? InferOutput<Schema>
+  : { readonly [key: string]: never };

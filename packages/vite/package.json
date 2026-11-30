@@ -1,0 +1,53 @@
+{
+  "name": "@lunarhue/solidgo-vite",
+  "license": "MIT",
+  "version": "0.1.0",
+  "description": "The Vite plugin that builds SolidGo apps: file routes, routes.json and route types.",
+  "keywords": ["vite", "vite-plugin", "solid", "solid-js", "router", "go"],
+  "homepage": "https://github.com/LunarHUE/solidgo#readme",
+  "bugs": "https://github.com/LunarHUE/solidgo/issues",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LunarHUE/solidgo.git",
+    "directory": "packages/vite"
+  },
+  "files": [
+    "dist"
+  ],
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "@lunarhue/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "peerDependencies": {
+    "vite": "^8.0.0"
+  },
+  "devDependencies": {
+    "vite": "catalog:"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "check:package": "publint --strict --pack npm && attw --pack . --profile esm-only",
+    "size": "size-limit"
+  },
+  "size-limit": [
+    {
+      "name": ".",
+      "path": "dist/index.js",
+      "import": "*",
+      "ignore": ["vite"],
+      "limit": "1 kB"
+    }
+  ]
+}

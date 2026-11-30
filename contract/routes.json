@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "routes": [
+    {
+      "id": "index",
+      "path": "/",
+      "params": [],
+      "module": "src/routes/page.tsx",
+      "layouts": ["src/routes/layout.tsx"],
+      "meta": {},
+      "data": {}
+    },
+    {
+      "id": "machines-detail",
+      "path": "/machines/{id}",
+      "params": ["id"],
+      "module": "src/routes/(authed)/machines/[id]/page.tsx",
+      "layouts": ["src/routes/layout.tsx", "src/routes/(authed)/layout.tsx"],
+      "meta": {
+        "auth": { "session": "required" }
+      },
+      "data": {
+        "summary": {
+          "capability": "machine.get",
+          "input": { "id": { "$param": "id" } }
+        }
+      }
+    }
+  ]
+}

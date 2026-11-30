@@ -1,0 +1,178 @@
+// Checks that a consumer can emit and type-check declarations for its own code
+// with skipLibCheck off. Each consumer gets a strict, pnpm-style install: our
+// packages are copied into node_modules/.pnpm, and a package sees only its own
+// peers. So a declaration that names a type from a package the consumer
+// didn't install fails here, as it would for a real app.
+//
+// Build first:
+//   bun run build && bun run check:consumer-types
+import { execFileSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const tsc = join(root, "node_modules", ".bin", "tsc");
+
+type Package = "router" | "vite";
+
+interface Consumer {
+  readonly name: string;
+  readonly source: string;
+  /** Our packages the consumer depends on. Their peers are installed with them. */
+  readonly installs: readonly Package[];
+}
+
+const routerConsumer = `
+import * as v from "valibot";
+import {
+  cap,
+  defineData,
+  defineMeta,
+  param,
+  type DataRead,
+  type DataStreamFrame,
+  type InferData,
+  type InferSearch,
+  type RouteManifest,
+} from "@lunarhue/solidgo";
+
+export interface Machine {
+  readonly id: string;
+  readonly hostname: string;
+}
+
+declare module "@lunarhue/solidgo" {
+  interface ServerCapabilities {
+    "machine.get": { input: { id: string }; output: Machine };
+  }
+  interface ServerMiddleware {
+    auth: { rule: { session: "required" | "optional" }; context: { viewer: { email: string } } };
+  }
+  interface AppMeta {
+    peek?: { surface: "peek" | "page" };
+  }
+}
+
+export const meta = defineMeta({ auth: { session: "required" }, peek: { surface: "peek" } });
+export const data = defineData({ summary: cap("machine.get", { id: param("id") }) });
+export const search = v.object({ tab: v.optional(v.picklist(["overview", "logs"]), "overview") });
+
+export type PageData = InferData<{ data: typeof data }>;
+export type PageSearch = InferSearch<{ search: typeof search }>;
+export const hostname = (read: DataRead<Machine>) => read.data()?.hostname;
+export const done: DataStreamFrame = { type: "done" };
+export const manifest: RouteManifest = { version: 1, routes: [] };
+`;
+
+// Shaped like an app's vite.config.ts, which installs vite beside the plugin.
+const viteConsumer = `
+import { defineConfig } from "vite";
+import { resolveOptions, solidgo, type SolidGoPluginOptions } from "@lunarhue/solidgo-vite";
+
+const options: SolidGoPluginOptions = { routesDir: "src/routes" };
+export const plugin = solidgo(options);
+export const resolved = resolveOptions(options);
+export default defineConfig({ plugins: [plugin] });
+`;
+
+const consumers: readonly Consumer[] = [
+  { name: "router", source: routerConsumer, installs: ["router"] },
+  { name: "vite", source: viteConsumer, installs: ["vite"] },
+];
+
+const packageName: Readonly<Record<Package, string>> = { router: "@lunarhue/solidgo", vite: "@lunarhue/solidgo-vite" };
+const peers: Readonly<Record<Package, readonly string[]>> = {
+  router: ["solid-js", "@solidjs/web", "valibot"],
+  vite: ["vite"],
+};
+
+const compilerOptions = {
+  target: "es2022",
+  lib: ["es2022", "dom"],
+  module: "preserve",
+  moduleResolution: "bundler",
+  strict: true,
+  skipLibCheck: false,
+  types: [],
+};
+
+function link(nodeModules: string, name: string, target: string): void {
+  const path = join(nodeModules, name);
+  mkdirSync(dirname(path), { recursive: true });
+  symlinkSync(target, path, "dir");
+}
+
+/** Where the workspace installed `peer` for `pkg`: the package's own node_modules, or the root's. */
+function peerPath(pkg: Package, peer: string): string {
+  const own = join(root, "packages", pkg, "node_modules", peer);
+  const hoisted = join(root, "node_modules", peer);
+  if (existsSync(own)) return own;
+  if (existsSync(hoisted)) return hoisted;
+  throw new Error(`${peer} isn't installed for ${packageName[pkg]}. Run bun install.`);
+}
+
+// Lays out node_modules/.pnpm/<pkg>/node_modules with a copy of the package
+// beside links to its peers, then links the installed packages and their
+// peers into the consumer's node_modules.
+function install(dir: string, installs: readonly Package[]): void {
+  const nodeModules = join(dir, "node_modules");
+  const store = (pkg: Package) => join(nodeModules, ".pnpm", pkg, "node_modules");
+  for (const pkg of installs) {
+    cpSync(join(root, "packages", pkg), join(store(pkg), packageName[pkg]), {
+      recursive: true,
+      filter: (source) => !/[\\/](node_modules|src)$/.test(source),
+    });
+    for (const peer of peers[pkg]) link(store(pkg), peer, peerPath(pkg, peer));
+    link(nodeModules, packageName[pkg], join(store(pkg), packageName[pkg]));
+    for (const peer of peers[pkg]) link(nodeModules, peer, peerPath(pkg, peer));
+  }
+}
+
+const text = (value: unknown): string => (typeof value === "string" ? value : "");
+
+function run(cwd: string, project: string): string | undefined {
+  try {
+    execFileSync(tsc, ["-p", project], { cwd, encoding: "utf8", stdio: "pipe" });
+    return undefined;
+  } catch (error) {
+    const thrown = typeof error === "object" && error !== null ? error : {};
+    const stdout = "stdout" in thrown ? text(thrown.stdout) : "";
+    const stderr = "stderr" in thrown ? text(thrown.stderr) : "";
+    return `${stdout}${stderr}`.trim() || String(error);
+  }
+}
+
+let failed = false;
+for (const { name, source, installs } of consumers) {
+  const dir = mkdtempSync(join(tmpdir(), "solidgo-consumer-"));
+  try {
+    install(dir, installs);
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ type: "module" }));
+    writeFileSync(join(dir, "index.ts"), source);
+    writeFileSync(
+      join(dir, "tsconfig.emit.json"),
+      JSON.stringify({ compilerOptions: { ...compilerOptions, declaration: true, emitDeclarationOnly: true, outDir: "out" }, files: ["index.ts"] }),
+    );
+    writeFileSync(
+      join(dir, "tsconfig.check.json"),
+      JSON.stringify({ compilerOptions: { ...compilerOptions, noEmit: true }, files: ["out/index.d.ts"] }),
+    );
+
+    const emitted = run(dir, "tsconfig.emit.json");
+    const checked = emitted ?? run(dir, "tsconfig.check.json");
+    if (checked === undefined) {
+      console.log(`${name}: ok`);
+      continue;
+    }
+    failed = true;
+    console.error(`${name}: ${emitted === undefined ? "the emitted declarations don't type-check" : "emit failed"}`);
+    console.error(checked);
+    if (emitted === undefined) console.error(`\nout/index.d.ts:\n${readFileSync(join(dir, "out", "index.d.ts"), "utf8")}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+if (failed) process.exit(1);

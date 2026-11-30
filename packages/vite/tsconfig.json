@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2022"],
+    "noEmit": true,
+    "customConditions": ["@lunarhue/source"]
+  },
+  "include": ["src"]
+}

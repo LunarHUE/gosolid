@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its run in progress. Every other run
+# gets a group of its own, so runs on main are never cancelled or dropped.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  # A branch rule can require checks and go by name, so they always run and
+  # skip their steps on a docs-only change instead.
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The docs-only check needs the merge base with the base branch.
+          fetch-depth: 0
+          persist-credentials: false
+      - id: setup
+        uses: ./.github/actions/setup
+      - if: steps.setup.outputs.docs-only == 'true'
+        run: echo "Only docs changed, so there is nothing to check."
+      - if: steps.setup.outputs.docs-only != 'true'
+        run: bun run typecheck
+      - if: steps.setup.outputs.docs-only != 'true'
+        run: bun run lint
+      - if: steps.setup.outputs.docs-only != 'true'
+        run: bun run test
+      - if: steps.setup.outputs.docs-only != 'true'
+        run: bun run build
+      # check:package, check:consumer-types and size read the build output.
+      - if: steps.setup.outputs.docs-only != 'true'
+        run: bun run check:package
+      - if: steps.setup.outputs.docs-only != 'true'
+        run: bun run check:consumer-types
+      - if: steps.setup.outputs.docs-only != 'true'
+        run: bun run size
+
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The docs-only check needs the merge base with the base branch.
+          fetch-depth: 0
+          persist-credentials: false
+      # Only for the docs-only check. Go needs no Node dependencies.
+      - id: setup
+        uses: ./.github/actions/setup
+        with:
+          install: "false"
+      - if: steps.setup.outputs.docs-only == 'true'
+        run: echo "Only docs changed, so there is nothing to check."
+      # The runner's gcc covers cgo for the quickjs-ng engine.
+      - if: steps.setup.outputs.docs-only != 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.mod
+      - if: steps.setup.outputs.docs-only != 'true'
+        run: go vet ./...
+      - if: steps.setup.outputs.docs-only != 'true'
+        run: go test -race ./...
+      - if: steps.setup.outputs.docs-only != 'true'
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          working-directory: go
+          args: ./...

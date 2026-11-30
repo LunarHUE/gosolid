@@ -1,0 +1,39 @@
+name: Bug
+description: Something does the wrong thing
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you did, what you expected and what you got.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction
+      description: The smallest route, loader or middleware that shows it. A failing test or a link to a repo is best.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where it happens
+      multiple: true
+      options:
+        - Go server (SSR, /_data, middleware, loaders)
+        - Codegen (capabilities.gen.ts, route types)
+        - Router (@lunarhue/solidgo)
+        - Vite plugin (@lunarhue/solidgo-vite)
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: The Go module tag, the npm packages, Go, and the browser if it matters.
+      placeholder: go/v0.1.0, @lunarhue/solidgo 0.1.0, Go 1.26, Firefox 145
+    validations:
+      required: true
