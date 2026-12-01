@@ -133,8 +133,8 @@ mux.Handle("/", app)
 
 ### Go → TypeScript (`solidgo gen`)
 Generates **`capabilities.gen.ts`** from Go source without executing user code or requiring a running database/secrets — so fresh clones and CI can run `solidgo gen` before `oxlint` and `tsc`:
-- **Static analysis (`go/types`):** `solidgo gen` inspects `solidgo.NewLoader[In, Out]`, `solidgo.NewCapability[In]`, and `solidgo.NewMiddleware[Rule, Ctx]` registrations directly in the configured Go package (`solidgo.yaml` or `--pkg`/`--out` flags), preserving `json` tags and doc comments. Only rewrites the output file when content changes.
-- **Ways to run:** standalone (`solidgo gen`), watch-only (`solidgo gen --watch`), automatically inside `solidgo dev` on `*.go` edits, as a pre-build hook in an existing Go watcher (`air`, `Makefile`, etc.), or via an optional hook in `@lunarhue/solidgo-vite`. The reflection-based `go/codegen.Generate` API also remains available programmatically.
+- **Static analysis (`go/types`):** `solidgo gen` inspects `solidgo.NewLoader[In, Out]`, `solidgo.NewCapability[In]`, and `solidgo.NewMiddleware[Rule, Ctx]` registrations directly in the Go package named by `--dir` and `--pkg` (both default to `.`), writing `--out` (default `src/capabilities.gen.ts`), preserving `json` tags and doc comments. Only rewrites the output file when content changes.
+- **Ways to run:** standalone (`solidgo gen`), watch-only (`solidgo gen --watch`), automatically by `@lunarhue/solidgo-vite` before each Go rebuild in dev (`go.gen`), or as a pre-build hook in an existing Go watcher (`air`, `Makefile`, etc.). `solidgo gen` is the whole CLI apart from `version` and `help`, and it reads no config file. The reflection-based `go/codegen.Generate` API also remains available programmatically.
 - **`ServerCapabilities`:** maps each loader/capability name to `{ input, output }`.
 - **`ServerMiddleware`:** maps each middleware name (`auth`, `tenant`, `flags`, etc.) to its `rule` type and its **rule-narrowed `context` type** — e.g. `{ session: "required" }` narrows `props.context.auth.viewer` to non-null `Viewer` (guaranteed present on frame 0, never `Viewer | null | undefined`), while `{ session: "optional" }` types it as `Viewer | null`. Go declares this with `solidgo` struct tags: ``Session string `json:"session" solidgo:"enum=required|optional"` `` on the rule and ``Viewer *Viewer `json:"viewer" solidgo:"nonnull=session:required"` `` on the context. The entry then becomes a union with one `{ rule; context }` member per rule value, and `InferContext` picks the member whose rule matches the route's `meta`.
 - **Output shape:** exported Go structs become named interfaces carrying their Go doc comments as JSDoc. `SolidgoCapabilities` and `SolidgoMiddleware` list the endpoints, and a `declare module "@lunarhue/solidgo"` block makes `ServerCapabilities` and `ServerMiddleware` extend them.
@@ -245,29 +245,37 @@ When `SOLIDGO_DEV=http://127.0.0.1:5173` (or `solidgo.WithDevProxy(...)`) is set
 - **SSR & route hot-reload (~50–100 ms, zero Go restart):** `@lunarhue/solidgo-vite` serves live `/__solidgo/routes.json` and `/__solidgo/ssr.js` (incrementally rebuilt with Rolldown) with an invalidation signal. `solidgo.App` swaps its in-memory `RouteManifest` and recycles its `quickjs-ng` pool (~15 ms), keeping 100% dev/prod QuickJS parity without a Node-side loader RPC bridge.
 - **Go hot-reload (~2 s via isolated `quickjs/clib`):** On startup in dev mode, `solidgo.App` pings `POST <SOLIDGO_DEV>/__solidgo/server-ready` so Vite broadcasts a `solidgo:server-restarted` HMR event to refresh active `/_data` loaders in open tabs — regardless of what restarted the Go binary.
 
-**Opt-in: Vite in front in dev.** `solidgo({ goServer: "http://127.0.0.1:8080" })` flips the dev proxy: the browser opens Vite's port, Vite serves its own paths (`/@vite/`, `/@fs/`, `/@id/`, `/src/`, `/node_modules/`, `/_client/`, `/__solidgo/`) and proxies everything else to Go with the `Host` header kept, so Middleware, cookies and redirects behave as they do on Go's port. The two path sets are disjoint, so requests can't loop. Go still needs `SOLIDGO_DEV` to fetch `ssr.js` and `routes.json`. Production is unchanged: Go owns the port.
+**Vite in front in dev.** With `solidgo({ go: { ... } })` the dev proxy flips: the browser opens Vite's port, Vite serves its own paths (`/@vite/`, `/@fs/`, `/@id/`, `/src/`, `/node_modules/`, `/_client/`, `/__solidgo/`) and proxies everything else to Go with the `Host` header kept, so Middleware, cookies and redirects behave as they do on Go's port. The two path sets are disjoint, so requests can't loop. Go still needs `SOLIDGO_DEV` to fetch `ssr.js` and `routes.json`. Production is unchanged: Go owns the port.
 
-### Configuration (`solidgo.yaml`)
-Frontend/Vite options live in `vite.config.ts` (`solidgo({ ... })`). Go server, dev supervisor, and codegen settings live in an optional `solidgo.yaml`:
+### Configuration (`vite.config.ts`)
+`vite.config.ts` is the only config file and `vite` is the only dev command. The `go` option of `solidgo({ ... })` tells the dev server how to build and run the Go server:
 
-```yaml
-go:
-  dir: .                 # Go module root (default: ".")
-  pkg: ./cmd/api         # package to build & run (default: ".")
-  args: ["--addr", ":8080"]
-  watch: ["**/*.go"]     # optional extra watch globs
-
-web:
-  dir: ./web             # directory containing vite.config.ts (default: ".")
-  vite_port: 5173        # internal Vite dev port proxied by Go
-
-codegen:
-  out: ./web/src/capabilities.gen.ts
+```ts
+solidgo({
+  go: {
+    dir: ".",                 // Go module, relative to the Vite root (default ".")
+    pkg: "./cmd/api",         // package to build, relative to dir (default ".")
+    addr: "127.0.0.1:8080",   // where Go listens and Vite proxies (default "127.0.0.1:8080")
+    args: ["--addr", "127.0.0.1:8080"],
+    watch: ["templates/**/*.tmpl"], // more files that rebuild, besides every non-test .go file
+    gen: true,                // solidgo gen before each build; a string runs that shell command; false skips it
+    external: undefined,      // URL of a Go server you run yourself; SOLIDGO_GO_SERVER overrides it
+  },
+});
 ```
 
+Once Vite is listening, the plugin:
+- runs `solidgo gen` (from the `PATH`, or `go run github.com/lunarhue/solidgo/go/cmd/solidgo gen`) into `src/capabilities.gen.ts`;
+- builds the package to `<dir>/.solidgo/tmp/server` and starts it with `SOLIDGO_DEV=http://127.0.0.1:<Vite's bound port>` and `SOLIDGO_LOG_FORMAT=json`, printing its log lines through Vite's logger;
+- watches `**/*.go` under `dir` (not `*_test.go`, `.git`, `node_modules`, `.solidgo` or `dist`) plus `go.watch` with Vite's watcher, and on a change runs gen, builds, sends the old server SIGTERM (SIGKILL after 5 s) and starts the new one. A failed build is logged and the old server keeps running;
+- stops the Go server when Vite closes or gets SIGINT or SIGTERM;
+- proxies every path outside Vite's own (above) to `addr`, or to `external`.
+
+Production builds don't use the `go` option: `solidgo gen && vite build && go build` makes the binary.
+
 ### Supported Dev Topologies
-1. **Standalone or supervised attached API (`solidgo dev`):** Reads `solidgo.yaml` (or defaults), starts Vite on `:5173`, sets `SOLIDGO_DEV`, watches `*.go` to run `solidgo gen` + rebuild + restart your Go binary (~2 s).
-2. **Bring-your-own Go runner / debugger (no `solidgo dev` required):** Start your existing Go server (`air`, `wgo`, `ws run`, Delve, etc.) with `SOLIDGO_DEV=http://127.0.0.1:5173`, run plain `vite` (`bun run dev`) in your web dir, and run `solidgo gen` via your watcher pre-build hook, `solidgo gen --watch`, or `@lunarhue/solidgo-vite`'s optional codegen hook.
+1. **Supervised (`vite` with `go` set):** Vite runs codegen, builds and restarts your Go binary on `*.go` edits (~2 s), and proxies app requests to it.
+2. **Bring-your-own Go runner / debugger:** Set `go.external` or `SOLIDGO_GO_SERVER=http://127.0.0.1:8080` and start your Go server yourself (`air`, `wgo`, `ws run`, Delve, etc.) with `SOLIDGO_DEV` pointing at Vite. Vite still proxies to it and runs codegen; it doesn't build or start Go. Without the `go` option at all, Go is in front and proxies Vite's paths, and you run `solidgo gen` from your watcher's pre-build hook or `solidgo gen --watch`.
 3. **Remote upstream backend (e.g. local Go web server + remote lab VM / controller):** Keep shared SolidGo registration in a reusable package wired to a `Backend` interface. In dev, a lightweight `cmd/web-dev` entrypoint injects an HTTP-backed `RemoteBackend` (forwarding cookies/GraphQL to the lab VM) and reverse-proxies `/graphql` (`@live` SSE) + `/auth/*`; in production/ISO builds, `cmd/controller` injects `InProcessBackend` for direct in-process Go calls with zero network hop.
 
 ---
@@ -340,7 +348,7 @@ solidgo/
 ├── go/
 │   ├── go.mod                 # module github.com/lunarhue/solidgo/go (zero external deps in core; tags: go/v0.1.0)
 │   ├── .golangci.yml          # golangci-lint v2
-│   ├── cmd/solidgo/           # CLI (dev, gen, build)
+│   ├── cmd/solidgo/           # CLI (solidgo gen)
 │   ├── solidgo/               # Core Go SDK (`import "github.com/lunarhue/solidgo/go/solidgo"`, zero CGO)
 │   ├── codegen/               # Go -> capabilities.gen.ts reflector/emitter
 │   └── engine/
