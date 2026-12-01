@@ -65,8 +65,8 @@ const baseFiles = [
 ];
 
 describe("createApp", () => {
-  it("writes the default app", () => {
-    expect(main(["my-app"], quiet(), cwd)).toBe(0);
+  it("writes the default app", async () => {
+    expect(await main(["my-app"], { out: quiet(), cwd })).toBe(0);
     expect(tree(join(cwd, "my-app"))).toEqual(baseFiles);
 
     const pkg = manifest(join(cwd, "my-app/package.json"));
@@ -101,8 +101,8 @@ describe("createApp", () => {
     expect(read("my-app/src/routes/layout.tsx")).not.toContain("class=");
   });
 
-  it("adds Tailwind with --tailwind", () => {
-    expect(main(["web", "--tailwind", "--module", "example.com/acme/web"], quiet(), cwd)).toBe(0);
+  it("adds Tailwind with --tailwind", async () => {
+    expect(await main(["web", "--tailwind", "--module", "example.com/acme/web"], { out: quiet(), cwd })).toBe(0);
     expect(tree(join(cwd, "web"))).toEqual([...baseFiles, "src/app.css"].toSorted());
 
     const pkg = manifest(join(cwd, "web/package.json"));
@@ -117,15 +117,15 @@ describe("createApp", () => {
     expect(read("web/go.mod")).toBe("module example.com/acme/web\n\ngo 1.26\n");
   });
 
-  it("refuses a folder with files in it unless --force", () => {
+  it("refuses a folder with files in it unless --force", async () => {
     mkdirSync(join(cwd, "taken"));
     writeFileSync(join(cwd, "taken", "notes.txt"), "keep me");
     const out = quiet();
-    expect(main(["taken"], out, cwd)).toBe(1);
+    expect(await main(["taken"], { out, cwd })).toBe(1);
     expect(out.lines.join("\n")).toContain("taken isn't empty");
     expect(tree(join(cwd, "taken"))).toEqual(["notes.txt"]);
 
-    expect(main(["taken", "--force"], quiet(), cwd)).toBe(0);
+    expect(await main(["taken", "--force"], { out: quiet(), cwd })).toBe(0);
     expect(tree(join(cwd, "taken"))).toContain("main.go");
     expect(read("taken/notes.txt")).toBe("keep me");
   });
@@ -135,13 +135,13 @@ describe("createApp", () => {
     expect(createApp({ dir: "empty" }, cwd)).toContain("go.mod");
   });
 
-  it("refuses unsafe names, module paths and a file in the way", () => {
+  it("refuses unsafe names, module paths and a file in the way", async () => {
     writeFileSync(join(cwd, "file"), "");
     const cases = [["My App"], ["-x"], ["node_modules"], ["UPPER"], ["ok", "--module", "../evil"], ["ok", "--module", "a b"], ["file"]];
-    const results = cases.map((argv) => {
+    const results = await Promise.all(cases.map(async (argv) => {
       const out = quiet();
-      return [main(argv, out, cwd), out.lines[0]?.startsWith("create-solidgo: ")];
-    });
+      return [await main(argv, { out, cwd }), out.lines[0]?.startsWith("create-solidgo: ")];
+    }));
     expect(results).toEqual(cases.map(() => [1, true]));
     expect(readdirSync(cwd)).toEqual(["file"]);
   });

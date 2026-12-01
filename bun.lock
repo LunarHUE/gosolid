@@ -82,6 +82,9 @@
       "bin": {
         "create-solidgo": "./dist/cli.js",
       },
+      "dependencies": {
+        "@clack/prompts": "catalog:",
+      },
       "devDependencies": {
         "@types/node": "catalog:",
       },
@@ -175,6 +178,7 @@
     "@arethetypeswrong/cli": "0.18.5",
     "@changesets/changelog-github": "1.0.1",
     "@changesets/cli": "3.0.3",
+    "@clack/prompts": "1.9.0",
     "@playwright/test": "1.65.1",
     "@size-limit/preset-small-lib": "14.3.0",
     "@solidjs/vite-plugin": "3.0.1",
