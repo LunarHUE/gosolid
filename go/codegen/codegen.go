@@ -2,6 +2,11 @@
 // into capabilities.gen.ts, the TypeScript declarations the router and the
 // Vite plugin type routes against.
 //
+// There are two ways in. [Generate] reflects on a running *solidgo.App.
+// [AnalyzeDir] reads a package's Go source with go/types and never runs
+// it, so it works without the app's database or secrets. Both produce a
+// [Schema], which [EmitSchema] renders.
+//
 // Go types map to TypeScript like encoding/json encodes them: structs
 // become object types keyed by their JSON names, slices become arrays,
 // []byte becomes string, pointers become T | null, and maps with string
@@ -11,13 +16,10 @@
 package codegen
 
 import (
-	"bytes"
 	"encoding"
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/lunarhue/solidgo/go/solidgo"
@@ -35,35 +37,39 @@ type Registry interface {
 // Generate returns capabilities.gen.ts for reg. The output is stable: the
 // same registry always produces the same bytes.
 func Generate(reg Registry) ([]byte, error) {
-	var b bytes.Buffer
-	b.WriteString(Header)
-	b.WriteString("\nexport interface ServerCapabilities {\n")
+	s, err := SchemaOf(reg)
+	if err != nil {
+		return nil, err
+	}
+	return EmitSchema(s), nil
+}
+
+// SchemaOf builds a [Schema] from reg's reflected types.
+func SchemaOf(reg Registry) (Schema, error) {
+	var s Schema
 	for _, c := range reg.Capabilities() {
-		in, err := tsType(c.Input, 4)
+		in, err := reflectType(c.Input)
 		if err != nil {
-			return nil, fmt.Errorf("capability %q input: %w", c.Name, err)
+			return Schema{}, fmt.Errorf("capability %q input: %w", c.Name, err)
 		}
-		out, err := tsType(c.Output, 4)
+		out, err := reflectType(c.Output)
 		if err != nil {
-			return nil, fmt.Errorf("capability %q output: %w", c.Name, err)
+			return Schema{}, fmt.Errorf("capability %q output: %w", c.Name, err)
 		}
-		fmt.Fprintf(&b, "  %s: {\n    kind: %q;\n    input: %s;\n    output: %s;\n  };\n",
-			strconv.Quote(c.Name), string(c.Kind), in, out)
+		s.Capabilities = append(s.Capabilities, CapabilitySchema{Name: c.Name, Kind: c.Kind, Input: in, Output: out})
 	}
-	b.WriteString("}\n\nexport interface ServerMiddleware {\n")
 	for _, m := range reg.Middlewares() {
-		rule, err := tsType(m.Rule, 4)
+		rule, err := reflectType(m.Rule)
 		if err != nil {
-			return nil, fmt.Errorf("middleware %q rule: %w", m.Name, err)
+			return Schema{}, fmt.Errorf("middleware %q rule: %w", m.Name, err)
 		}
-		ctx, err := tsType(m.Context, 4)
+		ctx, err := reflectType(m.Context)
 		if err != nil {
-			return nil, fmt.Errorf("middleware %q context: %w", m.Name, err)
+			return Schema{}, fmt.Errorf("middleware %q context: %w", m.Name, err)
 		}
-		fmt.Fprintf(&b, "  %s: {\n    rule: %s;\n    context: %s;\n  };\n", strconv.Quote(m.Name), rule, ctx)
+		s.Middlewares = append(s.Middlewares, MiddlewareSchema{Name: m.Name, Rule: rule, Context: ctx})
 	}
-	b.WriteString("}\n")
-	return b.Bytes(), nil
+	return s, nil
 }
 
 var (
@@ -73,140 +79,109 @@ var (
 	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
 )
 
-// tsType renders t as a TypeScript type. indent is the number of spaces
-// before the line the type starts on; nested object members go two deeper.
-func tsType(t reflect.Type, indent int) (string, error) {
-	return (&emitter{seen: map[reflect.Type]bool{}}).typ(t, indent)
+func reflectType(t reflect.Type) (*Type, error) {
+	return (&reflector{seen: map[reflect.Type]bool{}}).typ(t)
 }
 
-type emitter struct {
+type reflector struct {
 	// seen holds the struct types on the current path, to stop recursion.
 	seen map[reflect.Type]bool
 }
 
-func (e *emitter) typ(t reflect.Type, indent int) (string, error) {
+func (r *reflector) typ(t reflect.Type) (*Type, error) {
 	if t == nil {
-		return "unknown", nil
+		return &Type{Kind: TypeUnknown}, nil
 	}
+	out := &Type{Name: t.Name(), PkgPath: t.PkgPath()}
 	switch t {
 	case rawMessageType:
-		return "unknown", nil
+		out.Kind = TypeUnknown
+		return out, nil
 	case timeType:
-		return "string", nil
+		out.Kind = TypeString
+		return out, nil
 	}
 	// Custom JSON encoders could produce anything; text marshalers produce
 	// strings.
 	if t.Implements(jsonMarshalerType) || reflect.PointerTo(t).Implements(jsonMarshalerType) {
-		return "unknown", nil
+		out.Kind = TypeUnknown
+		return out, nil
 	}
 	if t.Kind() != reflect.String && (t.Implements(textMarshalerType) || reflect.PointerTo(t).Implements(textMarshalerType)) {
-		return "string", nil
+		out.Kind = TypeString
+		return out, nil
 	}
 	switch t.Kind() {
 	case reflect.Bool:
-		return "boolean", nil
+		out.Kind = TypeBoolean
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
 		reflect.Float32, reflect.Float64:
-		return "number", nil
+		out.Kind = TypeNumber
 	case reflect.String:
-		return "string", nil
+		out.Kind = TypeString
 	case reflect.Interface:
-		return "unknown", nil
+		out.Kind = TypeUnknown
+	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
+		return r.container(t, out)
+	case reflect.Struct:
+		if r.seen[t] {
+			out.Kind = TypeRef // recursive type
+			return out, nil
+		}
+		r.seen[t] = true
+		defer delete(r.seen, t)
+		fields, err := r.fields(t)
+		if err != nil {
+			return nil, err
+		}
+		out.Kind, out.Fields = TypeObject, fields
+	default:
+		return nil, fmt.Errorf("type %s is not JSON-encodable", t)
+	}
+	return out, nil
+}
+
+func (r *reflector) container(t reflect.Type, out *Type) (*Type, error) {
+	switch t.Kind() {
 	case reflect.Pointer:
-		inner, err := e.typ(t.Elem(), indent)
-		if err != nil {
-			return "", err
+		out.Kind = TypePointer
+	case reflect.Slice:
+		if t.Elem().Kind() == reflect.Uint8 {
+			out.Kind = TypeString // base64
+			return out, nil
 		}
-		return inner + " | null", nil
-	case reflect.Slice, reflect.Array:
-		if t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 {
-			return "string", nil // base64
-		}
-		inner, err := e.typ(t.Elem(), indent)
-		if err != nil {
-			return "", err
-		}
-		if strings.Contains(inner, " ") {
-			inner = "(" + inner + ")"
-		}
-		if t.Kind() == reflect.Slice {
-			return inner + "[] | null", nil
-		}
-		return inner + "[]", nil
-	case reflect.Map:
+		out.Kind = TypeSlice
+	case reflect.Array:
+		out.Kind = TypeArray
+	default:
 		k := t.Key().Kind()
 		if k != reflect.String && (k < reflect.Int || k > reflect.Uint64) && !t.Key().Implements(textMarshalerType) {
-			return "", fmt.Errorf("map key type %s is not JSON-encodable", t.Key())
+			return nil, fmt.Errorf("map key type %s is not JSON-encodable", t.Key())
 		}
-		inner, err := e.typ(t.Elem(), indent)
-		if err != nil {
-			return "", err
-		}
-		return "Record<string, " + inner + "> | null", nil
-	case reflect.Struct:
-		return e.object(t, indent)
-	default:
-		return "", fmt.Errorf("type %s is not JSON-encodable", t)
+		out.Kind = TypeMap
 	}
-}
-
-type field struct {
-	name     string
-	optional bool
-	t        reflect.Type
-	asString bool
-}
-
-func (e *emitter) object(t reflect.Type, indent int) (string, error) {
-	if e.seen[t] {
-		return "unknown", nil // recursive type
-	}
-	e.seen[t] = true
-	defer delete(e.seen, t)
-
-	fields, err := jsonFields(t)
+	elem, err := r.typ(t.Elem())
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if len(fields) == 0 {
-		return "Record<string, never>", nil
-	}
-	pad := strings.Repeat(" ", indent+2)
-	var b strings.Builder
-	b.WriteString("{\n")
-	for _, f := range fields {
-		ft := "string"
-		if !f.asString {
-			if ft, err = e.typ(f.t, indent+2); err != nil {
-				return "", fmt.Errorf("field %s: %w", f.name, err)
-			}
-		}
-		opt := ""
-		if f.optional {
-			opt = "?"
-		}
-		fmt.Fprintf(&b, "%s%s%s: %s;\n", pad, propName(f.name), opt, ft)
-	}
-	b.WriteString(strings.Repeat(" ", indent) + "}")
-	return b.String(), nil
+	out.Elem = elem
+	return out, nil
 }
 
-// jsonFields lists the fields encoding/json would encode for struct t,
+// fields lists the fields encoding/json would encode for struct t,
 // including promoted fields of embedded structs.
-func jsonFields(t reflect.Type) ([]field, error) {
-	var out []field
-	index := map[string]int{}
+func (r *reflector) fields(t reflect.Type) ([]Field, error) {
+	var list fieldList
 	var walk func(t reflect.Type, depth int) error
 	walk = func(t reflect.Type, depth int) error {
 		for sf := range t.Fields() {
-			tag := sf.Tag.Get("json")
-			if tag == "-" {
+			tag := parseJSONTag(sf.Tag.Get("json"))
+			if tag.skip {
 				continue
 			}
-			name, opts, _ := strings.Cut(tag, ",")
 			ft := sf.Type
-			if sf.Anonymous && name == "" {
+			if sf.Anonymous && tag.name == "" {
 				st := ft
 				if st.Kind() == reflect.Pointer {
 					st = st.Elem()
@@ -221,42 +196,23 @@ func jsonFields(t reflect.Type) ([]field, error) {
 			if !sf.IsExported() {
 				continue
 			}
-			if name == "" {
-				name = sf.Name
+			f := Field{Name: tag.name, GoName: sf.Name, Optional: tag.optional, Quoted: tag.quoted && isScalar(ft)}
+			if f.Name == "" {
+				f.Name = sf.Name
 			}
-			f := field{
-				name:     name,
-				optional: hasOpt(opts, "omitempty") || hasOpt(opts, "omitzero"),
-				t:        ft,
-				asString: hasOpt(opts, "string") && isScalar(ft),
+			typ, err := r.typ(ft)
+			if err != nil {
+				return fmt.Errorf("field %s: %w", f.Name, err)
 			}
-			// A field of the outer struct wins over a promoted one, as in
-			// encoding/json. encoding/json drops two promoted fields with
-			// the same name; this keeps the first.
-			if i, ok := index[name]; ok {
-				if depth == 0 {
-					out[i] = f
-				}
-				continue
-			}
-			index[name] = len(out)
-			out = append(out, f)
+			f.Type = typ
+			list.add(f, depth)
 		}
 		return nil
 	}
 	if err := walk(t, 0); err != nil {
 		return nil, err
 	}
-	return out, nil
-}
-
-func hasOpt(opts, want string) bool {
-	for o := range strings.SplitSeq(opts, ",") {
-		if o == want {
-			return true
-		}
-	}
-	return false
+	return list.fields, nil
 }
 
 func isScalar(t reflect.Type) bool {
@@ -268,18 +224,4 @@ func isScalar(t reflect.Type) bool {
 		return true
 	}
 	return false
-}
-
-// propName quotes a property name unless it is a plain identifier.
-func propName(s string) string {
-	for i, r := range s {
-		ok := r == '_' || r == '$' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (i > 0 && r >= '0' && r <= '9')
-		if !ok {
-			return strconv.Quote(s)
-		}
-	}
-	if s == "" {
-		return `""`
-	}
-	return s
 }
