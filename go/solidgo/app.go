@@ -30,6 +30,7 @@ type App struct {
 	buildID  string
 	devProxy *url.URL
 	runtime  Runtime
+	limits   Limits
 
 	mu          sync.RWMutex
 	caps        map[string]capEntry
@@ -74,6 +75,7 @@ func WithRuntime(rt Runtime) Option {
 func New(webFS fs.FS, opts ...Option) *App {
 	a := &App{
 		webFS:       webFS,
+		limits:      DefaultLimits(),
 		caps:        map[string]capEntry{},
 		middlewares: map[string]mwEntry{},
 	}
@@ -180,7 +182,9 @@ func (a *App) RunMiddleware(ctx context.Context, name string, r *http.Request, p
 	return e.run(ctx, r, params, rule)
 }
 
-// Handler serves the app:
+// Handler serves the app. Before routing, it rejects URLs longer than
+// Limits.MaxURLLength (414) and queries with more than
+// Limits.MaxQueryParams parameters (400). Then it serves:
 //
 //   - /_client/... from webFS's "client" directory, or the dev proxy
 //   - /_data: not implemented yet (501)
@@ -193,6 +197,9 @@ func (a *App) Handler() http.Handler {
 	})
 	mux.HandleFunc("/", a.serveRender)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !a.guardIngress(w, r) {
+			return
+		}
 		if a.buildID != "" {
 			w.Header().Set(HeaderBuildID, a.buildID)
 		}
@@ -225,9 +232,14 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "solidgo: no runtime configured", http.StatusServiceUnavailable)
 		return
 	}
+	views := a.Views(r)
+	if err := ValidateViews(views, a.limits); err != nil {
+		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	tw := &trackingWriter{ResponseWriter: w}
-	req := RenderRequest{URL: r.URL.RequestURI(), BuildID: a.buildID, Views: a.Views(r)}
+	req := RenderRequest{URL: r.URL.RequestURI(), BuildID: a.buildID, Views: views}
 	if err := a.runtime.Render(r.Context(), req, a.Call, tw); err != nil && !tw.wrote {
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 	}

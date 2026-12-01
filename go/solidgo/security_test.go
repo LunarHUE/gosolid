@@ -1,0 +1,315 @@
+package solidgo_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/lunarhue/solidgo/go/solidgo"
+)
+
+func TestLimitsDefaults(t *testing.T) {
+	want := solidgo.Limits{
+		MaxURLLength:       8192,
+		MaxQueryParams:     64,
+		MaxViewsPerRequest: 8,
+		MaxBodyBytes:       1 << 20,
+		MaxJSONDepth:       32,
+		DataTimeout:        15 * time.Second,
+	}
+	if got := solidgo.DefaultLimits(); got != want {
+		t.Errorf("DefaultLimits = %+v", got)
+	}
+	if got := solidgo.New(nil).Limits(); got != want {
+		t.Errorf("New().Limits = %+v", got)
+	}
+	got := solidgo.New(nil, solidgo.WithLimits(solidgo.Limits{MaxViewsPerRequest: 2})).Limits()
+	want.MaxViewsPerRequest = 2
+	if got != want {
+		t.Errorf("one override = %+v", got)
+	}
+}
+
+// countingRuntime counts renders so tests can prove a request never reached
+// the runtime.
+type countingRuntime struct{ fakeRuntime }
+
+func newGuardedHandler(t *testing.T, opts ...solidgo.Option) (http.Handler, *countingRuntime) {
+	t.Helper()
+	rt := &countingRuntime{}
+	app := solidgo.New(nil, append([]solidgo.Option{solidgo.WithRuntime(rt)}, opts...)...)
+	return app.Handler(), rt
+}
+
+func TestIngressURLTooLong(t *testing.T) {
+	h, rt := newGuardedHandler(t)
+	target := "/" + strings.Repeat("a", 8192)
+	if rec := serve(t, h, http.MethodGet, target); rec.Code != http.StatusRequestURITooLong {
+		t.Errorf("long path = %d", rec.Code)
+	}
+	if rec := serve(t, h, http.MethodGet, "/x?q="+strings.Repeat("a", 9000)); rec.Code != http.StatusRequestURITooLong {
+		t.Errorf("long query = %d", rec.Code)
+	}
+	if rec := serve(t, h, http.MethodGet, "/_data?path="+strings.Repeat("a", 9000)); rec.Code != http.StatusRequestURITooLong {
+		t.Errorf("long /_data = %d", rec.Code)
+	}
+	if rt.got.URL != "" {
+		t.Errorf("runtime ran for %q", rt.got.URL)
+	}
+	if rec := serve(t, h, http.MethodGet, "/"+strings.Repeat("a", 8190)); rec.Code != http.StatusOK {
+		t.Errorf("URL at the limit = %d", rec.Code)
+	}
+}
+
+func TestIngressQueryParamBomb(t *testing.T) {
+	h, rt := newGuardedHandler(t)
+	var q []string
+	for i := range 100 {
+		q = append(q, fmt.Sprintf("k%d=v", i))
+	}
+	for _, sep := range []string{"&", ";"} {
+		if rec := serve(t, h, http.MethodGet, "/x?"+strings.Join(q, sep)); rec.Code != http.StatusBadRequest {
+			t.Errorf("100 params joined by %q = %d", sep, rec.Code)
+		}
+	}
+	if rt.got.URL != "" {
+		t.Errorf("runtime ran for %q", rt.got.URL)
+	}
+	// Empty pairs don't count, and 64 params is still fine.
+	if rec := serve(t, h, http.MethodGet, "/x?"+strings.Join(q[:64], "&")+"&&&"); rec.Code != http.StatusOK {
+		t.Errorf("64 params = %d", rec.Code)
+	}
+	h, _ = newGuardedHandler(t, solidgo.WithLimits(solidgo.Limits{MaxQueryParams: 2}))
+	if rec := serve(t, h, http.MethodGet, "/x?a=1&b=2&c=3"); rec.Code != http.StatusBadRequest {
+		t.Errorf("custom limit = %d", rec.Code)
+	}
+}
+
+func TestNosniffHeaders(t *testing.T) {
+	webFS := fstest.MapFS{"client/client.js": {Data: []byte("x")}}
+	h := solidgo.New(webFS).Handler()
+	for _, target := range []string{"/_data?path=/", "/_client/client.js", "/_client/missing.js"} {
+		if got := serve(t, h, http.MethodGet, target).Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("%s: X-Content-Type-Options = %q", target, got)
+		}
+	}
+}
+
+func TestDecodeStrictJSON(t *testing.T) {
+	type in struct {
+		A any `json:"a"`
+	}
+	nest := func(n int) string { return strings.Repeat("[", n) + strings.Repeat("]", n) }
+	lim := solidgo.DefaultLimits()
+	tests := []struct {
+		name, body string
+		want       error // nil means any error
+		ok         bool
+	}{
+		{name: "plain", body: `{"a":1}`, ok: true},
+		{name: "depth 32", body: `{"a":` + nest(31) + `}`, ok: true},
+		{name: "brackets in strings", body: `{"a":"` + strings.Repeat("[", 100) + `\"["}`, ok: true},
+		{name: "depth 33", body: `{"a":` + nest(32) + `}`, want: solidgo.ErrJSONTooDeep},
+		{name: "depth 1000", body: nest(1000), want: solidgo.ErrJSONTooDeep},
+		{name: "depth 1000 objects", body: strings.Repeat(`{"a":`, 1000) + "1" + strings.Repeat("}", 1000), want: solidgo.ErrJSONTooDeep},
+		{name: "oversized", body: `{"a":"` + strings.Repeat("x", 1<<20) + `"}`, want: solidgo.ErrBodyTooLarge},
+		{name: "unknown field", body: `{"a":1,"b":2}`},
+		{name: "trailing object", body: `{}{}`},
+		{name: "trailing bracket", body: `{} ]`},
+		{name: "trailing garbage", body: `{"a":1} x`},
+		{name: "empty", body: ``},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var v in
+			err := solidgo.DecodeStrictJSON(strings.NewReader(tt.body), &v, lim)
+			switch {
+			case tt.ok && err != nil:
+				t.Errorf("err = %v", err)
+			case !tt.ok && err == nil:
+				t.Error("decoded, want error")
+			case tt.want != nil && !errors.Is(err, tt.want):
+				t.Errorf("err = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestCallEnforcesLimits(t *testing.T) {
+	app := newTestApp(t, solidgo.WithLimits(solidgo.Limits{MaxBodyBytes: 64}))
+	ctx := t.Context()
+	cases := map[string]string{
+		"too deep":  strings.Repeat("[", 40) + strings.Repeat("]", 40),
+		"too large": `{"id":"` + strings.Repeat("x", 100) + `"}`,
+		"trailing":  `{"id":"m1"}{}`,
+	}
+	for name, input := range cases {
+		if _, err := app.Call(ctx, "machine.get", []byte(input)); !errors.Is(err, solidgo.ErrBadInput) {
+			t.Errorf("Call %s: err = %v", name, err)
+		}
+		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", http.NoBody)
+		if _, err := app.RunMiddleware(ctx, "auth", r, nil, []byte(input)); !errors.Is(err, solidgo.ErrBadInput) {
+			t.Errorf("RunMiddleware %s: err = %v", name, err)
+		}
+	}
+}
+
+func TestValidatePath(t *testing.T) {
+	good := map[string]string{
+		"/":             "/",
+		"/machines/m1":  "/machines/m1",
+		"/a/./b//c/":    "/a/b/c/",
+		"/a%20b":        "/a%20b",
+		"/files/x.y.z":  "/files/x.y.z",
+		"/a/..b/c":      "/a/..b/c",
+		"/%E2%9C%93/ok": "/%E2%9C%93/ok",
+	}
+	for raw, want := range good {
+		if got, err := solidgo.ValidatePath(raw); err != nil || got != want {
+			t.Errorf("ValidatePath(%q) = %q, %v; want %q", raw, got, err, want)
+		}
+	}
+	bad := []string{
+		"",
+		"machines",
+		"//evil.com",
+		"/\\evil",
+		"/a\\b",
+		"/%2e%2e/secret",
+		"/%2E%2E/secret",
+		"/a/%2e%2e",
+		"/a/../b",
+		"/..",
+		"/a\x00b",
+		"/a%00b",
+		"/a\r\nSet-Cookie: x",
+		"/a%0d%0ab",
+		"/a\x7f",
+		"/a%5Cb",
+		"/%2f%2fevil.com",
+		"/a%zz",
+		"/a%",
+		"/a?b",
+		"/a#b",
+	}
+	for _, raw := range bad {
+		if got, err := solidgo.ValidatePath(raw); !errors.Is(err, solidgo.ErrBadPath) {
+			t.Errorf("ValidatePath(%q) = %q, %v; want ErrBadPath", raw, got, err)
+		}
+	}
+}
+
+func TestRedirectSafety(t *testing.T) {
+	for _, loc := range []string{"/", "/login?next=/machines/m1", "/a#frag", "/a/b?x=https://evil.com"} {
+		if err := solidgo.Redirect[struct{}](loc).Err(); err != nil {
+			t.Errorf("Redirect(%q): %v", loc, err)
+		}
+	}
+	for _, loc := range []string{
+		"//evil.com",
+		"/\\evil.com",
+		"\\\\evil.com",
+		"javascript:alert(1)",
+		"https://evil.com",
+		"evil.com",
+		"/a\r\nSet-Cookie: x=1",
+		"/a\nb",
+		"/a\tb",
+		"/\x00",
+	} {
+		if err := solidgo.Redirect[struct{}](loc).Err(); !errors.Is(err, solidgo.ErrBadRedirect) {
+			t.Errorf("Redirect(%q): err = %v, want ErrBadRedirect", loc, err)
+		}
+	}
+
+	for _, u := range []string{"https://idp.example.com/auth", "http://localhost:8080/cb?state=x"} {
+		if err := solidgo.ExternalRedirect[struct{}](u).Err(); err != nil {
+			t.Errorf("ExternalRedirect(%q): %v", u, err)
+		}
+	}
+	for _, u := range []string{
+		"javascript:alert(1)",
+		"data:text/html,<script>alert(1)</script>",
+		"//evil.com",
+		"/local",
+		"https://",
+		"https:///path",
+		"https://user:pass@evil.com/",
+		"https://idp.example.com/\r\nX: y",
+		"ftp://example.com",
+		"",
+	} {
+		if err := solidgo.ExternalRedirect[struct{}](u).Err(); !errors.Is(err, solidgo.ErrBadRedirect) {
+			t.Errorf("ExternalRedirect(%q): err = %v, want ErrBadRedirect", u, err)
+		}
+	}
+}
+
+func TestMiddlewareRejectsOpenRedirect(t *testing.T) {
+	app := solidgo.New(nil)
+	solidgo.Middleware(app, "bad", func(_ context.Context, req solidgo.MiddlewareReq[struct{}]) (solidgo.Decision[struct{}], error) {
+		return solidgo.Redirect[struct{}](req.HTTP.URL.Query().Get("next")), nil
+	})
+	solidgo.Middleware(app, "idp", func(context.Context, solidgo.MiddlewareReq[struct{}]) (solidgo.Decision[struct{}], error) {
+		return solidgo.ExternalRedirect[struct{}]("https://idp.example.com/auth"), nil
+	})
+	ctx := t.Context()
+	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/?next=//evil.com", http.NoBody)
+	if o, err := app.RunMiddleware(ctx, "bad", r, nil, nil); !errors.Is(err, solidgo.ErrBadRedirect) {
+		t.Errorf("open redirect = %+v, %v", o, err)
+	}
+	o, err := app.RunMiddleware(ctx, "idp", r, nil, nil)
+	if err != nil || o.Kind != solidgo.DecisionRedirect || o.Location != "https://idp.example.com/auth" {
+		t.Errorf("external redirect = %+v, %v", o, err)
+	}
+}
+
+func TestViewAmplification(t *testing.T) {
+	views := func(n int) []solidgo.ViewRequest {
+		out := make([]solidgo.ViewRequest, n)
+		for i := range out {
+			out[i] = solidgo.ViewRequest{Name: fmt.Sprintf("v%d", i), Path: "/x"}
+		}
+		return out
+	}
+	lim := solidgo.DefaultLimits()
+	if err := solidgo.ValidateViews(views(8), lim); err != nil {
+		t.Errorf("8 views: %v", err)
+	}
+	if err := solidgo.ValidateViews(views(9), lim); !errors.Is(err, solidgo.ErrTooManyViews) {
+		t.Errorf("9 views: %v", err)
+	}
+	if err := solidgo.ValidateViews([]solidgo.ViewRequest{{Name: "peek", Path: "//evil.com"}}, lim); !errors.Is(err, solidgo.ErrBadPath) {
+		t.Errorf("bad view path: %v", err)
+	}
+
+	// Through the handler: a resolver that turns every ?p= into a view.
+	rt := &countingRuntime{}
+	app := solidgo.New(nil, solidgo.WithRuntime(rt))
+	app.ResolveViews(func(r *http.Request) []solidgo.ViewRequest {
+		out := []solidgo.ViewRequest{{Name: "page", Path: r.URL.Path}}
+		for _, p := range r.URL.Query()["p"] {
+			out = append(out, solidgo.ViewRequest{Name: "peek", Path: p})
+		}
+		return out
+	})
+	h := app.Handler()
+	if rec := serve(t, h, http.MethodGet, "/x?"+strings.Repeat("p=/y&", 20)); rec.Code != http.StatusBadRequest {
+		t.Errorf("21 views = %d", rec.Code)
+	}
+	if rec := serve(t, h, http.MethodGet, "/x?p=/%2e%2e/secret"); rec.Code != http.StatusBadRequest {
+		t.Errorf("traversal view = %d", rec.Code)
+	}
+	if rt.got.URL != "" {
+		t.Errorf("runtime ran for %q", rt.got.URL)
+	}
+	if rec := serve(t, h, http.MethodGet, "/x?p=/y"); rec.Code != http.StatusOK || len(rt.got.Views) != 2 {
+		t.Errorf("2 views = %d %+v", rec.Code, rt.got.Views)
+	}
+}
