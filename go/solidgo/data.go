@@ -57,8 +57,7 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, CodeBadPath)
 		return
 	}
-	skip, err := parseSkip(q.Get("skip"))
-	if err != nil {
+	if _, err := parseSkip(q.Get("skip"), 0); err != nil {
 		writeJSONError(w, http.StatusBadRequest, CodeBadPath)
 		return
 	}
@@ -135,6 +134,8 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	dataStart := time.Now()
+	// parseSkip accepted it above.
+	skip, _ := parseSkip(q.Get("skip"), len(match.Route.Layouts))
 	ok = a.streamData(res.Ctx, r, s, skipLayouts(match.Data, skip))
 	dataDur := time.Since(dataStart)
 	t.update(func(ev *RequestEvent) { ev.Data = dataDur })
@@ -163,30 +164,37 @@ func hasControl(s string) bool {
 }
 
 // parseSkip parses the skip param of /_data: layout levels, comma
-// separated, such as "0,2". An empty one skips nothing.
-func parseSkip(raw string) (map[int]bool, error) {
+// separated, such as "0,2". An empty one skips nothing. skip[i] is set
+// for each listed level i below layouts, the matched route's layout count;
+// higher levels are checked but dropped, so the result never outgrows the
+// route, however long the query is.
+func parseSkip(raw string, layouts int) (skip []bool, err error) {
 	if raw == "" {
 		return nil, nil
 	}
-	skip := map[int]bool{}
 	for part := range strings.SplitSeq(raw, ",") {
 		n, err := strconv.Atoi(part)
 		if err != nil || n < 0 || strconv.Itoa(n) != part {
 			return nil, fmt.Errorf("%w: skip %q", ErrBadPath, raw)
 		}
-		skip[n] = true
+		if n < layouts {
+			if skip == nil {
+				skip = make([]bool, layouts)
+			}
+			skip[n] = true
+		}
 	}
 	return skip, nil
 }
 
 // skipLayouts returns data without the keys of the layout levels in skip.
-func skipLayouts(data []ResolvedData, skip map[int]bool) []ResolvedData {
+func skipLayouts(data []ResolvedData, skip []bool) []ResolvedData {
 	if len(skip) == 0 {
 		return data
 	}
 	out := make([]ResolvedData, 0, len(data))
 	for _, d := range data {
-		if level, _, err := parseDataKey(d.Key); err == nil && level >= 0 && skip[level] {
+		if level, _, err := parseDataKey(d.Key); err == nil && level >= 0 && level < len(skip) && skip[level] {
 			continue
 		}
 		out = append(out, d)

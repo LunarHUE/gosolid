@@ -143,6 +143,26 @@ func TestRootStaticFiles(t *testing.T) {
 	}
 }
 
+// Found by FuzzAssetServe: /_client/ served the client directory's
+// dotfiles, such as the .gitkeep of an empty dist/ and Vite's manifest.
+func TestClientDotfilesNotServed(t *testing.T) {
+	webFS := fstest.MapFS{
+		"client/.gitkeep":            {Data: []byte("keep")},
+		"client/.vite/manifest.json": {Data: []byte("{}")},
+		"client/assets/.hidden":      {Data: []byte("x")},
+		"client/assets/app.js":       {Data: []byte("app")},
+	}
+	h := mustNew(t, solidgo.WithDist(webFS))
+	for _, path := range []string{"/_client/.gitkeep", "/_client/.vite/manifest.json", "/_client/assets/.hidden"} {
+		if rec := getWith(t, h, path); rec.Code != http.StatusNotFound {
+			t.Errorf("%s = %d %q, want 404", path, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := getWith(t, h, "/_client/assets/app.js"); rec.Code != http.StatusOK || rec.Body.String() != "app" {
+		t.Errorf("/_client/assets/app.js = %d %q", rec.Code, rec.Body.String())
+	}
+}
+
 func TestRootStaticFilesWithoutRoutes(t *testing.T) {
 	webFS := fstest.MapFS{"client/robots.txt": {Data: []byte("User-agent: *")}}
 	h := mustNew(t, solidgo.WithDist(webFS))

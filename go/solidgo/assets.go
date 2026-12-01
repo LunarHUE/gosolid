@@ -92,7 +92,7 @@ func (a *App) serveAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimPrefix(r.URL.Path, ClientPrefix)
-	if a.webFS == nil || name == "" || !fs.ValidPath(name) {
+	if a.webFS == nil || name == "" || !fs.ValidPath(name) || hasDotSegment(name) {
 		http.NotFound(w, r)
 		return
 	}
@@ -113,6 +113,18 @@ func (a *App) serveRoot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.serveRender(w, r)
+}
+
+// hasDotSegment reports whether a slash-separated path has a segment
+// starting with ".", such as .gitkeep or .vite/. The client directory's
+// dotfiles are build leftovers, not assets.
+func hasDotSegment(p string) bool {
+	for seg := range strings.SplitSeq(p, "/") {
+		if strings.HasPrefix(seg, ".") {
+			return true
+		}
+	}
+	return false
 }
 
 func allowGetHead(w http.ResponseWriter, r *http.Request) bool {

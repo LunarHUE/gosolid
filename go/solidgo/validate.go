@@ -118,6 +118,11 @@ func ValidatePath(raw string) (string, error) {
 	if strings.HasSuffix(raw, "/") && clean != "/" {
 		clean += "/"
 	}
+	// Cleaning can join an escaped slash to the leading one: "/./%2fevil"
+	// becomes "/%2fevil", which unescapes to "//evil".
+	if dec, err := url.PathUnescape(clean); err != nil || strings.HasPrefix(dec, "//") {
+		return "", fmt.Errorf("%w: %q cleans to a scheme-relative path", ErrBadPath, raw)
+	}
 	return clean, nil
 }
 

@@ -193,6 +193,10 @@ func TestValidatePath(t *testing.T) {
 		"/a\x7f",
 		"/a%5Cb",
 		"/%2f%2fevil.com",
+		// Found by FuzzValidatePath: cleaning drops "." and leaves
+		// "/%2fevil", which unescapes to "//evil".
+		"/./%2fevil",
+		"/.//%2f/evil",
 		"/a%zz",
 		"/a%",
 		"/a?b",
