@@ -6,7 +6,7 @@
 //	solidgo version  print the version
 //	solidgo help     print usage
 //
-// dev, gen and build are not implemented yet.
+// dev and build are not implemented yet.
 package main
 
 import (
@@ -29,7 +29,7 @@ type command struct {
 func commands() []command {
 	return []command{
 		{"dev", "run the Go server against the Vite dev server", notImplemented("dev")},
-		{"gen", "write capabilities.gen.ts from the app's registrations", notImplemented("gen")},
+		{"gen", "write capabilities.gen.ts from the app's registrations", runGen},
 		{"build", "build the client, the SSR bundle and the Go binary", notImplemented("build")},
 		{"version", "print the version", runVersion},
 		{"help", "print usage, or help for one command", runHelp},
