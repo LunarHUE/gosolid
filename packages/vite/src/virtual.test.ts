@@ -26,6 +26,30 @@ describe("routesModule", () => {
   });
 });
 
+describe("routesModule with page.client", () => {
+  const client = routesFromFiles(["layout.tsx", "page.tsx", "term/page.client.tsx"], "src/routes");
+
+  it("wraps the page in clientOnly for the browser", () => {
+    const code = routesModule(client, path, true);
+    expect(code).toContain(`import { clientOnly as __clientOnly } from "@lunarhue/solidgo";`);
+    expect(code).toContain(
+      `const m2 = () => import("/app/src/routes/term/page.client.tsx").then(async (m) => { const page = __clientOnly(() => Promise.resolve(m)); await page.preload(); return { ...m, default: page, data: undefined }; });`,
+    );
+    expect(code).toContain(`const m1 = () => import("/app/src/routes/page.tsx");`);
+  });
+
+  it("leaves the page out of the server bundle", () => {
+    const code = routesModule(client, path, false);
+    expect(code).not.toContain("page.client");
+    expect(code).toContain(`const m2 = { default: __clientOnly() };`);
+    expect(code).toContain(`{ id: "/term", path: "/term", layouts: [m0], errors: [], errorLevels: [], page: m2 },`);
+  });
+
+  it("imports nothing extra without one", () => {
+    expect(routesModule(scanned, path, true)).not.toContain("clientOnly");
+  });
+});
+
 describe("entry modules", () => {
   it("hydrates with the routes and app.tsx, and the dev console in dev", () => {
     expect(entryClientModule({ app: "/app/src/app.tsx" }, "virtual:solidgo/dev-console")).toBe(

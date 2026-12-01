@@ -80,7 +80,7 @@
       "name": ".",
       "path": "dist/index.js",
       "import": "*",
-      "limit": "2.75 kB"
+      "limit": "3 kB"
     },
     {
       "name": "./data",

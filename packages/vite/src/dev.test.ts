@@ -127,6 +127,40 @@ describe("dev endpoints", () => {
     expect(await next.text()).toContain(`"second"`);
   });
 
+  it("fails routes.json when a route statically imports a *.client module", async () => {
+    const app = await start({
+      "src/routes/widget.client.ts": `export default () => window.location.href;\n`,
+      "src/routes/page.ts": `import widget from "./widget.client";\nexport default () => widget;\n`,
+    });
+    const res = await fetch(app.url("/__solidgo/routes.json"));
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(await res.text()).toContain("the server bundle imports the browser-only module src/routes/widget.client.ts from src/routes/page.ts");
+  });
+
+  it("lets a route import a *.client module dynamically, and never reads page.client", async () => {
+    const app = await start({
+      "src/routes/widget.client.ts": `export default () => window.location.href;\n`,
+      "src/routes/layout.ts": `export const meta = { auth: { role: "user" } };\nexport const load = () => import("./widget.client");\nexport default () => null;\n`,
+      "src/routes/term/page.client.ts": `throw new Error("page.client ran on the server");\n`,
+    });
+    const res = await fetch(app.url("/__solidgo/routes.json"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ routes: [{ id: "/term", meta: { auth: { role: "user" } } }] });
+  });
+
+  it("fails a browser module that imports a *.server module", async () => {
+    const app = await start({
+      "src/routes/page.ts": page("admin"),
+      "src/db.server.ts": `export const secret = "SECRET";\n`,
+      "src/entry-client.ts": `import { secret } from "./db.server";\nconsole.log(secret);\n`,
+    });
+    const client = app.server.environments.client;
+    if (client === undefined) throw new Error("no client environment");
+    await expect(client.transformRequest("/src/entry-client.ts")).rejects.toThrow(
+      "the browser build imports the server-only module src/db.server.ts from src/entry-client.ts",
+    );
+  });
+
   it("ignores changes to generated types", async () => {
     const app = await start({ "src/routes/page.ts": page("admin") });
     const send = vi.spyOn(app.server.ws, "send");

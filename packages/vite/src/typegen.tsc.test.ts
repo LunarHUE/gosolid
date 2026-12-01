@@ -27,8 +27,20 @@ declare module "@lunarhue/solidgo" {
   }
 }
 `,
-  // Stands in for solid-js, which this package doesn't install.
-  "solid-js.d.ts": `export declare namespace JSX { type Element = string | null }\n`,
+  // Stand in for solid-js and @solidjs/web, with what the generated types
+  // and clientOnly() in @lunarhue/solidgo use.
+  "solid-js.d.ts": `export declare namespace JSX { type Element = string | null }
+export type Component<P = {}> = (props: P) => JSX.Element;
+export type ComponentProps<T> = T extends Component<infer P> ? P : never;
+export declare function createComponent<P>(component: Component<P>, props: P): JSX.Element;
+export declare function createMemo<T>(compute: () => T): () => T;
+export declare function createSignal<T>(value: T): [() => T, (value: T) => void];
+export declare function isHydrating(): boolean;
+export declare function omit<T, K extends keyof T>(props: T, ...keys: K[]): Omit<T, K>;
+export declare function onSettled(fn: () => void): void;
+export declare function untrack<T>(fn: () => T): T;
+`,
+  "solid-web.d.ts": `export type { JSX } from "solid-js";\nexport declare const isServer: boolean;\n`,
   "src/routes/layout.ts": `
 import type { LayoutProps } from "./$types";
 export default (props: LayoutProps) => props.children;
@@ -73,6 +85,16 @@ export default (props: ErrorProps) => {
   return [id, message].join(" ");
 };
 `,
+  "src/routes/(authed)/terminal/[id]/page.client.ts": `
+import type { PageProps } from "./$types";
+export default (props: PageProps) => {
+  // The context comes from the (authed) layout.
+  const email: string = props.context.auth.viewer.email;
+  // @ts-expect-error Go loads no data for a page.client route
+  const nothing: string = props.data.summary;
+  return [email, props.params.id, nothing].join(" ");
+};
+`,
   "src/routes/(unauthed)/login/page.ts": `
 import type { PageProps } from "./$types";
 export default (props: PageProps) => {
@@ -107,6 +129,7 @@ import type { RouteRegistry } from "@lunarhue/solidgo";
 export const id: RouteRegistry["/machines/[id]"]["params"] = { id: "m1" };
 export const tab: RouteRegistry["/machines/[id]"]["search"]["tab"] = "logs";
 export const none: RouteRegistry["/login"]["params"] = {};
+export const term: RouteRegistry["/terminal/[id]"]["params"] = { id: "t1" };
 // @ts-expect-error the route needs an id
 export const missing: RouteRegistry["/machines/[id]"]["params"] = {};
 // @ts-expect-error no such route
@@ -142,7 +165,7 @@ it("generates types that tsc accepts, with context from the layout chain", () =>
         types: [],
         customConditions: ["@lunarhue/source"],
         rootDirs: ["src/routes", ".solidgo/types"],
-        paths: { "solid-js": ["./solid-js.d.ts"] },
+        paths: { "solid-js": ["./solid-js.d.ts"], "@solidjs/web": ["./solid-web.d.ts"] },
       },
       // tsc skips dot-folders when it expands include, so the registry is named.
       include: ["registries.ts", "src", ".solidgo/routes.gen.d.ts"],

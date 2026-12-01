@@ -35,6 +35,12 @@ export interface ScannedRoute {
    * outside its boundary.
    */
   readonly errorLevels: readonly number[];
+  /**
+   * Set when the page is `page.client.tsx`: only the browser renders it. The
+   * server renders its layouts around an empty page, and routes.json takes
+   * `meta` from the layouts alone.
+   */
+  readonly clientOnly?: true;
 }
 
 /** What the scanner found, sorted by id so the output is the same on every machine. */
@@ -91,6 +97,9 @@ interface Folder {
   readonly files: Partial<Record<Special, string>>;
 }
 
+/** Whether `file` is a `page.client.tsx` or `page.client.ts`, which only the browser renders. */
+export const isClientPage = (file: string): boolean => /(^|\/)page\.client\.tsx?$/.test(file);
+
 const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
@@ -99,8 +108,8 @@ const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 
  * prefixes every module path. Throws on a malformed folder name, a splat that
  * isn't last, or two routes net/http would call conflicting.
  *
- * Files other than `page`, `layout`, `error` and `not-found` (`.tsx` or `.ts`)
- * are left alone, so components can sit beside the routes that use them.
+ * Files other than `page`, `page.client`, `layout`, `error` and `not-found`
+ * (`.tsx` or `.ts`) are left alone, so components can sit beside the routes that use them.
  */
 export function routesFromFiles(files: readonly string[], routesDir: string): ScannedRoutes {
   const base = routesDir.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -110,12 +119,17 @@ export function routesFromFiles(files: readonly string[], routesDir: string): Sc
   for (const file of files) {
     const parts = file.split("/");
     const name = parts.pop() ?? "";
-    const kind = name.replace(/\.tsx?$/, "");
+    const kind = name.replace(/\.tsx?$/, "").replace(/^page\.client$/, "page");
     if (kind === name || !isSpecial(kind) || parts.some((part) => part.startsWith("."))) continue;
     const dir = parts.join("/");
     const folder = folders.get(dir) ?? { dir, files: {} };
     folders.set(dir, folder);
     const taken = folder.files[kind];
+    if (taken !== undefined && kind === "page" && isClientPage(taken) !== isClientPage(file)) {
+      throw new Error(
+        `solidgo: ${modulePath(taken)} and ${modulePath(file)} are both the page of one folder. Keep page.tsx for a page the server renders, or page.client.tsx for one only the browser renders.`,
+      );
+    }
     if (taken !== undefined) {
       throw new Error(`solidgo: ${modulePath(taken)} and ${modulePath(file)} are both the ${kind} of one folder. Keep one.`);
     }
@@ -187,6 +201,7 @@ export function routesFromFiles(files: readonly string[], routesDir: string): Sc
       params,
       module: modulePath(page),
       ...scope,
+      ...(isClientPage(page) ? { clientOnly: true as const } : {}),
     });
   }
 

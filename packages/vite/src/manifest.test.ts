@@ -105,6 +105,17 @@ describe("buildRouteManifest", () => {
     });
   });
 
+  it("takes meta from the layouts alone for a page.client route, and never reads the page", () => {
+    const scanned = routesFromFiles(["(authed)/layout.tsx", "(authed)/terminal/page.client.tsx"], "src/routes");
+    const read: string[] = [];
+    const manifest = buildRouteManifest(scanned, (module) => {
+      read.push(module);
+      return module.endsWith("layout.tsx") ? { meta: { auth: { session: "required" } } } : { meta: { auth: "nope" }, data: { x: 1 } };
+    });
+    expect(read).toEqual(["src/routes/(authed)/layout.tsx"]);
+    expect(manifest.routes[0]).toMatchObject({ id: "/terminal", meta: { auth: { session: "required" } }, data: {} });
+  });
+
   it("writes the same bytes for the same routes", () => {
     const one = serializeRouteManifest(buildRouteManifest(routesFromFiles(appFiles, "src/routes"), appModules));
     const two = serializeRouteManifest(buildRouteManifest(routesFromFiles(["(authed)/machines/[id]/page.tsx", "(authed)/layout.tsx", "layout.tsx", "page.tsx"], "src/routes"), appModules));

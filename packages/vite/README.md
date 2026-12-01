@@ -33,6 +33,7 @@ export default defineConfig({
 | File or folder   | What it does                                                                 |
 | ---------------- | ---------------------------------------------------------------------------- |
 | `page.tsx`       | The page for the folder's path. `src/routes/page.tsx` is `/`.               |
+| `page.client.tsx`| A page only the browser renders. See below. A folder has `page.tsx` or `page.client.tsx`, not both. |
 | `layout.tsx`     | Wraps every page in its folder and below.                                    |
 | `error.tsx`      | The error view for its folder and below. It renders inside the folder's layout. |
 | `not-found.tsx`  | The fallback for paths no route matches. Top level or a top-level group only. |
@@ -41,6 +42,8 @@ export default defineConfig({
 | `[...path]/`     | A splat that takes the rest of the path. It must be the last segment.        |
 
 Two routes that Go's `net/http` would call conflicting fail the scan, such as `(a)/foo/page.tsx` beside `(b)/foo/page.tsx`, or `machines/[id]` beside `machines/[slug]`.
+
+A `page.client.tsx` page never runs on the server. `ssr.js` renders its layouts around an empty page, and the browser hydrates that and then mounts the page from its own chunk. routes.json takes the route's `meta` from its layouts alone, so a page under `(authed)/layout.tsx` is still behind Go's auth middleware, and Go loads no `data` for it; its `PageProps` say so. Use it for pages that are all browser, such as a terminal or a map. A page that needs Go `data`, its own `meta`, a server-rendered `head` or skeleton stays `page.tsx` and wraps the browser-only part in `clientOnly()`.
 
 ## Generated modules
 
@@ -129,6 +132,35 @@ With a server entry, `vite build` builds the client first and then the server bu
 | `dist/routes.json`    | The route table Go embeds, with each route's merged `meta` and its `data` descriptors.        |
 
 The server bundle resolves packages with the `worker` condition, which is where Solid keeps its server build. QuickJS has no Node APIs, so an import of a Node built-in such as `node:fs` fails the build. To read `meta` and `data`, the build runs each route module once in a short-lived Vite dev server.
+
+## Client and server modules
+
+QuickJS has no DOM. The plugin keeps browser code out of `ssr.js`, and server code out of the browser, by file name:
+
+| Module                                        | Rule                                                                                                 |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `*.client.ts`, `*.client.tsx`                 | Browser only. A static import from the server bundle or a route module fails the build or dev request. |
+| `*.server.ts`, `*.server.tsx`, `src/root.tsx`, the server entry | Server only. An import from the browser build fails the build or dev request.        |
+
+`import type` crosses either way. There are three ways to use a browser-only module from code both sides run:
+
+```tsx
+import { clientOnly } from "@lunarhue/solidgo";
+import { isServer } from "@solidjs/web";
+
+// A component: the server and the hydrating client render the fallback, then the browser loads it.
+const Terminal = clientOnly(() => import("./Terminal.client"));
+
+// Any code: isServer is the constant true in ssr.js, so this branch and its import are dropped.
+if (!isServer) {
+  const { track } = await import("./analytics.client");
+  track();
+}
+
+// A whole route: name it page.client.tsx.
+```
+
+In the server bundle the plugin removes the loader from each `clientOnly()` call, so the module it imports never enters `ssr.js`. A dynamic import of a `*.client` module that the bundler can't drop fails the build too. In dev, the Go server adds a hint to the log when a render fails on `window`, `document`, `navigator`, `localStorage` or `sessionStorage`, which usually means a package reads them at import time.
 
 The server bundle's pages link the hashed entry with `<script type="module">`, its CSS with `<link rel="stylesheet">`, and every chunk the entry and the matched route's layouts and page import with `<link rel="modulepreload">`, so a cold cache fetches them side by side. Go serves everything under `assets/` as immutable.
 

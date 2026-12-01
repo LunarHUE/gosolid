@@ -66,6 +66,8 @@ interface Folder {
   /** The folder's own layout, if a page under it uses it. */
   layout?: string;
   page?: string;
+  /** Whether the page is page.client.tsx, which gets no data and no meta of its own from Go. */
+  clientPage?: boolean;
   notFound?: string;
   /** The folder's `error.tsx`, if a route under it has it in scope. */
   error?: string;
@@ -110,6 +112,7 @@ export function generateRouteTypes(scanned: ScannedRoutes, options: TypegenOptio
       own.notFound = route.module;
     } else {
       own.page = route.module;
+      own.clientPage = route.clientOnly === true;
       const search = `InferSearch<typeof import(${JSON.stringify(specifier(registryPath, route.module))})>`;
       entries.push(`    ${JSON.stringify(route.id)}: { params: ${paramsType(route.params)}; search: ${search} };\n`);
     }
@@ -131,7 +134,7 @@ export function generateRouteTypes(scanned: ScannedRoutes, options: TypegenOptio
     },
   ];
 
-  for (const [dir, { layouts, layout, page, notFound, error }] of folders) {
+  for (const [dir, { layouts, layout, page, clientPage, notFound, error }] of folders) {
     const path = inGenerated(dir === "" ? `types/${typesFileName}` : `types/${dir}/${typesFileName}`);
     const lines = [header];
     if (layout !== undefined) lines.push(`import type { JSX } from "solid-js";\n`);
@@ -148,17 +151,18 @@ export function generateRouteTypes(scanned: ScannedRoutes, options: TypegenOptio
     if (notFound !== undefined) imports("NotFound", notFound);
 
     lines.push(`\nexport type Params = ${paramsType(folderParams(dir))};\n`);
-    const pageType = (name: string, module: string): void => {
+    // Go never reads a page.client module, so its data and meta come to nothing.
+    const pageType = (name: string, module: string, client = false): void => {
       lines.push(
         `\nexport type ${name}Props = {\n` +
           `  params: Params;\n` +
           `  search: () => InferSearch<typeof ${module}>;\n` +
-          `  data: InferData<typeof ${module}>;\n` +
-          `  context: InferContext<[${[...layoutNames, `typeof ${module}`].join(", ")}]>;\n` +
+          `  data: InferData<${client ? "unknown" : `typeof ${module}`}>;\n` +
+          `  context: InferContext<[${[...layoutNames, ...(client ? [] : [`typeof ${module}`])].join(", ")}]>;\n` +
           `};\n`,
       );
     };
-    if (page !== undefined) pageType("Page", "Page");
+    if (page !== undefined) pageType("Page", "Page", clientPage === true);
     if (notFound !== undefined) pageType("NotFound", "NotFound");
     if (layout !== undefined) {
       lines.push(

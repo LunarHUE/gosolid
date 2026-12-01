@@ -125,6 +125,10 @@ func TestNew(t *testing.T) {
 	if _, err := quickjs.New(quickjs.Config{Bundle: []byte("throw new Error('at load')")}); err == nil || !strings.Contains(err.Error(), "at load") {
 		t.Errorf("bundle that throws: err = %v", err)
 	}
+	// solidgo's dev hint matches this text, so it must not drift.
+	if _, err := quickjs.New(quickjs.Config{Bundle: []byte("window.location.href")}); err == nil || !strings.Contains(err.Error(), "ReferenceError: window is not defined") {
+		t.Errorf("bundle that reads window: err = %v", err)
+	}
 	rt := newRuntime(t, quickjs.Config{PoolSize: 3})
 	if rt.PoolSize() != 3 {
 		t.Errorf("PoolSize = %d", rt.PoolSize())

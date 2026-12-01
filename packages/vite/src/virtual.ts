@@ -60,17 +60,32 @@ export type ViteManifest = { readonly [key: string]: ManifestChunk };
  * level each error module wraps, and page.
  * `paths` turns a module path relative to the app root into the specifier to
  * import it by. With `lazy`, every module is a `() => import()`.
+ *
+ * A `page.client.tsx` page is wrapped in `clientOnly()`, without its `data`,
+ * which Go never loads for it. The server bundle
+ * never imports it and renders an empty page inside its layouts; the browser
+ * hydrates that, then mounts the page.
  */
 export function routesModule(scanned: ScannedRoutes, paths: (module: string) => string, lazy: boolean): string {
   const names = new Map<string, string>();
   const lines: string[] = [];
+  const clientPages = new Set(scanned.routes.filter((route) => route.clientOnly === true).map((route) => route.module));
+  if (clientPages.size > 0) lines.push(`import { clientOnly as __clientOnly } from "@lunarhue/solidgo";`);
   const ref = (module: string): string => {
     let name = names.get(module);
     if (name === undefined) {
       name = `m${names.size}`;
       names.set(module, name);
       const spec = JSON.stringify(paths(module));
-      lines.push(lazy ? `const ${name} = () => import(${spec});` : `import * as ${name} from ${spec};`);
+      if (clientPages.has(module)) {
+        lines.push(
+          lazy
+            ? `const ${name} = () => import(${spec}).then(async (m) => { const page = __clientOnly(() => Promise.resolve(m)); await page.preload(); return { ...m, default: page, data: undefined }; });`
+            : `const ${name} = { default: __clientOnly() };`,
+        );
+      } else {
+        lines.push(lazy ? `const ${name} = () => import(${spec});` : `import * as ${name} from ${spec};`);
+      }
     }
     return name;
   };

@@ -186,8 +186,10 @@ function internalConfig(config: ResolvedConfig, overrides: InlineConfig): Inline
   };
 }
 
-/** Every page and layout module the scan refers to, each once. */
-const routeModules = (scanned: ScannedRoutes): string[] => [...new Set(scanned.routes.flatMap((route) => [...route.layouts, route.module]))];
+/** Every page and layout module the scan refers to, each once, without page.client modules, which only run in the browser. */
+const routeModules = (scanned: ScannedRoutes): string[] => [
+  ...new Set(scanned.routes.flatMap((route) => [...route.layouts, ...(route.clientOnly === true ? [] : [route.module])])),
+];
 
 const exportsOf = (module: Record<string, unknown>): RouteModuleExports => ({ meta: module.meta, data: module.data });
 

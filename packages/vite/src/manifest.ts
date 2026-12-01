@@ -117,7 +117,8 @@ function routeEntry(route: ScannedRoute, readModule: ReadRouteModule): RouteEntr
   // then the page, overrides an outer one key by key.
   const meta = new Map<string, JsonValue>();
   for (const layout of route.layouts) readMeta(layout, readModule(layout)?.meta, meta);
-  const page = readModule(route.module);
+  // The server never loads a page.client module, so it adds no meta or data.
+  const page = route.clientOnly === true ? undefined : readModule(route.module);
   readMeta(route.module, page?.meta, meta);
   return {
     id: route.id,

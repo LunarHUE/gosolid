@@ -65,7 +65,9 @@
       "version": "0.1.0",
       "devDependencies": {
         "@lunarhue/solidgo": "workspace:*",
+        "@solidjs/web": "catalog:",
         "@types/node": "catalog:",
+        "solid-js": "catalog:",
         "valibot": "catalog:",
         "vite": "catalog:",
       },

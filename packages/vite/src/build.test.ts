@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
-import { createBuilder } from "vite";
+import { createBuilder, defaultClientConditions, type InlineConfig } from "vite";
 import { afterEach, describe, expect, it } from "vitest";
 import { environmentsConfig, keepGitkeep, resolveBuildOptions } from "./build.js";
 import { solidgo, type SolidGoPluginOptions } from "./index.js";
@@ -56,9 +57,9 @@ describe("environmentsConfig", () => {
   });
 });
 
-async function build(dir: string, options: SolidGoPluginOptions = {}): Promise<void> {
+async function build(dir: string, options: SolidGoPluginOptions = {}, config: InlineConfig = {}): Promise<void> {
   const plugin = solidgo({ ssrEntry: "src/entry-server.ts", clientEntry: "src/entry-client.ts", ...options });
-  const builder = await createBuilder({ root: dir, configFile: false, logLevel: "silent", plugins: [plugin] });
+  const builder = await createBuilder({ root: dir, configFile: false, logLevel: "silent", plugins: [plugin], ...config });
   await builder.buildApp();
 }
 
@@ -161,4 +162,152 @@ describe("vite build", () => {
     expect(existsSync(join(dir, "dist/ssr.js"))).toBe(false);
     expect(existsSync(join(dir, "dist/routes.json"))).toBe(false);
   });
+});
+
+const widget = `export const name = "WIDGET_MARKER";\nexport default () => window.location.href;\n`;
+const render = (body: string): string =>
+  `const g = globalThis as unknown as { __render?: () => unknown };\ng.__render = ${body};\n`;
+const clientJs = (dir: string): string =>
+  readdirSync(join(dir, "dist/client/assets"))
+    .filter((file) => file.endsWith(".js"))
+    .map((file) => readFileSync(join(dir, "dist/client/assets", file), "utf8"))
+    .join("\n");
+
+describe("client/server boundaries", () => {
+  let root: string | undefined;
+  afterEach(() => {
+    if (root !== undefined) rmSync(root, { recursive: true, force: true });
+    root = undefined;
+  });
+
+  // Inside the package, so the app resolves @solidjs/web and @lunarhue/solidgo
+  // from the package's own node_modules, the router from source.
+  const packageDir = fileURLToPath(new URL("..", import.meta.url));
+  const source: InlineConfig = {
+    environments: {
+      client: { resolve: { conditions: ["@lunarhue/source", ...defaultClientConditions] } },
+      ssr: { resolve: { conditions: ["@lunarhue/source"] } },
+    },
+  };
+  const app = (files: Record<string, string>, inPackage = false): string => {
+    const dir = mkdtempSync(inPackage ? join(packageDir, ".build-boundaries-") : join(tmpdir(), "solidgo-build-"));
+    for (const [file, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), content);
+    }
+    root = dir;
+    return dir;
+  };
+  it("fails when the server bundle imports a *.client module", async () => {
+    const dir = app({
+      "src/widget.client.ts": widget,
+      "src/entry-server.ts": `import { name } from "./widget.client.ts";\n${render("() => name")}`,
+      "src/entry-client.ts": `console.log("client");\n`,
+    });
+    await expect(build(dir)).rejects.toThrow(
+      "solidgo: the server bundle imports the browser-only module src/widget.client.ts from src/entry-server.ts. Load it with clientOnly",
+    );
+  });
+
+  it("fails when the browser build imports a *.server module", async () => {
+    const dir = app({
+      "src/db.server.ts": `export const secret = "SECRET";\n`,
+      "src/entry-server.ts": render(`() => "ok"`),
+      "src/entry-client.ts": `import { secret } from "./db.server";\nconsole.log(secret);\n`,
+    });
+    await expect(build(dir)).rejects.toThrow("solidgo: the browser build imports the server-only module src/db.server.ts from src/entry-client.ts.");
+  });
+
+  it("fails when the browser build imports src/root.tsx", async () => {
+    const dir = app({
+      "src/root.tsx": `export default () => "root";\n`,
+      "src/entry-server.ts": render(`() => "ok"`),
+      "src/entry-client.ts": `import Root from "./root";\nconsole.log(Root);\n`,
+    });
+    await expect(build(dir)).rejects.toThrow("solidgo: the browser build imports the server-only module src/root.tsx from src/entry-client.ts.");
+  });
+
+  it("lets import type cross either way", async () => {
+    const dir = app({
+      "src/widget.client.ts": `export interface Widget { readonly name: string }\n${widget}`,
+      "src/db.server.ts": `export interface Row { readonly id: string }\nexport const secret = "SECRET";\n`,
+      "src/entry-server.ts": `import type { Widget } from "./widget.client.ts";\nconst w: Widget = { name: "w" };\n${render("() => w.name")}`,
+      "src/entry-client.ts": `import type { Row } from "./db.server.ts";\nconst row: Row = { id: "r" };\nconsole.log(row);\n`,
+    });
+    await build(dir);
+    expect(readFileSync(join(dir, "dist/ssr.js"), "utf8")).not.toContain("WIDGET_MARKER");
+    expect(clientJs(dir)).not.toContain("SECRET");
+  });
+
+  it("drops an if (!isServer) import of a *.client module from ssr.js", async () => {
+    const dir = app(
+      {
+        "src/widget.client.ts": widget,
+        "src/entry-server.ts": [
+          `import { isServer } from "@solidjs/web";`,
+          render(`async () => {\n  if (!isServer) {\n    const m = await import("./widget.client.ts");\n    return m.name;\n  }\n  return "server";\n}`),
+        ].join("\n"),
+        "src/entry-client.ts": `Object.assign(globalThis, { load: () => import("./widget.client.ts") });\n`,
+      },
+      true,
+    );
+    await build(dir, {}, source);
+    expect(readFileSync(join(dir, "dist/ssr.js"), "utf8")).not.toContain("WIDGET_MARKER");
+    expect(clientJs(dir)).toContain("WIDGET_MARKER");
+  }, 60_000);
+
+  it("fails when a dynamic import of a *.client module survives into ssr.js", async () => {
+    const dir = app({
+      "src/widget.client.ts": widget,
+      "src/entry-server.ts": render(`async () => (await import("./widget.client.ts")).name`),
+      "src/entry-client.ts": `console.log("client");\n`,
+    });
+    await expect(build(dir)).rejects.toThrow("solidgo: the server bundle imports the browser-only module src/widget.client.ts.");
+  });
+
+  it("keeps a clientOnly() loader's module out of ssr.js", async () => {
+    const dir = app(
+      {
+        "src/widget.client.ts": widget,
+        "src/entry-server.ts": [
+          `import { clientOnly } from "@lunarhue/solidgo";`,
+          `const Widget = clientOnly(() => import("./widget.client.ts"));`,
+          render(`() => typeof Widget.preload`),
+        ].join("\n"),
+        "src/entry-client.ts": [
+          `import { clientOnly } from "@lunarhue/solidgo";`,
+          `export const Widget = clientOnly(() => import("./widget.client.ts"));`,
+        ].join("\n"),
+      },
+      true,
+    );
+    await build(dir, {}, source);
+    expect(readFileSync(join(dir, "dist/ssr.js"), "utf8")).not.toContain("WIDGET_MARKER");
+    expect(clientJs(dir)).toContain("WIDGET_MARKER");
+  }, 60_000);
+
+  it("leaves page.client out of ssr.js and takes its meta from the layouts", async () => {
+    const dir = app(
+      {
+        "src/routes/layout.ts": `export const meta = { auth: { session: "required" } };\nexport default (props: { children: unknown }) => props.children;\n`,
+        "src/routes/page.ts": `export default () => "home";\n`,
+        "src/routes/terminal/page.client.ts": `export const meta = { auth: "ignored" };\n${widget}`,
+        "src/entry-server.ts": [
+          `import { routes } from "virtual:solidgo/routes";`,
+          render(`() => routes.map((route) => route.id).join(",")`),
+        ].join("\n"),
+        "src/entry-client.ts": `import { routes } from "virtual:solidgo/routes";\nconsole.log(routes);\n`,
+      },
+      true,
+    );
+    await build(dir, {}, source);
+    expect(readFileSync(join(dir, "dist/ssr.js"), "utf8")).not.toContain("WIDGET_MARKER");
+    expect(clientJs(dir)).toContain("WIDGET_MARKER");
+    expect(JSON.parse(readFileSync(join(dir, "dist/routes.json"), "utf8"))).toMatchObject({
+      routes: [
+        { id: "/", meta: { auth: { session: "required" } } },
+        { id: "/terminal", module: "src/routes/terminal/page.client.ts", meta: { auth: { session: "required" } }, data: {} },
+      ],
+    });
+  }, 60_000);
 });

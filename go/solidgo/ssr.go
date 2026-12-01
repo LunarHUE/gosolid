@@ -125,7 +125,13 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	if busy {
 		a.logger.WarnContext(ctx, "solidgo: runtime busy", "url", req.URL, "err", err)
 	} else {
-		a.logger.ErrorContext(ctx, "solidgo: render failed", "url", req.URL, "err", err)
+		attrs := []any{"url", req.URL, "err", err}
+		if a.dev != nil {
+			if hint := browserGlobalHint(err); hint != "" {
+				attrs = append(attrs, "hint", hint)
+			}
+		}
+		a.logger.ErrorContext(ctx, "solidgo: render failed", attrs...)
 	}
 	if rw.committed {
 		// Headers and part of the body are out; the status can't change.
