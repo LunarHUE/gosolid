@@ -3,8 +3,17 @@
 import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, flush, merge, type Component } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
-import { createMemoryHistory, type RouterHistory } from "./index.js";
-import { createSharedDataCache, RouterProvider, RouterView, useView, type ClientRoute, type SharedDataCache, type ViewHandle } from "./router.js";
+import {
+  createMemoryHistory,
+  createSharedDataCache,
+  RouterProvider,
+  RouterView,
+  useView,
+  type ClientRoute,
+  type RouterHistory,
+  type SharedDataCache,
+  type ViewHandle,
+} from "./router.js";
 
 type Context = { readonly [name: string]: unknown };
 

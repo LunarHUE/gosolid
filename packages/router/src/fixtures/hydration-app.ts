@@ -4,8 +4,8 @@
 // code and allocate the same hydration ids.
 import { Dynamic, type JSX } from "@solidjs/web";
 import { createComponent, merge, type Component } from "solid-js";
-import { cap, createMemoryHistory, defineData, param, type DataRead } from "../index.js";
-import { RouterProvider, RouterView, type ClientRoute, type SharedDataCache } from "../router.js";
+import { cap, defineData, param, type DataRead } from "../index.js";
+import { createMemoryHistory, RouterProvider, RouterView, type ClientRoute, type SharedDataCache } from "../router.js";
 
 interface MachineProps {
   readonly params: { readonly id: string };

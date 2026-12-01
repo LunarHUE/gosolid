@@ -253,3 +253,14 @@ describe("authoring helpers", () => {
     for (const key of ["", "$orgs", "$layout[01].a", "$layout[0].", "$layout[x].a"]) expect(v.is(dataKey, key)).toBe(false);
   });
 });
+
+describe("entries", () => {
+  it("keeps history and scroll in @lunarhue/solidgo/router, out of the root", async () => {
+    const root = await import("./index.js");
+    const router = await import("./router.js");
+    for (const name of ["createBrowserHistory", "createMemoryHistory", "createScrollManager"]) {
+      expect(root).not.toHaveProperty(name);
+      expect(router).toHaveProperty(name);
+    }
+  });
+});

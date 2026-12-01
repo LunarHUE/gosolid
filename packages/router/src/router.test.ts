@@ -3,8 +3,9 @@ import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, createContext, Errored, flush, merge, useContext, type Component } from "solid-js";
 import * as v from "valibot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cap, clearClientCapabilities, createMemoryHistory, defineClientCapability, defineData, param, type DataRead, type RouterHistory } from "./index.js";
+import { cap, clearClientCapabilities, defineClientCapability, defineData, param, type DataRead } from "./index.js";
 import {
+  createMemoryHistory,
   createSharedDataCache,
   Link,
   preloadRoutes,
@@ -16,6 +17,7 @@ import {
   type HotEvents,
   type RouteErrorProps,
   type RouteModule,
+  type RouterHistory,
   type ViewStatusProps,
 } from "./router.js";
 

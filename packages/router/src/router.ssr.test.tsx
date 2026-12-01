@@ -1,9 +1,9 @@
 import { generateHydrationScript, renderToStream, renderToString, type JSX } from "@solidjs/web";
 import { createComponent, createContext, Loading, Show, useContext } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
-import { cap, createMemoryHistory, defineData, param, type DataRead } from "./index.js";
+import { cap, defineData, param, type DataRead } from "./index.js";
 import { HydrationApp } from "./fixtures/hydration-app.js";
-import { createSharedDataCache, Link, RouterProvider, RouterView, usePreload, type ClientRoute, type RouteModule } from "./router.js";
+import { createMemoryHistory, createSharedDataCache, Link, RouterProvider, RouterView, usePreload, type ClientRoute, type RouteModule } from "./router.js";
 
 const Theme = createContext("light");
 

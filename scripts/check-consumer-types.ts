@@ -32,7 +32,6 @@ import * as v from "valibot";
 import {
   cap,
   clientOnly,
-  createMemoryHistory,
   defineClientCapability,
   defineData,
   defineMeta,
@@ -48,6 +47,7 @@ import {
 import { hydrateApp } from "@lunarhue/solidgo/client";
 import { createDataClient, readNDJSON, withChunkSkewFallback } from "@lunarhue/solidgo/data";
 import {
+  createMemoryHistory,
   createSharedDataCache,
   isLinkActive,
   Link,

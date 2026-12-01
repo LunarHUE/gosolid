@@ -3,8 +3,9 @@
 import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, flush, merge, type Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cap, clearClientCapabilities, createMemoryHistory, defineClientCapability, defineData, param, type DataRead } from "./index.js";
+import { cap, clearClientCapabilities, defineClientCapability, defineData, param, type DataRead } from "./index.js";
 import {
+  createMemoryHistory,
   createSharedDataCache,
   Link,
   RouterProvider,

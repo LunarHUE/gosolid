@@ -38,6 +38,25 @@ import { matchRoutes, notFoundRoute } from "./match.js";
 import { formatQuery, parseQuery, resolvePath } from "./query.js";
 
 export {
+  createBrowserHistory,
+  createMemoryHistory,
+  type BrowserHistoryOptions,
+  type HistoryAction,
+  type HistoryLocation,
+  type HistoryUpdate,
+  type HistoryWindow,
+  type LeaveGuard,
+  type RouterHistory,
+} from "./history.js";
+export {
+  createScrollManager,
+  type OnNavigate,
+  type ScrollManager,
+  type ScrollManagerOptions,
+  type ScrollPosition,
+  type ScrollTarget,
+} from "./scroll.js";
+export {
   createSharedDataCache,
   type AcquireOptions,
   type DataCacheEntry,
