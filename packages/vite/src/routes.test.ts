@@ -1,0 +1,218 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { routesFromFiles, scanRoutes, type ScannedRoute } from "./routes.js";
+
+const scan = (...files: string[]) => routesFromFiles(files, "src/routes").routes;
+const byId = (routes: readonly ScannedRoute[], id: string) => routes.find((route) => route.id === id);
+
+describe("routesFromFiles", () => {
+  it("makes the index route from page.tsx at the top", () => {
+    expect(scan("page.tsx")).toEqual([
+      { id: "/", path: "/", params: [], module: "src/routes/page.tsx", layouts: [], errors: [] },
+    ]);
+  });
+
+  it("nests static routes", () => {
+    const routes = scan("page.tsx", "settings/page.tsx", "settings/profile/page.ts");
+    expect(routes.map((route) => [route.id, route.path, route.module])).toEqual([
+      ["/", "/", "src/routes/page.tsx"],
+      ["/settings", "/settings", "src/routes/settings/page.tsx"],
+      ["/settings/profile", "/settings/profile", "src/routes/settings/profile/page.ts"],
+    ]);
+  });
+
+  it("leaves route groups out of the path but keeps their layouts", () => {
+    const routes = scan(
+      "layout.tsx",
+      "(authed)/layout.tsx",
+      "(authed)/machines/[id]/page.tsx",
+      "(authed)/(admin)/layout.tsx",
+      "(authed)/(admin)/users/page.tsx",
+      "(auth)/login/page.tsx",
+    );
+    expect(byId(routes, "/machines/[id]")).toEqual({
+      id: "/machines/[id]",
+      path: "/machines/{id}",
+      params: ["id"],
+      module: "src/routes/(authed)/machines/[id]/page.tsx",
+      layouts: ["src/routes/layout.tsx", "src/routes/(authed)/layout.tsx"],
+      errors: [],
+    });
+    expect(byId(routes, "/users")?.layouts).toEqual([
+      "src/routes/layout.tsx",
+      "src/routes/(authed)/layout.tsx",
+      "src/routes/(authed)/(admin)/layout.tsx",
+    ]);
+    expect(byId(routes, "/login")?.layouts).toEqual(["src/routes/layout.tsx"]);
+  });
+
+  it("turns [param] into {param} and lists params in order", () => {
+    const route = byId(scan("orgs/[org]/machines/[id]/page.tsx"), "/orgs/[org]/machines/[id]");
+    expect(route?.path).toBe("/orgs/{org}/machines/{id}");
+    expect(route?.params).toEqual(["org", "id"]);
+  });
+
+  it("turns [...splat] into {splat...}", () => {
+    const routes = scan("docs/[...path]/page.tsx", "[...rest]/page.tsx", "page.tsx", "docs/page.tsx");
+    expect(byId(routes, "/docs/[...path]")).toMatchObject({ path: "/docs/{path...}", params: ["path"] });
+    expect(byId(routes, "/[...rest]")).toMatchObject({ path: "/{rest...}", params: ["rest"] });
+  });
+
+  it("collects error.tsx files outermost first", () => {
+    const routes = scan("error.tsx", "(authed)/error.tsx", "(authed)/machines/page.tsx", "about/page.tsx");
+    expect(byId(routes, "/machines")?.errors).toEqual(["src/routes/error.tsx", "src/routes/(authed)/error.tsx"]);
+    expect(byId(routes, "/about")?.errors).toEqual(["src/routes/error.tsx"]);
+  });
+
+  it("makes the not-found route from not-found.tsx", () => {
+    const routes = scan("layout.tsx", "page.tsx", "not-found.tsx");
+    expect(byId(routes, "not-found")).toEqual({
+      id: "not-found",
+      path: "/_not-found",
+      params: [],
+      module: "src/routes/not-found.tsx",
+      layouts: ["src/routes/layout.tsx"],
+      errors: [],
+    });
+  });
+
+  it("accepts not-found.tsx in a top-level group", () => {
+    const routes = scan("(app)/layout.tsx", "(app)/not-found.tsx");
+    expect(byId(routes, "not-found")?.layouts).toEqual(["src/routes/(app)/layout.tsx"]);
+  });
+
+  it("ignores files that aren't routes, and dot folders", () => {
+    const routes = scan("page.tsx", "components/Button.tsx", "page.test.tsx", ".cache/page.tsx", "util.ts", "layout.css");
+    expect(routes.map((route) => route.id)).toEqual(["/"]);
+  });
+
+  it("is sorted by id whatever order the files come in", () => {
+    const files = ["z/page.tsx", "a/[id]/page.tsx", "page.tsx", "not-found.tsx", "a/page.tsx", "(g)/m/page.tsx"];
+    const forward = routesFromFiles(files, "src/routes");
+    const shuffled = ["(g)/m/page.tsx", "a/page.tsx", "not-found.tsx", "page.tsx", "a/[id]/page.tsx", "z/page.tsx"];
+    const other = routesFromFiles(shuffled, "src/routes");
+    expect(JSON.stringify(other)).toBe(JSON.stringify(forward));
+    expect(forward.routes.map((route) => route.id)).toEqual(["/", "/a", "/a/[id]", "/m", "/z", "not-found"]);
+  });
+
+  it("writes module paths with / whatever the routesDir separator", () => {
+    expect(routesFromFiles(["page.tsx"], "src\\routes\\").routes[0]?.module).toBe("src/routes/page.tsx");
+    expect(routesFromFiles(["page.tsx"], ".").routes[0]?.module).toBe("page.tsx");
+  });
+});
+
+describe("routesFromFiles errors", () => {
+  it("refuses one path in two groups", () => {
+    expect(() => scan("(a)/foo/page.tsx", "(b)/foo/page.tsx")).toThrow(
+      "src/routes/(a)/foo/page.tsx (/foo) and src/routes/(b)/foo/page.tsx (/foo) match the same paths",
+    );
+  });
+
+  it("refuses a group page on top of the index", () => {
+    expect(() => scan("page.tsx", "(authed)/page.tsx")).toThrow("match the same paths");
+  });
+
+  it("refuses params that differ only by name", () => {
+    expect(() => scan("machines/[id]/page.tsx", "machines/[slug]/page.tsx")).toThrow(
+      "src/routes/machines/[id]/page.tsx (/machines/{id}) and src/routes/machines/[slug]/page.tsx (/machines/{slug}) match the same paths",
+    );
+  });
+
+  it("refuses splats that differ only by name", () => {
+    expect(() => scan("docs/[...a]/page.tsx", "docs/[...b]/page.tsx")).toThrow("match the same paths");
+  });
+
+  it("refuses patterns that overlap with neither more specific", () => {
+    expect(() => scan("[org]/settings/page.tsx", "machines/[id]/page.tsx")).toThrow("neither is more specific");
+  });
+
+  it("allows a literal beside a param, as net/http does", () => {
+    const routes = scan("machines/new/page.tsx", "machines/[id]/page.tsx", "machines/[...rest]/page.tsx");
+    expect(routes.map((route) => route.path)).toEqual(["/machines/{rest...}", "/machines/{id}", "/machines/new"]);
+  });
+
+  it("refuses a splat that isn't last", () => {
+    expect(() => scan("docs/[...path]/edit/page.tsx")).toThrow(
+      "src/routes/docs/[...path]/edit: a splat [...name] must be the last segment",
+    );
+  });
+
+  it("allows a group after a splat", () => {
+    expect(scan("docs/[...path]/(g)/page.tsx")[0]?.path).toBe("/docs/{path...}");
+  });
+
+  it("refuses a param used twice", () => {
+    expect(() => scan("[id]/x/[id]/page.tsx")).toThrow('the param "id" appears twice');
+  });
+
+  it("refuses malformed folder names", () => {
+    expect(() => scan("[id/page.tsx")).toThrow("is not a valid param");
+    expect(() => scan("[1d]/page.tsx")).toThrow("is not a valid param");
+    expect(() => scan("[...]/page.tsx")).toThrow("is not a valid splat");
+    expect(() => scan("[[...opt]]/page.tsx")).toThrow("is not a valid");
+    expect(() => scan("()/page.tsx")).toThrow("is not a valid route group");
+    expect(() => scan("a{b}/page.tsx")).toThrow("can't appear in a route path");
+    expect(() => scan("a b/page.tsx")).toThrow("can't appear in a route path");
+  });
+
+  it("refuses page.tsx beside page.ts", () => {
+    expect(() => scan("page.ts", "page.tsx")).toThrow("are both the page of one folder");
+  });
+
+  it("refuses not-found.tsx under a URL segment", () => {
+    expect(() => scan("machines/not-found.tsx")).toThrow("not-found goes at the top of the routes folder");
+  });
+
+  it("refuses two not-found routes", () => {
+    expect(() => scan("not-found.tsx", "(app)/not-found.tsx")).toThrow("are both not-found routes");
+  });
+
+  it("refuses a page that conflicts with the not-found path", () => {
+    expect(() => scan("not-found.tsx", "_not-found/page.tsx")).toThrow("match the same paths");
+  });
+});
+
+describe("scanRoutes", () => {
+  let root: string | undefined;
+  afterEach(() => {
+    if (root !== undefined) rmSync(root, { recursive: true, force: true });
+    root = undefined;
+  });
+
+  const app = (...files: string[]): string => {
+    const dir = mkdtempSync(join(tmpdir(), "solidgo-routes-"));
+    for (const file of files) {
+      const path = join(dir, file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, "export default () => null;\n");
+    }
+    root = dir;
+    return dir;
+  };
+
+  it("reads the routes folder from disk", () => {
+    const dir = app(
+      "src/routes/layout.tsx",
+      "src/routes/page.tsx",
+      "src/routes/(authed)/layout.tsx",
+      "src/routes/(authed)/machines/[id]/page.tsx",
+      "src/routes/not-found.tsx",
+      "src/routes/.hidden/page.tsx",
+      "src/other/page.tsx",
+    );
+    const { routes } = scanRoutes("src/routes", { root: dir });
+    expect(routes.map((route) => route.module)).toEqual([
+      "src/routes/page.tsx",
+      "src/routes/(authed)/machines/[id]/page.tsx",
+      "src/routes/not-found.tsx",
+    ]);
+    expect(scanRoutes(join(dir, "src/routes"), { root: dir })).toEqual({ routes });
+  });
+
+  it("throws when the folder is missing", () => {
+    const dir = app();
+    expect(() => scanRoutes("src/routes", { root: dir })).toThrow("ENOENT");
+  });
+});

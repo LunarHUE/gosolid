@@ -48,6 +48,9 @@
       "name": "@lunarhue/solidgo-vite",
       "version": "0.1.0",
       "devDependencies": {
+        "@lunarhue/solidgo": "workspace:*",
+        "@types/node": "catalog:",
+        "valibot": "catalog:",
         "vite": "catalog:",
       },
       "peerDependencies": {

@@ -30,6 +30,9 @@
     "vite": "^8.0.0"
   },
   "devDependencies": {
+    "@lunarhue/solidgo": "workspace:*",
+    "@types/node": "catalog:",
+    "valibot": "catalog:",
     "vite": "catalog:"
   },
   "publishConfig": {
