@@ -30,7 +30,10 @@ export function goServerProxy(target: string): Record<string, ProxyOptions> {
 
 /** Settings for the dev endpoints under `/__solidgo/`. */
 export interface DevEndpointsOptions {
-  /** The server entry, relative to the Vite root. `/__solidgo/ssr.js` answers 404 while it doesn't exist. */
+  /**
+   * The server entry, relative to the Vite root, or a virtual id the plugin
+   * serves. `/__solidgo/ssr.js` answers 404 while the file doesn't exist.
+   */
   readonly ssrEntry: string;
   /** Folders, relative to the Vite root, whose changes don't make a new revision: generated types and build output. */
   readonly ignore: readonly string[];
@@ -137,7 +140,7 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
         return true;
       case "/__solidgo/ssr.js":
         if (!read) break;
-        if (!existsSync(resolve(root, options.ssrEntry))) {
+        if (!options.ssrEntry.startsWith("virtual:") && !existsSync(resolve(root, options.ssrEntry))) {
           sendJson(res, 404, { error: `solidgo: there is no server entry at ${options.ssrEntry}. Create it, or set ssrEntry in solidgo().` });
           return true;
         }

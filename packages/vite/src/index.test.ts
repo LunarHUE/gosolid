@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { createServer } from "vite";
+import { createServer, resolveConfig } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import solidgoDefault, { resolveOptions, solidgo } from "./index.js";
 
@@ -122,6 +122,50 @@ describe("solidgo buildStart", () => {
 
       // A file outside the routes folder changes nothing.
       server.watcher.emit("add", join(dir, "src/other.ts"));
+    });
+  });
+
+  it("builds with /_client/ as base when the app has routes, unless the config sets one", async () => {
+    const dir = app("src/routes/page.tsx");
+    const base = async (command: "build" | "serve", own?: string): Promise<string> =>
+      (await resolveConfig({ root: dir, configFile: false, logLevel: "silent", plugins: [solidgo()], ...(own === undefined ? {} : { base: own }) }, command)).base;
+    expect(await base("build")).toBe("/_client/");
+    expect(await base("serve")).toBe("/");
+    expect(await base("build", "/static/")).toBe("/static/");
+    rmSync(join(dir, "src/routes"), { recursive: true });
+    expect(await base("build")).toBe("/");
+  });
+
+  it("serves the generated route table and client entry in dev", async () => {
+    const dir = app("src/routes/page.tsx", "src/app.tsx");
+    const server = await createServer({ root: dir, configFile: false, logLevel: "silent", plugins: [solidgo()], server: { middlewareMode: true, ws: false } });
+    try {
+      const environment = server.environments.client;
+      const load = async (id: string): Promise<string> => {
+        const loaded = await environment.pluginContainer.load(`\0${id}`);
+        return typeof loaded === "string" ? loaded : (loaded?.code ?? "");
+      };
+      const at = server.config.root;
+      expect(await load("virtual:solidgo/routes")).toContain(`const m0 = () => import("${at}/src/routes/page.tsx");`);
+      const entry = await load("virtual:solidgo/entry-client.tsx");
+      expect(entry).toContain(`import App from "${at}/src/app.tsx";`);
+      expect(entry).toContain("hydrateApp({ routes, app: App, hot: import.meta.hot });");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("reloads the browser when a route is added, and not for other files", async () => {
+    const dir = app("src/routes/page.tsx");
+    await start(dir, solidgo(), (server) => {
+      const send = vi.spyOn(server.ws, "send");
+      const page = join(dir, "src/routes/about/page.tsx");
+      mkdirSync(dirname(page), { recursive: true });
+      writeFileSync(page, "export default () => null;\n");
+      server.watcher.emit("add", page);
+      expect(send).toHaveBeenCalledWith({ type: "full-reload" });
+      server.watcher.emit("add", join(dir, "src/routes/about/button.tsx"));
+      expect(send).toHaveBeenCalledTimes(1);
     });
   });
 

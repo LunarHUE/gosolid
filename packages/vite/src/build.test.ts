@@ -22,16 +22,22 @@ describe("environmentsConfig", () => {
   const options = resolveBuildOptions();
 
   it("leaves environments alone when no entry exists", () => {
-    expect(environmentsConfig(options, { client: false, ssr: false })).toEqual({});
+    expect(environmentsConfig(options, {})).toEqual({});
   });
 
   it("builds the client into dist/client with a manifest", () => {
-    const { client } = environmentsConfig(options, { client: true, ssr: false });
+    const { client } = environmentsConfig(options, { client: options.clientEntry });
     expect(client?.build).toMatchObject({ outDir: "dist/client", manifest: true, rolldownOptions: { input: "src/entry-client.tsx" } });
   });
 
+  it("builds the virtual entries when the app has none of its own", () => {
+    const { client, ssr } = environmentsConfig(options, { client: "virtual:solidgo/entry-client.tsx", ssr: "virtual:solidgo/entry-server.tsx" });
+    expect(client?.build?.rolldownOptions?.input).toBe("virtual:solidgo/entry-client.tsx");
+    expect(ssr?.build?.rolldownOptions?.input).toBe("virtual:solidgo/entry-server.tsx");
+  });
+
   it("builds ssr.js as one self-contained IIFE for QuickJS", () => {
-    const { ssr } = environmentsConfig(options, { client: false, ssr: true });
+    const { ssr } = environmentsConfig(options, { ssr: options.ssrEntry });
     expect(ssr).toMatchObject({
       consumer: "server",
       keepProcessEnv: false,

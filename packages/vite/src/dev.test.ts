@@ -100,8 +100,8 @@ describe("dev endpoints", () => {
     expect(await (await fetch(app.url("/__solidgo/routes.json"))).json()).toMatchObject({ routes: [{ id: "/" }, { id: "/about" }] });
   });
 
-  it("answers 404 for ssr.js without a server entry", async () => {
-    const app = await start({ "src/routes/page.ts": page("admin") });
+  it("answers 404 for ssr.js without a server entry or a routes folder", async () => {
+    const app = await start({ "src/other.ts": "export const x = 1;\n" });
     const res = await fetch(app.url("/__solidgo/ssr.js"));
     expect(res.status).toBe(404);
     expect(res.headers.get("content-type")).toBe("application/json; charset=utf-8");
