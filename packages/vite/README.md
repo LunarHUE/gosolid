@@ -52,7 +52,7 @@ While the routes folder exists, the plugin serves these, so the app writes no ro
 | Module                              | What it exports                                                                                                     |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `virtual:solidgo/routes`            | `routes`: every route with its id, Go pattern, layouts, `error.tsx` modules and page, `not-found` included. The browser imports each module lazily, so each is its own chunk; the server bundle imports them all statically. |
-| `virtual:solidgo/assets`            | The page's URLs for `@lunarhue/solidgo/server`: the hashed entry, its CSS, and the chunks the entry and each route import, read from `dist/client/.vite/manifest.json`. In dev, `/@vite/client` and the entry Vite serves. |
+| `virtual:solidgo/assets`            | The page's URLs for `@lunarhue/solidgo/server`: the hashed entry, its CSS, and the chunks the entry and each route import, read from `dist/client/.vite/manifest.json`. In dev, `/@vite/client`, the entry Vite serves, and each imported stylesheet as `<path>?direct`. |
 | `virtual:solidgo/entry-client.tsx`  | The browser entry, used when `clientEntry` doesn't exist. It calls `hydrateApp()` from `@lunarhue/solidgo/client`. |
 | `virtual:solidgo/entry-server.tsx`  | The server entry, used when `ssrEntry` doesn't exist. It calls `createServerEntry()` from `@lunarhue/solidgo/server`. |
 
@@ -163,6 +163,8 @@ if (!isServer) {
 In the server bundle the plugin removes the loader from each `clientOnly()` call, so the module it imports never enters `ssr.js`. A dynamic import of a `*.client` module that the bundler can't drop fails the build too. In dev, the Go server adds a hint to the log when a render fails on `window`, `document`, `navigator`, `localStorage` or `sessionStorage`, which usually means a package reads them at import time.
 
 The server bundle's pages link the hashed entry with `<script type="module">`, its CSS with `<link rel="stylesheet">`, and every chunk the entry and the matched route's layouts and page import with `<link rel="modulepreload">`, so a cold cache fetches them side by side. Go serves everything under `assets/` as immutable.
+
+In dev, the page links each stylesheet the browser will load, as `<path>?direct`, which Vite answers with the compiled CSS, so a full reload paints styled. The plugin reads the list from the dev `ssr.js` build's module graph: what the entry, `src/app.tsx` and the components they import bring in, then what each route's layouts, error modules and page add. Like a production build it leaves out stylesheets that `src/root.tsx`, the server entry and `*.server` modules import themselves, and `?inline`, `?raw` and `?url` imports. A `page.client.tsx` isn't in `ssr.js`, so its own stylesheets load with it in the browser. The client entry imports `virtual:solidgo/dev-styles` first, which removes each `?direct` link once Vite has injected its `<style>` for the same file, so CSS hot updates aren't shadowed by the copy the server rendered.
 
 Without a server entry or a routes folder the plugin leaves the build config alone.
 

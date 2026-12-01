@@ -25,7 +25,7 @@ import {
   serverImportError,
   stripClientOnlyLoaders,
 } from "./boundaries.js";
-import { DEV_CONSOLE_ID, devConsoleModule, goServerProxy, installBrowserLog, installDevEndpoints } from "./dev.js";
+import { DEV_CONSOLE_ID, DEV_STYLES_ID, devConsoleModule, devStylesModule, goServerProxy, installBrowserLog, installDevEndpoints } from "./dev.js";
 import { goTarget, installGoDev, resolveGoOptions, type SolidGoGoOptions } from "./go-dev.js";
 import { createSolidGoLogger, formatEvent, resolveLogOptions, type SolidGoLogOptions } from "./logger.js";
 import { serializeRouteManifest } from "./manifest.js";
@@ -36,16 +36,20 @@ import {
   assetsModule,
   buildAssets,
   devAssets,
+  devAssetsModule,
+  devStyles,
   devUrl,
   ENTRY_CLIENT_ID,
   ENTRY_SERVER_ID,
   entryClientModule,
   entryServerModule,
+  fillDevAssets,
   readManifest,
   ROUTES_ID,
   routesModule,
   VIRTUAL_IDS,
   type AppModules,
+  type DevStyleGraph,
 } from "./virtual.js";
 
 export {
@@ -89,6 +93,8 @@ export {
   ASSETS_ID,
   buildAssets,
   devAssets,
+  devStyles,
+  devStyleUrl,
   ENTRY_CLIENT_ID,
   ENTRY_SERVER_ID,
   entryClientModule,
@@ -97,6 +103,8 @@ export {
   routesModule,
   type AppModules,
   type ClientAssets,
+  type DevStyleGraph,
+  type DevStyles,
   type ManifestChunk,
   type RouteAssets,
   type ViteManifest,
@@ -107,12 +115,15 @@ export {
   codegenWatch,
   createCodegenRunner,
   DEV_CONSOLE_ID,
+  DEV_STYLES_ID,
   devConsoleModule,
+  devStylesModule,
   globToRegExp,
   goServerProxy,
   installBrowserLog,
   installDevConsole,
   installDevEndpoints,
+  installDevStyles,
   SERVER_RESTARTED_EVENT,
   SOURCE_CHANGED_EVENT,
   VITE_PATH_PREFIXES,
@@ -124,6 +135,9 @@ export {
   type DevConsoleScope,
   type DevEndpoints,
   type DevEndpointsOptions,
+  type DevStylesDocument,
+  type DevStylesElement,
+  type DevStylesObserver,
   type RunCommand,
 } from "./dev.js";
 export {
@@ -257,6 +271,9 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
   // The browser console forwarding mode, or false outside `vite` dev.
   let devConsole: true | "errors" | false = false;
   const devConsoleId = `\0${DEV_CONSOLE_ID}`;
+  // Whether this is `vite` itself, which links stylesheets as ?direct until Vite injects them.
+  let serving = false;
+  const devStylesId = `\0${DEV_STYLES_ID}`;
   const goEnabled = (): boolean => options.go !== undefined || Boolean(process.env.SOLIDGO_GO_SERVER);
   const scan = (): ScannedRoutes | undefined =>
     existsSync(resolve(root, resolved.routesDir)) ? scanRoutes(resolved.routesDir, { root }) : undefined;
@@ -267,9 +284,15 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
   const modulePath = (module: string): string => normalizePath(resolve(root, module));
   // Modules that only run in QuickJS, besides *.server.ts(x).
   const serverOnly = (): string[] => [normalizePath(appFile("root")), modulePath(build.ssrEntry)];
+  const isServerOnly = (id: string): boolean => {
+    const file = id.split("?")[0] ?? id;
+    return moduleSide(file) === "server" || serverOnly().includes(file);
+  };
   const shortPath = (file: string): string => normalizePath(relative(root, file));
   // In dev, who imported each *.client module the server resolved, for load's error.
   const clientImporters = new Map<string, string>();
+  // What the client entry imports first in dev.
+  const devImports = (): string[] => [...(serving ? [DEV_STYLES_ID] : []), ...(devConsole === false ? [] : [DEV_CONSOLE_ID])];
   const clientUrl = (): string =>
     entries.client === ENTRY_CLIENT_ID ? devUrl(ENTRY_CLIENT_ID) : `/${posix.normalize(normalizePath(entries.client ?? build.clientEntry))}`;
   return {
@@ -280,7 +303,8 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
       const base = resolve(config.root ?? ".");
       const devBundle = isDevBundle(config.plugins);
       dev = env.command === "serve" || devBundle;
-      devConsole = env.command === "serve" ? resolveLogOptions(options.log).browser : false;
+      serving = env.command === "serve";
+      devConsole = serving ? resolveLogOptions(options.log).browser : false;
       const routes = existsSync(resolve(base, resolved.routesDir));
       const pick = (file: string, virtual: string): string | undefined => (existsSync(resolve(base, file)) ? file : routes ? virtual : undefined);
       entries = { client: pick(build.clientEntry, ENTRY_CLIENT_ID), ssr: pick(build.ssrEntry, ENTRY_SERVER_ID) };
@@ -308,6 +332,7 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
     },
     async resolveId(id, importer, importOptions) {
       if (id === DEV_CONSOLE_ID) return devConsole === false ? undefined : devConsoleId;
+      if (id === DEV_STYLES_ID) return serving ? devStylesId : undefined;
       if (VIRTUAL_IDS.includes(id)) return `\0${id}`;
       // A *.client module never reaches the server bundle, and a server-only
       // module never reaches the browser, in dev and in builds alike.
@@ -341,21 +366,24 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
     },
     load(id) {
       if (id === devConsoleId) return devConsole === false ? undefined : devConsoleModule(devConsole);
+      if (id === devStylesId) return serving ? devStylesModule(root) : undefined;
       if (this.environment.config.consumer === "server" && this.environment.mode !== "build" && moduleSide(id) === "client") {
         const file = id.split("?")[0] ?? id;
         return this.error(clientImportError(shortPath(file), clientImporters.get(file)));
       }
       const config = this.environment.config;
       const client = config.consumer === "client";
+      const building = this.environment.mode === "build";
       switch (id.slice(1)) {
         case ROUTES_ID:
           // Lazy in the browser, one chunk per module; static in the one-file server bundle.
           return routesModule((scanned ??= scan()) ?? { routes: [] }, modulePath, client);
         case ASSETS_ID:
-          if (dev) return assetsModule(devAssets(clientUrl()));
+          // The dev server bundle's stylesheets are known once its chunk renders.
+          if (dev) return client || !building ? assetsModule(devAssets(clientUrl())) : devAssetsModule();
           return assetsModule(buildAssets(readManifest(resolve(root, build.outDir, CLIENT_DIR, ".vite/manifest.json")), config.base, (scanned ??= scan())));
         case ENTRY_CLIENT_ID:
-          return entryClientModule(appModules(), devConsole !== false && client && !isInternal(config) ? DEV_CONSOLE_ID : undefined);
+          return entryClientModule(appModules(), client && !isInternal(config) ? devImports() : []);
         case ENTRY_SERVER_ID:
           return entryServerModule(appModules());
         default:
@@ -363,10 +391,10 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
       }
     },
     // On the server, clientOnly() loses its loader, so what it imports stays
-    // out of ssr.js. The dev console rides on the client entry, so it reaches
-    // pages Go renders too. Builds never add it. The import goes on the first
-    // line, without a newline, so the entry's line numbers stay right. The
-    // virtual entry imports it itself.
+    // out of ssr.js. The dev stylesheet handoff and the dev console ride on
+    // the client entry, so they reach pages Go renders too. Builds never add
+    // them. The imports go on the first line, without a newline, so the
+    // entry's line numbers stay right. The virtual entry imports them itself.
     transform(code, id) {
       const config = this.environment.config;
       if (config.consumer === "server") {
@@ -375,9 +403,20 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
         const marker = this.environment.mode === "build" && moduleSide(id) === "client" ? clientModuleMarker(shortPath(id.split("?")[0] ?? id)) : "";
         return stripped === undefined && marker === "" ? undefined : { code: (stripped ?? code) + marker, map: null };
       }
-      if (devConsole === false || config.consumer !== "client" || isInternal(config)) return undefined;
+      const imports = devImports();
+      if (imports.length === 0 || config.consumer !== "client" || isInternal(config)) return undefined;
       if (id.split("?")[0] !== normalizePath(resolve(root, build.clientEntry))) return undefined;
-      return { code: `import ${JSON.stringify(DEV_CONSOLE_ID)};${code}`, map: null };
+      return { code: `${imports.map((module) => `import ${JSON.stringify(module)};`).join("")}${code}`, map: null };
+    },
+    // The dev server bundle links each stylesheet the browser will load,
+    // found in its own module graph, so the first request, before any
+    // browser asks Vite for the client entry, gets them too. A change to any
+    // file makes a new bundle, so the list follows added and removed imports.
+    renderChunk(code, chunk) {
+      if (!dev || this.environment.config.consumer !== "server" || this.environment.mode !== "build" || chunk.facadeModuleId === null) return undefined;
+      const graph: DevStyleGraph = { imports: (id) => this.getModuleInfo(id)?.importedIds, serverOnly: isServerOnly };
+      const filled = fillDevAssets(code, devAssets(clientUrl(), devStyles(graph, chunk.facadeModuleId, (scanned ??= scan()), modulePath, root)));
+      return filled === undefined ? undefined : { code: filled, map: null };
     },
     buildStart() {
       scanned = scan();

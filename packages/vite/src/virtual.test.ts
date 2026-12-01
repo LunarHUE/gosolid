@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { routesFromFiles } from "./routes.js";
-import { buildAssets, devAssets, entryClientModule, entryServerModule, routesModule, type ViteManifest } from "./virtual.js";
+import {
+  buildAssets,
+  devAssets,
+  devAssetsModule,
+  devStyles,
+  devStyleUrl,
+  entryClientModule,
+  entryServerModule,
+  fillDevAssets,
+  routesModule,
+  type DevStyleGraph,
+  type ViteManifest,
+} from "./virtual.js";
 
 const scanned = routesFromFiles(
   ["layout.tsx", "not-found.tsx", "error.tsx", "(public)/page.tsx", "(authed)/layout.tsx", "(authed)/machines/[id]/page.tsx"],
@@ -51,9 +63,10 @@ describe("routesModule with page.client", () => {
 });
 
 describe("entry modules", () => {
-  it("hydrates with the routes and app.tsx, and the dev console in dev", () => {
-    expect(entryClientModule({ app: "/app/src/app.tsx" }, "virtual:solidgo/dev-console")).toBe(
+  it("hydrates with the routes and app.tsx, and the dev modules in dev", () => {
+    expect(entryClientModule({ app: "/app/src/app.tsx" }, ["virtual:solidgo/dev-styles", "virtual:solidgo/dev-console"])).toBe(
       [
+        `import "virtual:solidgo/dev-styles";`,
         `import "virtual:solidgo/dev-console";`,
         `import { hydrateApp } from "@lunarhue/solidgo/client";`,
         `import { routes } from "virtual:solidgo/routes";`,
@@ -62,7 +75,7 @@ describe("entry modules", () => {
         "",
       ].join("\n"),
     );
-    expect(entryClientModule({}, undefined)).toContain(`hydrateApp({ routes, hot: import.meta.hot });`);
+    expect(entryClientModule({})).toContain(`hydrateApp({ routes, hot: import.meta.hot });`);
   });
 
   it("renders root.tsx and app.tsx when they exist", () => {
@@ -98,7 +111,11 @@ describe("assets", () => {
     expect(() => buildAssets({}, "/", scanned)).toThrow("has no entry chunk");
   });
 
-  it("points at Vite in dev", () => {
+  it("points at Vite in dev, with the stylesheets it is given", () => {
+    expect(devAssets("/src/entry-client.tsx", { css: ["/src/app.css?direct"], routes: { "/": { css: ["/src/a.css?direct"], modulepreload: [] } } })).toMatchObject({
+      css: ["/src/app.css?direct"],
+      routes: { "/": { css: ["/src/a.css?direct"] } },
+    });
     expect(devAssets("/@id/__x00__virtual:solidgo/entry-client.tsx")).toEqual({
       entry: "/@id/__x00__virtual:solidgo/entry-client.tsx",
       scripts: ["/@vite/client"],
@@ -106,5 +123,92 @@ describe("assets", () => {
       modulepreload: [],
       routes: {},
     });
+  });
+});
+
+describe("devStyleUrl", () => {
+  it("links a stylesheet by its path from the root, with ?direct", () => {
+    expect(devStyleUrl("/app/src/app.css", "/app")).toBe("/src/app.css?direct");
+    expect(devStyleUrl("/app/src/theme.module.scss", "/app")).toBe("/src/theme.module.scss?direct");
+    expect(devStyleUrl("/app/node_modules/lib/dist/lib.css", "/app")).toBe("/node_modules/lib/dist/lib.css?direct");
+    expect(devStyleUrl("/app/src/a.less?used", "/app")).toBe("/src/a.less?direct");
+  });
+
+  it("links a stylesheet outside the root through /@fs/", () => {
+    expect(devStyleUrl("/repo/packages/ui/ui.css", "/repo/app")).toBe("/@fs/repo/packages/ui/ui.css?direct");
+  });
+
+  it("skips imports that don't apply the stylesheet, and anything else", () => {
+    expect(devStyleUrl("/app/src/app.css?inline", "/app")).toBeUndefined();
+    expect(devStyleUrl("/app/src/app.css?raw", "/app")).toBeUndefined();
+    expect(devStyleUrl("/app/src/app.css?url", "/app")).toBeUndefined();
+    expect(devStyleUrl("/app/src/page.tsx", "/app")).toBeUndefined();
+    expect(devStyleUrl("\0virtual:x.css", "/app")).toBeUndefined();
+  });
+});
+
+const graph = (imports: Record<string, string[]>, server: string[] = []): DevStyleGraph => ({
+  imports: (id) => imports[id],
+  serverOnly: (id) => server.includes(id),
+});
+
+describe("devStyles", () => {
+  const routes = routesFromFiles(["layout.tsx", "page.tsx", "about/page.tsx", "term/page.client.tsx"], "src/routes");
+  const entry = "\0virtual:solidgo/entry-server.tsx";
+
+  it("splits the entry's stylesheets from each route's, in import order", () => {
+    const styles = devStyles(
+      graph({
+        [entry]: ["/app/src/root.tsx", "\0virtual:solidgo/routes", "/app/src/app.tsx"],
+        "/app/src/app.tsx": ["/app/src/app.css", "/app/src/nav.tsx", "/app/src/inline.css?inline", "/app/src/raw.css?raw"],
+        "/app/src/nav.tsx": ["/app/src/nav.css"],
+        "\0virtual:solidgo/routes": ["/app/src/routes/layout.tsx", "/app/src/routes/page.tsx", "/app/src/routes/about/page.tsx"],
+        "/app/src/routes/layout.tsx": ["/app/src/nav.tsx", "/app/src/routes/layout.css"],
+        "/app/src/routes/page.tsx": [],
+        "/app/src/routes/about/page.tsx": ["/app/src/routes/about/about.css", "/app/src/app.css"],
+      }),
+      entry,
+      routes,
+      (module) => `/app/${module}`,
+      "/app",
+    );
+    expect(styles.css).toEqual(["/src/app.css?direct", "/src/nav.css?direct"]);
+    expect(styles.routes).toEqual({
+      "/": { css: ["/src/routes/layout.css?direct"], modulepreload: [] },
+      "/about": { css: ["/src/routes/layout.css?direct", "/src/routes/about/about.css?direct"], modulepreload: [] },
+      // A page.client.tsx isn't in the server bundle, but its layouts are.
+      "/term": { css: ["/src/routes/layout.css?direct"], modulepreload: [] },
+    });
+  });
+
+  it("leaves out what server-only modules import themselves, as a build does", () => {
+    const styles = devStyles(
+      graph(
+        {
+          [entry]: ["/app/src/entry.css", "/app/src/root.tsx", "/app/src/app.tsx"],
+          "/app/src/root.tsx": ["/app/src/root.css", "/app/src/shell.tsx"],
+          "/app/src/shell.tsx": ["/app/src/shell.css"],
+          "/app/src/app.tsx": ["/app/src/db.server.ts", "/app/src/app.css"],
+          "/app/src/db.server.ts": ["/app/src/db.css"],
+        },
+        ["/app/src/root.tsx", "/app/src/db.server.ts"],
+      ),
+      entry,
+      undefined,
+      (module) => `/app/${module}`,
+      "/app",
+    );
+    expect(styles).toEqual({ css: ["/src/app.css?direct"], routes: {} });
+  });
+});
+
+describe("dev assets in the server bundle", () => {
+  it("fills in the assets once the bundle is rendered", () => {
+    const module = devAssetsModule();
+    const code = `var assets_default = ${module.slice("export default ".length, -2)};\nrender(assets_default);\n`;
+    const assets = devAssets("/src/entry-client.tsx", { css: ["/src/app.css?direct"], routes: {} });
+    expect(fillDevAssets(code, assets)).toBe(`var assets_default = ${JSON.stringify(assets)};\nrender(assets_default);\n`);
+    expect(fillDevAssets(code.replaceAll('"', "'"), assets)).toContain(JSON.stringify(assets));
+    expect(fillDevAssets("render({});", assets)).toBeUndefined();
   });
 });

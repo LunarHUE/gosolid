@@ -10,6 +10,7 @@
 //   the entries used when `src/entry-client.tsx` or `src/entry-server.tsx`
 //   doesn't exist.
 import { readFileSync } from "node:fs";
+import { posix } from "node:path";
 import type { ScannedRoutes } from "./routes.js";
 
 /** The route table, generated from the routes folder. */
@@ -107,10 +108,10 @@ export interface AppModules {
   readonly app?: string | undefined;
 }
 
-/** The source of `virtual:solidgo/entry-client.tsx`. `devConsole` adds the dev console import. */
-export function entryClientModule(modules: AppModules, devConsole: string | undefined): string {
+/** The source of `virtual:solidgo/entry-client.tsx`. `devImports` are the dev-only modules it imports first. */
+export function entryClientModule(modules: AppModules, devImports: readonly string[] = []): string {
   return [
-    ...(devConsole === undefined ? [] : [`import ${JSON.stringify(devConsole)};`]),
+    ...devImports.map((module) => `import ${JSON.stringify(module)};`),
     `import { hydrateApp } from "@lunarhue/solidgo/client";`,
     `import { routes } from ${JSON.stringify(ROUTES_ID)};`,
     ...(modules.app === undefined ? [] : [`import App from ${JSON.stringify(modules.app)};`]),
@@ -133,9 +134,105 @@ export function entryServerModule(modules: AppModules): string {
   ].join("\n");
 }
 
-/** The assets in dev: Vite's client, then the entry, both served by Vite. */
-export function devAssets(entry: string): ClientAssets {
-  return { entry, scripts: ["/@vite/client"], css: [], modulepreload: [], routes: {} };
+/** The stylesheets a dev page links: the entry's, and each route's beyond them. */
+export interface DevStyles {
+  readonly css: readonly string[];
+  readonly routes: { readonly [id: string]: RouteAssets };
+}
+
+/**
+ * The assets in dev: Vite's client, then the entry, both served by Vite, and
+ * the stylesheets `devStyles` found, so the first paint is styled.
+ */
+export function devAssets(entry: string, styles: DevStyles = { css: [], routes: {} }): ClientAssets {
+  return { entry, scripts: ["/@vite/client"], css: styles.css, modulepreload: [], routes: styles.routes };
+}
+
+const styleFile = /\.(?:css|less|sass|scss|styl|stylus|pcss|postcss|sss)$/;
+// Imports of a stylesheet that don't apply it to the page.
+const unlinked = new Set(["inline", "raw", "url", "worker", "sharedworker"]);
+
+/**
+ * The URL Vite's dev server answers with `id`'s compiled CSS: the path from
+ * `root`, or `/@fs/` and the absolute path outside it, plus `?direct`.
+ * Undefined unless `id` is a stylesheet whose import applies it to the page,
+ * so `?inline`, `?raw` and `?url` imports have none.
+ */
+export function devStyleUrl(id: string, root: string): string | undefined {
+  if (id.startsWith("\0")) return undefined;
+  const query = id.indexOf("?");
+  const file = (query === -1 ? id : id.slice(0, query)).replaceAll("\\", "/");
+  if (!styleFile.test(file)) return undefined;
+  if (query !== -1 && [...new URLSearchParams(id.slice(query + 1)).keys()].some((key) => unlinked.has(key))) return undefined;
+  const rel = posix.relative(root, file);
+  const path = rel.startsWith("../") || rel === ".." || posix.isAbsolute(rel) ? `/@fs${file.startsWith("/") ? "" : "/"}${file}` : `/${rel}`;
+  return `${path}?direct`;
+}
+
+/** What `devStyles` reads from the server bundle's module graph. */
+export interface DevStyleGraph {
+  /** The modules `id` imports statically, in source order, or undefined when the bundle doesn't have it. */
+  readonly imports: (id: string) => readonly string[] | undefined;
+  /** Whether `id` only runs on the server: the browser never loads what it imports. */
+  readonly serverOnly: (id: string) => boolean;
+}
+
+/**
+ * The stylesheets the browser applies in dev, found in the dev server
+ * bundle's module graph and in the order the browser runs them: those the
+ * entry reaches without going through `virtual:solidgo/routes`, then for
+ * each route those its layouts, error modules and page reach beyond the
+ * entry's. Like a production build, it skips what server-only modules import
+ * themselves, the server entry's own stylesheets included, and follows
+ * static imports only. A `page.client.tsx` isn't in the server bundle, so
+ * its stylesheets aren't either.
+ */
+export function devStyles(
+  graph: DevStyleGraph,
+  entry: string,
+  scanned: ScannedRoutes | undefined,
+  paths: (module: string) => string,
+  root: string,
+): DevStyles {
+  const routesId = `\0${ROUTES_ID}`;
+  const walk = (id: string, seen: Set<string>, css: string[], start = false): void => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    const url = devStyleUrl(id, root);
+    if (url !== undefined) {
+      css.push(url);
+      return;
+    }
+    if (id === routesId || (!start && graph.serverOnly(id))) return;
+    for (const imported of graph.imports(id) ?? []) {
+      if (!start || devStyleUrl(imported, root) === undefined) walk(imported, seen, css);
+    }
+  };
+  const shared = new Set<string>();
+  const css: string[] = [];
+  walk(entry, shared, css, true);
+  const routes: Record<string, RouteAssets> = {};
+  for (const route of scanned?.routes ?? []) {
+    const seen = new Set(shared);
+    const routeCss: string[] = [];
+    for (const module of [...route.layouts, ...route.errors, route.module]) walk(paths(module), seen, routeCss);
+    if (routeCss.length > 0) routes[route.id] = { css: routeCss, modulepreload: [] };
+  }
+  return { css, routes };
+}
+
+// The dev server bundle's `virtual:solidgo/assets` exports this string until
+// its chunk is rendered and the module graph, with every stylesheet, is known.
+const devAssetsMark = "__solidgo_dev_assets__";
+const devAssetsMarks = new RegExp(`(["'\`])${devAssetsMark}\\1`, "g");
+
+/** The source of `virtual:solidgo/assets` in the dev server bundle, for `fillDevAssets` to complete. */
+export const devAssetsModule = (): string => `export default ${JSON.stringify(devAssetsMark)};\n`;
+
+/** `code` with `assets` in place of what `devAssetsModule` exported, or undefined when `code` doesn't have it. */
+export function fillDevAssets(code: string, assets: ClientAssets): string | undefined {
+  if (!code.includes(devAssetsMark)) return undefined;
+  return code.replace(devAssetsMarks, () => JSON.stringify(assets));
 }
 
 // The files a chunk and everything it imports statically need, each once.
