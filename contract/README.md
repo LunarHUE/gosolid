@@ -17,7 +17,7 @@ The route table the Vite plugin writes to `dist/routes.json` and the Go server e
   - `layouts` lists the layout files that wrap the page, outermost first.
   - `meta` maps a middleware name to the rule the route gives it. The server runs those middlewares before any data or rendering.
   - `data` maps a key to the capability that loads it. In `input`, `{ "$param": "id" }` stands for the matched `id` param, `{ "$search": "page" }` for the first `page` query param of the URL (`""` when it has none), and any other JSON value is passed through as it is.
-    A key `$layout[i].name` belongs to the layout `layouts[i]`, which gets it as its own data key `name`. Each layout level has its own keys, so `$layout[0].orgs`, `$layout[1].orgs` and the page's `orgs` are three keys. Every other key starting with `$` is reserved, and `i` is written without leading zeros. A table without layout data has no `$` keys, the same as before.
+    A key `$layout[i].name` belongs to the layout `layouts[i]`, which gets it as its own data key `name`. Each layout level has its own keys, so `$layout[0].orgs`, `$layout[1].orgs` and the page's `orgs` are three keys. Every other key starting with `$` is reserved, and `i` is written without leading zeros. A table without layout data has no `$` keys.
 
 ## The /_data stream
 

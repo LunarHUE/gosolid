@@ -45,7 +45,7 @@ import {
   type RouteManifest,
 } from "@lunarhue/solidgo";
 import { hydrateApp } from "@lunarhue/solidgo/client";
-import { createDataClient, readNDJSON, withChunkSkewFallback } from "@lunarhue/solidgo/data";
+import { createDataClient, DataStreamError, withChunkSkewFallback } from "@lunarhue/solidgo/data";
 import {
   createMemoryHistory,
   createSharedDataCache,
@@ -100,7 +100,7 @@ export const done: DataStreamFrame = { type: "done" };
 export const manifest: RouteManifest = { version: 1, routes: [] };
 export const client = createDataClient({ buildId: "b1", fetch: globalThis.fetch });
 export const summary = client.createDataRead<Machine>("summary");
-export const frames = (body: ReadableStream<Uint8Array>, signal: AbortSignal) => readNDJSON(body, signal);
+export const isStreamError = (error: unknown) => error instanceof DataStreamError;
 export const page = () => withChunkSkewFallback(() => import("./index.js"), "/machines/m1");
 export type PageContext = InferContext<[{ meta: typeof meta }]>;
 export const url = href("/machines/[id]", { params: { id: "m1" }, search: { tab: "logs" } });

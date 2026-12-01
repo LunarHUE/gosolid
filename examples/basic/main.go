@@ -25,7 +25,7 @@ import (
 
 // dist holds routes.json, ssr.js and client/ from vite build. A fresh
 // checkout has only .gitkeep here, so the package builds before the
-// frontend does; that binary runs only under solidgo dev.
+// frontend does; that binary runs only under `vite`, which starts it.
 //
 //go:embed all:dist
 var dist embed.FS
@@ -43,7 +43,7 @@ func run() error {
 	slow := flag.Duration("slow", 800*time.Millisecond, "how long the slow metrics loader takes")
 	flag.Parse()
 
-	// Under solidgo dev, SOLIDGO_DEV is the Vite dev server: it serves the
+	// When `vite` starts this binary, SOLIDGO_DEV is the Vite dev server: it serves the
 	// client, routes.json and ssr.js live, and dist/ is ignored.
 	dev := os.Getenv("SOLIDGO_DEV")
 	opts := []solidgo.Option{

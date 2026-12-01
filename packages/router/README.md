@@ -35,7 +35,7 @@ export default function OrgLayout(props: LayoutProps) {
 }
 ```
 
-`cap` only accepts capabilities the Go app registered, with the input types Go declared. `go generate` writes those into `capabilities.gen.ts` by augmenting `ServerCapabilities` and `ServerMiddleware`. Apps add their own route metadata by augmenting `AppMeta`:
+`cap` only accepts capabilities the Go app registered, with the input types Go declared. `solidgo gen` writes those into `capabilities.gen.ts` by augmenting `ServerCapabilities` and `ServerMiddleware`. Apps add their own route metadata by augmenting `AppMeta`:
 
 ```ts
 declare module "@lunarhue/solidgo" {
