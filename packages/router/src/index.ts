@@ -1,5 +1,17 @@
 import type { GenericSchema, InferOutput } from "valibot";
 
+export {
+  createBrowserHistory,
+  createMemoryHistory,
+  type BrowserHistoryOptions,
+  type HistoryAction,
+  type HistoryLocation,
+  type HistoryUpdate,
+  type HistoryWindow,
+  type LeaveGuard,
+  type RouterHistory,
+} from "./history.js";
+
 // ---------------------------------------------------------------------------
 // Registries the app fills in through module augmentation.
 //
