@@ -21,6 +21,8 @@ type Base struct {
 }
 
 // Machine is one host in the fleet.
+//
+// Its fields mirror what the agent reports. A */ in a doc is escaped.
 type Machine struct {
 	Base
 	// ID is the machine's stable identifier.
@@ -49,12 +51,25 @@ type MachineInput struct {
 
 // AuthRule is what routes put under meta.auth.
 type AuthRule struct {
-	Session string `json:"session"`
+	// Session says whether the route needs a signed-in viewer.
+	Session string `json:"session" solidgo:"enum=required|optional|admin"`
 }
 
 // AuthCtx is what the auth middleware hands to loaders.
 type AuthCtx struct {
-	Viewer *models.Viewer `json:"viewer"`
+	Viewer *models.Viewer `json:"viewer" solidgo:"nonnull=session:required|admin"`
+	// Roles are set for admins.
+	Roles []string `json:"roles,omitempty" solidgo:"nonnull=session:admin"`
+}
+
+// TenantRule picks how a route resolves its tenant.
+type TenantRule struct {
+	Required bool `json:"required"`
+}
+
+// TenantCtx is the resolved tenant.
+type TenantCtx struct {
+	Slug string `json:"slug"`
 }
 
 const graphqlName = "graphql"
@@ -87,6 +102,9 @@ func (s *server) register(app *solidgo.App) {
 	})
 	app.Handle(graphqlName, gql)
 	app.Use("auth", s.auth)
+	app.Use("tenant", solidgo.NewMiddleware(func(context.Context, *http.Request, TenantRule) (TenantCtx, error) {
+		return TenantCtx{}, nil
+	}))
 }
 
 func main() {

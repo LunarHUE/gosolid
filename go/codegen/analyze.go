@@ -60,6 +60,9 @@ func analyze(fset *token.FileSet, files []*ast.File, info *types.Info, source so
 	}
 	slices.SortFunc(a.schema.Capabilities, func(x, y CapabilitySchema) int { return strings.Compare(x.Name, y.Name) })
 	slices.SortFunc(a.schema.Middlewares, func(x, y MiddlewareSchema) int { return strings.Compare(x.Name, y.Name) })
+	if err := validate(a.schema); err != nil {
+		return Schema{}, err
+	}
 	return a.schema, nil
 }
 
@@ -380,6 +383,9 @@ func (w *typeWalker) fields(st *types.Struct, owner *types.TypeName) ([]Field, e
 				return fmt.Errorf("field %s: %w", f.Name, err)
 			}
 			f.Type = typ
+			if err := applySolidgoTag(&f, reflect.StructTag(st.Tag(i)).Get("solidgo")); err != nil {
+				return fmt.Errorf("field %s: %w", f.Name, err)
+			}
 			list.add(f, depth)
 		}
 		return nil

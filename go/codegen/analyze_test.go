@@ -17,11 +17,20 @@ func analyze(t *testing.T, name string) (codegen.Schema, error) {
 }
 
 // The app fixture registers the same types as testApp, so static analysis
-// and reflection must agree byte for byte.
+// and reflection must agree byte for byte once the analyzer's doc comments
+// are dropped.
 func TestAnalyzeMatchesGenerate(t *testing.T) {
 	s, err := analyze(t, "app")
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, c := range s.Capabilities {
+		dropDocs(c.Input)
+		dropDocs(c.Output)
+	}
+	for _, m := range s.Middlewares {
+		dropDocs(m.Rule)
+		dropDocs(m.Context)
 	}
 	want, err := os.ReadFile(filepath.Join("testdata", "capabilities.gen.ts"))
 	if err != nil {
@@ -30,6 +39,26 @@ func TestAnalyzeMatchesGenerate(t *testing.T) {
 	if got := codegen.EmitSchema(s); !bytes.Equal(got, want) {
 		t.Errorf("analyzer output differs from the reflection golden:\n%s", got)
 	}
+}
+
+func dropDocs(t *codegen.Type) {
+	if t == nil {
+		return
+	}
+	t.Doc = ""
+	dropDocs(t.Elem)
+	for i := range t.Fields {
+		t.Fields[i].Doc = ""
+		dropDocs(t.Fields[i].Type)
+	}
+}
+
+func TestAnalyzeGolden(t *testing.T) {
+	s, err := analyze(t, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkGolden(t, filepath.Join("testdata", "analyze.gen.ts"), codegen.EmitSchema(s))
 }
 
 func field(t *testing.T, typ *codegen.Type, name string) codegen.Field {
@@ -58,7 +87,7 @@ func TestAnalyzeSchema(t *testing.T) {
 	if got := strings.Join(names, " "); got != "loader:fleet.ids capability:graphql loader:machine.get" {
 		t.Errorf("capabilities = %s", got)
 	}
-	if len(s.Middlewares) != 1 || s.Middlewares[0].Name != "auth" {
+	if len(s.Middlewares) != 2 || s.Middlewares[0].Name != "auth" || s.Middlewares[1].Name != "tenant" {
 		t.Fatalf("middlewares = %+v", s.Middlewares)
 	}
 
@@ -83,7 +112,7 @@ func TestAnalyzeSchema(t *testing.T) {
 	}
 
 	out := machine.Output
-	if out.Name != "Machine" || out.Doc != "Machine is one host in the fleet." || !strings.HasSuffix(out.PkgPath, "testdata/analyze/app") {
+	if out.Name != "Machine" || !strings.HasPrefix(out.Doc, "Machine is one host in the fleet.\n\nIts fields") || !strings.HasSuffix(out.PkgPath, "testdata/analyze/app") {
 		t.Errorf("machine output = %s %s %q", out.PkgPath, out.Name, out.Doc)
 	}
 	if f := field(t, out, "createdAt"); f.Type.Kind != codegen.TypeString || f.Type.Name != "Time" {
@@ -138,11 +167,15 @@ func TestAnalyzeSchema(t *testing.T) {
 	}
 
 	mw := s.Middlewares[0]
-	if f := field(t, mw.Rule, "session"); f.Type.Kind != codegen.TypeString {
-		t.Errorf("rule = %+v", mw.Rule)
+	if f := field(t, mw.Rule, "session"); f.Type.Kind != codegen.TypeString || strings.Join(f.Enum, "|") != "required|optional|admin" {
+		t.Errorf("rule session = %+v", f)
 	}
-	if mw.Context.Name != "AuthCtx" || field(t, mw.Context, "viewer").Type.Kind != codegen.TypePointer {
+	viewerField := field(t, mw.Context, "viewer")
+	if mw.Context.Name != "AuthCtx" || viewerField.Type.Kind != codegen.TypePointer {
 		t.Errorf("context = %+v", mw.Context)
+	}
+	if n := viewerField.NonNullWhen; n == nil || n.RuleField != "session" || strings.Join(n.Values, "|") != "required|admin" {
+		t.Errorf("viewer narrowing = %+v", n)
 	}
 }
 
@@ -157,6 +190,9 @@ func TestAnalyzeErrors(t *testing.T) {
 		{"erased", []string{
 			filepath.Join("erased", "main.go") + `:12:22: capability "count": the argument has static type solidgo.Endpoint`,
 			filepath.Join("erased", "main.go") + `:14:13: capability "count" is already registered at `,
+		}},
+		{"badtag", []string{
+			filepath.Join("badtag", "main.go") + `:21:2: middleware "auth": context field viewer narrows on session="admin", which is not in its enum`,
 		}},
 		{"generic", []string{
 			filepath.Join("generic", "main.go") + `:10:22: capability "value" output: type parameter T has no static type`,
