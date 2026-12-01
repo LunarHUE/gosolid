@@ -1,10 +1,12 @@
 package quickjs_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -341,5 +343,28 @@ func TestCancelDiscardsEngine(t *testing.T) {
 				t.Errorf("render after cancel: %q", got)
 			}
 		})
+	}
+}
+
+// JS console output carries source=ssr, so the dev log shows it under the
+// ssr badge instead of go.
+func TestConsoleTagsSSRSource(t *testing.T) {
+	var buf bytes.Buffer
+	rt := newRuntime(t, quickjs.Config{Logger: slog.New(slog.NewJSONHandler(&buf, nil))})
+	render(t, rt, "/console", noLoader)
+	var rec map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &rec); err != nil {
+		t.Fatalf("log = %q: %v", buf.String(), err)
+	}
+	if rec["source"] != "ssr" || rec["msg"] != "js console" || rec["level"] != "WARN" || rec["message"] != `careful {"a":1}` {
+		t.Errorf("record = %v", rec)
+	}
+
+	t.Setenv("SOLIDGO_LOG_FORMAT", "")
+	buf.Reset()
+	rt = newRuntime(t, quickjs.Config{Logger: slog.New(solidgo.NewDevHandler(&buf, solidgo.DevLogOptions{Color: solidgo.ColorNever}))})
+	render(t, rt, "/console", noLoader)
+	if got, want := buf.String(), "  ssr   WARN  careful {\"a\":1}\n"; got != want {
+		t.Errorf("dev log = %q, want %q", got, want)
 	}
 }

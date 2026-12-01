@@ -1,7 +1,7 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { isAbsolute, relative, resolve } from "node:path";
-import { createLogger, type Plugin, type ResolvedConfig } from "vite";
+import { createLogger, normalizePath, type Plugin, type ResolvedConfig } from "vite";
 import {
   buildManifestFor,
   createSsrBundler,
@@ -13,9 +13,9 @@ import {
   type BuildOptions,
   type ResolvedBuildOptions,
 } from "./build.js";
-import { goServerProxy, installDevEndpoints } from "./dev.js";
+import { DEV_CONSOLE_ID, devConsoleModule, goServerProxy, installBrowserLog, installDevEndpoints } from "./dev.js";
 import { goTarget, installGoDev, resolveGoOptions, type SolidGoGoOptions } from "./go-dev.js";
-import { createSolidGoLogger, resolveLogOptions, type SolidGoLogOptions } from "./logger.js";
+import { createSolidGoLogger, formatEvent, resolveLogOptions, type SolidGoLogOptions } from "./logger.js";
 import { serializeRouteManifest } from "./manifest.js";
 import { scanRoutes, type ScannedRoutes } from "./routes.js";
 import { writeRouteTypes } from "./typegen.js";
@@ -55,16 +55,25 @@ export {
   type SsrBundler,
 } from "./build.js";
 export {
+  browserLogHandler,
+  CLIENT_LOG_EVENT,
   codegenWatch,
   createCodegenRunner,
+  DEV_CONSOLE_ID,
+  devConsoleModule,
   globToRegExp,
   goServerProxy,
+  installBrowserLog,
+  installDevConsole,
   installDevEndpoints,
   SERVER_RESTARTED_EVENT,
   VITE_PATH_PREFIXES,
   type CodegenRunner,
   type CodegenRunnerOptions,
   type CodegenWatch,
+  type DevConsoleEvent,
+  type DevConsoleHot,
+  type DevConsoleScope,
   type DevEndpoints,
   type DevEndpointsOptions,
   type RunCommand,
@@ -84,18 +93,27 @@ export {
   type GoDevOptions,
   type GoProcess,
   type ResolvedGoOptions,
+  type RunResult,
   type SolidGoGoOptions,
 } from "./go-dev.js";
 export {
   ASSET_PREFIXES,
+  BROWSER_LOG_LIMIT,
   createSolidGoLogger,
+  formatBrowserLog,
   formatGoLine,
   formatMs,
+  formatDone,
+  formatEvent,
   formatRequest,
-  formatStep,
+  formatViteMessage,
   isNoise,
   resolveLogOptions,
+  type BrowserLogLevel,
+  type BrowserLogPayload,
   type GoLogLine,
+  type LogMark,
+  type LogSource,
   type LogTimings,
   type ResolvedLogOptions,
   type SolidGoLogOptions,
@@ -118,8 +136,9 @@ export interface SolidGoPluginOptions extends BuildOptions {
    */
   readonly go?: SolidGoGoOptions;
   /**
-   * What the dev server prints for the Go server: request timing detail
-   * (`SOLIDGO_LOG_TIMINGS` wins over it) and whether asset requests show.
+   * What the dev server prints: request timing detail
+   * (`SOLIDGO_LOG_TIMINGS` wins over it), whether asset requests show, and
+   * whether the browser's console is forwarded to the terminal.
    */
   readonly log?: SolidGoLogOptions;
 }
@@ -166,6 +185,9 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
   let scanned: ScannedRoutes | undefined;
   // Whether this app has a server entry, and so an ssr build for QuickJS.
   let quickjs = false;
+  // The browser console forwarding mode, or false outside `vite` dev.
+  let devConsole: true | "errors" | false = false;
+  const devConsoleId = `\0${DEV_CONSOLE_ID}`;
   const goEnabled = (): boolean => options.go !== undefined || Boolean(process.env.SOLIDGO_GO_SERVER);
   const scan = (): ScannedRoutes | undefined =>
     existsSync(resolve(root, resolved.routesDir)) ? scanRoutes(resolved.routesDir, { root }) : undefined;
@@ -175,15 +197,21 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
     api: { ...resolved, build, routes: () => scanned },
     config(config, env) {
       const base = resolve(config.root ?? ".");
+      devConsole = env.command === "serve" ? resolveLogOptions(options.log).browser : false;
       const entries = { client: existsSync(resolve(base, build.clientEntry)), ssr: existsSync(resolve(base, build.ssrEntry)) };
       quickjs = entries.ssr;
       return {
         environments: environmentsConfig(build, entries),
         // Building the app, not one environment, is what makes `vite build` write ssr.js too.
         ...(entries.ssr ? { builder: {} } : {}),
-        // Drops Vite chatter the plugin causes; an app's own logger stays as it is.
+        // Drops Vite chatter the plugin causes and restyles Vite's lines to match the Go log; an app's own logger stays as it is.
         ...(config.customLogger === undefined
-          ? { customLogger: createSolidGoLogger(createLogger(config.logLevel, config.clearScreen === undefined ? {} : { allowClearScreen: config.clearScreen })) }
+          ? {
+              customLogger: createSolidGoLogger(
+                createLogger(config.logLevel, config.clearScreen === undefined ? {} : { allowClearScreen: config.clearScreen }),
+                resolveLogOptions(options.log),
+              ),
+            }
           : {}),
         ...(goEnabled() && env.command === "serve" ? { server: { proxy: goServerProxy(goTarget(resolveGoOptions(base, options.go))) } } : {}),
       };
@@ -192,6 +220,7 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
       root = config.root;
     },
     async resolveId(id, importer) {
+      if (id === DEV_CONSOLE_ID) return devConsole === false ? undefined : devConsoleId;
       // Vite turns Node built-ins into imports the IIFE expects as globals.
       // QuickJS has none of them, so fail the build instead, unless a package
       // of that name is installed.
@@ -201,6 +230,18 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
       if (found !== null && !found.external) return found;
       const from = importer === undefined ? "" : ` from ${relative(root, importer)}`;
       return this.error(`solidgo: the server bundle imports the Node built-in "${id}"${from}, which QuickJS doesn't have.`);
+    },
+    load(id) {
+      return id === devConsoleId && devConsole !== false ? devConsoleModule(devConsole) : undefined;
+    },
+    // The dev console rides on the client entry, so it reaches pages Go
+    // renders too. Builds never add it. The import goes on the first line,
+    // without a newline, so the entry's line numbers stay right.
+    transform(code, id) {
+      const config = this.environment.config;
+      if (devConsole === false || config.consumer !== "client" || isInternal(config)) return undefined;
+      if (id.split("?")[0] !== normalizePath(resolve(root, build.clientEntry))) return undefined;
+      return { code: `import ${JSON.stringify(DEV_CONSOLE_ID)};${code}`, map: null };
     },
     buildStart() {
       scanned = scan();
@@ -217,6 +258,7 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
     configureServer(server) {
       if (isInternal(server.config)) return;
       const routesDir = resolve(root, resolved.routesDir);
+      const logOptions = resolveLogOptions(options.log);
       const update = (file: string): void => {
         const rel = relative(routesDir, file);
         if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return;
@@ -224,7 +266,7 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
           scanned = scanRoutes(resolved.routesDir, { root });
           writeRouteTypes(root, scanned, resolved);
         } catch (error) {
-          server.config.logger.error(error instanceof Error ? error.message : String(error));
+          server.config.logger.error(formatEvent("vite", "✗", error instanceof Error ? error.message : String(error), logOptions));
         }
       };
       server.watcher.on("add", update).on("unlink", update).on("addDir", update).on("unlinkDir", update);
@@ -236,7 +278,8 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
         manifest: () => loadRouteManifest(server, (scanned ??= scan())),
         bundle: bundler.bundle,
       });
-      if (goEnabled()) installGoDev(server, resolveGoOptions(root, options.go), undefined, resolveLogOptions(options.log));
+      if (logOptions.browser !== false) installBrowserLog(server, logOptions);
+      if (goEnabled()) installGoDev(server, resolveGoOptions(root, options.go), undefined, logOptions);
     },
   };
 }

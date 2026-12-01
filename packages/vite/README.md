@@ -140,17 +140,29 @@ The package ships ESM only.
 
 ## Dev logging
 
-The plugin prints the Go server's request log and each dev step in one format:
+The plugin prints Vite, the Go supervisor, the Go server's `slog` records, JS `console.*` output from SSR and from the browser, and the request log in one format. Each line starts with a 4-character source badge:
 
 ```text
-  ✓ go gen src/capabilities.gen.ts in 18ms
-  ✓ go build .solidgo/tmp/server in 412ms
-  ✓ ssr ready 6 routes in 38ms
-  GET  /machines/m1 200 in 814ms (compile: 1ms, shell: 9ms, render: 812ms)
-  DATA /machines/m2 200 in 14ms (auth: 1ms, data: 13ms)
-  DATA /admin 403 in 1ms (auth: 403)
-  GET  /settings 302 in 1ms (auth: -> /login?next=/settings)
+  vite  ✓ ready in 567ms
+  go    ○ building .solidgo/tmp/server...
+  go    ✓ gen src/capabilities.gen.ts in 614ms
+  go    ✓ ready in 2.1s  (http://127.0.0.1:8080)
+  go    INFO  listening  addr=http://127.0.0.1:8080 build=dev
+  ssr   ✓ ready 6 routes in 99ms
+  ssr   LOG   hello world
+  http  GET   /              200 in 8ms   (compile: 1ms, auth: 0ms, shell: 6ms, render: 7ms)
+  http  DATA  /machines/m1   200 in 14ms  (auth: 1ms, data: 13ms)
+  http  GET   /settings      302 in 1ms   (auth: -> /login?next=/settings)
+  vite  ↻ hmr  src/routes/page.tsx
+  web   LOG   clicked machine m1
+  web   WARN  hydration mismatch on <span>
+
+  go    ○ rebuilding (app.go)...
+  go    ✓ gen unchanged in 18ms
+  go    ✓ restarted in 2.0s
 ```
+
+The Go server should log through `slog`. The plugin reads the JSON records it asks for with `SOLIDGO_LOG_FORMAT=json`, and also Go's plain `2026/12/01 05:06:42 INFO msg k=v` format, so `slog` calls made before `slog.SetDefault` still get the `go` badge. Records with `source=ssr`, which the QuickJS engine adds to console output, get the `ssr` badge.
 
 `log.timings` sets how much timing a request line shows, and `SOLIDGO_LOG_TIMINGS` overrides it:
 
@@ -161,8 +173,24 @@ The plugin prints the Go server's request log and each dev step in one format:
 | `detailed`  | Every middleware and every loader.                            |
 | `off`       | The status and total time only.                               |
 
-Requests for `/_client/`, `/@vite/`, `/@fs/`, `/@id/`, `/src/` and `/node_modules/` stay hidden unless `log.assets` is `true`. Go output that isn't a JSON log record, such as a panic or a compiler error, prints as it is. Color follows the terminal and `NO_COLOR`. The plugin also hides the module runner's `(ssr) connected.` message, unless the app sets its own `customLogger`.
+Requests for `/_client/`, `/@vite/`, `/@fs/`, `/@id/`, `/src/` and `/node_modules/` stay hidden unless `log.assets` is `true`. Go output that isn't a log record, such as a panic, prints as it is, and a failed build prints the compiler's output under `go    ✗ build failed`. Color follows the terminal and `NO_COLOR`. Unless the app sets its own `customLogger`, the plugin also restyles Vite's startup and HMR lines to match and hides the module runner's `(ssr) connected.` message.
 
 ```ts
 solidgo({ go: {}, log: { timings: "detailed", assets: true } });
+```
+
+### Browser console
+
+In `vite` dev, the browser's console shows up in the terminal under the `web` badge. The plugin adds `import "virtual:solidgo/dev-console"` to the top of `clientEntry`, so it also works on pages Go renders. That module wraps `console.log`, `info`, `warn` and `error`, and listens for uncaught errors and unhandled rejections. Each call still reaches DevTools as before, and a copy goes to the dev server over Vite's HMR socket as the `solidgo:client-log` event. Errors arrive with their stack. Objects are sent as JSON three levels deep, with cycles marked `[Circular]`, and a message longer than 8000 characters is cut.
+
+| `log.browser` | Forwards                                                            |
+| ------------- | ------------------------------------------------------------------- |
+| `true`        | The default. `log`, `info`, `warn`, `error` and uncaught errors.    |
+| `"errors"`    | `warn`, `error` and uncaught errors.                                |
+| `false`       | Nothing. The client entry is left alone.                            |
+
+`vite build` never adds the module, so production bundles don't change.
+
+```ts
+solidgo({ log: { browser: "errors" } });
 ```

@@ -56,13 +56,19 @@ type DevLogOptions struct {
 	Level slog.Leveler
 }
 
-// NewDevHandler returns a [slog.Handler] for development. It writes the
-// App's request records (see [WithRequestLog]) as aligned lines such as
+// NewDevHandler returns a [slog.Handler] for development. Every line starts
+// with a source badge padded to four characters, the same format the Vite
+// plugin prints:
 //
-//	GET  /machines/m1 200 in 814ms (compile: 1ms, shell: 9ms, render: 812ms)
-//	DATA /admin 403 in 1ms (auth: 403)
+//	http  GET   /machines/m1   200 in 814ms (compile: 1ms, shell: 9ms, render: 812ms)
+//	http  DATA  /admin         403 in 1ms   (auth: 403)
+//	ssr   ✓ ready 6 routes in 38ms
+//	ssr   LOG   hello world
+//	go    INFO  listening  addr=http://127.0.0.1:8080
 //
-// and every other record as its message followed by key=value pairs. With
+// Request records (see [WithRequestLog]) get the http badge, JS console
+// output (records with source=ssr) the ssr badge, and every other record
+// the go badge with its level, message and key=value pairs. With
 // JSON set, or SOLIDGO_LOG_FORMAT=json in the environment, it writes JSON
 // records instead, which is what the Vite plugin expects from a Go server
 // it runs.
@@ -131,6 +137,8 @@ type devHandler struct {
 	// the WithGroup prefix for later keys.
 	pre   []string
 	group string
+	// ssr is set once WithAttrs adds source=ssr.
+	ssr bool
 }
 
 func (h *devHandler) Enabled(_ context.Context, l slog.Level) bool {
@@ -141,6 +149,10 @@ func (h *devHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	h2 := *h
 	h2.pre = append([]string(nil), h.pre...)
 	for _, a := range attrs {
+		if h.group == "" && isSSRSource(a) {
+			h2.ssr = true
+			continue
+		}
 		h2.pre = appendAttr(h2.pre, h.group, a)
 	}
 	return &h2
@@ -157,14 +169,29 @@ func (h *devHandler) WithGroup(name string) slog.Handler {
 
 // ANSI codes the handler uses.
 const (
-	ansiReset  = "\x1b[0m"
-	ansiBold   = "\x1b[1m"
-	ansiDim    = "\x1b[2m"
-	ansiRed    = "\x1b[31m"
-	ansiGreen  = "\x1b[32m"
-	ansiYellow = "\x1b[33m"
-	ansiCyan   = "\x1b[36m"
+	ansiReset   = "\x1b[0m"
+	ansiBold    = "\x1b[1m"
+	ansiDim     = "\x1b[2m"
+	ansiRed     = "\x1b[31m"
+	ansiGreen   = "\x1b[32m"
+	ansiYellow  = "\x1b[33m"
+	ansiBlue    = "\x1b[34m"
+	ansiMagenta = "\x1b[35m"
 )
+
+// jsConsoleMessage is the message the QuickJS engine logs JS console output
+// under, with the text in a "message" attribute and source=ssr.
+const jsConsoleMessage = "js console"
+
+func isSSRSource(a slog.Attr) bool {
+	return a.Key == "source" && a.Value.Kind() == slog.KindString && a.Value.String() == "ssr"
+}
+
+// badge starts a line: two spaces, the source padded to four characters in
+// its color, two spaces.
+func (h *devHandler) badge(source, code string) string {
+	return "  " + h.paint(code, source) + strings.Repeat(" ", 4-len(source)) + "  "
+}
 
 func (h *devHandler) paint(code, s string) string {
 	if !h.color || s == "" {
@@ -198,7 +225,7 @@ func (h *devHandler) Handle(_ context.Context, r slog.Record) error {
 			}
 			return true
 		})
-		line = fmt.Sprintf("  %s %s %d routes in %s", h.paint(ansiGreen, "✓"), h.paint(ansiBold, "ssr ready"), routes, formatMs(took))
+		line = fmt.Sprintf("%s%s ready %d routes in %s", h.badge("ssr", ansiMagenta), h.paint(ansiGreen, "✓"), routes, formatMs(took))
 	default:
 		line = h.plain(r)
 	}
@@ -208,27 +235,59 @@ func (h *devHandler) Handle(_ context.Context, r slog.Record) error {
 	return err
 }
 
-// plain formats a record as its message and key=value pairs.
+// plain formats a record as a badge, its level, its message and dimmed
+// key=value pairs. JS console output gets the ssr badge and LOG for INFO.
 func (h *devHandler) plain(r slog.Record) string {
-	var b strings.Builder
-	switch {
-	case r.Level >= slog.LevelError:
-		b.WriteString("  " + h.paint(ansiRed, "⨯") + " ")
-	case r.Level >= slog.LevelWarn:
-		b.WriteString("  " + h.paint(ansiYellow, "⚠") + " ")
-	default:
-		b.WriteString("    ")
+	ssr := h.ssr
+	if h.group == "" {
+		r.Attrs(func(a slog.Attr) bool {
+			if isSSRSource(a) {
+				ssr = true
+				return false
+			}
+			return true
+		})
 	}
-	b.WriteString(r.Message)
+	console := ssr && r.Message == jsConsoleMessage
+	msg := r.Message
 	kv := append([]string(nil), h.pre...)
 	r.Attrs(func(a slog.Attr) bool {
-		kv = appendAttr(kv, h.group, a)
+		switch {
+		case h.group == "" && isSSRSource(a):
+		case console && h.group == "" && a.Key == "message":
+			msg = a.Value.String()
+		default:
+			kv = appendAttr(kv, h.group, a)
+		}
 		return true
 	})
-	for _, s := range kv {
-		b.WriteString(" " + h.paint(ansiDim, s))
+
+	var b strings.Builder
+	if ssr {
+		b.WriteString(h.badge("ssr", ansiMagenta))
+	} else {
+		b.WriteString(h.badge("go", ansiBlue))
 	}
-	return b.String()
+	label, code := r.Level.String(), ansiDim
+	switch {
+	case r.Level >= slog.LevelError:
+		label, code = "ERROR", ansiRed
+	case r.Level >= slog.LevelWarn:
+		label, code = "WARN", ansiYellow
+	case r.Level >= slog.LevelInfo:
+		label = "INFO"
+		if ssr {
+			label = "LOG"
+		}
+	case r.Level >= slog.LevelDebug:
+		label = "DEBUG"
+	}
+	b.WriteString(h.paint(code, label) + strings.Repeat(" ", max(1, 6-len(label))))
+	b.WriteString(msg)
+	if len(kv) > 0 {
+		b.WriteString("  " + h.paint(ansiDim, strings.Join(kv, " ")))
+	}
+	return strings.TrimRight(b.String(), " ")
 }
 
 // appendAttr formats a as key=value, group members as group.key=value.
@@ -321,7 +380,8 @@ func requestFromRecord(r slog.Record) (devRequest, bool) {
 	return q, q.kind != ""
 }
 
-// request formats a request line.
+// request formats a request line. The badge and status are green for 2xx,
+// yellow for 3xx and 4xx, red for 5xx.
 func (h *devHandler) request(q devRequest) string {
 	label := q.method
 	if q.kind == KindData {
@@ -331,20 +391,18 @@ func (h *devHandler) request(q devRequest) string {
 	switch {
 	case q.status >= 500:
 		code = ansiRed
-	case q.status >= 400:
-		code = ansiYellow
 	case q.status >= 300:
-		code = ansiCyan
+		code = ansiYellow
 	}
-	line := fmt.Sprintf("  %s %s %s in %s", h.paint(ansiBold, fmt.Sprintf("%-4s", label)), q.path, h.paint(code, strconv.FormatInt(q.status, 10)), formatMs(q.total))
+	line := fmt.Sprintf("%s%s%s%-14s %s in %-5s", h.badge("http", code), h.paint(ansiBold, label), strings.Repeat(" ", max(1, 6-len(label))), q.path, h.paint(code, strconv.FormatInt(q.status, 10)), formatMs(q.total))
 	parts := timingParts(h.opts.Timings, q)
 	if q.aborted {
 		parts = append(parts, "aborted")
 	}
-	if len(parts) > 0 {
-		line += " " + h.paint(ansiDim, "("+strings.Join(parts, ", ")+")")
+	if len(parts) == 0 {
+		return strings.TrimRight(line, " ")
 	}
-	return line
+	return line + " " + h.paint(ansiDim, "("+strings.Join(parts, ", ")+")")
 }
 
 // timingParts lists the phases a request line shows in parentheses. The

@@ -23,11 +23,14 @@ interface FakeProcess {
   exit: (code: number | null) => void;
 }
 
-/** Deps that record every command and fail `go build` while `buildFails` is set. */
+/** Deps that record every command, fail `go build` while `buildFails` is set and print `genOutput` from codegen. */
 function fakeDeps(options: { solidgo?: boolean } = {}) {
   const log: string[] = [];
   const started: FakeProcess[] = [];
-  const state = { buildFails: false };
+  const state: { buildFails: boolean; genOutput: string; buildGate?: Promise<void> | undefined } = {
+    buildFails: false,
+    genOutput: "unchanged /app/web/src/capabilities.gen.ts\n",
+  };
   const deps: GoDevDeps = {
     hasSolidgo: () => options.solidgo ?? true,
     info: (message) => log.push(`info ${message}`),
@@ -35,7 +38,11 @@ function fakeDeps(options: { solidgo?: boolean } = {}) {
     error: (message) => log.push(`error ${message}`),
     run(cmd) {
       log.push(`run ${cmd.shell === true ? cmd.command : [cmd.command, ...cmd.args].join(" ")}`);
-      return Promise.resolve(cmd.command === "go" && cmd.args[0] === "build" && state.buildFails ? 1 : 0);
+      if (cmd.command === "go" && cmd.args[0] === "build") {
+        const result = state.buildFails ? { code: 1, output: "./main.go:3:2: undefined: foo\n" } : { code: 0, output: "" };
+        return (state.buildGate ?? Promise.resolve()).then(() => result);
+      }
+      return Promise.resolve({ code: 0, output: state.genOutput });
     },
     start(cmd) {
       const proc: FakeProcess = { cmd, signals: [], stopped: false, exit: () => undefined };
@@ -109,18 +116,78 @@ async function firstCommand(gen: ResolvedGoOptions["gen"], solidgo: boolean): Pr
   dev.trigger();
   await dev.idle();
   await dev.close();
-  return log[0];
+  return log.find((line) => line.startsWith("run"));
 }
 
 describe("createGoDev", () => {
-  it("reports each step that succeeds with its target", async () => {
-    const { deps } = fakeDeps();
-    const steps: string[] = [];
-    const dev = createGoDev(options(), { ...deps, step: (name, target, ms) => steps.push(`${name} ${target} ${ms >= 0}`) });
+  it("announces the build, then reports gen and readiness in the go format", async () => {
+    const { deps, log, state } = fakeDeps();
+    const dev = createGoDev(options(), deps);
+    const info = () => log.filter((line) => line.startsWith("info")).map((line) => line.replace(/\d+(\.\d)?m?s/g, "Nms"));
+    dev.trigger();
+    expect(info()).toEqual([]);
+    await dev.idle();
+    expect(info()).toEqual([
+      `info   go    ○ building ${join("..", SERVER_BINARY)}...`,
+      "info   go    ✓ gen unchanged in Nms",
+      "info   go    ✓ ready in Nms  (http://127.0.0.1:8080)",
+    ]);
+
+    log.length = 0;
+    state.genOutput = "wrote /app/web/src/capabilities.gen.ts\n";
+    dev.trigger("/app/app.go");
+    dev.trigger("/app/other.go");
+    await dev.idle();
+    expect(info()).toEqual([
+      "info \n  go    ○ rebuilding (../app.go)...",
+      "info   go    ✓ gen src/capabilities.gen.ts in Nms",
+      "info   go    ✓ restarted in Nms",
+    ]);
+    await dev.close();
+  });
+
+  it("announces a rebuild only when it starts, so saves during a build don't interleave", async () => {
+    const { deps, log, state } = fakeDeps();
+    const dev = createGoDev(options(), deps);
     dev.trigger();
     await dev.idle();
+    log.length = 0;
+
+    let release: (() => void) | undefined;
+    state.buildGate = new Promise((done) => {
+      release = done;
+    });
+    dev.trigger("/app/a.go");
+    await vi.waitFor(() => expect(log.filter((line) => line.startsWith("run go build"))).toHaveLength(1));
+    // Rapid saves while that build is still running.
+    dev.trigger("/app/b.go");
+    dev.trigger("/app/c.go");
+    await new Promise((done) => setTimeout(done, 20));
+    dev.trigger("/app/d.go");
+    await new Promise((done) => setTimeout(done, 20));
+    expect(log.filter((line) => line.includes("rebuilding"))).toEqual(["info \n  go    ○ rebuilding (../a.go)..."]);
+
+    state.buildGate = undefined;
+    release?.();
+    await dev.idle();
+    const events = log.filter((line) => line.includes("rebuilding") || line.includes("restarted"));
+    expect(events.map((line) => line.replace(/\d+(\.\d)?m?s/g, "Nms"))).toEqual([
+      "info \n  go    ○ rebuilding (../a.go)...",
+      "info   go    ✓ restarted in Nms",
+      "info \n  go    ○ rebuilding (../b.go)...",
+      "info   go    ✓ restarted in Nms",
+    ]);
     await dev.close();
-    expect(steps).toEqual([`go gen src/capabilities.gen.ts true`, `go build ${join("..", SERVER_BINARY)} true`]);
+  });
+
+  it("shows a custom codegen command's output", async () => {
+    const { deps, log, state } = fakeDeps();
+    state.genOutput = "made it\n";
+    const dev = createGoDev(options({ gen: "make gen" }), deps);
+    dev.trigger();
+    await dev.idle();
+    expect(log.find((line) => line.includes("codegen"))).toMatch(/^info {3}go {4}✓ codegen in \d+ms\nmade it$/);
+    await dev.close();
   });
 
   it("runs gen, builds and starts the server with SOLIDGO_DEV", async () => {
@@ -129,11 +196,10 @@ describe("createGoDev", () => {
     dev.trigger();
     await dev.idle();
     const binary = join("/app", SERVER_BINARY);
-    expect(log).toEqual([
+    expect(log.filter((line) => !line.startsWith("info"))).toEqual([
       "run solidgo gen --pkg . --out /app/web/src/capabilities.gen.ts",
       `run go build -o ${binary} .`,
       `start ${binary} --addr 127.0.0.1:8080`,
-      "info solidgo: started the Go server, proxied at http://127.0.0.1:8080",
     ]);
     expect(started[0]?.cmd).toMatchObject({ cwd: "/app", env: { SOLIDGO_DEV: "http://127.0.0.1:5174", SOLIDGO_LOG_FORMAT: "json" } });
     await dev.close();
@@ -176,7 +242,7 @@ describe("createGoDev", () => {
     log.length = 0;
     dev.trigger();
     await dev.idle();
-    expect(log.slice(-2)).toEqual(["error solidgo: go build exited with code 1.", "error solidgo: the previous Go server keeps running."]);
+    expect(log.slice(-2)).toEqual(["error   go    ✗ build failed (exit 1)\n./main.go:3:2: undefined: foo", "info   go    ○ the previous server keeps running"]);
     expect(started).toHaveLength(1);
     expect(started[0]?.stopped).toBe(false);
 
@@ -193,7 +259,7 @@ describe("createGoDev", () => {
     dev.trigger();
     await dev.idle();
     started[0]?.exit(2);
-    await vi.waitFor(() => expect(log).toContain("error solidgo: the Go server exited with code 2; waiting for a change."));
+    await vi.waitFor(() => expect(log).toContain("error   go    ✗ server exited with code 2, waiting for a change"));
     await dev.close();
   });
 
@@ -202,7 +268,8 @@ describe("createGoDev", () => {
     const dev = createGoDev(options({ external: "http://127.0.0.1:2345" }), deps);
     dev.trigger();
     await dev.idle();
-    expect(log).toEqual(["run solidgo gen --pkg . --out /app/web/src/capabilities.gen.ts"]);
+    expect(log.filter((line) => !line.startsWith("info"))).toEqual(["run solidgo gen --pkg . --out /app/web/src/capabilities.gen.ts"]);
+    expect(log.some((line) => line.includes("building"))).toBe(false);
     expect(started).toEqual([]);
     await dev.close();
   });
@@ -263,7 +330,7 @@ describe("installGoDev", () => {
     const { deps, log } = fakeDeps();
     const server = await createServer({ root: dir, configFile: false, logLevel: "silent", server: { middlewareMode: true, ws: false } });
     installGoDev(server, resolveGoOptions(dir, {}, {}), deps);
-    expect(log).toEqual(["error solidgo: the go option needs Vite's own HTTP server; it does nothing in middleware mode."]);
+    expect(log).toEqual(["error   go    ✗ the go option needs Vite's own HTTP server, so it does nothing in middleware mode"]);
     await server.close();
   });
 });
@@ -271,17 +338,20 @@ describe("installGoDev", () => {
 describe.skipIf(process.platform === "win32")("nodeGoDeps", () => {
   const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
-  it("runs a command and passes its environment", async () => {
+  it("runs a command, passes its environment and captures its output", async () => {
     const deps = nodeGoDeps(quiet);
-    expect(await deps.run({ command: 'test "$X" = y', args: [], cwd: tmpdir(), env: { X: "y" }, shell: true })).toBe(0);
-    expect(await deps.run({ command: "sh", args: ["-c", "exit 3"], cwd: tmpdir() })).toBe(3);
+    expect(await deps.run({ command: 'test "$X" = y && echo unchanged x.ts', args: [], cwd: tmpdir(), env: { X: "y" }, shell: true })).toEqual({
+      code: 0,
+      output: "unchanged x.ts\n",
+    });
+    expect(await deps.run({ command: "sh", args: ["-c", "echo oops >&2; exit 3"], cwd: tmpdir() })).toEqual({ code: 3, output: "oops\n" });
   });
 
   it("forwards the server's output and stops it with SIGTERM", async () => {
     const lines: string[] = [];
-    const deps = nodeGoDeps({ ...quiet, info: (line) => lines.push(line) });
+    const deps = nodeGoDeps({ ...quiet, info: (line) => lines.push(line) }, undefined, { timings: "summary", assets: false, browser: true, color: false });
     const proc = deps.start({ command: "sh", args: ["-c", `echo '{"level":"INFO","msg":"up"}'; exec sleep 30`], cwd: tmpdir() });
-    await vi.waitFor(() => expect(lines).toEqual(["    up"]));
+    await vi.waitFor(() => expect(lines).toEqual(["  go    INFO  up"]));
     await proc.stop(5000);
     expect(await proc.exited).toBeNull();
   });

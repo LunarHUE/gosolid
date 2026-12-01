@@ -2,7 +2,8 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import type { ProxyOptions, ViteDevServer } from "vite";
+import type { Logger, ProxyOptions, ViteDevServer } from "vite";
+import { formatBrowserLog, type ResolvedLogOptions } from "./logger.js";
 import { serializeRouteManifest, type RouteManifest } from "./manifest.js";
 
 /** The HMR event the dev server sends browsers when Go reports it has restarted. */
@@ -163,6 +164,131 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
   });
 
   return { rev, invalidate };
+}
+
+/** The HMR event the dev console module sends the dev server with each browser console message. */
+export const CLIENT_LOG_EVENT = "solidgo:client-log";
+
+/** The id the client entry imports the dev console module by. */
+export const DEV_CONSOLE_ID = "virtual:solidgo/dev-console";
+
+/** What `installDevConsole` needs from `import.meta.hot`. */
+export interface DevConsoleHot {
+  readonly send: (event: string, data: { level: string; message: string }) => void;
+}
+
+/** The parts of an `error` or `unhandledrejection` event `installDevConsole` reads. */
+export interface DevConsoleEvent {
+  readonly error?: unknown;
+  readonly message?: string;
+  readonly reason?: unknown;
+}
+
+/** What `installDevConsole` patches: `globalThis` in the browser. */
+export interface DevConsoleScope {
+  [guard: symbol]: unknown;
+  console: Record<string, ((...args: unknown[]) => void) | undefined>;
+  readonly addEventListener?: (type: string, listener: (event: DevConsoleEvent) => void) => void;
+}
+
+/**
+ * Runs in the browser. Wraps `console.*` so every call still reaches
+ * DevTools and is also sent to the dev server, and forwards uncaught errors
+ * and unhandled rejections. A second run on the same scope does nothing.
+ * It is sent to the browser as source text, so it must not reference
+ * anything outside itself.
+ */
+export function installDevConsole(hot: DevConsoleHot | undefined, mode: true | "errors", scope: DevConsoleScope): void {
+  const guard = Symbol.for("solidgo.devConsole");
+  if (hot === undefined || scope[guard] === true) return;
+  scope[guard] = true;
+  const limit = 50;
+  const plain = (value: unknown, depth: number, seen: readonly object[]): unknown => {
+    if (typeof value === "bigint") return `${value}n`;
+    if (typeof value === "function") return `[Function ${value.name === "" ? "anonymous" : value.name}]`;
+    if (typeof value === "symbol") return value.toString();
+    if (typeof value !== "object" || value === null) return value;
+    if (seen.includes(value)) return "[Circular]";
+    if (value instanceof Error) return `${value.name}: ${value.message}`;
+    if (depth >= 3) return Array.isArray(value) ? "[Array]" : "[Object]";
+    const next = [...seen, value];
+    if (Array.isArray(value)) return value.slice(0, limit).map((item) => plain(item, depth + 1, next));
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value).slice(0, limit)) {
+      try {
+        const item: unknown = Reflect.get(value, key);
+        out[key] = plain(item, depth + 1, next);
+      } catch {
+        out[key] = "[Unreadable]";
+      }
+    }
+    return out;
+  };
+  const show = (value: unknown): string => {
+    if (typeof value === "string") return value;
+    if (value instanceof Error) {
+      const head = `${value.name}: ${value.message}`;
+      const stack = value.stack ?? "";
+      return stack === "" ? head : stack.includes(head) ? stack : `${head}\n${stack}`;
+    }
+    if (typeof value !== "object" || value === null) return String(plain(value, 0, []));
+    const tag = (value as { tagName?: unknown }).tagName;
+    if (typeof tag === "string") return `<${tag.toLowerCase()}>`;
+    try {
+      return JSON.stringify(plain(value, 0, [])) ?? "";
+    } catch {
+      return Object.prototype.toString.call(value);
+    }
+  };
+  let sending = false;
+  const send = (level: string, args: readonly unknown[]): void => {
+    // Something hot.send logs must not come back here.
+    if (sending) return;
+    sending = true;
+    try {
+      hot.send("solidgo:client-log", { level, message: args.map(show).join(" ") });
+    } catch {
+      // The socket is gone; DevTools still has the message.
+    } finally {
+      sending = false;
+    }
+  };
+  const levels = mode === "errors" ? ["warn", "error"] : ["log", "info", "warn", "error"];
+  for (const level of levels) {
+    const original = scope.console[level];
+    if (typeof original !== "function") continue;
+    scope.console[level] = function (this: unknown, ...args: unknown[]) {
+      original.apply(this, args);
+      send(level, args);
+    };
+  }
+  scope.addEventListener?.("error", (event) => {
+    send("error", [`Uncaught ${show(event.error ?? event.message)}`]);
+  });
+  scope.addEventListener?.("unhandledrejection", (event) => {
+    send("error", [`Unhandled rejection: ${show(event.reason)}`]);
+  });
+}
+
+/** The source of `virtual:solidgo/dev-console` for `mode`. */
+export function devConsoleModule(mode: true | "errors"): string {
+  return `(${installDevConsole.toString()})(import.meta.hot, ${JSON.stringify(mode)}, globalThis);\n`;
+}
+
+/**
+ * A handler for `solidgo:client-log` that prints each message, formatted
+ * with `formatBrowserLog`, through `logger`. Malformed messages are dropped.
+ */
+export function browserLogHandler(logger: Pick<Logger, "info" | "warn" | "error">, log: ResolvedLogOptions): (payload: unknown) => void {
+  return (payload) => {
+    const line = formatBrowserLog(payload, log);
+    if (line !== undefined) logger[line.level](line.text);
+  };
+}
+
+/** Prints what the dev console module sends over the HMR socket through the dev server's logger. */
+export function installBrowserLog(server: ViteDevServer, log: ResolvedLogOptions): void {
+  server.ws.on(CLIENT_LOG_EVENT, browserLogHandler(server.config.logger, log));
 }
 
 /** Runs a shell command and resolves with its exit code. */

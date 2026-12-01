@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ViteDevServer } from "vite";
 import { codegenWatch, createCodegenRunner, type CodegenRunner } from "./dev.js";
-import { formatGoLine, formatStep, resolveLogOptions, type ResolvedLogOptions } from "./logger.js";
+import { formatDone, formatEvent, formatGoLine, formatMs, resolveLogOptions, type LogMark, type ResolvedLogOptions } from "./logger.js";
 
 /** How the dev server builds, runs and restarts the Go server. */
 export interface SolidGoGoOptions {
@@ -62,10 +62,17 @@ export interface GoProcess {
   readonly kill: (signal: NodeJS.Signals) => void;
 }
 
+/** How a command run to completion went. */
+export interface RunResult {
+  readonly code: number;
+  /** Everything it wrote to stdout and stderr. */
+  readonly output: string;
+}
+
 /** What the supervisor runs commands with. Tests swap in fakes. */
 export interface GoDevDeps {
-  /** Runs a command to completion and resolves with its exit code. */
-  readonly run: (cmd: GoCommand) => Promise<number>;
+  /** Runs a command to completion, capturing its output. */
+  readonly run: (cmd: GoCommand) => Promise<RunResult>;
   /** Starts the Go server. */
   readonly start: (cmd: GoCommand) => GoProcess;
   /** Whether `solidgo` is on the `PATH`. */
@@ -73,8 +80,6 @@ export interface GoDevDeps {
   readonly info: (message: string) => void;
   readonly warn: (message: string) => void;
   readonly error: (message: string) => void;
-  /** Reports a step that succeeded, such as `go build`, with what it wrote and how long it took in milliseconds. */
-  readonly step?: (name: string, target: string, ms: number) => void;
 }
 
 /** The `go` options with every default filled in and paths made absolute. */
@@ -139,6 +144,8 @@ export interface GoDevOptions {
   readonly genOut: string;
   /** How long to wait for more changes before rebuilding, in milliseconds. Defaults to 100. */
   readonly delay?: number;
+  /** Whether lifecycle lines are colored. Defaults to no color. */
+  readonly log?: Pick<ResolvedLogOptions, "color">;
 }
 
 /** What `createGoDev` returns. */
@@ -147,8 +154,8 @@ export interface GoDev {
   readonly matches: (file: string) => boolean;
   /** The folders to watch. */
   readonly dirs: readonly string[];
-  /** Asks for codegen, a build and a restart once changes settle. */
-  readonly trigger: () => void;
+  /** Asks for codegen, a build and a restart once changes settle. `file` is the change that asked, for the log. */
+  readonly trigger: (file?: string) => void;
   /** Resolves once no rebuild is waiting or in progress. */
   readonly idle: () => Promise<void>;
   /** Stops the Go server and cancels a rebuild that hasn't started. */
@@ -175,6 +182,13 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
 
   let server: GoProcess | undefined;
   let closed = false;
+  // Whether a server has ever started, so a rebuild says restarted.
+  let ran = false;
+  // The first change since the last cycle began, named when the next one starts.
+  let pendingFile: string | undefined;
+  const log = options.log ?? { color: false };
+  const line = (mark: LogMark, text: string): string => formatEvent("go", mark, text, log);
+  const binary = join(go.dir, SERVER_BINARY);
 
   const genCommand = (): GoCommand | undefined => {
     if (go.gen === false) return undefined;
@@ -185,19 +199,34 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
       : { command: "go", args: ["run", "github.com/lunarhue/solidgo/go/cmd/solidgo", ...flags], cwd: go.dir };
   };
 
-  const step = async (name: string, cmd: GoCommand, target = ""): Promise<boolean> => {
+  /** Runs cmd, and on failure logs a red header with its output below, untouched. */
+  const step = async (name: string, cmd: GoCommand): Promise<RunResult | undefined> => {
     try {
-      const started = performance.now();
-      const code = await deps.run(cmd);
-      if (code === 0) {
-        deps.step?.(name, target, performance.now() - started);
-        return true;
-      }
-      deps.error(`solidgo: ${name} exited with code ${code}.`);
+      const result = await deps.run(cmd);
+      if (result.code === 0) return result;
+      const output = result.output.trimEnd();
+      deps.error(line("✗", `${name} failed (exit ${result.code})`) + (output === "" ? "" : `\n${output}`));
     } catch (error) {
-      deps.error(`solidgo: ${name} failed: ${error instanceof Error ? error.message : String(error)}`);
+      deps.error(line("✗", `${name} failed: ${error instanceof Error ? error.message : String(error)}`));
     }
-    return false;
+    return undefined;
+  };
+
+  const gen = async (): Promise<void> => {
+    const cmd = genCommand();
+    if (cmd === undefined) return;
+    const started = performance.now();
+    const result = await step(go.gen === true ? "gen" : "codegen", cmd);
+    if (result === undefined) return;
+    const ms = performance.now() - started;
+    if (go.gen !== true) {
+      const output = result.output.trimEnd();
+      deps.info(formatDone("go", "codegen", ms, log) + (output === "" ? "" : `\n${output}`));
+      return;
+    }
+    // solidgo gen prints "unchanged <file>" or "wrote <file>".
+    const unchanged = /^unchanged /m.test(result.output);
+    deps.info(formatDone("go", unchanged ? "gen unchanged" : `gen ${relative(root, options.genOut)}`, ms, log));
   };
 
   const stopServer = async (): Promise<void> => {
@@ -206,18 +235,25 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
     if (old !== undefined) await old.stop(STOP_TIMEOUT);
   };
 
+  // The runner never overlaps cycles, so announcing here keeps each
+  // "rebuilding" line next to the result of the build it names.
   const cycle = async (): Promise<number> => {
-    const gen = genCommand();
-    if (gen !== undefined) await step(go.gen === true ? "go gen" : "codegen", gen, go.gen === true ? relative(root, options.genOut) : "");
+    const file = pendingFile;
+    pendingFile = undefined;
+    const began = performance.now();
+    if (go.external === undefined && !closed) {
+      const why = file === undefined ? "" : ` (${relative(root, file)})`;
+      deps.info(ran ? `\n${line("○", `rebuilding${why}...`)}` : line("○", `building ${relative(root, binary)}...`));
+    }
+    await gen();
     if (go.external !== undefined || closed) return 0;
-    const binary = join(go.dir, SERVER_BINARY);
     try {
       mkdirSync(dirname(binary), { recursive: true });
     } catch {
       // go build reports a folder it can't write to.
     }
-    if (!(await step("go build", { command: "go", args: ["build", "-o", binary, pkgTarget(go.pkg)], cwd: go.dir }, relative(root, binary)))) {
-      deps.error(server === undefined ? "solidgo: waiting for a change to try again." : "solidgo: the previous Go server keeps running.");
+    if ((await step("build", { command: "go", args: ["build", "-o", binary, pkgTarget(go.pkg)], cwd: go.dir })) === undefined) {
+      deps.info(line("○", server === undefined ? "waiting for a change to try again" : "the previous server keeps running"));
       return 0;
     }
     if (closed) return 0;
@@ -229,21 +265,28 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
       env: { SOLIDGO_DEV: options.devUrl, SOLIDGO_LOG_FORMAT: "json" },
     });
     server = started;
-    deps.info(`solidgo: started the Go server, proxied at ${goTarget(go)}`);
+    const took = formatMs(performance.now() - began);
+    deps.info(ran ? line("✓", `restarted in ${took}`) : line("✓", `ready in ${took}  (${goTarget(go)})`));
+    ran = true;
     void started.exited.then((code) => {
       if (server === started) {
         server = undefined;
-        deps.error(`solidgo: the Go server exited with code ${code ?? "null"}; waiting for a change.`);
+        deps.error(line("✗", `server exited with code ${code ?? "null"}, waiting for a change`));
       }
     });
     return 0;
+  };
+
+  const trigger = (file?: string): void => {
+    pendingFile ??= file;
+    runner.trigger();
   };
 
   const runner: CodegenRunner = createCodegenRunner({ command: "go", cwd: go.dir, delay: options.delay ?? 100, run: cycle });
   return {
     matches,
     dirs: watch.dirs,
-    trigger: runner.trigger,
+    trigger,
     idle: runner.idle,
     async close() {
       closed = true;
@@ -286,11 +329,11 @@ const env = (cmd: GoCommand): NodeJS.ProcessEnv => ({ ...process.env, ...cmd.env
 
 /**
  * Runs commands and the Go server as child processes, logging through
- * `log`. The server's output goes line by line to `render`, which by
- * default formats it with `formatGoLine` and logs it through `log`.
+ * `log`. A command's output is captured, not printed. The server's output
+ * goes line by line to `render`, which by default formats it with
+ * `formatGoLine` and logs it through `log`.
  */
-export function nodeGoDeps(log: Pick<GoDevDeps, Level>, render?: (line: string) => void): GoDevDeps {
-  const options = resolveLogOptions();
+export function nodeGoDeps(log: Pick<GoDevDeps, Level>, render?: (line: string) => void, options: ResolvedLogOptions = resolveLogOptions()): GoDevDeps {
   const show =
     render ??
     ((line: string) => {
@@ -302,9 +345,15 @@ export function nodeGoDeps(log: Pick<GoDevDeps, Level>, render?: (line: string) 
     hasSolidgo: () => (process.env.PATH ?? "").split(delimiter).some((dir) => dir !== "" && existsSync(join(dir, process.platform === "win32" ? "solidgo.exe" : "solidgo"))),
     run: (cmd) =>
       new Promise((done, fail) => {
-        const child = spawn(cmd.command, cmd.shell === true ? [] : [...cmd.args], { cwd: cmd.cwd, env: env(cmd), shell: cmd.shell === true, stdio: "inherit" });
+        const child = spawn(cmd.command, cmd.shell === true ? [] : [...cmd.args], { cwd: cmd.cwd, env: env(cmd), shell: cmd.shell === true, stdio: ["ignore", "pipe", "pipe"] });
+        let output = "";
+        const collect = (chunk: string): void => {
+          output += chunk;
+        };
+        child.stdout.setEncoding("utf8").on("data", collect);
+        child.stderr.setEncoding("utf8").on("data", collect);
         child.on("error", fail);
-        child.on("close", (code) => done(code ?? 1));
+        child.on("close", (code) => done({ code: code ?? 1, output }));
       }),
     start(cmd) {
       const child = spawn(cmd.command, [...cmd.args], { cwd: cmd.cwd, env: env(cmd), detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
@@ -312,7 +361,7 @@ export function nodeGoDeps(log: Pick<GoDevDeps, Level>, render?: (line: string) 
       forwardLines(child.stderr, show);
       const exited = new Promise<number | null>((done) => {
         child.on("error", (err) => {
-          log.error(`solidgo: starting the Go server failed: ${err.message}`);
+          log.error(formatEvent("go", "✗", `starting the server failed: ${err.message}`, options));
           done(null);
         });
         child.on("exit", (code) => done(code));
@@ -344,28 +393,26 @@ export function nodeGoDeps(log: Pick<GoDevDeps, Level>, render?: (line: string) 
  * Wires the Go supervisor into the dev server: it starts once Vite is
  * listening, rebuilds on watched changes, and stops the Go server when Vite
  * closes or the process gets SIGINT or SIGTERM. The Go server's JSON log
- * and each finished step print through Vite's logger, formatted with `log`.
+ * and the supervisor's own lines print through Vite's logger, without its
+ * timestamp, formatted with `log`.
  */
 export function installGoDev(server: ViteDevServer, go: ResolvedGoOptions, deps?: GoDevDeps, log: ResolvedLogOptions = resolveLogOptions()): void {
   const root = server.config.root;
   const logger = server.config.logger;
-  const used: GoDevDeps = deps ?? {
-    ...nodeGoDeps(
+  const used: GoDevDeps =
+    deps ??
+    nodeGoDeps(
       {
-        info: (message) => logger.info(message, { timestamp: true }),
-        warn: (message) => logger.warn(message, { timestamp: true }),
-        error: (message) => logger.error(message, { timestamp: true }),
+        info: (message) => logger.info(message),
+        warn: (message) => logger.warn(message),
+        error: (message) => logger.error(message),
       },
-      (line) => {
-        const out = formatGoLine(line, log);
-        if (out !== undefined) logger[out.level](out.text);
-      },
-    ),
-    step: (name, target, ms) => logger.info(formatStep(name, target, ms, log)),
-  };
+      undefined,
+      log,
+    );
   const http = server.httpServer;
   if (http === null) {
-    used.error("solidgo: the go option needs Vite's own HTTP server; it does nothing in middleware mode.");
+    used.error(formatEvent("go", "✗", "the go option needs Vite's own HTTP server, so it does nothing in middleware mode", log));
     return;
   }
   let dev: GoDev | undefined;
@@ -382,14 +429,15 @@ export function installGoDev(server: ViteDevServer, go: ResolvedGoOptions, deps?
     const address = http.address();
     if (address === null || typeof address === "string") return;
     const devUrl = devUrlFor(address);
-    dev = createGoDev({ root, go, devUrl, genOut: resolve(root, "src/capabilities.gen.ts") }, used);
+    dev = createGoDev({ root, go, devUrl, genOut: resolve(root, "src/capabilities.gen.ts"), log }, used);
     server.watcher.add([...dev.dirs]);
     const changed = (file: string): void => {
-      if (dev?.matches(resolve(root, file)) === true) dev.trigger();
+      const path = resolve(root, file);
+      if (dev?.matches(path) === true) dev.trigger(path);
     };
     server.watcher.on("add", changed).on("change", changed).on("unlink", changed);
     process.on("SIGINT", onSignal).on("SIGTERM", onSignal).on("exit", onExit);
-    if (go.external !== undefined) used.info(`solidgo: proxying to the Go server at ${go.external}; run it with SOLIDGO_DEV=${devUrl}`);
+    if (go.external !== undefined) used.info(formatEvent("go", "○", `proxying to ${go.external}, run it with SOLIDGO_DEV=${devUrl}`, log));
     dev.trigger();
   };
   if (http.listening) begin();

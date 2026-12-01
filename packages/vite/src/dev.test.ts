@@ -1,10 +1,24 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { createServer, type ViteDevServer } from "vite";
+import { createBuilder, createServer, type Logger, type Plugin, type ViteDevServer } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { codegenWatch, createCodegenRunner, globToRegExp, goServerProxy, SERVER_RESTARTED_EVENT, type RunCommand } from "./dev.js";
+import {
+  CLIENT_LOG_EVENT,
+  codegenWatch,
+  createCodegenRunner,
+  DEV_CONSOLE_ID,
+  devConsoleModule,
+  globToRegExp,
+  goServerProxy,
+  browserLogHandler,
+  installDevConsole,
+  SERVER_RESTARTED_EVENT,
+  type DevConsoleEvent,
+  type DevConsoleScope,
+  type RunCommand,
+} from "./dev.js";
 import { solidgo, type SolidGoPluginOptions } from "./index.js";
 
 interface Running {
@@ -252,5 +266,244 @@ describe("codegen watch", () => {
     const watch = codegenWatch("/app");
     expect(watch.dirs).toEqual(["/app"]);
     expect(watch.matches("/app/a/b.go")).toBe(true);
+  });
+});
+
+/** A fake browser global: a console that records calls and an event target. */
+function fakeBrowser() {
+  const calls: string[] = [];
+  const sent: { level: string; message: string }[] = [];
+  const listeners = new Map<string, (event: DevConsoleEvent) => void>();
+  const record = (level: string) => (...args: unknown[]) => calls.push(`${level} ${args.map(String).join(" ")}`);
+  const scope: DevConsoleScope = {
+    console: { log: record("log"), info: record("info"), warn: record("warn"), error: record("error"), debug: record("debug") },
+    addEventListener: (type, listener) => listeners.set(type, listener),
+  };
+  const hot = { send: (event: string, data: { level: string; message: string }) => sent.push(event === CLIENT_LOG_EVENT ? data : { level: "?", message: event }) };
+  const call = (level: string, ...args: unknown[]): void => scope.console[level]?.(...args);
+  const fire = (type: string, event: DevConsoleEvent): void => listeners.get(type)?.(event);
+  return { calls, sent, scope, hot, call, fire };
+}
+
+describe("dev console", () => {
+  it("forwards every console level and still calls the original", () => {
+    const browser = fakeBrowser();
+    installDevConsole(browser.hot, true, browser.scope);
+    browser.call("log", "clicked machine", "m1");
+    browser.call("info", 1, true, null, undefined, 2n);
+    browser.call("warn", "hydration mismatch on", { tagName: "SPAN" });
+    browser.call("error", new TypeError("cannot read properties of undefined"));
+    browser.call("debug", "quiet");
+    expect(browser.calls).toEqual([
+      "log clicked machine m1",
+      "info 1 true null undefined 2",
+      "warn hydration mismatch on [object Object]",
+      "error TypeError: cannot read properties of undefined",
+      "debug quiet",
+    ]);
+    expect(browser.sent.map((item) => item.level)).toEqual(["log", "info", "warn", "error"]);
+    expect(browser.sent.slice(0, 3).map((item) => item.message)).toEqual(["clicked machine m1", "1 true null undefined 2n", "hydration mismatch on <span>"]);
+    expect(browser.sent[3]?.message).toMatch(/^TypeError: cannot read properties of undefined\n\s+at /);
+  });
+
+  it("serializes objects shallowly and survives cycles", () => {
+    const browser = fakeBrowser();
+    installDevConsole(browser.hot, true, browser.scope);
+    const loop: Record<string, unknown> = { id: "m1", fn: Math.max, deep: { a: { b: { c: { d: 1 } } } }, list: [1, [2, [3, [4]]]] };
+    loop.self = loop;
+    browser.call("log", loop);
+    expect(JSON.parse(browser.sent[0]?.message ?? "")).toEqual({
+      id: "m1",
+      fn: "[Function max]",
+      deep: { a: { b: "[Object]" } },
+      list: [1, [2, "[Array]"]],
+      self: "[Circular]",
+    });
+    const trap = { get boom(): never {
+      throw new Error("no");
+    } };
+    browser.call("log", trap);
+    expect(browser.sent[1]?.message).toBe('{"boom":"[Unreadable]"}');
+  });
+
+  it("forwards only warnings and errors in errors mode", () => {
+    const browser = fakeBrowser();
+    installDevConsole(browser.hot, "errors", browser.scope);
+    browser.call("log", "a");
+    browser.call("info", "b");
+    browser.call("warn", "c");
+    browser.call("error", "d");
+    expect(browser.calls).toEqual(["log a", "info b", "warn c", "error d"]);
+    expect(browser.sent).toEqual([
+      { level: "warn", message: "c" },
+      { level: "error", message: "d" },
+    ]);
+  });
+
+  it("forwards uncaught errors and unhandled rejections", () => {
+    const browser = fakeBrowser();
+    installDevConsole(browser.hot, "errors", browser.scope);
+    const error = new Error("boom");
+    error.stack = "Error: boom\n    at x (a.ts:1:1)";
+    browser.fire("error", { error, message: "Uncaught Error: boom" });
+    browser.fire("error", { message: "Script error." });
+    browser.fire("unhandledrejection", { reason: "nope" });
+    expect(browser.sent).toEqual([
+      { level: "error", message: "Uncaught Error: boom\n    at x (a.ts:1:1)" },
+      { level: "error", message: "Uncaught Script error." },
+      { level: "error", message: "Unhandled rejection: nope" },
+    ]);
+  });
+
+  it("wraps the console once however often it runs", () => {
+    const browser = fakeBrowser();
+    installDevConsole(browser.hot, true, browser.scope);
+    const wrapped = browser.scope.console.log;
+    installDevConsole(browser.hot, true, browser.scope);
+    expect(browser.scope.console.log).toBe(wrapped);
+    browser.call("log", "once");
+    expect(browser.sent).toEqual([{ level: "log", message: "once" }]);
+    expect(browser.calls).toEqual(["log once"]);
+  });
+
+  it("does nothing without import.meta.hot and survives a broken socket", () => {
+    const browser = fakeBrowser();
+    installDevConsole(undefined, true, browser.scope);
+    browser.call("log", "a");
+    expect(browser.sent).toEqual([]);
+    installDevConsole({ send: () => {
+      throw new Error("closed");
+    } }, true, browser.scope);
+    browser.call("log", "b");
+    expect(browser.calls).toEqual(["log a", "log b"]);
+  });
+
+  it("ships as source that runs on its own", () => {
+    const source = devConsoleModule("errors");
+    expect(source).toContain("import.meta.hot");
+    expect(source).toContain(JSON.stringify(CLIENT_LOG_EVENT));
+    const browser = fakeBrowser();
+    // oxlint-disable-next-line typescript/no-implied-eval
+    new Function("hot", "globalThis", source.replace("import.meta.hot", "hot"))(browser.hot, browser.scope);
+    browser.call("log", "skip");
+    browser.call("warn", "sent");
+    expect(browser.sent).toEqual([{ level: "warn", message: "sent" }]);
+  });
+});
+
+describe("browser log", () => {
+  it("prints what the browser sends and drops malformed messages", () => {
+    const lines: string[] = [];
+    const logger: Pick<Logger, "info" | "warn" | "error"> = {
+      info: (msg) => lines.push(`info ${msg}`),
+      warn: (msg) => lines.push(`warn ${msg}`),
+      error: (msg) => lines.push(`error ${msg}`),
+    };
+    const handle = browserLogHandler(logger, { timings: "summary", assets: false, browser: "errors", color: false });
+    handle({ level: "log", message: "hidden" });
+    handle({ level: "warn", message: "hydration mismatch on <span>" });
+    handle({ level: "error", message: "TypeError: x" });
+    handle(null);
+    handle({ level: "error" });
+    expect(lines).toEqual(["warn   web   WARN  hydration mismatch on <span>", "error   web   ERROR TypeError: x"]);
+  });
+
+  it("listens on the HMR socket unless browser is false", async () => {
+    for (const browser of [true, "errors", false] as const) {
+      let on: { readonly mock: { readonly calls: readonly (readonly unknown[])[] } } | undefined;
+      const spy: Plugin = {
+        name: "spy",
+        enforce: "pre",
+        configureServer(server) {
+          on = vi.spyOn(server.ws, "on");
+        },
+      };
+      const server = await createServer({
+        root: tmpdir(),
+        configFile: false,
+        logLevel: "silent",
+        plugins: [spy, solidgo({ log: { browser } })],
+        server: { middlewareMode: true, ws: false },
+      });
+      expect(on?.mock.calls.some((call) => call[0] === CLIENT_LOG_EVENT)).toBe(browser !== false);
+      await server.close();
+    }
+  });
+});
+
+const serve = (dir: string, options: SolidGoPluginOptions): Promise<ViteDevServer> =>
+  createServer({
+    root: dir,
+    configFile: false,
+    logLevel: "silent",
+    plugins: [solidgo({ clientEntry: "src/entry-client.ts", ...options })],
+    server: { middlewareMode: true, ws: false },
+  });
+
+describe("dev console injection", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  const app = (): string => {
+    const dir = mkdtempSync(join(tmpdir(), "solidgo-console-"));
+    dirs.push(dir);
+    write(dir, "src/entry-client.ts", `console.log("hi");\n`);
+    write(dir, "src/other.ts", `export const x = 1;\n`);
+    write(dir, "src/entry-server.ts", `(globalThis as Record<string, unknown>).__render = () => "ok";\n`);
+    return dir;
+  };
+
+  it("imports the dev console from the client entry only", async () => {
+    const server = await serve(app(), { log: { browser: "errors" } });
+    const http = createHttpServer(server.middlewares);
+    try {
+      await new Promise<void>((done) => http.listen(0, "127.0.0.1", done));
+      const address = http.address();
+      if (address === null || typeof address === "string") throw new Error("the test server has no port");
+      // The way a browser loads them.
+      const get = async (path: string): Promise<string> => (await fetch(`http://127.0.0.1:${address.port}${path}`)).text();
+      const entryModule = await get("/src/entry-client.ts");
+      expect(entryModule).toMatch(/^import "\/@id\/__x00__virtual:solidgo\/dev-console";\s*console\.log\("hi"\);/);
+      expect(await get("/src/other.ts")).not.toContain(DEV_CONSOLE_ID);
+      const virtual = await get(`/@id/__x00__${DEV_CONSOLE_ID}`);
+      expect(virtual).toContain('"errors"');
+      expect(virtual).toContain("solidgo.devConsole");
+      // Vite gives the module its own HMR context.
+      expect(virtual).toContain("createHotContext");
+    } finally {
+      await new Promise<void>((done) => http.close(() => done()));
+      await server.close();
+    }
+  });
+
+  it("leaves the entry alone with browser false", async () => {
+    const server = await serve(app(), { log: { browser: false } });
+    try {
+      const entryModule = await server.environments.client.transformRequest("/src/entry-client.ts");
+      expect(entryModule?.code).not.toContain(DEV_CONSOLE_ID);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("adds nothing to a build", async () => {
+    const dir = app();
+    const builder = await createBuilder({
+      root: dir,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [solidgo({ ssrEntry: "src/entry-server.ts", clientEntry: "src/entry-client.ts" })],
+    });
+    await builder.buildApp();
+    const out = join(dir, "dist");
+    const files = readdirSync(out, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".js"));
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const code = readFileSync(join(out, file), "utf8");
+      expect(code).not.toContain("solidgo.devConsole");
+      expect(code).not.toContain(CLIENT_LOG_EVENT);
+    }
   });
 });

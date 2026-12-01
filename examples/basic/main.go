@@ -51,6 +51,13 @@ func run() error {
 		return err
 	}
 	dev := os.Getenv("SOLIDGO_DEV")
+	if dev != "" {
+		// One dev logger for the app's own slog calls, the App and JS
+		// console output. Under Vite it writes JSON for the plugin to format
+		// (SOLIDGO_LOG_FORMAT=json); run by hand, it writes the same aligned
+		// lines itself.
+		slog.SetDefault(slog.New(solidgo.NewDevHandler(os.Stderr, solidgo.DevLogOptions{})))
+	}
 	if *buildID == "" {
 		// In dev, dist/ may hold an old prod build, so its hash would name the wrong build.
 		if dev != "" {
@@ -60,7 +67,7 @@ func run() error {
 		}
 	}
 
-	opts := []solidgo.Option{solidgo.WithBuildID(*buildID)}
+	opts := []solidgo.Option{solidgo.WithBuildID(*buildID), solidgo.WithLogger(slog.Default())}
 	if dev != "" {
 		// solidgo dev: Vite serves the client, routes.json and ssr.js live.
 		web = nil
@@ -103,7 +110,6 @@ func run() error {
 			slog.Warn("telling Vite the server is up", "err", err)
 		}
 	}
-	slog.Info("listening", "addr", "http://"+ln.Addr().String(), "build", *buildID)
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
@@ -111,7 +117,7 @@ func run() error {
 }
 
 func newRuntime(bundle []byte) (solidgo.Runtime, error) {
-	return quickjs.New(quickjs.Config{Bundle: bundle})
+	return quickjs.New(quickjs.Config{Bundle: bundle, Logger: slog.Default()})
 }
 
 // hashBuild names the embedded build by its server bundle and route

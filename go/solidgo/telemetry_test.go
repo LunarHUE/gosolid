@@ -286,14 +286,14 @@ func TestDevHandlerTimings(t *testing.T) {
 		timings, target, user string
 		want                  string
 	}{
-		{solidgo.TimingsSummary, "/_data?path=/machines/m2", "ada", `^  DATA /machines/m2 200 in \d+ms \(auth: \d+ms, data: \d+ms\)\n$`},
-		{"", "/_data?path=/machines/m2", "ada", `^  DATA /machines/m2 200 in \d+ms \(auth: \d+ms, data: \d+ms\)\n$`},
-		{solidgo.TimingsRender, "/_data?path=/machines/m2", "ada", `^  DATA /machines/m2 200 in \d+ms \(data: \d+ms\)\n$`},
-		{solidgo.TimingsDetailed, "/_data?path=/machines/m2", "ada", `^  DATA /machines/m2 200 in \d+ms \(auth: \d+ms, summary: \d+ms, data: \d+ms\)\n$`},
-		{solidgo.TimingsOff, "/_data?path=/machines/m2", "ada", `^  DATA /machines/m2 200 in \d+ms\n$`},
-		{solidgo.TimingsSummary, "/machines/m1", "ada", `^  GET  /machines/m1 200 in \d+ms \(auth: \d+ms, shell: \d+ms, render: \d+ms\)\n$`},
-		{solidgo.TimingsSummary, "/_data?path=/admin", "", `^  DATA /admin 403 in \d+ms \(auth: 403\)\n$`},
-		{solidgo.TimingsRender, "/machines/m1", "", `^  GET  /machines/m1 302 in \d+ms \(auth: -> /login\?next=/machines/m1\)\n$`},
+		{solidgo.TimingsSummary, "/_data?path=/machines/m2", "ada", `^  http  DATA  /machines/m2   200 in \d+ms +\(auth: \d+ms, data: \d+ms\)\n$`},
+		{"", "/_data?path=/machines/m2", "ada", `^  http  DATA  /machines/m2   200 in \d+ms +\(auth: \d+ms, data: \d+ms\)\n$`},
+		{solidgo.TimingsRender, "/_data?path=/machines/m2", "ada", `^  http  DATA  /machines/m2   200 in \d+ms +\(data: \d+ms\)\n$`},
+		{solidgo.TimingsDetailed, "/_data?path=/machines/m2", "ada", `^  http  DATA  /machines/m2   200 in \d+ms +\(auth: \d+ms, summary: \d+ms, data: \d+ms\)\n$`},
+		{solidgo.TimingsOff, "/_data?path=/machines/m2", "ada", `^  http  DATA  /machines/m2   200 in \d+ms\n$`},
+		{solidgo.TimingsSummary, "/machines/m1", "ada", `^  http  GET   /machines/m1   200 in \d+ms +\(auth: \d+ms, shell: \d+ms, render: \d+ms\)\n$`},
+		{solidgo.TimingsSummary, "/_data?path=/admin", "", `^  http  DATA  /admin         403 in \d+ms +\(auth: 403\)\n$`},
+		{solidgo.TimingsRender, "/machines/m1", "", `^  http  GET   /machines/m1   302 in \d+ms +\(auth: -> /login\?next=/machines/m1\)\n$`},
 		{solidgo.TimingsSummary, "/_client/client.js", "", `^$`},
 	} {
 		got := devLog(t, solidgo.DevLogOptions{Timings: tc.timings, Color: solidgo.ColorNever}, tc.target, tc.user)
@@ -305,7 +305,7 @@ func TestDevHandlerTimings(t *testing.T) {
 
 func TestDevHandlerAssets(t *testing.T) {
 	got := devLog(t, solidgo.DevLogOptions{Assets: true, Color: solidgo.ColorNever}, "/_client/client.js", "")
-	if !strings.HasPrefix(got, "  GET  /_client/client.js 200 in ") {
+	if !strings.HasPrefix(got, "  http  GET   /_client/client.js 200 in ") {
 		t.Errorf("got %q", got)
 	}
 }
@@ -362,7 +362,48 @@ func TestDevHandlerPlainRecords(t *testing.T) {
 	var buf bytes.Buffer
 	l := slog.New(solidgo.NewDevHandler(&buf, solidgo.DevLogOptions{Color: solidgo.ColorNever})).With("app", "demo").WithGroup("db")
 	l.Warn("slow query", "ms", 12, "sql", "select 1")
-	if got, want := buf.String(), "  ⚠ slow query app=demo db.ms=12 db.sql=\"select 1\"\n"; got != want {
+	if got, want := buf.String(), "  go    WARN  slow query  app=demo db.ms=12 db.sql=\"select 1\"\n"; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestDevHandlerSources(t *testing.T) {
+	t.Setenv("SOLIDGO_LOG_FORMAT", "")
+	var buf bytes.Buffer
+	l := slog.New(solidgo.NewDevHandler(&buf, solidgo.DevLogOptions{Color: solidgo.ColorNever}))
+	l.Info("listening", "addr", "http://127.0.0.1:8080", "build", "dev")
+	l.Error("boom")
+	l.Info(solidgo.SSRReadyMessage, "routes", 6, "ms", 99.2)
+	l.Info("js console", "message", "hello world", "source", "ssr")
+	l.With("source", "ssr").Warn("js console", "message", "deprecated prop used")
+	l.Info("loader failed", "source", "ssr", "key", "summary")
+	want := strings.Join([]string{
+		"  go    INFO  listening  addr=http://127.0.0.1:8080 build=dev",
+		"  go    ERROR boom",
+		"  ssr   ✓ ready 6 routes in 99ms",
+		"  ssr   LOG   hello world",
+		"  ssr   WARN  deprecated prop used",
+		"  ssr   LOG   loader failed  key=summary",
+		"",
+	}, "\n")
+	if got := buf.String(); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestDevHandlerBadgeColors(t *testing.T) {
+	t.Setenv("SOLIDGO_LOG_FORMAT", "")
+	t.Setenv("NO_COLOR", "")
+	var buf bytes.Buffer
+	l := slog.New(solidgo.NewDevHandler(&buf, solidgo.DevLogOptions{Color: solidgo.ColorAlways}))
+	l.Warn("slow")
+	l.Info("js console", "message", "hi", "source", "ssr")
+	for _, want := range []string{"  \x1b[34mgo\x1b[0m    \x1b[33mWARN\x1b[0m  slow\n", "  \x1b[35mssr\x1b[0m   \x1b[2mLOG\x1b[0m   hi\n"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("got %q, want it to contain %q", buf.String(), want)
+		}
+	}
+	if got := devLog(t, solidgo.DevLogOptions{Color: solidgo.ColorAlways}, "/machines/m1", ""); !strings.HasPrefix(got, "  \x1b[33mhttp\x1b[0m") {
+		t.Errorf("a redirect's badge isn't yellow: %q", got)
 	}
 }

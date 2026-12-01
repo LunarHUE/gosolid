@@ -404,7 +404,7 @@ func (r *Runtime) hostLog(arg string) (string, error) {
 	case "error":
 		level = slog.LevelError
 	}
-	r.log.Log(context.Background(), level, "js console", "message", m.Msg)
+	r.log.LogAttrs(context.Background(), level, "js console", slog.String("message", m.Msg), slog.String("source", "ssr"))
 	return "", nil
 }
 
