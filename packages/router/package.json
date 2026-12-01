@@ -2,7 +2,7 @@
   "name": "@lunarhue/solidgo",
   "license": "MIT",
   "version": "0.1.0",
-  "description": "The Solid 2 router and route authoring API for SolidGo.",
+  "description": "The Solid 2 router, route authoring API and server and client entries for SolidGo.",
   "keywords": [
     "solid",
     "solid-js",
@@ -40,6 +40,16 @@
       "@lunarhue/source": "./src/router.ts",
       "types": "./dist/router.d.ts",
       "default": "./dist/router.js"
+    },
+    "./server": {
+      "@lunarhue/source": "./src/server.ts",
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    },
+    "./client": {
+      "@lunarhue/source": "./src/client.ts",
+      "types": "./dist/client.d.ts",
+      "default": "./dist/client.js"
     },
     "./package.json": "./package.json"
   },
@@ -82,7 +92,19 @@
       "name": "./router",
       "path": "dist/router.js",
       "import": "*",
-      "limit": "8 kB"
+      "limit": "8.75 kB"
+    },
+    {
+      "name": "./server",
+      "path": "dist/server.js",
+      "import": "*",
+      "limit": "8.75 kB"
+    },
+    {
+      "name": "./client",
+      "path": "dist/client.js",
+      "import": "*",
+      "limit": "9 kB"
     }
   ]
 }
