@@ -36,16 +36,20 @@ import {
   assetsModule,
   buildAssets,
   devAssets,
+  devAssetsModule,
+  devStyles,
   devUrl,
   ENTRY_CLIENT_ID,
   ENTRY_SERVER_ID,
   entryClientModule,
   entryServerModule,
+  fillDevAssets,
   readManifest,
   ROUTES_ID,
   routesModule,
   VIRTUAL_IDS,
   type AppModules,
+  type DevStyleGraph,
 } from "./virtual.js";
 
 export {
@@ -89,6 +93,8 @@ export {
   ASSETS_ID,
   buildAssets,
   devAssets,
+  devStyles,
+  devStyleUrl,
   ENTRY_CLIENT_ID,
   ENTRY_SERVER_ID,
   entryClientModule,
@@ -97,6 +103,8 @@ export {
   routesModule,
   type AppModules,
   type ClientAssets,
+  type DevStyleGraph,
+  type DevStyles,
   type ManifestChunk,
   type RouteAssets,
   type ViteManifest,
@@ -267,6 +275,10 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
   const modulePath = (module: string): string => normalizePath(resolve(root, module));
   // Modules that only run in QuickJS, besides *.server.ts(x).
   const serverOnly = (): string[] => [normalizePath(appFile("root")), modulePath(build.ssrEntry)];
+  const isServerOnly = (id: string): boolean => {
+    const file = id.split("?")[0] ?? id;
+    return moduleSide(file) === "server" || serverOnly().includes(file);
+  };
   const shortPath = (file: string): string => normalizePath(relative(root, file));
   // In dev, who imported each *.client module the server resolved, for load's error.
   const clientImporters = new Map<string, string>();
@@ -347,12 +359,14 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
       }
       const config = this.environment.config;
       const client = config.consumer === "client";
+      const building = this.environment.mode === "build";
       switch (id.slice(1)) {
         case ROUTES_ID:
           // Lazy in the browser, one chunk per module; static in the one-file server bundle.
           return routesModule((scanned ??= scan()) ?? { routes: [] }, modulePath, client);
         case ASSETS_ID:
-          if (dev) return assetsModule(devAssets(clientUrl()));
+          // The dev server bundle's stylesheets are known once its chunk renders.
+          if (dev) return client || !building ? assetsModule(devAssets(clientUrl())) : devAssetsModule();
           return assetsModule(buildAssets(readManifest(resolve(root, build.outDir, CLIENT_DIR, ".vite/manifest.json")), config.base, (scanned ??= scan())));
         case ENTRY_CLIENT_ID:
           return entryClientModule(appModules(), devConsole !== false && client && !isInternal(config) ? DEV_CONSOLE_ID : undefined);
@@ -378,6 +392,16 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
       if (devConsole === false || config.consumer !== "client" || isInternal(config)) return undefined;
       if (id.split("?")[0] !== normalizePath(resolve(root, build.clientEntry))) return undefined;
       return { code: `import ${JSON.stringify(DEV_CONSOLE_ID)};${code}`, map: null };
+    },
+    // The dev server bundle links each stylesheet the browser will load,
+    // found in its own module graph, so the first request, before any
+    // browser asks Vite for the client entry, gets them too. A change to any
+    // file makes a new bundle, so the list follows added and removed imports.
+    renderChunk(code, chunk) {
+      if (!dev || this.environment.config.consumer !== "server" || this.environment.mode !== "build" || chunk.facadeModuleId === null) return undefined;
+      const graph: DevStyleGraph = { imports: (id) => this.getModuleInfo(id)?.importedIds, serverOnly: isServerOnly };
+      const filled = fillDevAssets(code, devAssets(clientUrl(), devStyles(graph, chunk.facadeModuleId, (scanned ??= scan()), modulePath, root)));
+      return filled === undefined ? undefined : { code: filled, map: null };
     },
     buildStart() {
       scanned = scan();

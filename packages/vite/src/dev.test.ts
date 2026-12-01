@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { createServer as createHttpServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { createBuilder, createServer, type Logger, type Plugin, type ViteDevServer } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -37,6 +38,26 @@ function write(dir: string, file: string, content: string): string {
 
 const page = (role: string): string => `export const meta = { auth: { role: ${JSON.stringify(role)} } };\nexport default () => null;\n`;
 const entry = (text: string): string => `Object.assign(globalThis, { render: () => ${JSON.stringify(text)} });\n`;
+
+// The assets the dev server bundle hands createServerEntry.
+const devBundleAssets = async (app: Running): Promise<{ css: string[]; routes: Record<string, { css: string[] }> }> => {
+  const res = await fetch(app.url("/__solidgo/ssr.js"));
+  const code = await res.text();
+  if (res.status !== 200) throw new Error(code);
+  const scope: { assets?: { css: string[]; routes: Record<string, { css: string[] }> } } = {};
+  runInNewContext(code, scope);
+  if (scope.assets === undefined) throw new Error("the bundle set no assets");
+  return scope.assets;
+};
+const styledEntry = [
+  `import assets from "virtual:solidgo/assets";`,
+  `import { routes } from "virtual:solidgo/routes";`,
+  `import "./root.css";`,
+  `import "./app.ts";`,
+  `globalThis.assets = assets;`,
+  `globalThis.routes = routes;`,
+  "",
+].join("\n");
 
 describe("dev endpoints", () => {
   const cleanup: (() => Promise<void> | void)[] = [];
@@ -125,6 +146,32 @@ describe("dev endpoints", () => {
     expect(next.status).toBe(200);
     expect(Number(next.headers.get("x-solidgo-ssr-rev")?.split("-")[1])).toBeGreaterThan(Number(etag.slice(1, -1).split("-")[1]));
     expect(await next.text()).toContain(`"second"`);
+  });
+
+  it("links the stylesheets the dev server bundle imports, from the first request", async () => {
+    const app = await start({
+      "src/entry-server.ts": styledEntry,
+      "src/root.css": "html { color: red; }\n",
+      "src/app.ts": `import "./app.css";\nimport "./inline.css?inline";\nimport raw from "./raw.css?raw";\nexport default raw;\n`,
+      "src/app.css": "body { margin: 0; }\n",
+      "src/inline.css": ".inline { color: blue; }\n",
+      "src/raw.css": ".raw { color: blue; }\n",
+      "src/routes/page.ts": `import "./home.css";\nexport default () => null;\n`,
+      "src/routes/home.css": ".home { color: green; }\n",
+      "src/routes/about/page.ts": `import "../../app.css";\nexport default () => null;\n`,
+    });
+    const assets = await devBundleAssets(app);
+    expect(assets.css).toEqual(["/src/app.css?direct"]);
+    expect(assets.routes).toEqual({ "/": { css: ["/src/routes/home.css?direct"], modulepreload: [] } });
+
+    // A stylesheet import added while the server runs is linked on the next bundle.
+    write(app.dir, "src/routes/about/about.css", ".about { color: red; }\n");
+    app.server.watcher.emit("change", write(app.dir, "src/routes/about/page.ts", `import "./about.css";\nexport default () => null;\n`));
+    expect((await devBundleAssets(app)).routes["/about"]).toEqual({ css: ["/src/routes/about/about.css?direct"], modulepreload: [] });
+
+    // And one removed is gone.
+    app.server.watcher.emit("change", write(app.dir, "src/app.ts", `export default "";\n`));
+    expect((await devBundleAssets(app)).css).toEqual([]);
   });
 
   it("fails routes.json when a route statically imports a *.client module", async () => {
