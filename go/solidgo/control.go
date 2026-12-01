@@ -35,6 +35,13 @@ type StatusError struct {
 
 func (e *StatusError) Error() string { return "solidgo: status " + strconv.Itoa(e.Code) }
 
+// Is matches another *StatusError with the same Code, so
+// errors.Is(solidgo.Status(404), solidgo.ErrNotFound) holds.
+func (e *StatusError) Is(target error) bool {
+	t, ok := target.(*StatusError)
+	return ok && t.Code == e.Code
+}
+
 func (e *StatusError) validate() error {
 	if e.Code < 400 || e.Code > 599 {
 		return fmt.Errorf("%w: %d, want 4xx or 5xx", ErrBadStatus, e.Code)

@@ -37,6 +37,12 @@ func isBusy(err error) bool {
 // plain 404 when the manifest has no not-found route. A later view no route
 // matches renders the not-found route without changing the status. The
 // runtime may only load the capabilities the rendered routes declare.
+//
+// Middlewares and loaders add response headers with [ResponseHeader]. A
+// loader that returns a status or redirect stop before the runtime writes
+// its first byte sets the page's status: Status(404) answers 404 with the
+// rendered page, and a redirect answers 302 with no body. A stop that
+// comes after the first byte can't change the response.
 func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	t := traceFrom(r.Context())
 	t.claim(KindSSR, "")
@@ -52,7 +58,8 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	}
 	a.timedDevSync(r.Context(), t)
 
-	ctx := r.Context()
+	ctx, headers := withResponseHeaders(r.Context())
+	r = r.WithContext(ctx)
 	status := http.StatusOK
 	loader := LoaderFunc(a.Call)
 	var contexts []map[string]any
@@ -97,6 +104,7 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 		t.update(func(ev *RequestEvent) { ev.Middleware = mwDur })
 		if err != nil {
 			t.stop(err)
+			headers.apply(w.Header())
 			a.writeChainError(w, r, err)
 			return
 		}
@@ -111,9 +119,9 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	renderStart := time.Now()
-	rw := &renderWriter{w: w, status: status, start: renderStart, trace: t}
+	rw := &renderWriter{w: w, status: status, start: renderStart, trace: t, headers: headers}
 	req := RenderRequest{URL: r.URL.RequestURI(), BuildID: a.buildID, Views: views, Contexts: contexts}
-	err = rt.Render(ctx, req, loader, rw)
+	err = rt.Render(ctx, req, rw.control.watch(loader), rw)
 	renderDur := time.Since(renderStart)
 	t.update(func(ev *RequestEvent) { ev.Render = renderDur })
 	if err == nil {
@@ -135,6 +143,18 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	}
 	if rw.committed {
 		// Headers and part of the body are out; the status can't change.
+		return
+	}
+	if code, location := rw.control.get(); code != 0 {
+		// A loader stopped the render before anything went out: answer
+		// with its status or redirect, not a 500.
+		if location != "" {
+			rw.commit()
+			return
+		}
+		w.Header().Del("Content-Type")
+		headers.apply(w.Header())
+		http.Error(w, http.StatusText(code), code)
 		return
 	}
 	w.Header().Del("Content-Type")
@@ -180,11 +200,16 @@ func (a *App) scopedLoader(matches []ViewMatch) LoaderFunc {
 }
 
 // renderWriter holds back the status until the runtime writes or flushes,
-// so a render that fails first can still become a 500 or 503.
+// so a render that fails first can still become a 500 or 503, and a loader
+// that returns a status or redirect stop first can set the status.
 type renderWriter struct {
 	w         http.ResponseWriter
 	status    int
 	committed bool
+	// redirected drops the body of a page a loader redirected.
+	redirected bool
+	headers    *ResponseHeaders
+	control    renderControl
 	// start and trace time the first flush, the streamed shell.
 	start   time.Time
 	trace   *requestTrace
@@ -192,14 +217,31 @@ type renderWriter struct {
 }
 
 func (rw *renderWriter) commit() {
-	if !rw.committed {
-		rw.committed = true
-		rw.w.WriteHeader(rw.status)
+	if rw.committed {
+		return
 	}
+	rw.committed = true
+	h := rw.w.Header()
+	if rw.headers != nil {
+		rw.headers.apply(h)
+	}
+	status := rw.status
+	if code, location := rw.control.get(); code != 0 {
+		status = code
+		if location != "" {
+			rw.redirected = true
+			h.Del("Content-Type")
+			h.Set("Location", location)
+		}
+	}
+	rw.w.WriteHeader(status)
 }
 
 func (rw *renderWriter) Write(p []byte) (int, error) {
 	rw.commit()
+	if rw.redirected {
+		return len(p), nil
+	}
 	return rw.w.Write(p)
 }
 
@@ -214,6 +256,16 @@ func (rw *renderWriter) Flush() {
 	rw.commit()
 	if f, ok := rw.w.(http.Flusher); ok {
 		f.Flush()
+	}
+}
+
+// watch wraps loader so the status and redirect stops it returns are
+// recorded.
+func (c *renderControl) watch(loader LoaderFunc) LoaderFunc {
+	return func(ctx context.Context, name string, input json.RawMessage) (any, error) {
+		v, err := loader(ctx, name, input)
+		c.observe(err)
+		return v, err
 	}
 }
 
