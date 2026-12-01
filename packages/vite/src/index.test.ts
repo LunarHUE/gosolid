@@ -165,7 +165,9 @@ describe("solidgo buildStart", () => {
       server.watcher.emit("add", page);
       expect(send).toHaveBeenCalledWith({ type: "full-reload" });
       server.watcher.emit("add", join(dir, "src/routes/about/button.tsx"));
-      expect(send).toHaveBeenCalledTimes(1);
+      // Each change also sends solidgo:source-changed; only the route makes a full reload.
+      const reloads = send.mock.calls.filter((call: readonly unknown[]) => JSON.stringify(call[0]) === JSON.stringify({ type: "full-reload" }));
+      expect(reloads).toHaveLength(1);
     });
   });
 

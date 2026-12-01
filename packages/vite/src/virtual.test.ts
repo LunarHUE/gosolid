@@ -14,9 +14,9 @@ describe("routesModule", () => {
     expect(code).toContain(`const m0 = () => import("/app/src/routes/layout.tsx");`);
     expect(code.match(/import\("\/app\/src\/routes\/layout\.tsx"\)/g)).toHaveLength(1);
     expect(code).toContain(
-      `{ id: "/machines/[id]", path: "/machines/{id}", layouts: [m0, m3], errors: [m1], page: m4 },`,
+      `{ id: "/machines/[id]", path: "/machines/{id}", layouts: [m0, m3], errors: [m1], errorLevels: [1], page: m4 },`,
     );
-    expect(code).toContain(`{ id: "not-found", path: "/_not-found", layouts: [m0], errors: [m1], page: m5 },`);
+    expect(code).toContain(`{ id: "not-found", path: "/_not-found", layouts: [m0], errors: [m1], errorLevels: [1], page: m5 },`);
   });
 
   it("imports each module statically for the server bundle", () => {

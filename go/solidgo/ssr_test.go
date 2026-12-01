@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -206,4 +207,86 @@ func TestRenderBusy(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError || rec.Header().Get("Retry-After") != "" {
 		t.Errorf("plain error = %d Retry-After=%q", rec.Code, rec.Header().Get("Retry-After"))
 	}
+}
+
+func TestRenderErrorDevAndProd(t *testing.T) {
+	jsErr := errors.New("quickjs: Error: bad <script>alert(1)</script> & \"quote\"\n    at Page (/app/src/routes/page.tsx:3:9)\n    at render (ssr.js:10:2)")
+	newApp := func(t *testing.T, log io.Writer, opts ...solidgo.Option) *solidgo.App {
+		t.Helper()
+		opts = append([]solidgo.Option{
+			solidgo.WithDist(fstest.MapFS{"routes.json": {Data: []byte(ssrRoutes)}}),
+			solidgo.WithRuntime(&scriptRuntime{err: jsErr}),
+			solidgo.WithLogger(solidgo.LoggerConfig{
+				Handler:            slog.NewTextHandler(log, nil),
+				DisableRequestLogs: true,
+			}),
+		}, opts...)
+		app, err := solidgo.New(opts...)
+		if err != nil {
+			t.Fatalf("solidgo.New: %v", err)
+		}
+		return app
+	}
+
+	t.Run("prod", func(t *testing.T) {
+		var log strings.Builder
+		rec := serve(t, newApp(t, &log), http.MethodGet, "/plain")
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d", rec.Code)
+		}
+		if body := rec.Body.String(); body != "Internal Server Error\n" {
+			t.Errorf("body = %q, want the opaque status text", body)
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
+			t.Errorf("Content-Type = %q", ct)
+		}
+		if !strings.Contains(log.String(), "render failed") || !strings.Contains(log.String(), "alert(1)") {
+			t.Errorf("server log misses the error: %s", log.String())
+		}
+	})
+
+	t.Run("dev", func(t *testing.T) {
+		var log strings.Builder
+		devSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == solidgo.DevRoutesPath {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, ssrRoutes)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		t.Cleanup(devSrv.Close)
+		rec := serve(t, newApp(t, &log, solidgo.WithDevProxy(devSrv.URL)), http.MethodGet, "/plain?q=<x>")
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d", rec.Code)
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+			t.Errorf("Content-Type = %q", ct)
+		}
+		body := rec.Body.String()
+		for _, want := range []string{
+			"<!doctype html>",
+			`import { ErrorOverlay, createHotContext } from "/@vite/client";`,
+			solidgo.DevSourceChangedEvent,
+			"Route <code>plain</code>",
+			"quickjs: Error: bad &lt;script&gt;alert(1)&lt;/script&gt; &amp; &#34;quote&#34;",
+			"at Page (/app/src/routes/page.tsx:3:9)",
+			// The URL's query is escaped too.
+			"/plain?q=&lt;x&gt;",
+			// In the module script the error is JSON with no raw markup.
+			`"message":"quickjs: Error: bad \u003cscript\u003ealert(1)\u003c/script\u003e \u0026 \"quote\""`,
+			`"id":"plain"`,
+			`"plugin":"solidgo:ssr"`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("body misses %q:\n%s", want, body)
+			}
+		}
+		if strings.Contains(body, "<script>alert(1)") || strings.Contains(body, "<x>") {
+			t.Errorf("body has unescaped input:\n%s", body)
+		}
+		if !strings.Contains(log.String(), "render failed") {
+			t.Errorf("server log misses the error: %s", log.String())
+		}
+	})
 }

@@ -53,6 +53,26 @@ export default (props: PageProps) => {
   return [email, id, tab, hostname].join(" ");
 };
 `,
+  "src/routes/(authed)/machines/error.ts": `
+import type { ErrorProps } from "./$types";
+export default (props: ErrorProps) => {
+  const retry: () => void = props.reset;
+  const message = props.error instanceof Error ? props.error.message : String(props.error);
+  // @ts-expect-error the machines folder has no params of its own
+  const id: string = props.params.id;
+  return [message, retry, id].join(" ");
+};
+`,
+  "src/routes/(authed)/machines/[id]/error.ts": `
+import type { ErrorProps } from "./$types";
+export default (props: ErrorProps) => {
+  props.reset();
+  const id: string = props.params.id;
+  // @ts-expect-error the error is unknown until narrowed
+  const message: string = props.error.message;
+  return [id, message].join(" ");
+};
+`,
   "src/routes/(unauthed)/login/page.ts": `
 import type { PageProps } from "./$types";
 export default (props: PageProps) => {

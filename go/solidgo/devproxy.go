@@ -56,6 +56,11 @@ const (
 // without restarting Go. [New] also posts to /__solidgo/server-ready once.
 // The build [WithDist] sets is ignored, since it may be stale or missing.
 //
+// A render that fails in dev mode answers 500 with an HTML page that shows
+// the error, its stack and the route, and loads Vite's client to draw its
+// error overlay and reload on [DevSourceChangedEvent]. Without a dev proxy
+// the body is only the status text, and the error goes to the log.
+//
 // [New] fails if the URL is not an absolute http or https URL with a host,
 // and logs a warning when the host is not a loopback address, since the
 // dev server can read local files through /@fs/.

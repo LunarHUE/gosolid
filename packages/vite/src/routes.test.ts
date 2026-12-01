@@ -10,7 +10,7 @@ const byId = (routes: readonly ScannedRoute[], id: string) => routes.find((route
 describe("routesFromFiles", () => {
   it("makes the index route from page.tsx at the top", () => {
     expect(scan("page.tsx")).toEqual([
-      { id: "/", path: "/", params: [], module: "src/routes/page.tsx", layouts: [], errors: [] },
+      { id: "/", path: "/", params: [], module: "src/routes/page.tsx", layouts: [], errors: [], errorLevels: [] },
     ]);
   });
 
@@ -39,6 +39,7 @@ describe("routesFromFiles", () => {
       module: "src/routes/(authed)/machines/[id]/page.tsx",
       layouts: ["src/routes/layout.tsx", "src/routes/(authed)/layout.tsx"],
       errors: [],
+      errorLevels: [],
     });
     expect(byId(routes, "/users")?.layouts).toEqual([
       "src/routes/layout.tsx",
@@ -66,6 +67,27 @@ describe("routesFromFiles", () => {
     expect(byId(routes, "/about")?.errors).toEqual(["src/routes/error.tsx"]);
   });
 
+  it("gives each error.tsx the level below its own folder's layout", () => {
+    const routes = scan(
+      "layout.tsx",
+      "error.tsx",
+      "(authed)/layout.tsx",
+      "(authed)/machines/error.tsx",
+      "(authed)/machines/[id]/layout.tsx",
+      "(authed)/machines/[id]/error.tsx",
+      "(authed)/machines/[id]/page.tsx",
+      "(authed)/about/page.tsx",
+    );
+    // Levels index [root layout, (authed) layout, [id] layout, page].
+    expect(byId(routes, "/machines/[id]")).toMatchObject({
+      errors: ["src/routes/error.tsx", "src/routes/(authed)/machines/error.tsx", "src/routes/(authed)/machines/[id]/error.tsx"],
+      errorLevels: [1, 2, 3],
+    });
+    expect(byId(routes, "/about")).toMatchObject({ errors: ["src/routes/error.tsx"], errorLevels: [1] });
+    // An error.tsx above every layout wraps the outermost one.
+    expect(byId(scan("error.tsx", "(app)/layout.tsx", "(app)/page.tsx"), "/")).toMatchObject({ errorLevels: [0] });
+  });
+
   it("makes the not-found route from not-found.tsx", () => {
     const routes = scan("layout.tsx", "page.tsx", "not-found.tsx");
     expect(byId(routes, "not-found")).toEqual({
@@ -75,6 +97,7 @@ describe("routesFromFiles", () => {
       module: "src/routes/not-found.tsx",
       layouts: ["src/routes/layout.tsx"],
       errors: [],
+      errorLevels: [],
     });
   });
 

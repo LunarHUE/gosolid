@@ -89,7 +89,7 @@ const cache = createSharedDataCache();
 
 A view without `history` follows the provider's. The generated entries give the provider a memory history at the request URL on the server and the browser's history on the client.
 
-A view with no route for the path renders the `not-found` route, the one `not-found.tsx` makes, unless it has a `notFound` component of its own. A page that throws renders the nearest `error.tsx` instead, which gets `error` and `reset`.
+A view with no route for the path renders the `not-found` route, the one `not-found.tsx` makes, unless it has a `notFound` component of its own. Each layout and the page sit in the error boundary of their nearest `error.tsx`. An `error.tsx` catches what renders below its own folder's layout, so when a page or nested layout throws, the error view renders in its place and the layouts above it stay. The error view gets `error`, `params` and `reset`. `reset()` loads the route's failed data keys again and renders the boundary's content again.
 
 When middleware turns a navigation away with a status, such as 403, the view moves to the new URL and renders its `status` component in place of the page, inside the layouts the two routes share, and the title becomes the status, such as `403 Forbidden`. `useViewStatus()` reads the status, and the next navigation clears it. The provider's `onStatus` still hears it.
 

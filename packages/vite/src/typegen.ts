@@ -67,6 +67,8 @@ interface Folder {
   layout?: string;
   page?: string;
   notFound?: string;
+  /** The folder's `error.tsx`, if a route under it has it in scope. */
+  error?: string;
 }
 
 /**
@@ -77,8 +79,8 @@ interface Folder {
  *   by id, with its params and search.
  * - `<generatedDir>/context.gen.d.ts` holds the `InferContext` helper.
  * - `<generatedDir>/types/<folder>/$types.d.ts` gives each folder with a page,
- *   layout or not-found file its `PageProps`, `LayoutProps` or
- *   `NotFoundProps`. Add `<routesDir>` and `<generatedDir>/types` to
+ *   layout, not-found or error file its `PageProps`, `LayoutProps`,
+ *   `NotFoundProps` or `ErrorProps`. Add `<routesDir>` and `<generatedDir>/types` to
  *   `rootDirs` so `import type { PageProps } from "./$types"` finds it.
  */
 export function generateRouteTypes(scanned: ScannedRoutes, options: TypegenOptions): GeneratedFile[] {
@@ -114,6 +116,9 @@ export function generateRouteTypes(scanned: ScannedRoutes, options: TypegenOptio
     route.layouts.forEach((layout, i) => {
       folder(folderOf(layout), route.layouts.slice(0, i + 1)).layout = layout;
     });
+    route.errors.forEach((error, i) => {
+      folder(folderOf(error), route.layouts.slice(0, route.errorLevels[i])).error = error;
+    });
   }
 
   const files: GeneratedFile[] = [
@@ -126,7 +131,7 @@ export function generateRouteTypes(scanned: ScannedRoutes, options: TypegenOptio
     },
   ];
 
-  for (const [dir, { layouts, layout, page, notFound }] of folders) {
+  for (const [dir, { layouts, layout, page, notFound, error }] of folders) {
     const path = inGenerated(dir === "" ? `types/${typesFileName}` : `types/${dir}/${typesFileName}`);
     const lines = [header];
     if (layout !== undefined) lines.push(`import type { JSX } from "solid-js";\n`);
@@ -161,6 +166,16 @@ export function generateRouteTypes(scanned: ScannedRoutes, options: TypegenOptio
           `  params: Params;\n` +
           `  context: InferContext<[${layoutNames.join(", ")}]>;\n` +
           `  children: JSX.Element;\n` +
+          `};\n`,
+      );
+    }
+    if (error !== undefined) {
+      lines.push(
+        `\nexport type ErrorProps = {\n` +
+          `  error: unknown;\n` +
+          `  /** Renders the boundary again and loads the route's failed data keys again. */\n` +
+          `  reset: () => void;\n` +
+          `  params: Params;\n` +
           `};\n`,
       );
     }

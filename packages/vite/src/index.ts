@@ -103,6 +103,7 @@ export {
   installDevConsole,
   installDevEndpoints,
   SERVER_RESTARTED_EVENT,
+  SOURCE_CHANGED_EVENT,
   VITE_PATH_PREFIXES,
   type CodegenRunner,
   type CodegenRunnerOptions,

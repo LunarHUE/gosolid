@@ -10,6 +10,14 @@ import { serializeRouteManifest, type RouteManifest } from "./manifest.js";
 export const SERVER_RESTARTED_EVENT = "solidgo:server-restarted";
 
 /**
+ * The HMR event the dev server sends browsers when a watched source file
+ * changes. Go's dev error page (`DevSourceChangedEvent` in
+ * go/solidgo/deverror.go) reloads on it, so fixing the file that broke a
+ * server render brings the page back.
+ */
+export const SOURCE_CHANGED_EVENT = "solidgo:source-changed";
+
+/**
  * The paths the Vite dev server answers itself. When Go is in front, its dev
  * proxy forwards these same paths to Vite (`devProxyPrefixes` in
  * go/solidgo/devproxy.go), plus `/__solidgo/`, so keep the two lists in step.
@@ -74,6 +82,9 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
  * - `POST /__solidgo/server-ready`: sends browsers the
  *   `solidgo:server-restarted` HMR event and answers 204.
  *
+ * Each change to a watched file outside `ignore` starts a new revision and
+ * sends browsers the `solidgo:source-changed` HMR event.
+ *
  * Both GET endpoints carry the revision in `X-SolidGo-SSR-Rev` and `ETag`, and
  * answer 304 when `If-None-Match` names the current one.
  */
@@ -90,7 +101,9 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
     count += 1;
   };
   const changed = (file: string): void => {
-    if (!ignored.some((dir) => inside(dir, file))) invalidate();
+    if (ignored.some((dir) => inside(dir, file))) return;
+    invalidate();
+    server.ws.send({ type: "custom", event: SOURCE_CHANGED_EVENT, data: { file: relative(root, file).split(sep).join("/") } });
   };
   server.watcher.on("add", changed).on("change", changed).on("unlink", changed);
 
