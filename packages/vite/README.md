@@ -49,7 +49,7 @@ The plugin writes these, and rewrites a file only when its content changes, so `
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `.solidgo/routes.gen.d.ts`             | Every page route in `RouteRegistry`, keyed by id (`"/machines/[id]"`), with its `params` and `search`. |
 | `.solidgo/types/<folder>/$types.d.ts`  | `PageProps`, `LayoutProps` or `NotFoundProps` for the files in that folder of `src/routes`.            |
-| `.solidgo/context.gen.d.ts`            | The `InferContext` helper the `$types` files use.                                                      |
+| `.solidgo/context.gen.d.ts`            | `InferContext`, re-exported from `@lunarhue/solidgo`, which the `$types` files use.                    |
 
 A page's `context` has one key per middleware named in the `meta` of the page or any layout above it, typed from `ServerMiddleware`. A page with no `auth` layout above it has no `props.context.auth`, and reading it is a compile error. When a route goes away, its `$types.d.ts` goes too.
 

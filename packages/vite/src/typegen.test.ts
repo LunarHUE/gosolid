@@ -120,10 +120,9 @@ export type LayoutProps = {
     expect(content(generate(), ".solidgo/types/docs/[...path]/$types.d.ts")).toContain("export type Params = { path: string };\n");
   });
 
-  it("writes the context helper against ServerMiddleware", () => {
+  it("writes the context helper as the router's rule-narrowed InferContext", () => {
     const helper = content(generate(), ".solidgo/context.gen.d.ts");
-    expect(helper).toContain(`import type { ServerMiddleware } from "@lunarhue/solidgo";`);
-    expect(helper).toContain("export type InferContext<Chain extends readonly unknown[]>");
+    expect(helper).toContain(`export type { InferContext } from "@lunarhue/solidgo";`);
   });
 
   it("follows custom folders", () => {

@@ -54,18 +54,10 @@ function folderParams(dir: string): string[] {
   });
 }
 
-const contextHelper = `${header}import type { ServerMiddleware } from "@lunarhue/solidgo";
-
-type MetaKeys<Module> = Module extends { readonly meta: infer Meta } ? Extract<keyof Meta, keyof ServerMiddleware> : never;
-type ChainKeys<Chain> = Chain extends readonly [infer Head, ...infer Rest] ? MetaKeys<Head> | ChainKeys<Rest> : never;
-
-/**
- * The context a chain of route modules gets, outermost first: for each
- * middleware named in any module's \`meta\`, the context type Go declared for it.
- */
-export type InferContext<Chain extends readonly unknown[]> = {
-  readonly [Name in ChainKeys<Chain>]: ServerMiddleware[Name] extends { readonly context: infer Context } ? Context : never;
-};
+// The router's InferContext picks each middleware's context by the rule the
+// innermost module gives it, so a "required" layout under an "optional" one
+// still gets a non-null viewer.
+const contextHelper = `${header}export type { InferContext } from "@lunarhue/solidgo";
 `;
 
 interface Folder {
