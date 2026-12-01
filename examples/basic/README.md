@@ -25,7 +25,7 @@ Sign in as `ada`, an admin, or `bob`, who isn't.
 
 | File | What it shows |
 | --- | --- |
-| `main.go` | `//go:embed all:dist`, the QuickJS runtime, `SOLIDGO_DEV`, and the login form's handler mounted next to the app. |
+| `main.go` | `//go:embed all:dist` passed to `WithDist`, the QuickJS runtime factory, `SOLIDGO_DEV`, the logger, and the login form's handler mounted next to the app. |
 | `app.go` | The `auth` middleware and the loaders. `solidgo gen` reads it to write `src/capabilities.gen.ts`. |
 | `src/routes/layout.tsx` | Runs `auth` with `session: "optional"` for every page, so the header knows who is signed in. |
 | `src/routes/(public)/` | `/` with a fast loader and a `head` export, and `/login`. |

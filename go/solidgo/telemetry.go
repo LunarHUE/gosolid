@@ -132,8 +132,9 @@ func WithRequestObserver(fn func(context.Context, RequestEvent)) Option {
 
 // WithRequestLog turns logging every request on or off. Each request
 // becomes one "request" record at Info, Warn for 4xx and Error for 5xx,
-// with the [RequestEvent] as flat attributes. It is on in dev mode (see
-// [WithDevProxy]) and off otherwise.
+// with the [RequestEvent] as flat attributes. Without this option it is on
+// with [WithLogger] (see [LoggerConfig.DisableRequestLogs]) and in dev mode
+// (see [WithDevProxy]), and off otherwise.
 func WithRequestLog(on bool) Option {
 	return func(a *App) { a.requestLog = &on }
 }

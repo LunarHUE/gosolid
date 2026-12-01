@@ -26,10 +26,10 @@ func TestLimitsDefaults(t *testing.T) {
 	if got := solidgo.DefaultLimits(); got != want {
 		t.Errorf("DefaultLimits = %+v", got)
 	}
-	if got := solidgo.New(nil).Limits(); got != want {
+	if got := mustNew(t).Limits(); got != want {
 		t.Errorf("New().Limits = %+v", got)
 	}
-	got := solidgo.New(nil, solidgo.WithLimits(solidgo.Limits{MaxViewsPerRequest: 2})).Limits()
+	got := mustNew(t, solidgo.WithLimits(solidgo.Limits{MaxViewsPerRequest: 2})).Limits()
 	want.MaxViewsPerRequest = 2
 	if got != want {
 		t.Errorf("one override = %+v", got)
@@ -43,7 +43,7 @@ type countingRuntime struct{ fakeRuntime }
 func newGuardedHandler(t *testing.T, opts ...solidgo.Option) (http.Handler, *countingRuntime) {
 	t.Helper()
 	rt := &countingRuntime{}
-	app := solidgo.New(nil, append([]solidgo.Option{solidgo.WithRuntime(rt)}, opts...)...)
+	app := mustNew(t, append([]solidgo.Option{solidgo.WithRuntime(rt)}, opts...)...)
 	return app, rt
 }
 
@@ -93,7 +93,7 @@ func TestIngressQueryParamBomb(t *testing.T) {
 
 func TestNosniffHeaders(t *testing.T) {
 	webFS := fstest.MapFS{"client/client.js": {Data: []byte("x")}}
-	h := solidgo.New(webFS)
+	h := mustNew(t, solidgo.WithDist(webFS))
 	for _, target := range []string{"/_data?path=/", "/_client/client.js", "/_client/missing.js"} {
 		if got := serve(t, h, http.MethodGet, target).Header().Get("X-Content-Type-Options"); got != "nosniff" {
 			t.Errorf("%s: X-Content-Type-Options = %q", target, got)
@@ -254,7 +254,7 @@ func TestRedirectSafety(t *testing.T) {
 }
 
 func TestMiddlewareRejectsOpenRedirect(t *testing.T) {
-	app := solidgo.New(nil)
+	app := mustNew(t)
 	app.Use("bad", solidgo.NewMiddleware(func(_ context.Context, r *http.Request, _ struct{}) (struct{}, error) {
 		return struct{}{}, solidgo.Redirect(r.URL.Query().Get("next"))
 	}))
@@ -294,7 +294,7 @@ func TestViewAmplification(t *testing.T) {
 
 	// Through the handler: a resolver that turns every ?p= into a view.
 	rt := &countingRuntime{}
-	app := solidgo.New(nil, solidgo.WithRuntime(rt))
+	app := mustNew(t, solidgo.WithRuntime(rt))
 	app.ResolveViews(func(r *http.Request) []solidgo.ViewRequest {
 		out := []solidgo.ViewRequest{{Name: "page", Path: r.URL.Path}}
 		for _, p := range r.URL.Query()["p"] {

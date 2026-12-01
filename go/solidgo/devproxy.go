@@ -52,10 +52,11 @@ const (
 // /src/, /node_modules/, /_client/) and Vite's HMR WebSocket to the dev
 // server. Before each page render or /_data request it refetches the
 // route manifest from /__solidgo/routes.json, and with
-// [WithDevRuntimeFactory] also the SSR bundle, so route and SSR edits apply
+// [WithRuntimeFactory] also the SSR bundle, so route and SSR edits apply
 // without restarting Go. [New] also posts to /__solidgo/server-ready once.
+// The build [WithDist] sets is ignored, since it may be stale or missing.
 //
-// [New] panics if the URL is not an absolute http or https URL with a host,
+// [New] fails if the URL is not an absolute http or https URL with a host,
 // and logs a warning when the host is not a loopback address, since the
 // dev server can read local files through /@fs/.
 func WithDevProxy(rawURL string) Option {
@@ -66,24 +67,11 @@ func WithDevProxy(rawURL string) Option {
 		}
 		u, err := url.Parse(rawURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			panic(fmt.Sprintf("solidgo: WithDevProxy: want an http(s) URL, got %q", rawURL))
+			a.fail(fmt.Errorf("solidgo: WithDevProxy: want an http(s) URL, got %q", rawURL))
+			return
 		}
 		a.dev = &devServer{target: u}
 	}
-}
-
-// WithDevRuntimeFactory sets how dev mode builds a Runtime from the SSR
-// bundle the dev server serves at /__solidgo/ssr.js, for example
-//
-//	solidgo.WithDevRuntimeFactory(func(b []byte) (solidgo.Runtime, error) {
-//		return quickjs.New(quickjs.Config{Bundle: b})
-//	})
-//
-// Each time the bundle's revision changes, the App builds a new Runtime,
-// swaps it in and closes the old one once its renders finish. The App owns
-// the runtimes it builds. Without a dev proxy the option does nothing.
-func WithDevRuntimeFactory(fn func(ssrBundle []byte) (Runtime, error)) Option {
-	return func(a *App) { a.devFactory = fn }
 }
 
 // SSRReadyMessage is the message of the record dev mode logs each time it
@@ -94,7 +82,7 @@ const SSRReadyMessage = "ssr ready"
 // devServer is the App's view of the Vite dev server.
 type devServer struct {
 	target  *url.URL
-	factory func([]byte) (Runtime, error)
+	factory RuntimeFactory
 	proxy   *httputil.ReverseProxy
 	client  *http.Client
 	app     *App
@@ -111,7 +99,7 @@ type devServer struct {
 // start finishes setup once every option has run.
 func (d *devServer) start(a *App) {
 	d.app = a
-	d.factory = a.devFactory
+	d.factory = a.factory
 	d.client = &http.Client{Timeout: devFetchTimeout}
 	d.proxy = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -283,9 +271,12 @@ func (d *devServer) sync(ctx context.Context) error {
 		return fmt.Errorf("%s: status %d", DevSSRPath, status)
 	}
 	start := time.Now()
-	rt, err := d.factory(bundle)
+	rt, err := d.factory(RuntimeConfig{Bundle: bundle, Logger: d.app.logger})
 	if err != nil {
 		return fmt.Errorf("%s: build runtime: %w", DevSSRPath, err)
+	}
+	if rt == nil {
+		return fmt.Errorf("%s: the runtime factory returned no runtime", DevSSRPath)
 	}
 	d.app.swapRuntime(rt)
 	routes := 0

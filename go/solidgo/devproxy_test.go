@@ -45,7 +45,7 @@ func TestDevProxyForwards(t *testing.T) {
 		_, _ = io.WriteString(w, "vite:"+r.URL.Path)
 	}))
 	defer vite.Close()
-	srv := httptest.NewServer(solidgo.New(nil, solidgo.WithDevProxy(vite.URL)))
+	srv := httptest.NewServer(mustNew(t, solidgo.WithDevProxy(vite.URL)))
 	defer srv.Close()
 
 	for _, path := range []string{"/@vite/client", "/src/app.tsx", "/_client/main.js", "/@fs/home/x.ts", "/node_modules/.vite/deps/solid-js.js"} {
@@ -108,17 +108,12 @@ func hijackEcho(t *testing.T, w http.ResponseWriter, r *http.Request) {
 
 func TestWithDevProxyValidation(t *testing.T) {
 	for _, bad := range []string{"ftp://x", "http://", "localhost:5173", "://x", "/relative"} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("WithDevProxy(%q) did not panic", bad)
-				}
-			}()
-			solidgo.New(nil, solidgo.WithDevProxy(bad))
-		}()
+		if _, err := solidgo.New(solidgo.WithDevProxy(bad)); err == nil {
+			t.Errorf("WithDevProxy(%q): New returned no error", bad)
+		}
 	}
 	// Empty turns dev mode off.
-	if rec := serve(t, solidgo.New(nil, solidgo.WithDevProxy("")), http.MethodGet, "/@vite/client"); rec.Code != http.StatusServiceUnavailable {
+	if rec := serve(t, mustNew(t, solidgo.WithDevProxy("")), http.MethodGet, "/@vite/client"); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("no dev proxy: /@vite/client = %d", rec.Code)
 	}
 
@@ -129,7 +124,7 @@ func TestWithDevProxyValidation(t *testing.T) {
 		"https://192.0.2.10:1": true,
 	} {
 		var buf bytes.Buffer
-		solidgo.New(nil, solidgo.WithLogger(slog.New(slog.NewTextHandler(&buf, nil))), solidgo.WithDevProxy(url))
+		mustNew(t, solidgo.WithLogger(solidgo.LoggerConfig{Handler: slog.NewTextHandler(&buf, nil)}), solidgo.WithDevProxy(url))
 		if got := strings.Contains(buf.String(), "not loopback"); got != warn {
 			t.Errorf("%s: warned=%v, want %v (log %q)", url, got, warn, buf.String())
 		}
@@ -208,16 +203,13 @@ func TestDevHotReload(t *testing.T) {
 
 	var mu sync.Mutex
 	var built []*devRuntime
-	app := solidgo.New(nil,
-		solidgo.WithDevProxy(vite.URL),
-		solidgo.WithDevRuntimeFactory(func(b []byte) (solidgo.Runtime, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			rt := &devRuntime{bundle: string(b), closed: make(chan struct{})}
-			built = append(built, rt)
-			return rt, nil
-		}),
-	)
+	app := mustNew(t, solidgo.WithDevProxy(vite.URL), solidgo.WithRuntimeFactory(func(rc solidgo.RuntimeConfig) (solidgo.Runtime, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		rt := &devRuntime{bundle: string(rc.Bundle), closed: make(chan struct{})}
+		built = append(built, rt)
+		return rt, nil
+	}))
 	app.Handle("cap", solidgo.NewLoader(func(context.Context, struct{}) (string, error) { return "v", nil }))
 
 	if rec := serve(t, app, http.MethodGet, "/a"); rec.Code != http.StatusOK || rec.Body.String() != `bundle-1:/a:"v"` {
@@ -264,6 +256,14 @@ func TestDevHotReload(t *testing.T) {
 		t.Error("active runtime was closed")
 	default:
 	}
+	if err := app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-built[1].closed:
+	default:
+		t.Error("Close left the active runtime open")
+	}
 }
 
 func TestDevServerReadyPing(t *testing.T) {
@@ -272,7 +272,7 @@ func TestDevServerReadyPing(t *testing.T) {
 	vite := httptest.NewServer(mv)
 	defer vite.Close()
 
-	app := solidgo.New(nil, solidgo.WithDevProxy(vite.URL))
+	app := mustNew(t, solidgo.WithDevProxy(vite.URL))
 	select {
 	case <-ready:
 	case <-time.After(5 * time.Second):
@@ -281,13 +281,13 @@ func TestDevServerReadyPing(t *testing.T) {
 	if err := app.NotifyDevServerReady(t.Context()); err != nil {
 		t.Errorf("NotifyDevServerReady: %v", err)
 	}
-	if err := solidgo.New(nil).NotifyDevServerReady(t.Context()); err != nil {
+	if err := mustNew(t).NotifyDevServerReady(t.Context()); err != nil {
 		t.Errorf("without dev proxy: %v", err)
 	}
 
 	// A dev server that isn't up yet doesn't block New.
 	start := time.Now()
-	solidgo.New(nil, solidgo.WithDevProxy("http://127.0.0.1:1"))
+	mustNew(t, solidgo.WithDevProxy("http://127.0.0.1:1"))
 	if d := time.Since(start); d > time.Second {
 		t.Errorf("New took %v with the dev server down", d)
 	}

@@ -8,7 +8,7 @@ import (
 )
 
 func main() {
-	app := solidgo.New(nil)
+	app, _ := solidgo.New()
 	name := os.Getenv("NAME")
 	app.Handle(name, solidgo.NewLoaderNoInput(func(context.Context) (int, error) { return 0, nil }))
 }

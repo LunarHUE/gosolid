@@ -17,6 +17,6 @@ type ctx struct {
 }
 
 func main() {
-	app := solidgo.New(nil)
+	app, _ := solidgo.New()
 	app.Use("auth", solidgo.NewMiddleware(func(context.Context, *http.Request, rule) (ctx, error) { return ctx{}, nil }))
 }

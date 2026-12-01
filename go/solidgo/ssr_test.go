@@ -23,7 +23,7 @@ func TestClientAssetETag(t *testing.T) {
 		"client/client.js":           {Data: js},
 		"client/assets/main-Ab3x.js": {Data: []byte("hashed")},
 	}
-	h := solidgo.New(webFS)
+	h := mustNew(t, solidgo.WithDist(webFS))
 
 	sum := sha256.Sum256(js)
 	wantETag := `"` + base64.RawURLEncoding.EncodeToString(sum[:]) + `"`
@@ -111,7 +111,7 @@ const ssrRoutes = `{"version":1,"routes":[
 
 func newSSRApp(t *testing.T, routes string, rt solidgo.Runtime) *solidgo.App {
 	t.Helper()
-	app := solidgo.New(fstest.MapFS{"routes.json": {Data: []byte(routes)}}, solidgo.WithRuntime(rt), solidgo.WithBuildID("b7"))
+	app := mustNew(t, solidgo.WithDist(fstest.MapFS{"routes.json": {Data: []byte(routes)}}), solidgo.WithRuntime(rt), solidgo.WithBuildID("b7"))
 	app.Handle("machine.get", solidgo.NewLoader(func(_ context.Context, in machineInput) (machine, error) {
 		return machine{ID: in.ID, Online: true}, nil
 	}))

@@ -210,9 +210,30 @@ func (rw *renderWriter) Unwrap() http.ResponseWriter { return rw.w }
 // runtimeSlot holds one Runtime. Renders hold mu for reading; closing the
 // runtime takes it for writing, so Close waits for renders in flight.
 type runtimeSlot struct {
-	rt     Runtime
+	rt Runtime
+	// owned says the App built rt and closes it when it is done with it.
+	owned  bool
 	mu     sync.RWMutex
 	closed bool
+}
+
+// retire waits for the renders on s to finish, marks it closed so no new
+// render picks it, and closes its Runtime when the App owns it. It is safe
+// on a nil slot.
+func (s *runtimeSlot) retire() error {
+	if s == nil || s.rt == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
+	s.closed = true
+	if !s.owned {
+		return nil
+	}
+	return s.rt.Close()
 }
 
 // acquireRuntime returns the active Runtime and a func to call when the
@@ -233,18 +254,25 @@ func (a *App) acquireRuntime() (rt Runtime, release func()) {
 	}
 }
 
-// swapRuntime makes rt the active Runtime and closes the old one once its
-// renders finish.
+// swapRuntime makes rt, which the App built, the active Runtime and
+// retires the old one once its renders finish. After Close it closes rt
+// instead.
 func (a *App) swapRuntime(rt Runtime) {
-	old := a.rt.Swap(&runtimeSlot{rt: rt})
+	a.swapMu.Lock()
+	if a.closed {
+		a.swapMu.Unlock()
+		if err := rt.Close(); err != nil {
+			a.logger.Warn("solidgo: closing runtime built after Close", "err", err)
+		}
+		return
+	}
+	old := a.rt.Swap(&runtimeSlot{rt: rt, owned: true})
+	a.swapMu.Unlock()
 	if old == nil || old.rt == nil {
 		return
 	}
 	go func() {
-		old.mu.Lock()
-		defer old.mu.Unlock()
-		old.closed = true
-		if err := old.rt.Close(); err != nil {
+		if err := old.retire(); err != nil {
 			a.logger.Warn("solidgo: closing replaced runtime", "err", err)
 		}
 	}()

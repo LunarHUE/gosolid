@@ -10,8 +10,17 @@ import (
 	"testing/fstest"
 )
 
+func mustNewInternal(t *testing.T, opts ...Option) *App {
+	t.Helper()
+	a, err := New(opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
 func TestResolveRequestViews(t *testing.T) {
-	a := New(nil, WithLimits(Limits{MaxViewsPerRequest: 2}))
+	a := mustNewInternal(t, WithLimits(Limits{MaxViewsPerRequest: 2}))
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/a%2Fb?p=/peek", http.NoBody)
 	views, err := a.resolveRequestViews(r)
 	if err != nil || len(views) != 1 || views[0] != (ViewRequest{Name: DefaultView, Path: "/a%2Fb"}) {
@@ -43,7 +52,7 @@ func TestNewLoadsMatcher(t *testing.T) {
 	if err != nil {
 		t.Skip("contract/routes.json not present")
 	}
-	a := New(fstest.MapFS{RoutesFile: {Data: b}})
+	a := mustNewInternal(t, WithDist(fstest.MapFS{RoutesFile: {Data: b}}))
 	if a.matcher() == nil {
 		t.Fatal("routes.json in webFS was not loaded")
 	}
@@ -65,7 +74,7 @@ func TestNewLoadsMatcher(t *testing.T) {
 	if rm, ok, err := a.matcher().Match("/"); err != nil || !ok || rm.Route.ID != "index" {
 		t.Errorf("index = %q %v %v", rm.Route.ID, ok, err)
 	}
-	if New(nil).matcher() != nil {
+	if mustNewInternal(t).matcher() != nil {
 		t.Error("matcher without webFS")
 	}
 }

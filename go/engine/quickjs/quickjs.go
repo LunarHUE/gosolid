@@ -88,6 +88,30 @@ type Runtime struct {
 
 var _ solidgo.Runtime = (*Runtime)(nil)
 
+// Factory returns a [solidgo.RuntimeFactory] that builds a Runtime from cfg
+// and the bundle the App hands it, for [solidgo.WithRuntimeFactory]:
+//
+//	solidgo.WithRuntimeFactory(quickjs.Factory(quickjs.Config{}))
+//
+// The factory ignores cfg.Bundle and cfg.Bytecode, since the App supplies
+// the bundle: the build's ssr.js, or the dev server's in dev mode. When
+// cfg.Logger is nil, JS console output goes to the App's logger.
+func Factory(cfg Config) solidgo.RuntimeFactory {
+	return func(rc solidgo.RuntimeConfig) (solidgo.Runtime, error) {
+		c := cfg
+		c.Bundle = rc.Bundle
+		c.Bytecode = nil
+		if c.Logger == nil {
+			c.Logger = rc.Logger
+		}
+		rt, err := New(c)
+		if err != nil {
+			return nil, err
+		}
+		return rt, nil
+	}
+}
+
 // New returns a Runtime for cfg. It boots one engine right away, so a
 // bundle that fails to load or doesn't define __render fails here.
 func New(cfg Config) (*Runtime, error) {

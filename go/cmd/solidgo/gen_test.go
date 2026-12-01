@@ -198,7 +198,7 @@ type Out struct {
 }
 
 func main() {
-	app := solidgo.New(nil)
+	app, _ := solidgo.New()
 	app.Handle("thing.get", solidgo.NewLoaderNoInput(func(context.Context) (Out, error) {
 		return Out{}, nil
 	}))

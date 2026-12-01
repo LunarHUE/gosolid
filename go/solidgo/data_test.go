@@ -50,11 +50,15 @@ func dataManifest(t *testing.T) *solidgo.RouteManifest {
 	return m
 }
 
-// newDataApp returns an app serving dataRoutes, logging to logs.
+// newDataApp returns an app serving dataRoutes, logging to logs, with no
+// build ID unless opts set one.
 func newDataApp(t *testing.T, logs *bytes.Buffer, opts ...solidgo.Option) *solidgo.App {
 	t.Helper()
-	opts = append([]solidgo.Option{solidgo.WithLogger(slog.New(slog.NewTextHandler(logs, nil)))}, opts...)
-	return solidgo.New(fstest.MapFS{"routes.json": {Data: []byte(dataRoutes)}}, opts...)
+	opts = append([]solidgo.Option{
+		solidgo.WithBuildID(""),
+		solidgo.WithLogger(solidgo.LoggerConfig{Handler: slog.NewTextHandler(logs, nil)}),
+	}, opts...)
+	return mustNew(t, append([]solidgo.Option{solidgo.WithDist(fstest.MapFS{"routes.json": {Data: []byte(dataRoutes)}})}, opts...)...)
 }
 
 func dataGet(t *testing.T, h http.Handler, path string, header http.Header) *httptest.ResponseRecorder {
@@ -409,7 +413,7 @@ func TestDataNoRoute(t *testing.T) {
 	routes := `{"version":1,"routes":[
 	  {"id":"not-found","path":"/404","params":[],"module":"nf","layouts":[],"meta":{"auth":{}},
 	   "data":{"hint":{"capability":"hint"}}}]}`
-	nf := solidgo.New(fstest.MapFS{"routes.json": {Data: []byte(routes)}})
+	nf := mustNew(t, solidgo.WithDist(fstest.MapFS{"routes.json": {Data: []byte(routes)}}))
 	nf.Use("auth", authMW)
 	nf.Handle("hint", solidgo.NewLoaderNoInput(func(context.Context) (string, error) { return "try /", nil }))
 	rec := dataGet(t, nf, "/nowhere", nil)
@@ -426,7 +430,7 @@ func TestDataNoRoute(t *testing.T) {
 	}
 
 	// Without routes.json nothing matches.
-	if rec := serve(t, solidgo.New(nil), http.MethodGet, "/_data?path=/"); rec.Code != http.StatusNotFound {
+	if rec := serve(t, mustNew(t), http.MethodGet, "/_data?path=/"); rec.Code != http.StatusNotFound {
 		t.Errorf("no routes.json = %d", rec.Code)
 	}
 }
@@ -517,8 +521,7 @@ func newContextApp(t *testing.T, logs *bytes.Buffer) (*solidgo.App, *solidgo.Rou
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := solidgo.New(fstest.MapFS{"routes.json": {Data: []byte(contextRoutes)}},
-		solidgo.WithLogger(slog.New(slog.NewTextHandler(logs, nil))))
+	app := mustNew(t, solidgo.WithDist(fstest.MapFS{"routes.json": {Data: []byte(contextRoutes)}}), solidgo.WithLogger(solidgo.LoggerConfig{Handler: slog.NewTextHandler(logs, nil)}))
 	app.Use("auth", authMW)
 	app.Use("org", orgMW)
 	app.Use("odd", oddMW)

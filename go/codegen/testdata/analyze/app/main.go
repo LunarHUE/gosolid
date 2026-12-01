@@ -108,5 +108,9 @@ func (s *server) register(app *solidgo.App) {
 }
 
 func main() {
-	newServer().register(solidgo.New(nil))
+	app, err := solidgo.New()
+	if err != nil {
+		panic(err)
+	}
+	newServer().register(app)
 }

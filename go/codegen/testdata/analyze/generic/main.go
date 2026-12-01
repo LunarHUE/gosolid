@@ -14,7 +14,7 @@ func register[T any](app *solidgo.App) {
 }
 
 func main() {
-	app := solidgo.New(nil)
+	app, _ := solidgo.New()
 	register[int](app)
 	app.Handle("events", solidgo.NewLoaderNoInput(func(context.Context) (chan int, error) { return nil, nil }))
 }

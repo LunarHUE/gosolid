@@ -7,13 +7,10 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"embed"
-	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -28,7 +25,7 @@ import (
 
 // dist holds routes.json, ssr.js and client/ from vite build. A fresh
 // checkout has only .gitkeep here, so the package builds before the
-// frontend does; that binary has no pages to serve.
+// frontend does; that binary runs only under solidgo dev.
 //
 //go:embed all:dist
 var dist embed.FS
@@ -46,44 +43,23 @@ func run() error {
 	slow := flag.Duration("slow", 800*time.Millisecond, "how long the slow metrics loader takes")
 	flag.Parse()
 
-	web, err := fs.Sub(dist, "dist")
+	// Under solidgo dev, SOLIDGO_DEV is the Vite dev server: it serves the
+	// client, routes.json and ssr.js live, and dist/ is ignored.
+	dev := os.Getenv("SOLIDGO_DEV")
+	opts := []solidgo.Option{
+		solidgo.WithDist(dist),
+		solidgo.WithDevProxy(dev),
+		solidgo.WithRuntimeFactory(quickjs.Factory(quickjs.Config{})),
+		solidgo.WithLogger(solidgo.LoggerConfig{SetDefault: true}),
+	}
+	if *buildID != "" {
+		opts = append(opts, solidgo.WithBuildID(*buildID))
+	}
+	app, err := solidgo.New(opts...)
 	if err != nil {
 		return err
 	}
-	dev := os.Getenv("SOLIDGO_DEV")
-	if dev != "" {
-		// One dev logger for the app's own slog calls, the App and JS
-		// console output. Under Vite it writes JSON for the plugin to format
-		// (SOLIDGO_LOG_FORMAT=json); run by hand, it writes the same aligned
-		// lines itself.
-		slog.SetDefault(slog.New(solidgo.NewDevHandler(os.Stderr, solidgo.DevLogOptions{})))
-	}
-	if *buildID == "" {
-		// In dev, dist/ may hold an old prod build, so its hash would name the wrong build.
-		if dev != "" {
-			*buildID = solidgo.DevBuildID
-		} else {
-			*buildID = hashBuild(web)
-		}
-	}
-
-	opts := []solidgo.Option{solidgo.WithBuildID(*buildID), solidgo.WithLogger(slog.Default())}
-	if dev != "" {
-		// solidgo dev: Vite serves the client, routes.json and ssr.js live.
-		web = nil
-		opts = append(opts, solidgo.WithDevProxy(dev), solidgo.WithDevRuntimeFactory(newRuntime))
-	} else if bundle, err := fs.ReadFile(web, "ssr.js"); err == nil {
-		rt, err := newRuntime(bundle)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = rt.Close() }()
-		opts = append(opts, solidgo.WithRuntime(rt))
-	} else {
-		slog.Warn("dist/ssr.js is missing, so pages answer 503; run solidgo build")
-	}
-
-	app := solidgo.New(web, opts...)
+	defer func() { _ = app.Close() }()
 	register(app, *slow)
 
 	mux := http.NewServeMux()
@@ -114,22 +90,4 @@ func run() error {
 		return err
 	}
 	return nil
-}
-
-func newRuntime(bundle []byte) (solidgo.Runtime, error) {
-	return quickjs.New(quickjs.Config{Bundle: bundle, Logger: slog.Default()})
-}
-
-// hashBuild names the embedded build by its server bundle and route
-// table, so every vite build that changes them gets a new ID.
-func hashBuild(web fs.FS) string {
-	h := sha256.New()
-	for _, name := range []string{"routes.json", "ssr.js"} {
-		b, err := fs.ReadFile(web, name)
-		if err != nil {
-			return "dev"
-		}
-		h.Write(b)
-	}
-	return hex.EncodeToString(h.Sum(nil))[:12]
 }
