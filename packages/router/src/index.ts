@@ -29,8 +29,8 @@ export interface ServerCapabilities {}
 export interface ServerMiddleware {}
 
 // ---------------------------------------------------------------------------
-// The contract with the Go server. contract/routes.json and
-// contract/data-stream.ndjson are fixtures of these shapes.
+// The contract with the Go server. contract/routes.json and the
+// contract/*.ndjson streams are fixtures of these shapes.
 // ---------------------------------------------------------------------------
 
 /** A JSON value. */
@@ -81,18 +81,49 @@ export interface MatchFrame {
   readonly params: { readonly [name: string]: string };
 }
 
+/**
+ * Why a data key failed. The server logs the real error and sends only this.
+ *
+ * - `not_found`: the loader found nothing for its input.
+ * - `loader_failed`: the loader returned any other error.
+ * - `timeout`: the loader ran past the server's data deadline.
+ * - `forbidden`: the loader refused the viewer.
+ * - `bad_path`: the requested path was malformed or unsafe.
+ */
+export type DataErrorCode = "not_found" | "loader_failed" | "timeout" | "forbidden" | "bad_path";
+
+/** The error of a failed data frame. */
+export interface DataError {
+  readonly code: DataErrorCode;
+  /** A fixed message safe to show. Never the server's own error text. */
+  readonly message?: string;
+}
+
 /** One loaded data key. */
 export type DataFrame =
   | { readonly type: "data"; readonly key: string; readonly ok: true; readonly data: JsonValue }
-  | { readonly type: "data"; readonly key: string; readonly ok: false; readonly error: { readonly message: string } };
+  | { readonly type: "data"; readonly key: string; readonly ok: false; readonly error: DataError };
 
 /** The last frame. A stream that closes without it was cut off. */
 export interface DoneFrame {
   readonly type: "done";
 }
 
+/** Middleware sent the client elsewhere. It follows match and ends the stream. */
+export interface RedirectFrame {
+  readonly type: "redirect";
+  /** A path on the same origin, such as `/auth/login?next=/machines/m1`. */
+  readonly location: string;
+}
+
+/** Middleware stopped the request with a 4xx or 5xx status. It follows match and ends the stream. */
+export interface StatusFrame {
+  readonly type: "status";
+  readonly status: number;
+}
+
 /** One line of a `/_data` NDJSON stream. */
-export type DataStreamFrame = MatchFrame | DataFrame | DoneFrame;
+export type DataStreamFrame = MatchFrame | DataFrame | DoneFrame | RedirectFrame | StatusFrame;
 
 // ---------------------------------------------------------------------------
 // Route authoring.

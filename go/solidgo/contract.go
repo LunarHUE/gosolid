@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // The types in this file mirror the shared fixtures in the repo's contract/
@@ -208,17 +209,47 @@ type FrameType string
 
 // Frame types.
 const (
-	FrameMatch FrameType = "match"
-	FrameData  FrameType = "data"
-	FrameDone  FrameType = "done"
+	FrameMatch    FrameType = "match"
+	FrameData     FrameType = "data"
+	FrameDone     FrameType = "done"
+	FrameRedirect FrameType = "redirect"
+	FrameStatus   FrameType = "status"
 )
+
+// ErrorCode is the code of a failed data frame. It is the only thing the
+// client learns about a failure: the Go error behind it stays in the
+// server's logs.
+type ErrorCode string
+
+// Error codes for failed data frames.
+const (
+	ErrCodeNotFound     ErrorCode = "not_found"
+	ErrCodeLoaderFailed ErrorCode = "loader_failed"
+	ErrCodeTimeout      ErrorCode = "timeout"
+	ErrCodeForbidden    ErrorCode = "forbidden"
+	ErrCodeBadPath      ErrorCode = "bad_path"
+)
+
+var errorCodes = []ErrorCode{ErrCodeNotFound, ErrCodeLoaderFailed, ErrCodeTimeout, ErrCodeForbidden, ErrCodeBadPath}
+
+// ErrorCodes returns every valid ErrorCode.
+func ErrorCodes() []ErrorCode { return slices.Clone(errorCodes) }
+
+// Valid reports whether c is one of the codes in [ErrorCodes].
+func (c ErrorCode) Valid() bool { return slices.Contains(errorCodes, c) }
 
 // DataStreamFrame is one line of a /_data response:
 //
 //	{"type":"match","buildId":"dev","route":"machines-detail","params":{"id":"m1"}}
 //	{"type":"data","key":"summary","ok":true,"data":{...}}
-//	{"type":"data","key":"detail","ok":false,"error":{"message":"..."}}
+//	{"type":"data","key":"detail","ok":false,"error":{"code":"timeout"}}
 //	{"type":"done"}
+//
+// When middleware denies the request, a control frame follows the match
+// frame and ends the stream instead of data and done:
+//
+//	{"type":"redirect","location":"/auth/login?next=/machines/m1"}
+//	{"type":"status","status":403}
 type DataStreamFrame struct {
 	Type FrameType `json:"type"`
 
@@ -230,41 +261,54 @@ type DataStreamFrame struct {
 	OK    *bool           `json:"ok,omitempty"`
 	Data  json.RawMessage `json:"data,omitempty"`
 	Error *DataError      `json:"error,omitempty"`
+
+	Location string `json:"location,omitempty"`
+	Status   int    `json:"status,omitempty"`
 }
 
-// DataError is the error of a failed data frame.
+// DataError is the error of a failed data frame. Message is optional and
+// must be a fixed, safe string, never a Go error's text.
 type DataError struct {
-	Message string `json:"message"`
+	Code    ErrorCode `json:"code"`
+	Message string    `json:"message,omitempty"`
 }
 
 // Validate checks that f has the fields its type needs and no others.
 func (f *DataStreamFrame) Validate() error {
 	hasMatch := f.BuildID != "" || f.Route != "" || f.Params != nil
 	hasData := f.Key != "" || f.OK != nil || f.Data != nil || f.Error != nil
+	hasRedirect := f.Location != ""
+	hasStatus := f.Status != 0
 	switch f.Type {
 	case FrameMatch:
-		if hasData {
-			return errors.New("match frame has data fields")
+		if hasData || hasRedirect || hasStatus {
+			return errors.New("match frame has extra fields")
 		}
 		if f.BuildID == "" || f.Route == "" {
 			return errors.New("match frame needs buildId and route")
 		}
 	case FrameData:
-		if hasMatch {
-			return errors.New("data frame has match fields")
+		if hasMatch || hasRedirect || hasStatus {
+			return errors.New("data frame has extra fields")
 		}
-		if f.Key == "" || f.OK == nil {
-			return errors.New("data frame needs key and ok")
-		}
-		if *f.OK && (f.Data == nil || f.Error != nil) {
-			return errors.New("ok data frame needs data and no error")
-		}
-		if !*f.OK && (f.Error == nil || f.Error.Message == "" || f.Data != nil) {
-			return errors.New("failed data frame needs error.message and no data")
-		}
+		return f.validateData()
 	case FrameDone:
-		if hasMatch || hasData {
+		if hasMatch || hasData || hasRedirect || hasStatus {
 			return errors.New("done frame has extra fields")
+		}
+	case FrameRedirect:
+		if hasMatch || hasData || hasStatus {
+			return errors.New("redirect frame has extra fields")
+		}
+		if !safeLocation(f.Location) {
+			return fmt.Errorf("redirect frame: location %q is not a same-origin path", f.Location)
+		}
+	case FrameStatus:
+		if hasMatch || hasData || hasRedirect {
+			return errors.New("status frame has extra fields")
+		}
+		if f.Status < 400 || f.Status > 599 {
+			return fmt.Errorf("status frame: status %d, want 4xx or 5xx", f.Status)
 		}
 	default:
 		return fmt.Errorf("unknown frame type %q", f.Type)
@@ -272,12 +316,42 @@ func (f *DataStreamFrame) Validate() error {
 	return nil
 }
 
+func (f *DataStreamFrame) validateData() error {
+	if f.Key == "" || f.OK == nil {
+		return errors.New("data frame needs key and ok")
+	}
+	if *f.OK {
+		if f.Data == nil || f.Error != nil {
+			return errors.New("ok data frame needs data and no error")
+		}
+		return nil
+	}
+	if f.Error == nil || f.Data != nil {
+		return errors.New("failed data frame needs error and no data")
+	}
+	if !f.Error.Code.Valid() {
+		return fmt.Errorf("failed data frame: unknown error code %q", f.Error.Code)
+	}
+	return nil
+}
+
+// safeLocation reports whether loc is a path on the same origin: it starts
+// with a single "/", so "//evil.com" and "/\\evil.com" are out, and has no
+// control characters.
+func safeLocation(loc string) bool {
+	if !strings.HasPrefix(loc, "/") || strings.HasPrefix(loc, "//") || strings.HasPrefix(loc, "/\\") {
+		return false
+	}
+	return !strings.ContainsFunc(loc, unicode.IsControl)
+}
+
 // maxFrameBytes bounds one NDJSON line.
 const maxFrameBytes = 8 << 20
 
 // ParseDataStream reads a complete /_data NDJSON stream and checks its
-// order: one match frame, data frames with distinct keys, then done. A
-// stream without the done frame was cut off and is an error.
+// order: one match frame, then either data frames with distinct keys and
+// done, or a single redirect or status frame. A stream that ends any other
+// way was cut off and is an error.
 func ParseDataStream(r io.Reader) ([]DataStreamFrame, error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), maxFrameBytes)
@@ -307,14 +381,21 @@ func ParseDataStream(r io.Reader) ([]DataStreamFrame, error) {
 
 func checkFrameOrder(frames []DataStreamFrame) error {
 	if len(frames) < 2 {
-		return errors.New("want at least a match and a done frame")
+		return errors.New("want at least a match frame and a closing frame")
 	}
 	if frames[0].Type != FrameMatch {
 		return fmt.Errorf("first frame is %q, want match", frames[0].Type)
 	}
 	last := len(frames) - 1
-	if frames[last].Type != FrameDone {
-		return errors.New("stream does not end with a done frame")
+	switch frames[last].Type {
+	case FrameDone:
+	case FrameRedirect, FrameStatus:
+		if last != 1 {
+			return fmt.Errorf("%s frame must directly follow match", frames[last].Type)
+		}
+		return nil
+	default:
+		return errors.New("stream does not end with a done, redirect or status frame")
 	}
 	seen := map[string]bool{}
 	for i := 1; i < last; i++ {
@@ -331,8 +412,8 @@ func checkFrameOrder(frames []DataStreamFrame) error {
 }
 
 // CheckStream checks a parsed stream against the manifest: the matched
-// route exists, its params are filled, and there is exactly one data frame
-// per key the route declares.
+// route exists, its params are filled, and, unless middleware denied the
+// request, there is exactly one data frame per key the route declares.
 func (m *RouteManifest) CheckStream(frames []DataStreamFrame) error {
 	if err := checkFrameOrder(frames); err != nil {
 		return err
@@ -352,12 +433,16 @@ func (m *RouteManifest) CheckStream(frames []DataStreamFrame) error {
 			return fmt.Errorf("match frame: route %q has no param %q", r.ID, p)
 		}
 	}
+	if t := frames[len(frames)-1].Type; t == FrameRedirect || t == FrameStatus {
+		return nil
+	}
 	got := map[string]bool{}
-	for _, f := range frames[1 : len(frames)-1] {
-		if _, ok := r.Data[f.Key]; !ok {
-			return fmt.Errorf("data frame: route %q has no data key %q", r.ID, f.Key)
+	for i := 1; i < len(frames)-1; i++ {
+		key := frames[i].Key
+		if _, ok := r.Data[key]; !ok {
+			return fmt.Errorf("data frame: route %q has no data key %q", r.ID, key)
 		}
-		got[f.Key] = true
+		got[key] = true
 	}
 	for key := range r.Data {
 		if !got[key] {

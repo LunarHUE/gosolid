@@ -7,7 +7,10 @@ import {
   defineMeta,
   param,
   type CapabilityRef,
+  type DataError,
+  type DataErrorCode,
   type DataRead,
+  type DataStreamFrame,
   type DataStatus,
   type InferData,
   type InferSearch,
@@ -55,5 +58,30 @@ describe("InferData and InferSearch", () => {
 
   it("types search as the schema's output", () => {
     expectTypeOf<InferSearch<typeof page>>().toEqualTypeOf<{ tab: "overview" | "logs" }>();
+  });
+});
+
+describe("DataStreamFrame", () => {
+  it("has the five frame types", () => {
+    expectTypeOf<DataStreamFrame["type"]>().toEqualTypeOf<"match" | "data" | "done" | "redirect" | "status">();
+  });
+
+  it("narrows to each frame's fields", () => {
+    expectTypeOf<Extract<DataStreamFrame, { type: "redirect" }>>().toEqualTypeOf<{ readonly type: "redirect"; readonly location: string }>();
+    expectTypeOf<Extract<DataStreamFrame, { type: "status" }>["status"]>().toEqualTypeOf<number>();
+    expectTypeOf<Extract<DataStreamFrame, { ok: false }>["error"]>().toEqualTypeOf<DataError>();
+  });
+
+  it("types failed frames with a code from a fixed set", () => {
+    expectTypeOf<DataErrorCode>().toEqualTypeOf<"not_found" | "loader_failed" | "timeout" | "forbidden" | "bad_path">();
+    expectTypeOf<DataError["code"]>().toEqualTypeOf<DataErrorCode>();
+    const safe: DataError = { code: "timeout" };
+    expectTypeOf(safe).toEqualTypeOf<DataError>();
+    // @ts-expect-error code is required
+    const noCode: DataError = { message: "x" };
+    // @ts-expect-error not an error code
+    const badCode: DataError = { code: "EOF" };
+    void noCode;
+    void badCode;
   });
 });
