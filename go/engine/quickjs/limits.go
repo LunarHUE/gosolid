@@ -7,13 +7,22 @@ import (
 	"time"
 )
 
+// busyError is the type of ErrPoolBusy.
+type busyError struct{}
+
+func (busyError) Error() string { return "quickjs: all engines busy" }
+
+// Busy reports that the pool had no free engine.
+func (busyError) Busy() bool { return true }
+
 // Errors Render returns when a render hits one of its [Limits]. Each one
 // destroys the engine the render ran on.
 var (
 	// ErrPoolBusy means every engine stayed in use for
-	// [Limits.PoolAcquireTimeout]. A server should answer 503 Service
-	// Unavailable with a Retry-After header.
-	ErrPoolBusy = errors.New("quickjs: all engines busy")
+	// [Limits.PoolAcquireTimeout]. It has a Busy() bool method that
+	// returns true, so a [solidgo.App] answers 503 Service Unavailable
+	// with a Retry-After header.
+	ErrPoolBusy error = busyError{}
 	// ErrRenderTimeout means the render ran past [Limits.RenderTimeout].
 	// It matches context.DeadlineExceeded with errors.Is.
 	ErrRenderTimeout = fmt.Errorf("quickjs: render timed out: %w", context.DeadlineExceeded)

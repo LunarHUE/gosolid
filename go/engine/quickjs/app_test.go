@@ -1,0 +1,70 @@
+package quickjs_test
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/lunarhue/solidgo/go/engine/quickjs"
+	"github.com/lunarhue/solidgo/go/solidgo"
+)
+
+func TestErrPoolBusyIsBusy(t *testing.T) {
+	var b interface{ Busy() bool }
+	if !errors.As(quickjs.ErrPoolBusy, &b) || !b.Busy() {
+		t.Error("ErrPoolBusy has no Busy() returning true")
+	}
+}
+
+// TestAppPoolBusy runs the pool through an App built with Factory: while
+// the only engine waits on a loader, a second page gets 503.
+func TestAppPoolBusy(t *testing.T) {
+	cfg := quickjs.Config{PoolSize: 1, Limits: quickjs.Limits{PoolAcquireTimeout: 50 * time.Millisecond}}
+	app, err := solidgo.New(
+		solidgo.WithDist(fstest.MapFS{"ssr.js": {Data: []byte(hostileBundle)}}),
+		solidgo.WithRuntimeFactory(quickjs.Factory(cfg)),
+		solidgo.WithLogger(solidgo.LoggerConfig{Handler: slog.DiscardHandler, DisableRequestLogs: true}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := app.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	started, unblock := make(chan struct{}), make(chan struct{})
+	app.Handle("block", solidgo.NewLoaderNoInput(func(ctx context.Context) (bool, error) {
+		close(started)
+		select {
+		case <-unblock:
+			return true, nil
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}))
+
+	first := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/slow", http.NoBody))
+		first <- rec
+	}()
+	<-started
+
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/count", http.NoBody))
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("busy pool: %d, Retry-After %q; want 503 with Retry-After", rec.Code, rec.Header().Get("Retry-After"))
+	}
+
+	close(unblock)
+	if r := <-first; r.Code != http.StatusOK || r.Body.String() != "slow" {
+		t.Errorf("slow page = %d %q", r.Code, r.Body.String())
+	}
+}
