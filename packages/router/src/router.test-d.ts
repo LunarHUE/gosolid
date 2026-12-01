@@ -8,6 +8,7 @@ import {
   useNavigate,
   useNavigation,
   useParams,
+  usePreload,
   useRevalidator,
   useSearchParam,
   type HeadDescriptor,
@@ -15,6 +16,8 @@ import {
   type HeadMeta,
   type LinkProps,
   type Navigate,
+  type Preload,
+  type PreloadMode,
   type RouteModule,
 } from "./router.js";
 
@@ -99,5 +102,30 @@ describe("view hooks", () => {
   it("lets Link take active options", () => {
     expectTypeOf<{ to: "/"; activeClass: string; inactiveClass: string; activeOptions: { exact: true; includeSearch: true } }>().toExtend<LinkProps<"/">>();
     expectTypeOf<{ to: "/"; activeOptions: { exact: "yes" } }>().not.toExtend<LinkProps<"/">>();
+  });
+});
+
+describe("preloading", () => {
+  it("types usePreload like href", () => {
+    const preload: Preload = usePreload();
+    expectTypeOf(preload("/")).toEqualTypeOf<Promise<void>>();
+    void preload("/machines/[id]", { params: { id: "m1" }, search: { tab: "logs" }, hash: "top", mode: "chunks" });
+    void preload("/machines/[id]", { params: { id: "m1" }, mode: "all" });
+    // @ts-expect-error the route needs its params
+    void preload("/machines/[id]");
+    // @ts-expect-error the route needs its params
+    void preload("/machines/[id]", { mode: "chunks" });
+    // @ts-expect-error not a mode
+    void preload("/machines/[id]", { params: { id: "m1" }, mode: "viewport" });
+    // @ts-expect-error not a route
+    void preload("/nope");
+  });
+
+  it("lets Link take a preload mode and delay", () => {
+    expectTypeOf<PreloadMode>().toEqualTypeOf<"intent" | "viewport" | "chunks" | false>();
+    expectTypeOf<{ to: "/"; preload: "viewport"; preloadDelay: number }>().toExtend<LinkProps<"/">>();
+    expectTypeOf<{ to: "/"; preload: false }>().toExtend<LinkProps<"/">>();
+    expectTypeOf<{ to: "/"; preload: "hover" }>().not.toExtend<LinkProps<"/">>();
+    expectTypeOf<{ to: "/"; preload: true }>().not.toExtend<LinkProps<"/">>();
   });
 });

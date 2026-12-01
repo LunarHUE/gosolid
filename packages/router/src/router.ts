@@ -1,5 +1,5 @@
 // The `@lunarhue/solidgo/router` entry: `<RouterProvider>`, `<RouterView>`,
-// `<Link>`, `useNavigate()`, `useSearchParam()` and the hooks that read a
+// `<Link>`, `useNavigate()`, `usePreload()`, `useSearchParam()` and the hooks that read a
 // view's location, params, navigation and revalidation state.
 //
 // Written with createComponent instead of JSX, so the published files hold no
@@ -107,6 +107,26 @@ export interface ViewHandle {
   readonly pending: Accessor<HistoryLocation | undefined>;
 }
 
+/**
+ * When a `<Link>` loads its route ahead of a click. `intent` loads chunks and
+ * data once the pointer rests on it or it takes focus, `viewport` once it
+ * scrolls into view, and `chunks` loads only the route's chunks on intent.
+ * False never preloads.
+ */
+export type PreloadMode = "intent" | "viewport" | "chunks" | false;
+
+/** What `preload()` loads: chunks and `/_data` (`all`, the default), or only `chunks`. */
+export interface PreloadOptions {
+  readonly mode?: "all" | "chunks";
+}
+
+/**
+ * Loads a route's chunks and data ahead of a navigation, typed like `href`:
+ * `preload("/machines/[id]", { params: { id: "m1" } })`. A redirect or status
+ * from the middleware is dropped quietly, never shown or followed.
+ */
+export type Preload = <const Route extends RouteId>(route: Route, ...args: HrefArgs<Route, PreloadOptions>) => Promise<void>;
+
 /** What `<RouterProvider>` gives the views and links under it. */
 export interface Router {
   readonly cache: SharedDataCache;
@@ -114,8 +134,8 @@ export interface Router {
   readonly context: Accessor<{ readonly [name: string]: unknown }>;
   /** The route `pathname` matches, if any. */
   match(pathname: string): RouteMatch | undefined;
-  /** Loads the route chunks and data of `path` ahead of a navigation. */
-  preload(path: string): Promise<void>;
+  /** Loads a route's chunks and data ahead of a navigation. See `Preload`. */
+  readonly preload: Preload;
   /** The view called `name`, or the default one: `page`, else the first mounted. */
   view(name?: string): ViewHandle | undefined;
   /**
@@ -156,8 +176,12 @@ export interface RouterProviderProps {
   readonly context?: { readonly [name: string]: unknown } | undefined;
   /** Pass `import.meta.hot` in dev, so a Go server restart reloads the data on screen. */
   readonly hot?: HotEvents | undefined;
-  /** A data load ended with an HTTP status instead of data. */
+  /** A data load ended with an HTTP status instead of data. Preloads never call it. */
   readonly onStatus?: (status: number, path: string) => void;
+  /** How a `<Link>` without `preload` preloads. Defaults to `intent`. */
+  readonly defaultPreload?: PreloadMode | undefined;
+  /** How long, in milliseconds, the pointer or focus rests on a link before `intent` preloads. Defaults to 50. */
+  readonly defaultPreloadDelay?: number | undefined;
   readonly children?: JSX.Element;
 }
 
@@ -172,6 +196,38 @@ type Context = { readonly [name: string]: unknown };
 const identity = <T>(value: T): T => value;
 
 const isLoader = (source: RouteModuleSource): source is () => Promise<RouteModule> => typeof source === "function";
+
+function isParamRef(value: JsonValue | ParamRef): value is ParamRef {
+  return typeof value === "object" && value !== null && "$param" in value;
+}
+
+function resolveInput(descriptor: DataDescriptor, params: { readonly [name: string]: string }): JsonValue {
+  const input: Record<string, JsonValue> = {};
+  for (const [key, value] of Object.entries(descriptor.input)) {
+    input[key] = isParamRef(value) ? (params[value.$param] ?? "") : value;
+  }
+  return input;
+}
+
+// Hands each value of `entry` for a key whose capability has a hydrate hook
+// to the hook: those in already, then each that arrives until the returned
+// function runs.
+function hydrateEntry(
+  entry: DataCacheEntry,
+  descriptors: { readonly [key: string]: DataDescriptor },
+  params: { readonly [name: string]: string },
+): (() => void) | undefined {
+  const calls = Object.entries(descriptors).flatMap(([key, descriptor]) => {
+    const hooks = getClientCapability(descriptor.capability);
+    return hooks?.hydrate === undefined ? [] : [{ key, hooks, input: resolveInput(descriptor, params) }];
+  });
+  if (calls.length === 0) return undefined;
+  const deliver = (key: string, value: JsonValue): void => {
+    for (const call of calls) if (call.key === key) call.hooks.hydrate?.(call.input, value);
+  };
+  for (const [key, value] of entry.values) deliver(key, value);
+  return entry.listen(deliver);
+}
 
 /** Provides routes, the shared data cache and navigation to the views and links under it. */
 export function RouterProvider(props: RouterProviderProps): JSX.Element {
@@ -214,13 +270,28 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
       }
       return undefined;
     },
-    async preload(path) {
+    preload: (route, ...[options]) => {
+      // PreloadOptions & HrefOptions is UntypedHrefOptions with the route's own keys.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+      const untyped = options as (UntypedHrefOptions & PreloadOptions) | undefined;
+      return router.preloadPath(buildHref(route, untyped), untyped?.mode);
+    },
+    async preloadPath(path, mode = "all") {
+      if (isServer) return;
       const { pathname } = resolvePath(path, "/");
       const found = router.match(pathname);
       if (found === undefined) return;
-      cache.prefetch(pathname);
-      await Promise.all([found.route.page, ...(found.route.layouts ?? [])].map(async (source) => load(source)));
+      const entry = mode === "all" ? cache.prefetch(pathname) : undefined;
+      const loaded = await Promise.all([...(found.route.layouts ?? []), found.route.page].map(async (source) => load(source)));
+      if (entry === undefined) return;
+      // Capability caches warm with the preloaded values, as they do for a view.
+      const stop = hydrateEntry(entry, found.route.data ?? loaded[loaded.length - 1]?.data ?? {}, found.params);
+      if (stop === undefined) return;
+      if (entry.result === undefined) stop();
+      else void entry.result.then(stop);
     },
+    preloadMode: () => props.defaultPreload ?? "intent",
+    preloadDelay: () => props.defaultPreloadDelay ?? 50,
     view(name) {
       if (name !== undefined) return views.get(name);
       return views.get("page") ?? views.values().next().value;
@@ -265,6 +336,10 @@ interface InternalView extends ViewHandle {
 }
 
 interface InternalRouter extends Router {
+  /** Preloads a path already built. */
+  preloadPath(path: string, mode?: "all" | "chunks"): Promise<void>;
+  preloadMode(): PreloadMode;
+  preloadDelay(): number;
   load(source: RouteModuleSource): RouteModule | Promise<RouteModule>;
   onStatus(status: number, path: string): void;
   register(view: InternalView): () => void;
@@ -301,18 +376,6 @@ interface ViewState {
   readonly page?: RouteModule;
   readonly route?: ClientRoute;
   readonly entry?: DataCacheEntry;
-}
-
-function isParamRef(value: JsonValue | ParamRef): value is ParamRef {
-  return typeof value === "object" && value !== null && "$param" in value;
-}
-
-function resolveInput(descriptor: DataDescriptor, params: { readonly [name: string]: string }): JsonValue {
-  const input: Record<string, JsonValue> = {};
-  for (const [key, value] of Object.entries(descriptor.input)) {
-    input[key] = isParamRef(value) ? (params[value.$param] ?? "") : value;
-  }
-  return input;
 }
 
 function searchObject(search: string): Record<string, string | string[]> {
@@ -379,21 +442,8 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   const descriptors = (state: ViewState): { readonly [key: string]: DataDescriptor } =>
     state.route?.data ?? state.page?.data ?? {};
 
-  // Hands each value of a key whose capability has a hydrate hook to the hook, once per entry.
-  function hydrateFrom(state: ViewState): (() => void) | undefined {
-    const { entry } = state;
-    if (entry === undefined) return undefined;
-    const calls = Object.entries(descriptors(state)).flatMap(([key, descriptor]) => {
-      const hooks = getClientCapability(descriptor.capability);
-      return hooks?.hydrate === undefined ? [] : [{ key, hooks, input: resolveInput(descriptor, state.params) }];
-    });
-    if (calls.length === 0) return undefined;
-    const deliver = (key: string, value: JsonValue): void => {
-      for (const call of calls) if (call.key === key) call.hooks.hydrate?.(call.input, value);
-    };
-    for (const [key, value] of entry.values) deliver(key, value);
-    return entry.listen(deliver);
-  }
+  const hydrateFrom = (state: ViewState): (() => void) | undefined =>
+    state.entry === undefined ? undefined : hydrateEntry(state.entry, descriptors(state), state.params);
 
   // Server: sends the client every value of the route's data, once all of
   // them are in, so the client renders from them without asking `/_data`.
@@ -677,6 +727,15 @@ export function useNavigate(): Navigate {
   };
 }
 
+/**
+ * A typed `preload(route, { params, search, hash, mode })` that warms the
+ * route's chunks and the data cache every view shares. Resolves once the
+ * chunks are in.
+ */
+export function usePreload(): Preload {
+  return useRouter().preload;
+}
+
 /** What `useSearchParam` reads. Undefined only when the schema rejects a missing param. */
 export type SearchParamValue<Schema extends GenericSchema> = undefined extends InferInput<Schema>
   ? InferOutput<Schema>
@@ -821,8 +880,10 @@ export function isLinkActive(href: string, location: HistoryLocation, options: L
 /** Props of `<Link>`: the route, its URL parts, and any `<a>` attribute but `href`. */
 export type LinkProps<Route extends RouteId> = { readonly to: Route } & HrefOptions<Route> &
   NavigateOptions & {
-    /** `intent` loads the route's chunks and data on pointer enter or focus. */
-    readonly preload?: "intent" | false;
+    /** When to load the route ahead of a click. Defaults to the provider's `defaultPreload`. See `PreloadMode`. */
+    readonly preload?: PreloadMode;
+    /** Milliseconds of hover or focus before an `intent` or `chunks` preload. Defaults to the provider's `defaultPreloadDelay`. */
+    readonly preloadDelay?: number;
     /** Added to `class` while the link is active. */
     readonly activeClass?: string;
     /** Added to `class` while the link isn't active. */
@@ -839,6 +900,7 @@ const linkKeys = [
   "state",
   "view",
   "preload",
+  "preloadDelay",
   "activeClass",
   "inactiveClass",
   "activeOptions",
@@ -846,7 +908,10 @@ const linkKeys = [
   "aria-current",
   "onClick",
   "onPointerEnter",
+  "onPointerLeave",
   "onFocus",
+  "onBlur",
+  "ref",
 ] as const;
 
 // Calls a user's handler in either of Solid's forms: a function, or `[fn, data]`.
@@ -887,7 +952,8 @@ function ownsClick(event: ClickLike): boolean {
  * `data-active` and `activeClass`; see `LinkActiveOptions`.
  */
 export function Link<const Route extends RouteId>(props: LinkProps<Route>): JSX.Element {
-  const router = useRouter();
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  const router = useRouter() as InternalRouter;
   const nearest = useView();
   // LinkProps is UntypedHrefOptions & NavigateOptions with the route's own keys.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
@@ -897,21 +963,51 @@ export function Link<const Route extends RouteId>(props: LinkProps<Route>): JSX.
     const view = props.view === undefined ? (nearest ?? router.view()) : router.view(props.view);
     return view !== undefined && isLinkActive(target(), view.location(), props.activeOptions);
   });
-  let preloaded = false;
+  const mode = (): PreloadMode => props.preload ?? router.preloadMode();
+  let running = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let observer: IntersectionObserver | undefined;
 
-  const intent = (): void => {
-    if (props.preload !== "intent" || preloaded) return;
-    preloaded = true;
+  const preload = (chunks: boolean): void => {
+    if (running) return;
+    running = true;
+    const done = (): void => {
+      running = false;
+    };
     // Preloading is best effort; the click loads the route either way.
-    router.preload(target()).then(
-      () => {
-        preloaded = false;
-      },
-      () => {
-        preloaded = false;
-      },
-    );
+    router.preloadPath(target(), chunks ? "chunks" : "all").then(done, done);
   };
+  const cancel = (): void => {
+    clearTimeout(timer);
+    timer = undefined;
+  };
+  const intent = (): void => {
+    const now = mode();
+    if ((now !== "intent" && now !== "chunks") || timer !== undefined) return;
+    const wait = props.preloadDelay ?? router.preloadDelay();
+    if (wait <= 0) {
+      preload(now === "chunks");
+      return;
+    }
+    timer = setTimeout(() => {
+      timer = undefined;
+      preload(now === "chunks");
+    }, wait);
+  };
+  const watch = (anchor: HTMLAnchorElement): void => {
+    if (untrack(mode) !== "viewport" || typeof IntersectionObserver === "undefined") return;
+    observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer?.disconnect();
+      observer = undefined;
+      preload(false);
+    });
+    observer.observe(anchor);
+  };
+  onCleanup(() => {
+    cancel();
+    observer?.disconnect();
+  });
 
   return renderDynamic(
     merge(omit(props, ...linkKeys), {
@@ -942,9 +1038,22 @@ export function Link<const Route extends RouteId>(props: LinkProps<Route>): JSX.
         callHandler(props.onPointerEnter, event);
         intent();
       },
+      onPointerLeave(event: PointerEvent) {
+        callHandler(props.onPointerLeave, event);
+        cancel();
+      },
       onFocus(event: FocusEvent) {
         callHandler(props.onFocus, event);
         intent();
+      },
+      onBlur(event: FocusEvent) {
+        callHandler(props.onBlur, event);
+        cancel();
+      },
+      ref(anchor: HTMLAnchorElement) {
+        const own: unknown = props.ref;
+        for (const fn of Array.isArray(own) ? own : [own]) if (typeof fn === "function") Reflect.apply(fn, undefined, [anchor]);
+        watch(anchor);
       },
     }),
   );

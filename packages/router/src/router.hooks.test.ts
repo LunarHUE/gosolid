@@ -313,7 +313,7 @@ describe("revalidation", () => {
     const page = createMemoryHistory(["/machines/m1"]);
     const view = mount(page, fetch);
     await settle();
-    await captured.router?.preload("/machines/m2");
+    await captured.router?.preload("/machines/[id]", { params: { id: "m2" } });
     await settle();
     expect(fetch).toHaveBeenCalledTimes(2);
 

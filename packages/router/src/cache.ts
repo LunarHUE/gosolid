@@ -5,9 +5,14 @@
 //
 // A view holds the entry for its path while it shows it. An entry nobody holds
 // stays fresh for `ttl` milliseconds after it was loaded or released, which is
-// what intent preloading and peek promotion live on.
+// what preloading and peek promotion live on.
+//
+// A load nobody holds is a preload, and stays quiet: its redirect, status and
+// version skew skip the client's `onRedirect`, `onStatus` and `onVersionSkew`,
+// so hovering a link the middleware turns away never moves the page. The
+// entry is dropped instead, and the navigation that follows asks again.
 import { isServer } from "@solidjs/web";
-import { createDataClient, type DataClient, type DataClientOptions, type DataLoadResult } from "./data-client.js";
+import { createDataClient, hardNavigate, type DataClient, type DataClientOptions, type DataLoadResult } from "./data-client.js";
 import type { JsonValue } from "./index.js";
 
 /** One pathname's data. */
@@ -47,7 +52,11 @@ export interface SharedDataCache {
   acquire(path: string, options?: AcquireOptions): DataCacheEntry;
   /** Lets go of an entry from `acquire`. It stays fresh for `ttl`. */
   release(entry: DataCacheEntry): void;
-  /** Loads `path` unless a fresh entry has it, without holding it. */
+  /**
+   * Loads `path` unless a fresh entry has it, without holding it. Until a view
+   * acquires the entry, a redirect, status or version skew calls no handler
+   * and drops it.
+   */
   prefetch(path: string): DataCacheEntry;
   /** Fills `path` with values the server already rendered. No request is made. */
   seed(path: string, values: { readonly [key: string]: JsonValue }): void;
@@ -79,7 +88,7 @@ interface Entry extends DataCacheEntry {
 
 /** Creates the cache to pass to `<RouterProvider cache={...}>`. */
 export function createSharedDataCache(options: SharedDataCacheOptions = {}): SharedDataCache {
-  const { ttl = 10_000, now = Date.now, ...clientOptions } = options;
+  const { ttl = 10_000, now = Date.now, onRedirect, onStatus, onVersionSkew = hardNavigate, ...clientOptions } = options;
   const entries = new Map<string, Entry>();
 
   function deliver(entry: Entry, key: string, value: JsonValue): void {
@@ -97,7 +106,19 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       refs: 0,
       expiresAt: now() + ttl,
       reusable: true,
-      client: createDataClient({ ...clientOptions, onData: (key, value) => deliver(entry, key, value) }),
+      client: createDataClient({
+        ...clientOptions,
+        onData: (key, value) => deliver(entry, key, value),
+        onRedirect: (location) => {
+          if (entry.refs > 0) onRedirect?.(location);
+        },
+        onStatus: (status) => {
+          if (entry.refs > 0) onStatus?.(status);
+        },
+        onVersionSkew: (targetPath, buildId) => {
+          if (entry.refs > 0) onVersionSkew(targetPath, buildId);
+        },
+      }),
       listen(fn) {
         entry.listeners.add(fn);
         return () => {

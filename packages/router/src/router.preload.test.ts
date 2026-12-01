@@ -1,0 +1,431 @@
+// @vitest-environment jsdom
+// Link preload modes, usePreload(), and preloads the middleware turns away.
+import { Dynamic, render, type JSX } from "@solidjs/web";
+import { createComponent, flush, merge, type Component } from "solid-js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cap, clearClientCapabilities, createMemoryHistory, defineClientCapability, defineData, param, type DataRead } from "./index.js";
+import {
+  createSharedDataCache,
+  Link,
+  RouterProvider,
+  RouterView,
+  usePreload,
+  type ClientRoute,
+  type LinkProps,
+  type Preload,
+  type PreloadMode,
+  type RouteModule,
+} from "./router.js";
+
+function el(tag: string, props: Record<string, unknown>): JSX.Element {
+  // Dynamic's props are generic over the tag.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return createComponent(Dynamic as unknown as Component<Record<string, unknown>>, merge({ component: tag }, props));
+}
+
+function ndjson(lines: readonly unknown[]): Response {
+  return new Response(lines.map((line) => `${JSON.stringify(line)}\n`).join(""), { headers: { "content-type": "application/x-ndjson" } });
+}
+
+/** Answers `/machines/<id>` with data, or as middleware would while `gate` says so. */
+function fakeFetch() {
+  const paths: string[] = [];
+  const state = { gate: "open" as "open" | "signed-out" | "forbidden" };
+  const fetch = vi.fn<(url: string) => Promise<Response>>((url) => {
+    const path = new URL(url, "http://x").searchParams.get("path") ?? "";
+    paths.push(path);
+    if (!path.startsWith("/machines/")) return Promise.resolve(ndjson([{ type: "done" }]));
+    if (state.gate === "signed-out") return Promise.resolve(ndjson([{ type: "redirect", location: "/login" }]));
+    if (state.gate === "forbidden") return Promise.resolve(ndjson([{ type: "status", status: 403 }]));
+    const id = path.split("/").pop() ?? "";
+    return Promise.resolve(ndjson([{ type: "data", key: "summary", ok: true, data: { id, hostname: `${id}.lab` } }, { type: "done" }]));
+  });
+  return { fetch, paths, state };
+}
+
+function MachinePage(props: { readonly data: { readonly summary: DataRead<{ readonly hostname: string }> } }): JSX.Element {
+  return el("p", {
+    class: "machine",
+    get children() {
+      return props.data.summary.data()?.hostname ?? "loading";
+    },
+  });
+}
+
+const machinePage: RouteModule = { default: MachinePage, data: defineData({ summary: cap("machine.get", { id: param("id") }) }) };
+const blank: RouteModule = { default: () => el("p", { children: "blank" }) };
+
+const captured: { preload?: Preload | undefined } = {};
+
+function Probe(): JSX.Element {
+  captured.preload = usePreload();
+  return null;
+}
+
+type MachineLink = Omit<LinkProps<"/machines/[id]">, "to" | "params">;
+
+interface MountOptions {
+  readonly links?: readonly (MachineLink & { readonly id: string; readonly machine?: string })[];
+  readonly defaultPreload?: PreloadMode;
+  readonly defaultPreloadDelay?: number;
+}
+
+function mount(options: MountOptions = {}) {
+  const { fetch, paths, state } = fakeFetch();
+  // A new loader per mount, so the router's module memo starts empty.
+  const chunk = vi.fn<() => Promise<RouteModule>>(() => Promise.resolve(machinePage));
+  const routes: readonly ClientRoute[] = [
+    { id: "/", path: "/{$}", page: blank },
+    { id: "/login", path: "/login", page: blank },
+    { id: "/machines/[id]", path: "/machines/{id}", page: chunk },
+  ];
+  const onStatus = vi.fn<(status: number, path: string) => void>();
+  const onRedirect = vi.fn<(location: string) => void>();
+  const cacheStatus = vi.fn<(status: number) => void>();
+  const onVersionSkew = vi.fn<(path: string) => void>();
+  const cache = createSharedDataCache({ fetch, onRedirect, onStatus: cacheStatus, onVersionSkew });
+  const page = createMemoryHistory(["/"]);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const dispose = render(
+    () =>
+      createComponent(RouterProvider, {
+        routes,
+        cache,
+        onStatus,
+        defaultPreload: options.defaultPreload,
+        defaultPreloadDelay: options.defaultPreloadDelay,
+        get children() {
+          return [
+            createComponent(Probe, {}),
+            createComponent(RouterView, { history: page }),
+            ...(options.links ?? []).map(({ machine = "m1", ...link }) =>
+              createComponent(Link<"/machines/[id]">, { to: "/machines/[id]", params: { id: machine }, children: link.id, ...link }),
+            ),
+          ];
+        },
+      }),
+    container,
+  );
+  const anchor = (id: string): HTMLAnchorElement => {
+    const found = container.querySelector(`#${id}`);
+    if (!(found instanceof HTMLAnchorElement)) throw new Error(`no link #${id}`);
+    return found;
+  };
+  return {
+    anchor,
+    chunk,
+    container,
+    fetch,
+    page,
+    paths,
+    state,
+    onStatus,
+    onRedirect,
+    cacheStatus,
+    onVersionSkew,
+    /** The `/_data` requests past the first page's. */
+    preloads: (): string[] => paths.filter((path) => path !== "/"),
+    dispose: () => {
+      dispose();
+      container.remove();
+    },
+  };
+}
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 10; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flush();
+  }
+}
+
+async function sleep(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+  await settle();
+}
+
+/** An IntersectionObserver the test makes report visibility. */
+class FakeObserver {
+  static readonly made: FakeObserver[] = [];
+  readonly observed: Element[] = [];
+  disconnected = false;
+
+  constructor(private readonly callback: (entries: readonly { readonly isIntersecting: boolean; readonly target: Element }[]) => void) {
+    FakeObserver.made.push(this);
+  }
+
+  observe(target: Element): void {
+    this.observed.push(target);
+  }
+
+  disconnect(): void {
+    this.disconnected = true;
+  }
+
+  report(isIntersecting: boolean): void {
+    this.callback(this.observed.map((target) => ({ isIntersecting, target })));
+  }
+}
+
+afterEach(() => {
+  captured.preload = undefined;
+  FakeObserver.made.length = 0;
+  vi.unstubAllGlobals();
+  clearClientCapabilities();
+});
+
+describe("preload=intent", () => {
+  it("fires nothing when the pointer leaves before the delay", async () => {
+    const app = mount({ links: [{ id: "m1" }] });
+    await settle();
+    app.anchor("m1").dispatchEvent(new Event("pointerenter"));
+    await sleep(20);
+    app.anchor("m1").dispatchEvent(new Event("pointerleave"));
+    await sleep(80);
+    expect(app.preloads()).toEqual([]);
+    expect(app.chunk).not.toHaveBeenCalled();
+    app.dispose();
+  });
+
+  it("loads chunks and data once the pointer stays past the delay", async () => {
+    const app = mount({ links: [{ id: "m1" }] });
+    await settle();
+    app.anchor("m1").dispatchEvent(new Event("pointerenter"));
+    await sleep(20);
+    expect(app.preloads()).toEqual([]);
+    await sleep(60);
+    expect(app.preloads()).toEqual(["/machines/m1"]);
+    expect(app.chunk).toHaveBeenCalledTimes(1);
+
+    // The click renders from the preloaded copy.
+    app.anchor("m1").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+    await settle();
+    expect(app.container.querySelector("p.machine")?.textContent).toBe("m1.lab");
+    expect(app.preloads()).toEqual(["/machines/m1"]);
+    app.dispose();
+  });
+
+  it("cancels a focus preload on blur and preloads on a focus that stays", async () => {
+    const app = mount({ links: [{ id: "m1" }] });
+    await settle();
+    app.anchor("m1").dispatchEvent(new FocusEvent("focus"));
+    app.anchor("m1").dispatchEvent(new FocusEvent("blur"));
+    await sleep(80);
+    expect(app.preloads()).toEqual([]);
+    app.anchor("m1").dispatchEvent(new FocusEvent("focus"));
+    await sleep(80);
+    expect(app.preloads()).toEqual(["/machines/m1"]);
+    app.dispose();
+  });
+
+  it("drops a pending preload when the link unmounts", async () => {
+    const app = mount({ links: [{ id: "m1" }] });
+    await settle();
+    app.anchor("m1").dispatchEvent(new Event("pointerenter"));
+    app.dispose();
+    await sleep(80);
+    expect(app.preloads()).toEqual([]);
+  });
+
+  it("takes preloadDelay from the link, then from the provider", async () => {
+    const app = mount({ links: [{ id: "now", preloadDelay: 0 }, { id: "slow", machine: "m2" }], defaultPreloadDelay: 150 });
+    await settle();
+    app.anchor("now").dispatchEvent(new Event("pointerenter"));
+    app.anchor("slow").dispatchEvent(new Event("pointerenter"));
+    await settle();
+    expect(app.preloads()).toEqual(["/machines/m1"]);
+    await sleep(80);
+    expect(app.preloads()).toEqual(["/machines/m1"]);
+    await sleep(100);
+    expect(app.preloads()).toEqual(["/machines/m1", "/machines/m2"]);
+    app.dispose();
+  });
+});
+
+describe("preload=viewport", () => {
+  it("preloads once the link is visible and disconnects", async () => {
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    const app = mount({ links: [{ id: "m1", preload: "viewport" }] });
+    await settle();
+    expect(FakeObserver.made).toHaveLength(1);
+    const [observer] = FakeObserver.made;
+    expect(observer?.observed).toEqual([app.anchor("m1")]);
+    expect(app.preloads()).toEqual([]);
+
+    observer?.report(false);
+    await settle();
+    expect(app.preloads()).toEqual([]);
+
+    observer?.report(true);
+    await settle();
+    expect(app.preloads()).toEqual(["/machines/m1"]);
+    expect(app.chunk).toHaveBeenCalledTimes(1);
+    expect(observer?.disconnected).toBe(true);
+
+    // Hover doesn't preload a viewport link again.
+    app.anchor("m1").dispatchEvent(new Event("pointerenter"));
+    await sleep(80);
+    expect(app.preloads()).toEqual(["/machines/m1"]);
+    app.dispose();
+  });
+
+  it("disconnects when the link unmounts before it shows", async () => {
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    const app = mount({ links: [{ id: "m1", preload: "viewport" }] });
+    await settle();
+    app.dispose();
+    expect(FakeObserver.made[0]?.disconnected).toBe(true);
+  });
+
+  it("does nothing without IntersectionObserver", async () => {
+    vi.stubGlobal("IntersectionObserver", undefined);
+    const app = mount({ links: [{ id: "m1", preload: "viewport" }] });
+    await sleep(80);
+    expect(app.anchor("m1").getAttribute("href")).toBe("/machines/m1");
+    expect(app.preloads()).toEqual([]);
+    app.dispose();
+  });
+
+  it("still calls the link's own ref", async () => {
+    vi.stubGlobal("IntersectionObserver", FakeObserver);
+    const ref = vi.fn<(anchor: HTMLAnchorElement) => void>();
+    const app = mount({ links: [{ id: "m1", preload: "viewport", ref }] });
+    await settle();
+    expect(ref).toHaveBeenCalledWith(app.anchor("m1"));
+    app.dispose();
+  });
+});
+
+describe("preload=chunks", () => {
+  it("loads the route's chunks and makes no /_data request", async () => {
+    const app = mount({ links: [{ id: "m1", preload: "chunks", preloadDelay: 0 }] });
+    await settle();
+    app.anchor("m1").dispatchEvent(new Event("pointerenter"));
+    await settle();
+    expect(app.chunk).toHaveBeenCalledTimes(1);
+    expect(app.preloads()).toEqual([]);
+
+    // The data loads with the navigation.
+    app.anchor("m1").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+    await settle();
+    expect(app.preloads()).toEqual(["/machines/m1"]);
+    expect(app.chunk).toHaveBeenCalledTimes(1);
+    app.dispose();
+  });
+});
+
+describe("preload={false} and defaultPreload", () => {
+  it("never preloads a link with preload={false}", async () => {
+    const app = mount({ links: [{ id: "m1", preload: false, preloadDelay: 0 }] });
+    await settle();
+    app.anchor("m1").dispatchEvent(new Event("pointerenter"));
+    app.anchor("m1").dispatchEvent(new FocusEvent("focus"));
+    await sleep(80);
+    expect(app.preloads()).toEqual([]);
+    expect(app.chunk).not.toHaveBeenCalled();
+    app.dispose();
+  });
+
+  it("follows defaultPreload unless the link says otherwise", async () => {
+    const app = mount({ links: [{ id: "off" }, { id: "on", machine: "m2", preload: "intent" }], defaultPreload: false, defaultPreloadDelay: 0 });
+    await settle();
+    app.anchor("off").dispatchEvent(new Event("pointerenter"));
+    app.anchor("on").dispatchEvent(new Event("pointerenter"));
+    await settle();
+    expect(app.preloads()).toEqual(["/machines/m2"]);
+    app.dispose();
+  });
+
+  it("applies a defaultPreload of chunks to links without preload", async () => {
+    const app = mount({ links: [{ id: "m1" }], defaultPreload: "chunks", defaultPreloadDelay: 0 });
+    await settle();
+    app.anchor("m1").dispatchEvent(new Event("pointerenter"));
+    await settle();
+    expect(app.chunk).toHaveBeenCalledTimes(1);
+    expect(app.preloads()).toEqual([]);
+    app.dispose();
+  });
+});
+
+describe("usePreload", () => {
+  it("builds the path from the route and params and warms the shared cache", async () => {
+    const hydrate = vi.fn<(input: { readonly id: string }, payload: unknown) => void>();
+    defineClientCapability("machine.get", { hydrate });
+    const app = mount();
+    await settle();
+    await captured.preload?.("/machines/[id]", { params: { id: "m2" } });
+    await settle();
+    expect(app.preloads()).toEqual(["/machines/m2"]);
+    expect(app.chunk).toHaveBeenCalledTimes(1);
+    expect(hydrate).toHaveBeenCalledWith({ id: "m2" }, { id: "m2", hostname: "m2.lab" });
+
+    await app.page.push("/machines/m2");
+    await settle();
+    expect(app.container.querySelector("p.machine")?.textContent).toBe("m2.lab");
+    expect(app.preloads()).toEqual(["/machines/m2"]);
+    app.dispose();
+  });
+
+  it("loads only chunks with mode chunks", async () => {
+    const app = mount();
+    await settle();
+    await captured.preload?.("/machines/[id]", { params: { id: "m1" }, mode: "chunks" });
+    expect(app.chunk).toHaveBeenCalledTimes(1);
+    expect(app.preloads()).toEqual([]);
+    app.dispose();
+  });
+});
+
+describe("preloads the middleware turns away", () => {
+  it("ignores a redirect and loads afresh after sign-in", async () => {
+    const app = mount();
+    await settle();
+    app.state.gate = "signed-out";
+    await captured.preload?.("/machines/[id]", { params: { id: "m1" } });
+    await settle();
+    expect(app.preloads()).toEqual(["/machines/m1"]);
+    expect(app.page.location().pathname).toBe("/");
+    expect(app.onRedirect).not.toHaveBeenCalled();
+    expect(app.onStatus).not.toHaveBeenCalled();
+
+    app.state.gate = "open";
+    await app.page.push("/machines/m1");
+    await settle();
+    expect(app.preloads()).toEqual(["/machines/m1", "/machines/m1"]);
+    expect(app.page.location().pathname).toBe("/machines/m1");
+    expect(app.container.querySelector("p.machine")?.textContent).toBe("m1.lab");
+    app.dispose();
+  });
+
+  it("ignores a 403 on hover and still reports it on navigation", async () => {
+    const app = mount({ links: [{ id: "m1", preloadDelay: 0 }] });
+    await settle();
+    app.state.gate = "forbidden";
+    app.anchor("m1").dispatchEvent(new Event("pointerenter"));
+    await settle();
+    expect(app.preloads()).toEqual(["/machines/m1"]);
+    expect(app.onStatus).not.toHaveBeenCalled();
+    expect(app.cacheStatus).not.toHaveBeenCalled();
+    expect(app.page.location().pathname).toBe("/");
+
+    // The turned-away copy isn't reused: the navigation asks again and reports it.
+    await app.page.push("/machines/m1");
+    await settle();
+    expect(app.preloads()).toEqual(["/machines/m1", "/machines/m1"]);
+    expect(app.onStatus).toHaveBeenCalledWith(403, "/machines/m1");
+    expect(app.cacheStatus).toHaveBeenCalledWith(403);
+    app.dispose();
+  });
+
+  it("follows a redirect on navigation, as before", async () => {
+    const app = mount();
+    await settle();
+    app.state.gate = "signed-out";
+    await app.page.push("/machines/m1");
+    await settle();
+    expect(app.page.location().pathname).toBe("/login");
+    expect(app.onRedirect).toHaveBeenCalledWith("/login");
+    app.dispose();
+  });
+});
