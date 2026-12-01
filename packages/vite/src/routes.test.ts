@@ -129,6 +129,7 @@ describe("routesFromFiles", () => {
       module: "src/routes/(authed)/terminal/[id]/page.client.tsx",
       layouts: ["src/routes/layout.tsx", "src/routes/(authed)/layout.tsx"],
       errors: [],
+      errorLevels: [],
       clientOnly: true,
     });
     expect(byId(routes, "/about")).toMatchObject({ module: "src/routes/about/page.client.ts", clientOnly: true });

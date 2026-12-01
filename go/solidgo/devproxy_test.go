@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -264,6 +265,38 @@ func TestDevHotReload(t *testing.T) {
 	default:
 		t.Error("Close left the active runtime open")
 	}
+}
+
+// failingRuntime fails every render with err.
+type failingRuntime struct{ err error }
+
+func (f failingRuntime) Render(context.Context, solidgo.RenderRequest, solidgo.LoaderFunc, io.Writer) error {
+	return f.err
+}
+
+func (failingRuntime) Close() error { return nil }
+
+func TestDevBrowserGlobalHint(t *testing.T) {
+	vite := httptest.NewServer(&mockVite{rev: 1})
+	defer vite.Close()
+
+	var logs bytes.Buffer
+	render := errors.New("quickjs: ReferenceError: window is not defined\n    at Chart (ssr.js:10:3)")
+	app := mustNew(t,
+		solidgo.WithLogger(solidgo.LoggerConfig{
+			Handler:            slog.NewTextHandler(&logs, nil),
+			DisableRequestLogs: true,
+		}),
+		solidgo.WithDevProxy(vite.URL),
+		solidgo.WithRuntimeFactory(func(solidgo.RuntimeConfig) (solidgo.Runtime, error) { return failingRuntime{render}, nil }),
+	)
+	if rec := serve(t, app, http.MethodGet, "/a"); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("/a = %d", rec.Code)
+	}
+	if !strings.Contains(logs.String(), "hint=") || !strings.Contains(logs.String(), "clientOnly()") {
+		t.Errorf("render failure log has no hint: %s", logs.String())
+	}
+
 }
 
 func TestDevServerReadyPing(t *testing.T) {

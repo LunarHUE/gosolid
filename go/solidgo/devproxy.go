@@ -278,6 +278,10 @@ func (d *devServer) sync(ctx context.Context) error {
 	start := time.Now()
 	rt, err := d.factory(RuntimeConfig{Bundle: bundle, Logger: d.app.logger})
 	if err != nil {
+		// A browser global read while the bundle loads fails here, not in a render.
+		if hint := browserGlobalHint(err); hint != "" {
+			return fmt.Errorf("%s: build runtime: %w (hint: %s)", DevSSRPath, err, hint)
+		}
 		return fmt.Errorf("%s: build runtime: %w", DevSSRPath, err)
 	}
 	if rt == nil {

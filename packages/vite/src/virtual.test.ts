@@ -42,7 +42,7 @@ describe("routesModule with page.client", () => {
     const code = routesModule(client, path, false);
     expect(code).not.toContain("page.client");
     expect(code).toContain(`const m2 = { default: __clientOnly() };`);
-    expect(code).toContain(`{ id: "/term", path: "/term", layouts: [m0], errors: [], page: m2 },`);
+    expect(code).toContain(`{ id: "/term", path: "/term", layouts: [m0], errors: [], errorLevels: [], page: m2 },`);
   });
 
   it("imports nothing extra without one", () => {
