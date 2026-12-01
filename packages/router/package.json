@@ -82,7 +82,7 @@
       "name": "./router",
       "path": "dist/router.js",
       "import": "*",
-      "limit": "6.5 kB"
+      "limit": "7.5 kB"
     }
   ]
 }

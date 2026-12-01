@@ -1,5 +1,6 @@
 // The `@lunarhue/solidgo/router` entry: `<RouterProvider>`, `<RouterView>`,
-// `<Link>`, `useNavigate()` and `useSearchParam()`.
+// `<Link>`, `useNavigate()`, `useSearchParam()` and the hooks that read a
+// view's location, params, navigation and revalidation state.
 //
 // Written with createComponent instead of JSX, so the published files hold no
 // compiled DOM or SSR templates and work under any Solid JSX setup, on the
@@ -28,7 +29,7 @@ import { createSharedDataCache, type DataCacheEntry, type SharedDataCache } from
 import { getClientCapability } from "./capabilities.js";
 import type { DataLoadResult } from "./data-client.js";
 import type { HistoryLocation, RouterHistory } from "./history.js";
-import { applyHead, headTags, type HeadDescriptor } from "./head.js";
+import { applyHead, headTags, mergeHeads, type HeadDescriptor } from "./head.js";
 import { appendSearch, buildHref, type HrefArgs, type HrefOptions, type RouteId, type UntypedHrefOptions } from "./href.js";
 import type { DataDescriptor, DataRead, JsonValue, ParamRef } from "./index.js";
 import { compareSpecificity, compilePattern, matchPattern } from "./match.js";
@@ -41,7 +42,7 @@ export {
   type SharedDataCache,
   type SharedDataCacheOptions,
 } from "./cache.js";
-export { MANAGED_ATTR, type HeadDescriptor, type HeadMeta } from "./head.js";
+export { MANAGED_ATTR, type HeadDescriptor, type HeadLink, type HeadMeta } from "./head.js";
 
 // ---------------------------------------------------------------------------
 // Route definitions.
@@ -55,7 +56,10 @@ export interface RouteModule {
   readonly data?: { readonly [key: string]: DataDescriptor };
   /** The page's `search` schema. */
   readonly search?: GenericSchema;
-  /** The page's `head` export: its title and `<meta>` tags, from the same props as the page. */
+  /**
+   * The `head` export: title, `titleTemplate`, `<meta>` and `<link>` tags, from
+   * the same props as the page. Layouts and page merge, outermost first.
+   */
   readonly head?: (props: never) => HeadDescriptor;
 }
 
@@ -97,6 +101,10 @@ export interface ViewHandle {
   readonly history: RouterHistory;
   /** The entry the view shows. Reactive. */
   readonly location: Accessor<HistoryLocation>;
+  /** The params its route matched. Reactive. */
+  readonly params: Accessor<{ readonly [name: string]: string }>;
+  /** Where it is moving while route chunks, data or middleware are in flight, else undefined. Reactive. */
+  readonly pending: Accessor<HistoryLocation | undefined>;
 }
 
 /** What `<RouterProvider>` gives the views and links under it. */
@@ -110,6 +118,13 @@ export interface Router {
   preload(path: string): Promise<void>;
   /** The view called `name`, or the default one: `page`, else the first mounted. */
   view(name?: string): ViewHandle | undefined;
+  /**
+   * Loads the data of the views on `path` again, or of every view, and drops
+   * cached copies of it. A view keeps its current data on screen until the new
+   * data comes in. A redirect frame, such as an expired session's, moves the
+   * view there. Resolves when every view has its new data or moved.
+   */
+  revalidate(path?: string): Promise<void>;
 }
 
 const RouterContext = createContext<Router>();
@@ -164,7 +179,7 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
   const routes = untrack(() => props.routes).map((route) => ({ route, pattern: compilePattern(route.path) }));
   routes.sort((a, b) => compareSpecificity(a.pattern, b.pattern));
   const modules = new Map<() => Promise<RouteModule>, Promise<RouteModule>>();
-  const views = new Map<string, ViewHandle>();
+  const views = new Map<string, InternalView>();
 
   // The server sends the context it rendered with; the client adopts it when
   // the app passes none of its own.
@@ -210,6 +225,15 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
       if (name !== undefined) return views.get(name);
       return views.get("page") ?? views.values().next().value;
     },
+    revalidate(path) {
+      if (isServer) return Promise.resolve();
+      const pathname = path === undefined ? undefined : resolvePath(path, "/").pathname;
+      const targets = [...views.values()].filter((view) => pathname === undefined || view.location().pathname === pathname);
+      // Unheld copies go; held ones load afresh on the views' next acquire.
+      cache.invalidate(pathname);
+      for (const view of targets) cache.invalidate(view.location().pathname);
+      return Promise.all(targets.map(async (view) => view.reload())).then(() => undefined);
+    },
     load,
     onStatus: (status, path) => props.onStatus?.(status, path),
     register(view) {
@@ -235,10 +259,15 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
   });
 }
 
+interface InternalView extends ViewHandle {
+  /** Resolves the view's location again, with data from a new load. */
+  reload(): Promise<void>;
+}
+
 interface InternalRouter extends Router {
   load(source: RouteModuleSource): RouteModule | Promise<RouteModule>;
   onStatus(status: number, path: string): void;
-  register(view: ViewHandle): () => void;
+  register(view: InternalView): () => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -444,14 +473,17 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       ? { location: history.location(), status: "loading", params: {}, layouts: [] }
       : initial.state;
   const [state, setState] = createSignal<ViewState>(current, { ownedWrite: true });
+  const [pending, setPending] = createSignal<HistoryLocation | undefined>(undefined, { ownedWrite: true });
   stopHydrate = hydrateFrom(current);
   publish(current);
   if (initial.entry !== undefined) watchResult(navId, initial.entry, initial.entry.result);
 
-  async function navigate(location: HistoryLocation, pending?: ReturnType<typeof resolve>): Promise<void> {
+  // `quiet` is a revalidation: it doesn't show as a pending navigation.
+  async function navigate(location: HistoryLocation, started?: ReturnType<typeof resolve>, quiet = false): Promise<void> {
     navId += 1;
     const id = navId;
-    const next = pending ?? resolve(location);
+    if (!quiet) setPending(location);
+    const next = started ?? resolve(location);
     if (next.entry !== undefined) watchResult(id, next.entry, next.entry.result);
     let resolved: ViewState;
     let stopped: boolean;
@@ -459,8 +491,10 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       [resolved, stopped] = await Promise.all([next.state, next.entry === undefined ? false : middlewareStopped(next.entry)]);
     } catch (error) {
       if (next.entry !== undefined) router.cache.release(next.entry);
+      if (id === navId) setPending(undefined);
       throw error;
     }
+    if (id === navId) setPending(undefined);
     // A route the middleware turned away never renders: watchResult follows
     // the redirect or reports the status instead.
     if (id !== navId || stopped) {
@@ -472,7 +506,14 @@ export function RouterView(props: RouterViewProps): JSX.Element {
 
   if (initial.state instanceof Promise) void navigate(history.location(), initial);
 
-  const view: ViewHandle = { name, history, location: () => state().location };
+  const view: InternalView = {
+    name,
+    history,
+    location: () => state().location,
+    params: () => state().params,
+    pending,
+    reload: async () => (current.status === "ready" ? navigate(history.location(), undefined, true) : undefined),
+  };
   const unregister = router.register(view);
   const unlisten = history.listen((update) => void navigate(update.location));
   onCleanup(() => {
@@ -521,11 +562,10 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   if (untrack(() => props.head) ?? !untrack(() => props.skipLayout)) {
     // null while the first route loads, so the server's tags stay until it renders.
     const head = createMemo((): HeadDescriptor | undefined | null => {
-      const { status, page } = state();
-      if (status === "loading") return null;
+      if (state().status === "loading") return null;
       // The props type is the route's own; the router builds them for any route.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-      return page?.head?.(pageProps as never);
+      return mergeHeads(chain().map((module) => module.head?.(pageProps as never)));
     });
     if (isServer) useHead(() => headTags(head() ?? undefined));
     createEffect(head, (next) => {
@@ -680,17 +720,134 @@ export function useSearchParam<const Schema extends GenericSchema>(
 }
 
 // ---------------------------------------------------------------------------
+// View state hooks.
+// ---------------------------------------------------------------------------
+
+// The nearest view, else `page`, looked up when read so a view mounted later counts.
+function useTargetView(): () => ViewHandle {
+  const router = useRouter();
+  const nearest = useView();
+  return () => targetView(router, nearest, undefined);
+}
+
+/** The location of the nearest `<RouterView>`, else `page`. Reactive. */
+export function useLocation(): Accessor<HistoryLocation> {
+  const view = useTargetView();
+  return () => view().location();
+}
+
+/** The params the route of the nearest `<RouterView>`, else `page`, matched. Reactive. */
+export function useParams<T = { readonly [name: string]: string }>(): Accessor<T> {
+  const view = useTargetView();
+  // The caller names the route's params; the view holds them as strings.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return () => view().params() as T;
+}
+
+/** Whether the nearest view, else `page`, is moving, as `useNavigation()` reports it. */
+export interface Navigation {
+  /** `loading` while the next route's chunks, data or middleware are in flight. */
+  readonly state: Accessor<"idle" | "loading">;
+  /** The location being loaded, or undefined when idle. */
+  readonly target: Accessor<HistoryLocation | undefined>;
+}
+
+/** The navigation state of the nearest `<RouterView>`, else `page`, for progress bars and dimming. */
+export function useNavigation(): Navigation {
+  const view = useTargetView();
+  return {
+    state: () => (view().pending() === undefined ? "idle" : "loading"),
+    target: () => view().pending(),
+  };
+}
+
+/** What `useRevalidator()` returns. */
+export interface Revalidator {
+  /** Loads the data of every view again. See `Router.revalidate`. */
+  readonly revalidate: () => Promise<void>;
+  /** `loading` while a revalidate this hook started is running. */
+  readonly state: Accessor<"idle" | "loading">;
+}
+
+/**
+ * Reloads the data on screen after a mutation, without a page load:
+ * `await fetch("/api/machines", { method: "POST" }); await revalidate();`.
+ */
+export function useRevalidator(): Revalidator {
+  const router = useRouter();
+  const [running, setRunning] = createSignal(0, { ownedWrite: true });
+  return {
+    revalidate: async () => {
+      setRunning((n) => n + 1);
+      try {
+        await router.revalidate();
+      } finally {
+        setRunning((n) => n - 1);
+      }
+    },
+    state: () => (running() > 0 ? "loading" : "idle"),
+  };
+}
+
+// ---------------------------------------------------------------------------
 // <Link>
 // ---------------------------------------------------------------------------
+
+/** How `<Link>` decides it points at the page on screen. */
+export interface LinkActiveOptions {
+  /**
+   * Match the pathname exactly. Defaults to true for `/` and false elsewhere,
+   * where `/machines` is active on `/machines/m1` but not on `/machinesx`.
+   */
+  readonly exact?: boolean;
+  /** Also require every query param of the link in the current URL. Defaults to false. */
+  readonly includeSearch?: boolean;
+}
+
+const trimSlash = (path: string): string => (path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path);
+
+/** Whether a link to `href` is active on `location`. */
+export function isLinkActive(href: string, location: HistoryLocation, options: LinkActiveOptions = {}): boolean {
+  const link = resolvePath(href, location.pathname);
+  const to = trimSlash(link.pathname);
+  const at = trimSlash(location.pathname);
+  const exact = options.exact ?? to === "/";
+  if (to !== at && (exact || !at.startsWith(to === "/" ? to : `${to}/`))) return false;
+  if (options.includeSearch !== true) return true;
+  const current = new Set(parseQuery(location.search).map((pair) => JSON.stringify(pair)));
+  return parseQuery(link.search).every((pair) => current.has(JSON.stringify(pair)));
+}
 
 /** Props of `<Link>`: the route, its URL parts, and any `<a>` attribute but `href`. */
 export type LinkProps<Route extends RouteId> = { readonly to: Route } & HrefOptions<Route> &
   NavigateOptions & {
     /** `intent` loads the route's chunks and data on pointer enter or focus. */
     readonly preload?: "intent" | false;
+    /** Added to `class` while the link is active. */
+    readonly activeClass?: string;
+    /** Added to `class` while the link isn't active. */
+    readonly inactiveClass?: string;
+    readonly activeOptions?: LinkActiveOptions;
   } & Omit<JSX.AnchorHTMLAttributes<HTMLAnchorElement>, "href">;
 
-const linkKeys = ["to", "params", "search", "hash", "replace", "state", "view", "preload", "onClick", "onPointerEnter", "onFocus"] as const;
+const linkKeys = [
+  "to",
+  "params",
+  "search",
+  "hash",
+  "replace",
+  "state",
+  "view",
+  "preload",
+  "activeClass",
+  "inactiveClass",
+  "activeOptions",
+  "class",
+  "aria-current",
+  "onClick",
+  "onPointerEnter",
+  "onFocus",
+] as const;
 
 // Calls a user's handler in either of Solid's forms: a function, or `[fn, data]`.
 function callHandler(handler: unknown, event: Event): void {
@@ -726,6 +883,8 @@ function ownsClick(event: ClickLike): boolean {
 /**
  * An `<a>` to a route. An unmodified left click moves the nearest view (or
  * the one `view` names) through its history instead of loading the page.
+ * While that view shows the link's route, the `<a>` gets `aria-current="page"`,
+ * `data-active` and `activeClass`; see `LinkActiveOptions`.
  */
 export function Link<const Route extends RouteId>(props: LinkProps<Route>): JSX.Element {
   const router = useRouter();
@@ -734,6 +893,10 @@ export function Link<const Route extends RouteId>(props: LinkProps<Route>): JSX.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const untyped = props as unknown as UntypedHrefOptions & NavigateOptions & { readonly to: string };
   const target = createMemo(() => buildHref(untyped.to, untyped));
+  const active = createMemo(() => {
+    const view = props.view === undefined ? (nearest ?? router.view()) : router.view(props.view);
+    return view !== undefined && isLinkActive(target(), view.location(), props.activeOptions);
+  });
   let preloaded = false;
 
   const intent = (): void => {
@@ -755,6 +918,19 @@ export function Link<const Route extends RouteId>(props: LinkProps<Route>): JSX.
       component: "a",
       get href() {
         return target();
+      },
+      get class() {
+        const own = props.class;
+        const extra = active() ? props.activeClass : props.inactiveClass;
+        if (extra === undefined) return own;
+        if (own === undefined || own === null || own === "") return extra;
+        return typeof own === "string" ? `${own} ${extra}` : [own, extra];
+      },
+      get "aria-current"() {
+        return props["aria-current"] ?? (active() ? "page" : undefined);
+      },
+      get "data-active"() {
+        return active() ? "" : undefined;
       },
       onClick(event: MouseEvent & ClickLike) {
         callHandler(props.onClick, event);

@@ -2,7 +2,7 @@
 
 The Solid 2 side of SolidGo: route authoring helpers, the types that describe the contract with the Go server, and the client router.
 
-This is a 0.1 release. The root entry has the authoring helpers, contract types, history and `href()`. `@lunarhue/solidgo/data` has the `/_data` client, and `@lunarhue/solidgo/router` has `<RouterProvider>`, `<RouterView>`, `<Link>` and `useSearchParam`.
+This is a 0.1 release. The root entry has the authoring helpers, contract types, history and `href()`. `@lunarhue/solidgo/data` has the `/_data` client, and `@lunarhue/solidgo/router` has `<RouterProvider>`, `<RouterView>`, `<Link>`, `useSearchParam` and the view state hooks.
 
 ```sh
 bun add @lunarhue/solidgo solid-js @solidjs/web valibot
@@ -48,6 +48,12 @@ const cache = createSharedDataCache();
 ```
 
 The cache keeps one `/_data` load per pathname. When the page moves to the path the peek shows, it renders from the peek's data without a request. An entry nobody shows stays fresh for `ttl` (10 seconds by default), which is also what `preload="intent"` fills on pointer enter or focus. With `hot={import.meta.hot}`, a Go server restart in dev reloads the data on screen.
+
+A `<Link>` whose view shows its route gets `aria-current="page"` and `data-active`, plus `activeClass` (else `inactiveClass`) on top of `class`. `/` matches only itself. Other links also match the paths under them on a segment boundary, so `/machines` is active on `/machines/m1` but not on `/machinesx`. `activeOptions={{ exact: true }}` turns that off, and `includeSearch: true` also needs the link's query params in the URL:
+
+```tsx
+<Link to="/machines" class="tab" activeClass="tab-on">Machines</Link>
+```
 
 `href()`, `<Link>` and `useNavigate()` take a route id from `RouteRegistry`, which the Vite plugin generates. A route with params won't compile without them:
 
@@ -96,18 +102,45 @@ setStatus(undefined, { push: true }); // removes it, as a new history entry
 
 Writes go through the view's history, so `guardLeave` can block them, and every component reading the param updates.
 
-## Head
+## View state and revalidation
 
-A page's `head` export gets the page's props and returns its title and `<meta>` tags:
+Components inside a view read its state without props. Outside every view they read the `page` view.
 
 ```tsx
+import { useLocation, useNavigation, useParams, useRevalidator } from "@lunarhue/solidgo/router";
+
+const location = useLocation(); // location().pathname, location().search
+const params = useParams<{ id: string }>(); // params().id
+const navigation = useNavigation(); // navigation.state() is "loading" while chunks, data or middleware are in flight
+const { revalidate, state } = useRevalidator();
+
+async function rename(name: string) {
+  await fetch(`/api/machines/${params().id}`, { method: "POST", body: name });
+  await revalidate();
+}
+```
+
+`revalidate()` loads the data of every view again and drops cached copies; `useRouter().revalidate(path)` does it for the views on one path. The old data stays on screen until the new data arrives, and it doesn't count as a navigation. If the session expired and the middleware answers with a redirect frame, the view follows it, to the login page say, and the promise resolves.
+
+## Head
+
+The `head` exports of a route's layouts and page get the page's props and return its title, `<meta>` and `<link>` tags. A layout's `titleTemplate` wraps the titles of the pages inside it:
+
+```tsx
+// layout.tsx
+export const head = () => ({ titleTemplate: "%s | Acme", links: [{ rel: "icon", href: "/favicon.svg" }] });
+
+// machines/[id]/page.tsx
 export const head = (props: PageProps) => ({
-  title: props.data.detail.data()?.hostname ?? "Machine",
+  title: props.data.detail.data()?.hostname ?? "Machine", // "m1.lab | Acme"
   meta: [{ name: "description", content: "One machine" }],
+  links: [{ rel: "canonical", href: `https://acme.test/machines/${props.params.id}` }],
 });
 ```
 
-The server renders them into `<head>` with Solid's `useHead`, so the server entry has to render the whole document. On the client the router sets `document.title` and replaces the `<meta>` tags it marked with `data-solidgo-head`; tags the app wrote itself stay. Only the page view sets the head. A view with `skipLayout`, such as a peek, leaves it alone unless it gets `head`.
+`titleTemplate` is a string with `%s` for the title, or a function of it. Meta tags and links add up from the outermost layout in. A deeper tag replaces one with the same `name`, `property` or `http-equiv`, and a deeper canonical link replaces the outer one.
+
+The server renders them into `<head>` with Solid's `useHead`, so the server entry has to render the whole document. On the client the router sets `document.title` and replaces the `<meta>` and `<link>` tags it marked with `data-solidgo-head`. A link both routes have keeps its node, so a stylesheet isn't fetched again. Tags the app wrote itself stay. Only the page view sets the head. A view with `skipLayout`, such as a peek, leaves it alone unless it gets `head`.
 
 ## Hydration
 

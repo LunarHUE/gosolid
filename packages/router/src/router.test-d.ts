@@ -1,7 +1,22 @@
 import type { Accessor } from "solid-js";
 import * as v from "valibot";
 import { describe, expectTypeOf, it } from "vitest";
-import { Link, useNavigate, useSearchParam, type HeadDescriptor, type HeadMeta, type LinkProps, type Navigate, type RouteModule } from "./router.js";
+import type { HistoryLocation } from "./history.js";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useNavigation,
+  useParams,
+  useRevalidator,
+  useSearchParam,
+  type HeadDescriptor,
+  type HeadLink,
+  type HeadMeta,
+  type LinkProps,
+  type Navigate,
+  type RouteModule,
+} from "./router.js";
 
 describe("Link", () => {
   it("requires params when the route has them", () => {
@@ -57,9 +72,32 @@ describe("useSearchParam", () => {
 });
 
 describe("RouteModule", () => {
-  it("takes a head export of title and meta", () => {
+  it("takes a head export of title, template, meta and links", () => {
     expectTypeOf<{ default: () => null; head: () => { title: string; meta: { name: string; content: string }[] } }>().toExtend<RouteModule>();
     expectTypeOf<{ default: () => null; head: () => { title: number } }>().not.toExtend<RouteModule>();
-    expectTypeOf<HeadDescriptor>().toEqualTypeOf<{ readonly title?: string; readonly meta?: readonly HeadMeta[] }>();
+    expectTypeOf<{ default: () => null; head: () => { titleTemplate: string; links: { rel: string; href: string }[] } }>().toExtend<RouteModule>();
+    expectTypeOf<{ default: () => null; head: () => { titleTemplate: (title: string) => string } }>().toExtend<RouteModule>();
+    expectTypeOf<{ default: () => null; head: () => { links: { rel: string }[] } }>().not.toExtend<RouteModule>();
+    expectTypeOf<HeadDescriptor>().toEqualTypeOf<{
+      readonly title?: string;
+      readonly titleTemplate?: string | ((title: string) => string);
+      readonly meta?: readonly HeadMeta[];
+      readonly links?: readonly HeadLink[];
+    }>();
+  });
+});
+
+describe("view hooks", () => {
+  it("return accessors", () => {
+    expectTypeOf(useLocation).returns.toEqualTypeOf<Accessor<HistoryLocation>>();
+    expectTypeOf(useParams<{ id: string }>).returns.toEqualTypeOf<Accessor<{ id: string }>>();
+    expectTypeOf(useNavigation().state).toEqualTypeOf<Accessor<"idle" | "loading">>();
+    expectTypeOf(useNavigation().target).toEqualTypeOf<Accessor<HistoryLocation | undefined>>();
+    expectTypeOf(useRevalidator().revalidate).toEqualTypeOf<() => Promise<void>>();
+  });
+
+  it("lets Link take active options", () => {
+    expectTypeOf<{ to: "/"; activeClass: string; inactiveClass: string; activeOptions: { exact: true; includeSearch: true } }>().toExtend<LinkProps<"/">>();
+    expectTypeOf<{ to: "/"; activeOptions: { exact: "yes" } }>().not.toExtend<LinkProps<"/">>();
   });
 });

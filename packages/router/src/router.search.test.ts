@@ -70,8 +70,28 @@ const listPage: RouteModule = {
   }),
 };
 
+const brandLayout: RouteModule = {
+  default: (props: { readonly children: JSX.Element }) => props.children,
+  head: () => ({
+    titleTemplate: "%s | Acme",
+    meta: [{ name: "description", content: "Acme" }],
+    links: [{ rel: "stylesheet", href: "/brand.css" }],
+  }),
+};
+
+const docsPage = (name: string): RouteModule => ({
+  default: () => el("p", { class: "doc", children: name }),
+  head: () => ({
+    title: name,
+    meta: [{ name: "description", content: `About ${name}` }],
+    links: [{ rel: "canonical", href: `https://acme.test/docs/${name}` }],
+  }),
+});
+
 const routes: readonly ClientRoute[] = [
   { id: "/list", path: "/list", page: listPage },
+  { id: "/docs/a", path: "/docs/a", layouts: [brandLayout], page: docsPage("a") },
+  { id: "/docs/b", path: "/docs/b", layouts: [brandLayout], page: docsPage("b") },
   { id: "/plain", path: "/plain", page: { default: () => el("p", { class: "plain", children: "plain" }) } },
 ];
 
@@ -125,6 +145,11 @@ function userMeta(): HTMLMetaElement {
   meta.content = "the app";
   document.head.append(meta);
   return meta;
+}
+
+/** The router's `<link>` tags, as `rel=href`. */
+function managedLinks(): string[] {
+  return Array.from(document.head.querySelectorAll("link[data-solidgo-head]"), (link) => `${link.getAttribute("rel")}=${link.getAttribute("href")}`);
 }
 
 /** The router's `<meta>` tags, as `name=content`. */
@@ -256,6 +281,30 @@ describe("head", () => {
     expect(view.text("#peek p.search")).toBe("b|");
     expect(document.title).toBe("Page");
     expect(managed()).toEqual([]);
+    view.dispose();
+  });
+
+  it("wraps the page's title in the layout's template and patches links on navigation", async () => {
+    const page = createMemoryHistory(["/docs/a"]);
+    const view = mount({ page });
+    await settle();
+    expect(document.title).toBe("a | Acme");
+    expect(managed()).toEqual(["description=About a"]);
+    expect(managedLinks()).toEqual(["stylesheet=/brand.css", "canonical=https://acme.test/docs/a"]);
+    const stylesheet = document.head.querySelector('link[rel="stylesheet"]');
+
+    await page.push("/docs/b");
+    await settle();
+    expect(document.title).toBe("b | Acme");
+    expect(managedLinks()).toEqual(["stylesheet=/brand.css", "canonical=https://acme.test/docs/b"]);
+    // A link both routes have keeps its node, so the stylesheet isn't fetched again.
+    expect(document.head.querySelector('link[rel="stylesheet"]')).toBe(stylesheet);
+
+    await page.push("/plain");
+    await settle();
+    expect(managedLinks()).toEqual([]);
+    expect(managed()).toEqual([]);
+    expect(document.title).toBe("b | Acme");
     view.dispose();
   });
 });
