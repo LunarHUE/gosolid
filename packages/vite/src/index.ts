@@ -1,7 +1,7 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { isAbsolute, relative, resolve } from "node:path";
-import type { Plugin, ResolvedConfig } from "vite";
+import { createLogger, type Plugin, type ResolvedConfig } from "vite";
 import {
   buildManifestFor,
   createSsrBundler,
@@ -15,6 +15,7 @@ import {
 } from "./build.js";
 import { goServerProxy, installDevEndpoints } from "./dev.js";
 import { goTarget, installGoDev, resolveGoOptions, type SolidGoGoOptions } from "./go-dev.js";
+import { createSolidGoLogger, resolveLogOptions, type SolidGoLogOptions } from "./logger.js";
 import { serializeRouteManifest } from "./manifest.js";
 import { scanRoutes, type ScannedRoutes } from "./routes.js";
 import { writeRouteTypes } from "./typegen.js";
@@ -71,7 +72,6 @@ export {
 export {
   createGoDev,
   devUrlFor,
-  formatGoLog,
   goTarget,
   installGoDev,
   nodeGoDeps,
@@ -86,6 +86,20 @@ export {
   type ResolvedGoOptions,
   type SolidGoGoOptions,
 } from "./go-dev.js";
+export {
+  ASSET_PREFIXES,
+  createSolidGoLogger,
+  formatGoLine,
+  formatMs,
+  formatRequest,
+  formatStep,
+  isNoise,
+  resolveLogOptions,
+  type GoLogLine,
+  type LogTimings,
+  type ResolvedLogOptions,
+  type SolidGoLogOptions,
+} from "./logger.js";
 export { generateRouteTypes, writeRouteTypes, type GeneratedFile, type TypegenOptions, type WriteRouteTypesResult } from "./typegen.js";
 
 /** Settings for the SolidGo Vite plugin. */
@@ -103,6 +117,11 @@ export interface SolidGoPluginOptions extends BuildOptions {
    * yourself. Off unless set, or unless `SOLIDGO_GO_SERVER` is.
    */
   readonly go?: SolidGoGoOptions;
+  /**
+   * What the dev server prints for the Go server: request timing detail
+   * (`SOLIDGO_LOG_TIMINGS` wins over it) and whether asset requests show.
+   */
+  readonly log?: SolidGoLogOptions;
 }
 
 /** The options with every default filled in. */
@@ -162,6 +181,10 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
         environments: environmentsConfig(build, entries),
         // Building the app, not one environment, is what makes `vite build` write ssr.js too.
         ...(entries.ssr ? { builder: {} } : {}),
+        // Drops Vite chatter the plugin causes; an app's own logger stays as it is.
+        ...(config.customLogger === undefined
+          ? { customLogger: createSolidGoLogger(createLogger(config.logLevel, config.clearScreen === undefined ? {} : { allowClearScreen: config.clearScreen })) }
+          : {}),
         ...(goEnabled() && env.command === "serve" ? { server: { proxy: goServerProxy(goTarget(resolveGoOptions(base, options.go))) } } : {}),
       };
     },
@@ -213,7 +236,7 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
         manifest: () => loadRouteManifest(server, (scanned ??= scan())),
         bundle: bundler.bundle,
       });
-      if (goEnabled()) installGoDev(server, resolveGoOptions(root, options.go));
+      if (goEnabled()) installGoDev(server, resolveGoOptions(root, options.go), undefined, resolveLogOptions(options.log));
     },
   };
 }

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"time"
 )
 
 // DevBuildID is the build ID a /_data match frame carries when the app has
@@ -26,6 +27,8 @@ const DevBuildID = "dev"
 // Limits.DataTimeout, and each result is written and flushed as it settles,
 // followed by done. Only the capabilities the route declares ever run.
 func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
+	t := traceFrom(r.Context())
+	t.claim(KindData, "")
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
@@ -40,7 +43,8 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := q["path"][0]
-	a.devSync(r.Context())
+	t.claim(KindData, target)
+	a.timedDevSync(r.Context(), t)
 	mx := a.matcher()
 	match, ok, err := mx.Match(target)
 	switch {
@@ -49,6 +53,7 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 		return
 	case err != nil:
 		a.logger.ErrorContext(r.Context(), "solidgo: /_data match failed", "err", err)
+		t.fail(err)
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}
@@ -60,6 +65,7 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 		}
 		status = http.StatusNotFound
 	}
+	t.route(match)
 
 	s := newDataStream(w, ndjsonCodec{})
 	h.Set("Content-Type", s.codec.contentType())
@@ -73,14 +79,32 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Middleware decides before any loader starts.
+	mwStart := time.Now()
 	res, err := a.RunMiddlewareChain(r.Context(), pageRequest(r, target), match)
+	mwDur := time.Since(mwStart)
+	t.update(func(ev *RequestEvent) { ev.Middleware = mwDur })
 	if err != nil {
+		t.stop(err)
 		if r.Context().Err() == nil {
-			_ = s.send(a.chainErrorFrame(r, target, err))
+			f := a.chainErrorFrame(r, target, err)
+			t.update(func(ev *RequestEvent) {
+				ev.Status = f.Status
+				if f.Type == FrameRedirect {
+					ev.Status = http.StatusFound
+				}
+				if ev.Status == http.StatusInternalServerError {
+					ev.Err = err
+				}
+			})
+			_ = s.send(f)
 		}
 		return
 	}
-	if !a.streamData(res.Ctx, r, s, match.Data) {
+	dataStart := time.Now()
+	ok = a.streamData(res.Ctx, r, s, match.Data)
+	dataDur := time.Since(dataStart)
+	t.update(func(ev *RequestEvent) { ev.Data = dataDur })
+	if !ok {
 		return
 	}
 	_ = s.send(DataStreamFrame{Type: FrameDone})
@@ -131,9 +155,20 @@ func (a *App) streamData(parent context.Context, r *http.Request, s *dataStream,
 	}
 	ctx, cancel := context.WithTimeout(parent, a.limits.DataTimeout)
 	defer cancel()
-	results := make(chan DataStreamFrame, len(data))
+	t := traceFrom(r.Context())
+	start := time.Now()
+	type settled struct {
+		frame DataStreamFrame
+		cap   string
+		dur   time.Duration
+	}
+	results := make(chan settled, len(data))
 	for _, d := range data {
-		go func() { results <- a.runData(ctx, r, d) }()
+		go func() {
+			began := time.Now()
+			f := a.runData(ctx, r, d)
+			results <- settled{f, d.Capability, time.Since(began)}
+		}()
 	}
 	pending := make(map[string]bool, len(data))
 	for _, d := range data {
@@ -141,8 +176,10 @@ func (a *App) streamData(parent context.Context, r *http.Request, s *dataStream,
 	}
 	for len(pending) > 0 {
 		select {
-		case f := <-results:
+		case res := <-results:
+			f := res.frame
 			delete(pending, f.Key)
+			t.loader(loaderTiming(f, res.cap, res.dur))
 			if s.send(f) != nil {
 				return false
 			}
@@ -155,7 +192,9 @@ func (a *App) streamData(parent context.Context, r *http.Request, s *dataStream,
 					continue
 				}
 				a.logger.WarnContext(ctx, "solidgo: /_data loader timed out", "key", d.Key, "capability", d.Capability)
-				if s.send(failedFrame(d.Key, ErrCodeTimeout)) != nil {
+				f := failedFrame(d.Key, ErrCodeTimeout)
+				t.loader(loaderTiming(f, d.Capability, time.Since(start)))
+				if s.send(f) != nil {
 					return false
 				}
 			}
@@ -184,6 +223,15 @@ func (a *App) runData(ctx context.Context, r *http.Request, d ResolvedData) (f D
 	}
 	ok := true
 	return DataStreamFrame{Type: FrameData, Key: d.Key, OK: &ok, Data: b}
+}
+
+// loaderTiming describes the loader that produced the data frame f.
+func loaderTiming(f DataStreamFrame, capability string, d time.Duration) LoaderTiming {
+	l := LoaderTiming{Key: f.Key, Capability: capability, Duration: d, OK: f.OK != nil && *f.OK}
+	if f.Error != nil {
+		l.ErrCode = f.Error.Code
+	}
+	return l
 }
 
 func (a *App) loaderFailed(ctx context.Context, r *http.Request, d ResolvedData, err error) DataStreamFrame {

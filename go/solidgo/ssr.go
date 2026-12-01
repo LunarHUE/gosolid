@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"time"
 )
 
 // ErrRuntimeBusy means a [Runtime] had no free engine for a render. The
@@ -37,6 +38,8 @@ func isBusy(err error) bool {
 // matches renders the not-found route without changing the status. The
 // runtime may only load the capabilities the rendered routes declare.
 func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
+	t := traceFrom(r.Context())
+	t.claim(KindSSR, "")
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -47,7 +50,7 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	}
-	a.devSync(r.Context())
+	a.timedDevSync(r.Context(), t)
 
 	ctx := r.Context()
 	status := http.StatusOK
@@ -61,6 +64,7 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			a.logger.ErrorContext(ctx, "solidgo: route match failed", "path", r.URL.EscapedPath(), "err", err)
+			t.fail(err)
 			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return
 		}
@@ -80,10 +84,17 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 				matches[i].Match = notFound
 			}
 		}
+		if len(matches) > 0 {
+			t.route(matches[0].Match)
+		}
 		// Middleware decides before the runtime wakes: a denied request
 		// never reaches Render or a loader.
+		mwStart := time.Now()
 		ctx, contexts, err = a.runViewChains(r, matches)
+		mwDur := time.Since(mwStart)
+		t.update(func(ev *RequestEvent) { ev.Middleware = mwDur })
 		if err != nil {
+			t.stop(err)
 			a.writeChainError(w, r, err)
 			return
 		}
@@ -97,13 +108,17 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	rw := &renderWriter{w: w, status: status}
+	renderStart := time.Now()
+	rw := &renderWriter{w: w, status: status, start: renderStart, trace: t}
 	req := RenderRequest{URL: r.URL.RequestURI(), BuildID: a.buildID, Views: views, Contexts: contexts}
 	err = rt.Render(ctx, req, loader, rw)
+	renderDur := time.Since(renderStart)
+	t.update(func(ev *RequestEvent) { ev.Render = renderDur })
 	if err == nil {
 		rw.commit()
 		return
 	}
+	t.fail(err)
 	busy := isBusy(err)
 	if busy {
 		a.logger.WarnContext(ctx, "solidgo: runtime busy", "url", req.URL, "err", err)
@@ -138,7 +153,16 @@ func (a *App) scopedLoader(matches []ViewMatch) LoaderFunc {
 			a.logger.WarnContext(ctx, "solidgo: runtime called an undeclared capability", "capability", name)
 			return nil, fmt.Errorf("%w: %q", ErrUndeclaredCapability, name)
 		}
-		return a.Call(ctx, name, input)
+		start := time.Now()
+		v, err := a.Call(ctx, name, input)
+		if t := traceFrom(ctx); t != nil {
+			l := LoaderTiming{Capability: name, Duration: time.Since(start), OK: err == nil}
+			if err != nil {
+				l.ErrCode = dataErrorCode(ctx, err)
+			}
+			t.loader(l)
+		}
+		return v, err
 	}
 }
 
@@ -148,6 +172,10 @@ type renderWriter struct {
 	w         http.ResponseWriter
 	status    int
 	committed bool
+	// start and trace time the first flush, the streamed shell.
+	start   time.Time
+	trace   *requestTrace
+	flushed bool
 }
 
 func (rw *renderWriter) commit() {
@@ -165,6 +193,11 @@ func (rw *renderWriter) Write(p []byte) (int, error) {
 // Flush sends the status and forwards to the underlying writer when it
 // supports flushing, so runtimes can stream chunks.
 func (rw *renderWriter) Flush() {
+	if !rw.flushed {
+		rw.flushed = true
+		shell := time.Since(rw.start)
+		rw.trace.update(func(ev *RequestEvent) { ev.Shell = shell })
+	}
 	rw.commit()
 	if f, ok := rw.w.(http.Flusher); ok {
 		f.Flush()

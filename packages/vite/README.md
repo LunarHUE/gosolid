@@ -120,7 +120,7 @@ With the `go` option, `vite` runs the whole dev loop:
 solidgo({ go: { pkg: "./cmd/web", args: ["--addr", "127.0.0.1:8080"] } });
 ```
 
-Once Vite is listening, the dev server runs `solidgo gen` into `src/capabilities.gen.ts`, builds the package to `.solidgo/tmp/server` and starts it with `SOLIDGO_DEV` set to Vite's bound address and `SOLIDGO_LOG_FORMAT=json`. Go's log lines come out through Vite's logger. When a watched file changes it does all three again, sends the old server SIGTERM (SIGKILL after 5 seconds) and starts the new one. A failed build is logged and the old server keeps running. The server stops when Vite closes or gets SIGINT or SIGTERM. Every request Vite doesn't serve itself is proxied to Go, so open Vite's port.
+Once Vite is listening, the dev server runs `solidgo gen` into `src/capabilities.gen.ts`, builds the package to `.solidgo/tmp/server` and starts it with `SOLIDGO_DEV` set to Vite's bound address and `SOLIDGO_LOG_FORMAT=json`. Go's log lines come out through Vite's logger (see [Dev logging](#dev-logging)). When a watched file changes it does all three again, sends the old server SIGTERM (SIGKILL after 5 seconds) and starts the new one. A failed build is logged and the old server keeps running. The server stops when Vite closes or gets SIGINT or SIGTERM. Every request Vite doesn't serve itself is proxied to Go, so open Vite's port.
 
 | `go` option | Default          | What it sets                                                                                                   |
 | ----------- | ---------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -137,3 +137,32 @@ Once Vite is listening, the dev server runs `solidgo gen` into `src/capabilities
 The `go` option needs Vite's own HTTP server, so it does nothing in middleware mode apart from the proxy.
 
 The package ships ESM only.
+
+## Dev logging
+
+The plugin prints the Go server's request log and each dev step in one format:
+
+```text
+  ✓ go gen src/capabilities.gen.ts in 18ms
+  ✓ go build .solidgo/tmp/server in 412ms
+  ✓ ssr ready 6 routes in 38ms
+  GET  /machines/m1 200 in 814ms (compile: 1ms, shell: 9ms, render: 812ms)
+  DATA /machines/m2 200 in 14ms (auth: 1ms, data: 13ms)
+  DATA /admin 403 in 1ms (auth: 403)
+  GET  /settings 302 in 1ms (auth: -> /login?next=/settings)
+```
+
+`log.timings` sets how much timing a request line shows, and `SOLIDGO_LOG_TIMINGS` overrides it:
+
+| `timings`   | Shows                                                         |
+| ----------- | ------------------------------------------------------------- |
+| `render`    | The render time, or the data time on `/_data`.                |
+| `summary`   | The default. Adds compile, the streamed shell and middleware. |
+| `detailed`  | Every middleware and every loader.                            |
+| `off`       | The status and total time only.                               |
+
+Requests for `/_client/`, `/@vite/`, `/@fs/`, `/@id/`, `/src/` and `/node_modules/` stay hidden unless `log.assets` is `true`. Go output that isn't a JSON log record, such as a panic or a compiler error, prints as it is. Color follows the terminal and `NO_COLOR`. The plugin also hides the module runner's `(ssr) connected.` message, unless the app sets its own `customLogger`.
+
+```ts
+solidgo({ go: {}, log: { timings: "detailed", assets: true } });
+```

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 )
 
 // ChainResult is what [App.RunMiddlewareChain] returns when every
@@ -75,7 +76,9 @@ func (a *App) RunMiddlewareChain(ctx context.Context, r *http.Request, match Rou
 			}
 			return ChainResult{}, fmt.Errorf("route %q: meta key %q: %w", match.Route.ID, name, ErrUnknownMiddleware)
 		}
+		start := time.Now()
 		v, err := e.run(res.Ctx, name, mr, match.Meta[name], a.limits)
+		traceFrom(ctx).step(name, time.Since(start), err)
 		if err != nil {
 			return ChainResult{}, fmt.Errorf("route %q: %w", match.Route.ID, err)
 		}
@@ -126,5 +129,6 @@ func (a *App) writeChainError(w http.ResponseWriter, r *http.Request, err error)
 		return
 	}
 	a.logger.ErrorContext(r.Context(), "solidgo: middleware chain failed", "path", r.URL.EscapedPath(), "err", err)
+	traceFrom(r.Context()).fail(err)
 	http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 }

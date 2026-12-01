@@ -32,8 +32,10 @@ type App struct {
 	buildID string
 	limits  Limits
 	logger  *slog.Logger
-	mux     *http.ServeMux
-	assets  assetCache
+	// loggerSet records a WithLogger, so dev mode keeps the app's logger.
+	loggerSet bool
+	mux       *http.ServeMux
+	assets    assetCache
 	// rootFiles holds the URL paths of the static files the site root
 	// serves from the client directory. New fills it and nothing changes it.
 	rootFiles map[string]bool
@@ -52,6 +54,9 @@ type App struct {
 	middlewares map[string]mwEntry
 	clientMeta  map[string]bool
 	resolve     func(*http.Request) []ViewRequest
+
+	observers  []func(context.Context, RequestEvent)
+	requestLog *bool
 }
 
 // Option configures an [App].
@@ -69,11 +74,19 @@ func WithRuntime(rt Runtime) Option {
 }
 
 // WithLogger sets the logger for errors the client never sees, such as a
-// failed render. The default is [slog.Default]. A nil logger keeps it.
+// failed render, and for the request log (see [WithRequestLog]). The
+// default is [slog.Default], except in dev mode when stderr is a terminal
+// or SOLIDGO_LOG_FORMAT=json, where it is a [NewDevHandler] on stderr. A
+// nil logger keeps the default.
+//
+// The App writes nothing but slog records, so a production logger such as
+// slog.NewJSONHandler(os.Stdout, nil) gets single-line records with no
+// ANSI escapes.
 func WithLogger(l *slog.Logger) Option {
 	return func(a *App) {
 		if l != nil {
 			a.logger = l
+			a.loggerSet = true
 		}
 	}
 }
@@ -97,6 +110,11 @@ func New(webFS fs.FS, opts ...Option) *App {
 	}
 	for _, opt := range opts {
 		opt(a)
+	}
+	if a.dev != nil && !a.loggerSet {
+		if l := defaultDevLogger(); l != nil {
+			a.logger = l
+		}
 	}
 	if webFS != nil {
 		m, err := loadMatcher(webFS)
@@ -310,6 +328,11 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.buildID != "" {
 		w.Header().Set(HeaderBuildID, a.buildID)
+	}
+	if a.tracing() && traceFrom(r.Context()) == nil {
+		t, tw, tr := a.beginTrace(w, r)
+		defer a.endTrace(t, tw, tr)
+		w, r = tw, tr
 	}
 	a.mux.ServeHTTP(w, r)
 }

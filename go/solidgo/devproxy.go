@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -84,6 +85,11 @@ func WithDevProxy(rawURL string) Option {
 func WithDevRuntimeFactory(fn func(ssrBundle []byte) (Runtime, error)) Option {
 	return func(a *App) { a.devFactory = fn }
 }
+
+// SSRReadyMessage is the message of the record dev mode logs each time it
+// builds a Runtime from a new SSR bundle, with the route count and the
+// build time in milliseconds as "routes" and "ms".
+const SSRReadyMessage = "ssr ready"
 
 // devServer is the App's view of the Vite dev server.
 type devServer struct {
@@ -179,6 +185,18 @@ func (d *devServer) url(path string) string {
 	return strings.TrimSuffix(d.target.String(), "/") + path
 }
 
+// timedDevSync runs devSync and records how long it took as the request's
+// Compile time.
+func (a *App) timedDevSync(ctx context.Context, t *requestTrace) {
+	if a.dev == nil {
+		return
+	}
+	start := time.Now()
+	a.devSync(ctx)
+	d := time.Since(start)
+	t.update(func(ev *RequestEvent) { ev.Compile = d })
+}
+
 // devSync brings the route manifest, and the runtime when a factory is set,
 // up to date with the dev server. Requests that arrive while a sync runs
 // wait for it instead of starting their own. Failures are logged and leave
@@ -264,11 +282,17 @@ func (d *devServer) sync(ctx context.Context) error {
 	if status != http.StatusOK {
 		return fmt.Errorf("%s: status %d", DevSSRPath, status)
 	}
+	start := time.Now()
 	rt, err := d.factory(bundle)
 	if err != nil {
 		return fmt.Errorf("%s: build runtime: %w", DevSSRPath, err)
 	}
 	d.app.swapRuntime(rt)
+	routes := 0
+	if mx := d.app.matcher(); mx != nil {
+		routes = mx.routeCount()
+	}
+	d.app.logger.LogAttrs(ctx, slog.LevelInfo, SSRReadyMessage, slog.Int("routes", routes), slog.Float64("ms", ms(time.Since(start))))
 	d.ssrRev = rev
 	d.builtRT = true
 	return nil
