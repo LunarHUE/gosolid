@@ -122,6 +122,27 @@ describe("createServerEntry", () => {
     expect(h.fetches).toEqual([]);
   });
 
+  it("loads the layout data of the not-found route", async () => {
+    const h = host();
+    const site: RouteModule = {
+      default: (props: { readonly data: { readonly site: { data(): Machine | undefined } }; readonly children?: JSX.Element }) => (
+        <section class="site">
+          {props.data.site.data()?.hostname}
+          {props.children}
+        </section>
+      ),
+      data: defineData({ site: cap("machine.get", { id: "home" }) }),
+    };
+    const table: readonly ClientRoute[] = [
+      { id: "not-found", path: "/_not-found", layouts: [site], page: { default: () => <p class="missing">Nothing here.</p> } },
+    ];
+    createServerEntry({ routes: table, assets, host: h.host })(request("/nope"));
+    const html = await h.html;
+    expect(h.fetches).toEqual([["machine.get", { id: "home" }]]);
+    expect(html).toMatch(/<section[^>]*class="site"[^>]*>(<!--\$-->)?m1\.lab/);
+    expect(html).toContain("Nothing here.");
+  });
+
   it("renders the app's own root and app", async () => {
     const h = host();
     createServerEntry({ routes, assets: { ...assets, scripts: ["/@vite/client"] }, root: Root, app: App, host: h.host })(request("/machines/m1"));

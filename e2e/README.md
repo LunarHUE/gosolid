@@ -1,15 +1,15 @@
 # End-to-end tests
 
-Playwright specs that drive the compiled [examples/basic](../examples/basic) binary in Chromium.
+Playwright specs that drive the compiled [examples/basic](../examples/basic) and [examples/tailwind](../examples/tailwind) binaries in Chromium.
 
 From the repo root, after `bun install` and `bun run build`:
 
 ```sh
 bunx playwright install chromium   # once
-bun run e2e                        # builds examples/basic, then runs the suite
+bun run e2e                        # builds both examples, then runs the suite
 ```
 
-`bun run e2e` runs `solidgo build` in `examples/basic`, which writes `bin/server`. Playwright starts that binary on port 8787 (`E2E_PORT` changes it) and stops it afterwards. With the binary already built, `bun run --cwd e2e test` skips the build.
+`bun run e2e` runs `build:app` in `examples/basic` and `examples/tailwind`, which each write `bin/server`. Playwright starts that binary on port 8787 (`E2E_PORT` changes it) and stops it afterwards. With the binary already built, `bun run --cwd e2e test` skips the build.
 
 `E2E_BASE_URL=http://127.0.0.1:8080` points the suite at a server that is already running, and Playwright starts none. The version skew spec starts and restarts servers of its own, so it skips then. `E2E_BROWSER` picks `chromium` (the default), `firefox` or `webkit`.
 
@@ -20,6 +20,7 @@ bun run e2e                        # builds examples/basic, then runs the suite
 | `auth.spec.ts` | 302 and 403 on a cold load; the redirect and 403 frames on an SPA navigation. |
 | `guard.spec.ts` | `guardLeave` asks before leaving a dirty form, and a refused Back is rolled back. |
 | `skew.spec.ts` | A `/_data` answer with another `X-Build-ID` makes the client load the page in full. |
+| `tailwind.spec.ts` | Starts examples/tailwind itself, on free ports. In production the page links the hashed stylesheet, served immutable, and is styled with scripts blocked; styles hold across SPA navigations, the error view and the 404 page. Under the Vite dev server the server-rendered `<head>` links `/src/app.css?direct` and the page paints styled before any script runs. |
 
 On NixOS, run Playwright from the FHS shell so the downloaded browsers find their libraries:
 

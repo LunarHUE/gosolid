@@ -109,8 +109,8 @@ jobs:
         uses: ./.github/actions/playwright
         with:
           browser: chromium
-      # Builds examples/basic with solidgo build, then runs the suite against
-      # the binary.
+      # Builds examples/basic and examples/tailwind, then runs the suite
+      # against their binaries.
       - if: steps.setup.outputs.docs-only != 'true'
         run: bun run e2e
       # The route types exist once vite build has run.
@@ -119,6 +119,11 @@ jobs:
       - if: steps.setup.outputs.docs-only != 'true'
         working-directory: examples/basic
         run: go vet ./...
+      - if: steps.setup.outputs.docs-only != 'true'
+        run: bun run --cwd examples/tailwind typecheck
+      - if: steps.setup.outputs.docs-only != 'true'
+        working-directory: examples/tailwind
+        run: go vet ./... && go test ./...
       - if: failure() && steps.setup.outputs.docs-only != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -201,7 +201,10 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
     // the view computes, its path plus the query params the data reads.
     const cache = createSharedDataCache();
     for (const path of paths) {
-      const found = matchRoutes(routes, path);
+      // A path nothing matches renders the not-found route, inside layouts
+      // whose data loads the same way.
+      const missing = notFoundRoute(routes);
+      const found = matchRoutes(routes, path) ?? (missing === undefined ? undefined : { route: missing, params: {} });
       if (found === undefined) continue;
       const search = path === pathOf(req.url) ? searchOf(req.url) : "";
       const data = routeData(found.route.data ?? dataOf(found.route.page), (found.route.layouts ?? []).map(dataOf));
