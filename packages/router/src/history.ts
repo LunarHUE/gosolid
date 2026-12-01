@@ -40,6 +40,17 @@ export interface HistoryUpdate {
  */
 export type LeaveGuard = (update: HistoryUpdate) => boolean | Promise<boolean>;
 
+/** Settings for `guardLeave`. */
+export interface LeaveGuardOptions {
+  /**
+   * Whether the guard has anything to protect right now, such as unsaved
+   * changes. The browser history asks before the tab closes or reloads only
+   * while some guard has no `when` or its `when` returns true. In-app
+   * navigations run the guard either way.
+   */
+  readonly when?: () => boolean;
+}
+
 /**
  * The history a `<RouterView>` drives. The browser history is one; a peek view
  * plugs in its own, such as one that keeps its path in `?p=`.
@@ -56,7 +67,7 @@ export interface RouterHistory {
   /** Calls `fn` after each navigation. Returns a function that stops it. */
   listen(fn: (update: HistoryUpdate) => void): () => void;
   /** Adds a guard. Returns a function that removes it. */
-  guardLeave(guard: LeaveGuard): () => void;
+  guardLeave(guard: LeaveGuard, options?: LeaveGuardOptions): () => void;
   /** Removes every listener, guard and event handler. */
   dispose(): void;
 }
@@ -65,8 +76,8 @@ export interface RouterHistory {
 export interface BrowserHistoryOptions {
   /**
    * Ask the browser to confirm closing or reloading the tab while any guard is
-   * registered. Browsers can't wait for a guard, so they ask without running
-   * it. Defaults to true.
+   * registered and its `when` option, if it has one, returns true. Browsers
+   * can't wait for a guard, so they ask without running it. Defaults to true.
    */
   readonly beforeUnload?: boolean;
   /** The window to drive. Defaults to the global one. */
@@ -119,8 +130,9 @@ function stamp(idx: number, state: unknown): StampedState {
   return { __idx: idx, usr: state };
 }
 
-function preventDefault(event: { preventDefault(): void }): void {
-  event.preventDefault();
+interface GuardEntry {
+  readonly guard: LeaveGuard;
+  readonly when?: (() => boolean) | undefined;
 }
 
 function href(location: Pick<HistoryLocation, "pathname" | "search" | "hash">): string {
@@ -130,7 +142,7 @@ function href(location: Pick<HistoryLocation, "pathname" | "search" | "hash">): 
 // The listener and guard bookkeeping both histories share.
 function createRegistry() {
   const listeners = new Set<(update: HistoryUpdate) => void>();
-  const guards = new Set<LeaveGuard>();
+  const guards = new Set<GuardEntry>();
   return {
     listeners,
     guards,
@@ -138,10 +150,24 @@ function createRegistry() {
       for (const listener of listeners) listener(update);
     },
     allow: async (update: HistoryUpdate): Promise<boolean> => {
-      for (const guard of guards) {
+      for (const { guard } of guards) {
         if (!(await guard(update))) return false;
       }
       return true;
+    },
+    add: (guard: LeaveGuard, options: LeaveGuardOptions = {}): (() => void) => {
+      const entry: GuardEntry = { guard, when: options.when };
+      guards.add(entry);
+      return () => {
+        guards.delete(entry);
+      };
+    },
+    /** True while some guard has something to protect, by its `when`. */
+    armed: (): boolean => {
+      for (const { when } of guards) {
+        if (when === undefined || when()) return true;
+      }
+      return false;
     },
     listen: (fn: (update: HistoryUpdate) => void): (() => void) => {
       listeners.add(fn);
@@ -185,12 +211,16 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
     current = read(restored.idx, restored.state);
   }
 
+  function onBeforeUnload(event: { preventDefault(): void }): void {
+    if (registry.armed()) event.preventDefault();
+  }
+
   function syncUnload(): void {
     const want = confirmUnload && registry.guards.size > 0;
     if (want === unloadAttached) return;
     unloadAttached = want;
-    if (want) win.addEventListener("beforeunload", preventDefault);
-    else win.removeEventListener("beforeunload", preventDefault);
+    if (want) win.addEventListener("beforeunload", onBeforeUnload);
+    else win.removeEventListener("beforeunload", onBeforeUnload);
   }
 
   function commit(update: HistoryUpdate): void {
@@ -274,11 +304,11 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
       native.go(delta);
     },
     listen: registry.listen,
-    guardLeave(guard) {
-      registry.guards.add(guard);
+    guardLeave(guard, guardOptions) {
+      const remove = registry.add(guard, guardOptions);
       syncUnload();
       return () => {
-        registry.guards.delete(guard);
+        remove();
         syncUnload();
       };
     },
@@ -349,12 +379,7 @@ export function createMemoryHistory(initialEntries: readonly string[] = ["/"]): 
       else void settleGo(id, update);
     },
     listen: registry.listen,
-    guardLeave(guard) {
-      registry.guards.add(guard);
-      return () => {
-        registry.guards.delete(guard);
-      };
-    },
+    guardLeave: registry.add,
     dispose() {
       registry.clear();
     },

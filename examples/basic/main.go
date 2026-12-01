@@ -50,12 +50,18 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	dev := os.Getenv("SOLIDGO_DEV")
 	if *buildID == "" {
-		*buildID = hashBuild(web)
+		// In dev, dist/ may hold an old prod build, so its hash would name the wrong build.
+		if dev != "" {
+			*buildID = solidgo.DevBuildID
+		} else {
+			*buildID = hashBuild(web)
+		}
 	}
 
 	opts := []solidgo.Option{solidgo.WithBuildID(*buildID)}
-	if dev := os.Getenv("SOLIDGO_DEV"); dev != "" {
+	if dev != "" {
 		// solidgo dev: Vite serves the client, routes.json and ssr.js live.
 		web = nil
 		opts = append(opts, solidgo.WithDevProxy(dev), solidgo.WithDevRuntimeFactory(newRuntime))
@@ -92,7 +98,7 @@ func run() error {
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
-	if os.Getenv("SOLIDGO_DEV") != "" {
+	if dev != "" {
 		if err := app.NotifyDevServerReady(ctx); err != nil {
 			slog.Warn("telling Vite the server is up", "err", err)
 		}

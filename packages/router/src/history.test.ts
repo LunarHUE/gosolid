@@ -235,6 +235,31 @@ describe("createBrowserHistory", () => {
       expect(beforeUnloadBlocked()).toBe(false);
     });
 
+    it("asks only while a guard's when() returns true", () => {
+      let dirty = false;
+      history.guardLeave(() => !dirty, { when: () => dirty });
+      expect(beforeUnloadBlocked()).toBe(false);
+      dirty = true;
+      expect(beforeUnloadBlocked()).toBe(true);
+      dirty = false;
+      expect(beforeUnloadBlocked()).toBe(false);
+    });
+
+    it("asks while any guard lacks a when", () => {
+      history.guardLeave(() => true, { when: () => false });
+      const plain = history.guardLeave(() => true);
+      expect(beforeUnloadBlocked()).toBe(true);
+      plain();
+      expect(beforeUnloadBlocked()).toBe(false);
+    });
+
+    it("still runs a guard whose when() is false on in-app navigation", async () => {
+      const guard = vi.fn<LeaveGuard>(() => false);
+      history.guardLeave(guard, { when: () => false });
+      expect(await history.push("/next")).toBe(false);
+      expect(guard).toHaveBeenCalledOnce();
+    });
+
     it("is detached on dispose", () => {
       history.guardLeave(() => true);
       history.dispose();

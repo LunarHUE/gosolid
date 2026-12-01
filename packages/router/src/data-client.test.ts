@@ -212,6 +212,28 @@ describe("createDataClient", () => {
     expect(onStatus).toHaveBeenCalledWith(403);
   });
 
+  for (const [name, last] of [
+    ["done", done],
+    ["redirect", '{"type":"redirect","location":"/auth/login"}\n'],
+    ["status", '{"type":"status","status":403}\n'],
+  ] as const) {
+    it(`leaves the body to finish after a ${name} frame instead of cancelling it`, async () => {
+      const body = pipe();
+      const { fetch, inits } = fakeFetch(ndjson(body.stream));
+      const data = client({ fetch, onRedirect: () => {}, onStatus: () => {} });
+      const loading = data.load("/machines/m1");
+      body.push(match);
+      body.push(last);
+      expect((await loading).kind).toBe(name);
+      await settle();
+      expect(body.cancelled()).toBe(false);
+      expect(signalOf(inits[0]).aborted).toBe(false);
+      body.close();
+      await settle();
+      expect(body.cancelled()).toBe(false);
+    });
+  }
+
   it("reports the status of a path the server refuses", async () => {
     const onStatus = vi.fn<(status: number) => void>();
     const refused = new Response('{"error":"no_route"}', { status: 404, headers: { "content-type": "application/json" } });
