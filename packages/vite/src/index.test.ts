@@ -2,8 +2,17 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createServer } from "vite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import solidgoDefault, { resolveOptions, solidgo } from "./index.js";
+
+async function proxyTargets(plugin: ReturnType<typeof solidgo>): Promise<string[]> {
+  const server = await createServer({ root: tmpdir(), configFile: false, logLevel: "silent", plugins: [plugin], server: { middlewareMode: true, ws: false } });
+  try {
+    return Object.values(server.config.server.proxy ?? {}).flatMap((entry) => (typeof entry === "object" && typeof entry.target === "string" ? [entry.target] : []));
+  } finally {
+    await server.close();
+  }
+}
 
 describe("solidgo", () => {
   it("returns a named pre plugin", () => {
@@ -19,6 +28,20 @@ describe("solidgo", () => {
 
   it("keeps options it was given", () => {
     expect(resolveOptions({ routesDir: "app/routes" })).toEqual({ routesDir: "app/routes", generatedDir: ".solidgo" });
+  });
+
+  it("proxies to the Go server in dev when go is set", async () => {
+    vi.stubEnv("SOLIDGO_GO_SERVER", "");
+    try {
+      expect(await proxyTargets(solidgo())).toEqual([]);
+      expect(await proxyTargets(solidgo({ go: { gen: false } }))).toEqual(["http://127.0.0.1:8080"]);
+      expect(await proxyTargets(solidgo({ go: { addr: ":9000" } }))).toEqual(["http://127.0.0.1:9000"]);
+      expect(await proxyTargets(solidgo({ go: { external: "http://127.0.0.1:2345", gen: false } }))).toEqual(["http://127.0.0.1:2345"]);
+      vi.stubEnv("SOLIDGO_GO_SERVER", "127.0.0.1:4000");
+      expect(await proxyTargets(solidgo())).toEqual(["http://127.0.0.1:4000"]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

@@ -13,7 +13,8 @@ import {
   type BuildOptions,
   type ResolvedBuildOptions,
 } from "./build.js";
-import { goServerProxy, installCodegen, installDevEndpoints, type CodegenOptions } from "./dev.js";
+import { goServerProxy, installDevEndpoints } from "./dev.js";
+import { goTarget, installGoDev, resolveGoOptions, type SolidGoGoOptions } from "./go-dev.js";
 import { serializeRouteManifest } from "./manifest.js";
 import { scanRoutes, type ScannedRoutes } from "./routes.js";
 import { writeRouteTypes } from "./typegen.js";
@@ -57,11 +58,9 @@ export {
   createCodegenRunner,
   globToRegExp,
   goServerProxy,
-  installCodegen,
   installDevEndpoints,
   SERVER_RESTARTED_EVENT,
   VITE_PATH_PREFIXES,
-  type CodegenOptions,
   type CodegenRunner,
   type CodegenRunnerOptions,
   type CodegenWatch,
@@ -69,6 +68,24 @@ export {
   type DevEndpointsOptions,
   type RunCommand,
 } from "./dev.js";
+export {
+  createGoDev,
+  devUrlFor,
+  formatGoLog,
+  goTarget,
+  installGoDev,
+  nodeGoDeps,
+  resolveGoOptions,
+  SERVER_BINARY,
+  STOP_TIMEOUT,
+  type GoCommand,
+  type GoDev,
+  type GoDevDeps,
+  type GoDevOptions,
+  type GoProcess,
+  type ResolvedGoOptions,
+  type SolidGoGoOptions,
+} from "./go-dev.js";
 export { generateRouteTypes, writeRouteTypes, type GeneratedFile, type TypegenOptions, type WriteRouteTypesResult } from "./typegen.js";
 
 /** Settings for the SolidGo Vite plugin. */
@@ -78,19 +95,14 @@ export interface SolidGoPluginOptions extends BuildOptions {
   /** Where generated route types go, relative to the Vite root. Defaults to `.solidgo`. */
   readonly generatedDir?: string;
   /**
-   * Runs Go codegen from the dev server: once when it starts, then whenever
-   * a watched Go file changes. Off unless set. Useful when you run plain
-   * `vite` next to your own Go runner instead of `solidgo dev`.
+   * Runs the Go server from `vite`. The dev server runs `solidgo gen`, builds
+   * the Go package and starts it with `SOLIDGO_DEV` pointing at Vite, then
+   * does it again when a `.go` file changes. Every request Vite doesn't serve
+   * itself (pages, `/_data`, your API) is proxied to Go, so the app is opened
+   * on Vite's port. Set `external`, or `SOLIDGO_GO_SERVER`, to run Go
+   * yourself. Off unless set, or unless `SOLIDGO_GO_SERVER` is.
    */
-  readonly codegen?: CodegenOptions;
-  /**
-   * Puts Vite in front of Go in dev: every request Vite doesn't serve itself
-   * (pages, `/_data`, your API) is proxied to the Go server at this URL, for
-   * example `http://127.0.0.1:8080`, and the app is opened on Vite's port.
-   * Unset, Go is in front and proxies Vite's paths instead. Either way, run
-   * Go with `SOLIDGO_DEV` pointing at Vite.
-   */
-  readonly goServer?: string;
+  readonly go?: SolidGoGoOptions;
 }
 
 /** The options with every default filled in. */
@@ -135,6 +147,7 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
   let scanned: ScannedRoutes | undefined;
   // Whether this app has a server entry, and so an ssr build for QuickJS.
   let quickjs = false;
+  const goEnabled = (): boolean => options.go !== undefined || Boolean(process.env.SOLIDGO_GO_SERVER);
   const scan = (): ScannedRoutes | undefined =>
     existsSync(resolve(root, resolved.routesDir)) ? scanRoutes(resolved.routesDir, { root }) : undefined;
   return {
@@ -149,7 +162,7 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
         environments: environmentsConfig(build, entries),
         // Building the app, not one environment, is what makes `vite build` write ssr.js too.
         ...(entries.ssr ? { builder: {} } : {}),
-        ...(options.goServer !== undefined && env.command === "serve" ? { server: { proxy: goServerProxy(options.goServer) } } : {}),
+        ...(goEnabled() && env.command === "serve" ? { server: { proxy: goServerProxy(goTarget(resolveGoOptions(base, options.go))) } } : {}),
       };
     },
     configResolved(config) {
@@ -200,7 +213,7 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
         manifest: () => loadRouteManifest(server, (scanned ??= scan())),
         bundle: bundler.bundle,
       });
-      if (options.codegen !== undefined) installCodegen(server, options.codegen);
+      if (goEnabled()) installGoDev(server, resolveGoOptions(root, options.go));
     },
   };
 }

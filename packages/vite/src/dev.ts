@@ -165,18 +165,6 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
   return { rev, invalidate };
 }
 
-/** Runs Go codegen from the dev server when Go files change. */
-export interface CodegenOptions {
-  /** The shell command to run, from the Vite root. Defaults to `solidgo gen`. */
-  readonly command?: string;
-  /**
-   * The Go files to watch, relative to the Vite root: globs such as
-   * `../**\/*.go`, or folders, which stand for every `.go` file under them.
-   * Defaults to `**\/*.go`.
-   */
-  readonly watch?: string | readonly string[];
-}
-
 /** Runs a shell command and resolves with its exit code. */
 export type RunCommand = (command: string, cwd: string) => Promise<number>;
 
@@ -209,7 +197,7 @@ export interface CodegenRunner {
   readonly close: () => void;
 }
 
-/** Runs the codegen command after changes settle, never two at once. */
+/** Runs a command after changes settle, never two at once. */
 export function createCodegenRunner(options: CodegenRunnerOptions): CodegenRunner {
   const run = options.run ?? runShell;
   const delay = options.delay ?? 100;
@@ -293,13 +281,17 @@ export function globToRegExp(glob: string): RegExp {
 
 const toSlashes = (path: string): string => path.split(sep).join("/");
 
-/** Which files a codegen `watch` setting covers, and the folders to watch for them. */
+/** Which files a `watch` setting covers, and the folders to watch for them. */
 export interface CodegenWatch {
   readonly dirs: readonly string[];
   readonly matches: (file: string) => boolean;
 }
 
-/** Turns a codegen `watch` setting into absolute folders to watch and a test for changed files. */
+/**
+ * Turns a `watch` setting into absolute folders to watch and a test for
+ * changed files. Entries are globs (`**`, `*`, `?`, `{a,b}`) or folders,
+ * which stand for every `.go` file under them, relative to `root`.
+ */
 export function codegenWatch(root: string, watch: string | readonly string[] = "**/*.go"): CodegenWatch {
   const entries = typeof watch === "string" ? [watch] : watch;
   const tests = entries.map((entry) => {
@@ -317,24 +309,4 @@ export function codegenWatch(root: string, watch: string | readonly string[] = "
     dirs: [...new Set(tests.map((test) => test.dir))],
     matches: (file) => tests.some((test) => test.matches(resolve(root, file))),
   };
-}
-
-/** Runs the codegen command from the dev server: once at startup, then when a watched Go file changes. */
-export function installCodegen(server: ViteDevServer, options: CodegenOptions, run?: RunCommand): CodegenRunner {
-  const root = server.config.root;
-  const watch = codegenWatch(root, options.watch);
-  const runner = createCodegenRunner({
-    command: options.command ?? "solidgo gen",
-    cwd: root,
-    ...(run === undefined ? {} : { run }),
-    onError: (message) => server.config.logger.error(message),
-  });
-  server.watcher.add([...watch.dirs]);
-  const changed = (file: string): void => {
-    if (watch.matches(file)) runner.trigger();
-  };
-  server.watcher.on("add", changed).on("change", changed).on("unlink", changed);
-  server.httpServer?.once("close", runner.close);
-  runner.trigger();
-  return runner;
 }
