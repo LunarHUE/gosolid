@@ -40,6 +40,12 @@ type RenderRequest struct {
 	// Views lists the router views to render. A plain page load has one
 	// view named "page".
 	Views []ViewRequest
+	// Contexts holds one map per entry in Views, in the same order: the
+	// values the view's middlewares returned, keyed by middleware name.
+	// The runtime hands each map to its view as props.context, so
+	// Contexts[i]["auth"] is props.context.auth. It is nil when the app
+	// has no routes.json.
+	Contexts []map[string]any
 }
 
 // ViewRequest names one router view and the path it shows. Apps that layer
