@@ -21,6 +21,21 @@ export interface HydrateAppOptions {
   readonly hot?: HotEvents | undefined;
   /** The element the server rendered the app into. Defaults to `#app`. */
   readonly root?: Element | undefined;
+  /**
+   * The middleware redirected a data load a view holds, as it does when the
+   * session expires during a navigation, a `useRevalidator()` call or a
+   * `retry()`. `location` is a same-origin path such as `/login?next=/x`,
+   * and `path` the data path that was turned away. Defaults to an SPA
+   * navigation to `location`; pass one to show a sign-in dialog, or to save
+   * unsaved input before you navigate yourself.
+   */
+  readonly onRedirect?: ((location: string, path: string) => void) | undefined;
+  /**
+   * A data load a view holds ended with an HTTP status, such as 401 or 403,
+   * from the same loads as `onRedirect`. The view shows the status in place
+   * of the page either way.
+   */
+  readonly onStatus?: ((status: number, path: string) => void) | undefined;
 }
 
 /**
@@ -43,10 +58,11 @@ export async function hydrateApp(options: HydrateAppOptions): Promise<() => void
   const dispose = hydrate(
     () =>
       createComponent(RouterProvider, {
+        // hot, onRedirect and onStatus pass straight through.
+        ...options,
         routes,
         cache,
         history,
-        hot: options.hot,
         get children() {
           return App === undefined ? createComponent(RouterView, {}) : createComponent(App, {});
         },

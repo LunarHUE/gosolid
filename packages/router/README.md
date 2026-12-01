@@ -60,7 +60,7 @@ import Root from "./root.tsx";
 createServerEntry({ routes, assets, root: Root, app: App });
 ```
 
-`createServerEntry` installs `__render` for Go's QuickJS runtime. Each render starts every loader of each requested view's route through Go at once, writes `<!DOCTYPE html>`, and streams the document with the app inside `<RouterProvider>`, over a memory history at the request URL and with the middleware context Go passed. `hydrateApp({ routes, app, hot })` from `@lunarhue/solidgo/client` is the other half: it reads the build ID for the `/_data` skew check, follows the browser history with scroll restoration, loads the current route's modules and hydrates `#app`.
+`createServerEntry` installs `__render` for Go's QuickJS runtime. Each render starts every loader of each requested view's route through Go at once, writes `<!DOCTYPE html>`, and streams the document with the app inside `<RouterProvider>`, over a memory history at the request URL and with the middleware context Go passed. `hydrateApp({ routes, app, hot, onRedirect, onStatus })` from `@lunarhue/solidgo/client` is the other half: it reads the build ID for the `/_data` skew check, follows the browser history with scroll restoration, loads the current route's modules and hydrates `#app`.
 
 A custom document goes in `src/root.tsx`:
 
@@ -207,6 +207,30 @@ async function rename(name: string) {
 ```
 
 `revalidate()` loads the data of every view again and drops cached copies; `useRouter().revalidate(path)` does it for the views on one path. The old data stays on screen until the new data arrives, and it doesn't count as a navigation. If the session expired and the middleware answers with a redirect frame, the view follows it, to the login page say, and the promise resolves.
+
+### Expired sessions
+
+Every load a view holds ends the same way, whether a navigation, `revalidate()`, a read's `retry()`, an `error.tsx` `reset()` or a Go restart in dev started it. A redirect frame moves the view to its `location`, and a status frame shows the view's `status` component in place of the page and calls `onStatus`. Pass `onRedirect` to take over the redirect, to show a sign-in dialog or save a draft before leaving; the view then stays where it is. `hydrateApp` takes both hooks and hands them to the provider. To pass them, write your own `src/entry-client.tsx` in place of the generated one:
+
+```ts
+// src/entry-client.tsx
+import { hydrateApp } from "@lunarhue/solidgo/client";
+import { routes } from "virtual:solidgo/routes";
+import App from "./app";
+
+await hydrateApp({
+  routes,
+  app: App,
+  hot: import.meta.hot,
+  onRedirect(location, path) {
+    saveDraft();
+    window.location.assign(location);
+  },
+  onStatus(status, path) {
+    if (status === 401) showSignIn(path);
+  },
+});
+```
 
 ## Head
 
