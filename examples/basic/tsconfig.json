@@ -4,6 +4,7 @@
     "target": "es2023",
     "module": "esnext",
     "moduleResolution": "bundler",
+    "customConditions": ["@lunarhue/source"],
     "lib": ["es2023", "dom", "dom.iterable"],
     "types": ["vite/client"],
     "noEmit": true,
