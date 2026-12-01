@@ -45,6 +45,14 @@ expectTypeOf<(typeof errorCodes)[number]>().toEqualTypeOf<DataErrorCode>();
 const sameOriginPath = v.regex(/^\/(?![/\\])\P{Cc}*$/u, "not a same-origin path");
 const frame: v.GenericSchema<DataStreamFrame> = v.variant("type", [
   v.strictObject({ type: v.literal("match"), buildId: v.string(), route: v.string(), params: v.record(v.string(), v.string()) }),
+  v.strictObject({
+    type: v.literal("context"),
+    // v.record alone takes an array.
+    context: v.pipe(
+      v.custom<{ readonly [name: string]: JsonValue }>((value) => typeof value === "object" && value !== null && !Array.isArray(value), "context is not an object"),
+      v.record(v.string(), json),
+    ),
+  }),
   v.variant("ok", [
     v.strictObject({ type: v.literal("data"), key: v.string(), ok: v.literal(true), data: json }),
     v.strictObject({
@@ -66,8 +74,8 @@ const parseStream = (text: string): DataStreamFrame[] =>
     .map((line) => v.parse(frame, JSON.parse(line)));
 
 // The same order rules as ParseDataStream and CheckStream in Go: match,
-// then either one data frame per route key and done, or a single redirect
-// or status frame.
+// then either an optional context frame, one data frame per route key and
+// done, or a single redirect or status frame.
 const sameSet = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === new Set(a).size && a.length === b.length && a.every((item) => b.includes(item));
 
@@ -93,7 +101,8 @@ function checkStream(frames: readonly DataStreamFrame[], routes: readonly RouteE
   if (last?.type !== "done") {
     throw new Error("stream does not end with done, redirect or status");
   }
-  const keys = rest.slice(0, -1).map((entry) => (entry.type === "data" ? entry.key : `<${entry.type}>`));
+  const body = rest[0]?.type === "context" ? rest.slice(1, -1) : rest.slice(0, -1);
+  const keys = body.map((entry) => (entry.type === "data" ? entry.key : `<${entry.type}>`));
   if (!sameSet(keys, Object.keys(route.data))) {
     throw new Error(`data keys ${keys.join(", ")} do not match route ${route.id}`);
   }
@@ -115,9 +124,13 @@ describe("contract/*.ndjson", () => {
     ["redirect then done", ["match", "redirect", "done"], "do not match route"],
     ["a repeated key", ["match", "summary", "summary", "done"], "do not match route"],
     ["a missing key", ["match", "done"], "do not match route"],
+    ["context after data", ["match", "summary", "context", "done"], "do not match route"],
+    ["two context frames", ["match", "context", "context", "summary", "done"], "do not match route"],
+    ["context before a redirect", ["match", "context", "redirect"], "must directly follow match"],
   ])("rejects a stream with %s", (_name, lines, message) => {
     const sample: { [line: string]: DataStreamFrame } = {
       match: { type: "match", buildId: "dev", route: "machines-detail", params: { id: "m1" } },
+      context: { type: "context", context: { auth: { viewer: null } } },
       summary: { type: "data", key: "summary", ok: true, data: null },
       redirect: { type: "redirect", location: "/auth/login" },
       done: { type: "done" },
@@ -132,7 +145,7 @@ describe("contract/*.ndjson", () => {
 
   it("shows every frame type between them", () => {
     const types = new Set(streamFiles.flatMap((file) => parseStream(contract(file)).map((entry) => entry.type)));
-    expect(types).toEqual(new Set(["match", "data", "done", "redirect", "status"]));
+    expect(types).toEqual(new Set(["match", "context", "data", "done", "redirect", "status"]));
   });
 });
 
@@ -147,6 +160,14 @@ describe("contract/data-stream.ndjson", () => {
     const summary = frames[1];
     const expected: Machine = { id: "m1", hostname: "m1.lab.internal" };
     expect(summary).toEqual({ type: "data", key: "summary", ok: true, data: expected });
+  });
+});
+
+describe("contract/data-stream-context.ndjson", () => {
+  it("sends the middleware context after match and before any data", () => {
+    const frames = parseStream(contract("data-stream-context.ndjson"));
+    expect(frames.map((entry) => entry.type)).toEqual(["match", "context", "data", "done"]);
+    expect(frames[1]).toEqual({ type: "context", context: { auth: { viewer: { id: "u1", name: "Ada" } } } });
   });
 });
 
@@ -191,6 +212,10 @@ describe("frame schema", () => {
     ["fractional status", { type: "status", status: 403.5 }],
     ["status as string", { type: "status", status: "403" }],
     ["unknown type", { type: "bogus" }],
+    ["context without context", { type: "context" }],
+    ["context as array", { type: "context", context: [1] }],
+    ["context as null", { type: "context", context: null }],
+    ["context with key", { type: "context", context: {}, key: "a" }],
   ])("rejects %s", (_name, input) => {
     expect(v.is(frame, input)).toBe(false);
   });

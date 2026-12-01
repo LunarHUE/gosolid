@@ -210,6 +210,7 @@ type FrameType string
 // Frame types.
 const (
 	FrameMatch    FrameType = "match"
+	FrameContext  FrameType = "context"
 	FrameData     FrameType = "data"
 	FrameDone     FrameType = "done"
 	FrameRedirect FrameType = "redirect"
@@ -241,12 +242,17 @@ func (c ErrorCode) Valid() bool { return slices.Contains(errorCodes, c) }
 // DataStreamFrame is one line of a /_data response:
 //
 //	{"type":"match","buildId":"dev","route":"machines-detail","params":{"id":"m1"}}
+//	{"type":"context","context":{"auth":{"viewer":{"id":"u1","name":"Ada"}}}}
 //	{"type":"data","key":"summary","ok":true,"data":{...}}
 //	{"type":"data","key":"detail","ok":false,"error":{"code":"timeout"}}
 //	{"type":"done"}
 //
+// The context frame carries what the route's middlewares returned, keyed by
+// middleware name. The server sends it only when the chain let the request
+// through and gave at least one value. Without it the context is empty.
+//
 // When middleware denies the request, a control frame follows the match
-// frame and ends the stream instead of data and done:
+// frame and ends the stream instead of context, data and done:
 //
 //	{"type":"redirect","location":"/auth/login?next=/machines/m1"}
 //	{"type":"status","status":403}
@@ -256,6 +262,9 @@ type DataStreamFrame struct {
 	BuildID string            `json:"buildId,omitempty"`
 	Route   string            `json:"route,omitempty"`
 	Params  map[string]string `json:"params,omitempty"`
+
+	// Context is a JSON object of middleware name to value.
+	Context json.RawMessage `json:"context,omitempty"`
 
 	Key   string          `json:"key,omitempty"`
 	OK    *bool           `json:"ok,omitempty"`
@@ -276,35 +285,44 @@ type DataError struct {
 // Validate checks that f has the fields its type needs and no others.
 func (f *DataStreamFrame) Validate() error {
 	hasMatch := f.BuildID != "" || f.Route != "" || f.Params != nil
+	hasContext := f.Context != nil
 	hasData := f.Key != "" || f.OK != nil || f.Data != nil || f.Error != nil
 	hasRedirect := f.Location != ""
 	hasStatus := f.Status != 0
 	switch f.Type {
 	case FrameMatch:
-		if hasData || hasRedirect || hasStatus {
+		if hasContext || hasData || hasRedirect || hasStatus {
 			return errors.New("match frame has extra fields")
 		}
 		if f.BuildID == "" || f.Route == "" {
 			return errors.New("match frame needs buildId and route")
 		}
+	case FrameContext:
+		if hasMatch || hasData || hasRedirect || hasStatus {
+			return errors.New("context frame has extra fields")
+		}
+		var obj map[string]json.RawMessage
+		if !hasContext || json.Unmarshal(f.Context, &obj) != nil || obj == nil {
+			return errors.New("context frame needs a context object")
+		}
 	case FrameData:
-		if hasMatch || hasRedirect || hasStatus {
+		if hasMatch || hasContext || hasRedirect || hasStatus {
 			return errors.New("data frame has extra fields")
 		}
 		return f.validateData()
 	case FrameDone:
-		if hasMatch || hasData || hasRedirect || hasStatus {
+		if hasMatch || hasContext || hasData || hasRedirect || hasStatus {
 			return errors.New("done frame has extra fields")
 		}
 	case FrameRedirect:
-		if hasMatch || hasData || hasStatus {
+		if hasMatch || hasContext || hasData || hasStatus {
 			return errors.New("redirect frame has extra fields")
 		}
 		if !safeLocation(f.Location) {
 			return fmt.Errorf("redirect frame: location %q is not a same-origin path", f.Location)
 		}
 	case FrameStatus:
-		if hasMatch || hasData || hasRedirect {
+		if hasMatch || hasContext || hasData || hasRedirect {
 			return errors.New("status frame has extra fields")
 		}
 		if f.Status < 400 || f.Status > 599 {
@@ -349,8 +367,8 @@ func safeLocation(loc string) bool {
 const maxFrameBytes = 8 << 20
 
 // ParseDataStream reads a complete /_data NDJSON stream and checks its
-// order: one match frame, then either data frames with distinct keys and
-// done, or a single redirect or status frame. A stream that ends any other
+// order: one match frame, then either an optional context frame, data
+// frames with distinct keys and done, or a single redirect or status frame. A stream that ends any other
 // way was cut off and is an error.
 func ParseDataStream(r io.Reader) ([]DataStreamFrame, error) {
 	sc := bufio.NewScanner(r)
@@ -397,8 +415,12 @@ func checkFrameOrder(frames []DataStreamFrame) error {
 	default:
 		return errors.New("stream does not end with a done, redirect or status frame")
 	}
+	first := 1
+	if frames[1].Type == FrameContext {
+		first = 2
+	}
 	seen := map[string]bool{}
-	for i := 1; i < last; i++ {
+	for i := first; i < last; i++ {
 		f := &frames[i]
 		if f.Type != FrameData {
 			return fmt.Errorf("frame %d is %q, want data", i+1, f.Type)
@@ -438,6 +460,9 @@ func (m *RouteManifest) CheckStream(frames []DataStreamFrame) error {
 	}
 	got := map[string]bool{}
 	for i := 1; i < len(frames)-1; i++ {
+		if frames[i].Type == FrameContext {
+			continue
+		}
 		key := frames[i].Key
 		if _, ok := r.Data[key]; !ok {
 			return fmt.Errorf("data frame: route %q has no data key %q", r.ID, key)

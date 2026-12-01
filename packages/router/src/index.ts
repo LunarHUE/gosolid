@@ -120,6 +120,18 @@ export interface MatchFrame {
   readonly params: { readonly [name: string]: string };
 }
 
+/** What each middleware returned, by middleware name. Pages and layouts get it as `context`. */
+export type MiddlewareContextValue = { readonly [name: string]: JsonValue };
+
+/**
+ * The route's middleware context. Follows match when the chain let the request
+ * through with at least one value; without it the context is empty.
+ */
+export interface ContextFrame {
+  readonly type: "context";
+  readonly context: MiddlewareContextValue;
+}
+
 /**
  * Why a data key failed. The server logs the real error and sends only this.
  *
@@ -162,7 +174,7 @@ export interface StatusFrame {
 }
 
 /** One line of a `/_data` NDJSON stream. */
-export type DataStreamFrame = MatchFrame | DataFrame | DoneFrame | RedirectFrame | StatusFrame;
+export type DataStreamFrame = MatchFrame | ContextFrame | DataFrame | DoneFrame | RedirectFrame | StatusFrame;
 
 // ---------------------------------------------------------------------------
 // Route authoring.

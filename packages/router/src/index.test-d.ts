@@ -14,6 +14,7 @@ import {
   type DataStatus,
   type InferData,
   type InferSearch,
+  type JsonValue,
   type ParamRef,
 } from "./index.js";
 
@@ -62,11 +63,15 @@ describe("InferData and InferSearch", () => {
 });
 
 describe("DataStreamFrame", () => {
-  it("has the five frame types", () => {
-    expectTypeOf<DataStreamFrame["type"]>().toEqualTypeOf<"match" | "data" | "done" | "redirect" | "status">();
+  it("has the six frame types", () => {
+    expectTypeOf<DataStreamFrame["type"]>().toEqualTypeOf<"match" | "context" | "data" | "done" | "redirect" | "status">();
   });
 
   it("narrows to each frame's fields", () => {
+    expectTypeOf<Extract<DataStreamFrame, { type: "context" }>>().toEqualTypeOf<{
+      readonly type: "context";
+      readonly context: { readonly [name: string]: JsonValue };
+    }>();
     expectTypeOf<Extract<DataStreamFrame, { type: "redirect" }>>().toEqualTypeOf<{ readonly type: "redirect"; readonly location: string }>();
     expectTypeOf<Extract<DataStreamFrame, { type: "status" }>["status"]>().toEqualTypeOf<number>();
     expectTypeOf<Extract<DataStreamFrame, { ok: false }>["error"]>().toEqualTypeOf<DataError>();

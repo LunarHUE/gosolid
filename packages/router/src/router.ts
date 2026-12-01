@@ -105,6 +105,12 @@ export interface ViewHandle {
   readonly params: Accessor<{ readonly [name: string]: string }>;
   /** Where it is moving while route chunks, data or middleware are in flight, else undefined. Reactive. */
   readonly pending: Accessor<HistoryLocation | undefined>;
+  /**
+   * The middleware context of the route it shows, which its pages and layouts
+   * get as `context`: what `/_data` sent for the path, or the router's context
+   * until the view has loaded the path from there. Reactive.
+   */
+  readonly context: Accessor<{ readonly [name: string]: unknown }>;
 }
 
 /**
@@ -130,7 +136,11 @@ export type Preload = <const Route extends RouteId>(route: Route, ...args: HrefA
 /** What `<RouterProvider>` gives the views and links under it. */
 export interface Router {
   readonly cache: SharedDataCache;
-  /** The middleware context the server rendered with. Reactive. */
+  /**
+   * The middleware context the server rendered with. Reactive. Each view
+   * moves on to the context `/_data` sends for the paths it navigates to;
+   * see `ViewHandle.context`.
+   */
   readonly context: Accessor<{ readonly [name: string]: unknown }>;
   /** The route `pathname` matches, if any. */
   match(pathname: string): RouteMatch | undefined;
@@ -556,12 +566,17 @@ export function RouterView(props: RouterViewProps): JSX.Element {
 
   if (initial.state instanceof Promise) void navigate(history.location(), initial);
 
+  // A path loaded from `/_data` carries its own context. One the server
+  // rendered, or one still waiting on its middleware, uses the router's.
+  const context = (): Context => state().entry?.context() ?? router.context();
+
   const view: InternalView = {
     name,
     history,
     location: () => state().location,
     params: () => state().params,
     pending,
+    context,
     reload: async () => (current.status === "ready" ? navigate(history.location(), undefined, true) : undefined),
   };
   const unregister = router.register(view);
@@ -601,7 +616,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       return state().params;
     },
     get context() {
-      return router.context();
+      return context();
     },
     search,
     get data() {

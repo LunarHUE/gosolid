@@ -469,6 +469,7 @@ func TestDataFramesMatchJSONShapes(t *testing.T) {
 	lines := strings.Split(strings.TrimSuffix(rec.Body.String(), "\n"), "\n")
 	want := []string{
 		`{"type":"match","buildId":"dev","route":"machine","params":{"id":"m/1"}}`,
+		`{"type":"context","context":{"auth":{"viewer":"ada"}}}`,
 		`{"type":"data","key":"summary","ok":true,"data":{"id":"m/1","online":true}}`,
 		`{"type":"done"}`,
 	}
@@ -480,5 +481,131 @@ func TestDataFramesMatchJSONShapes(t *testing.T) {
 		if err := json.Unmarshal([]byte(l), &v); err != nil {
 			t.Errorf("line %q: %v", l, err)
 		}
+	}
+}
+
+const contextRoutes = `{"version":1,"routes":[
+  {"id":"org","path":"/org/{orgId}","params":["orgId"],"module":"o","layouts":["l"],
+   "meta":{"auth":{"session":"optional"},"org":{}},
+   "data":{"summary":{"capability":"org.get","input":{"id":{"$param":"orgId"}}}}},
+  {"id":"locked","path":"/locked","params":[],"module":"k","layouts":["l"],
+   "meta":{"auth":{"session":"required"},"org":{}},"data":{"secret":{"capability":"org.get","input":{"id":"x"}}}},
+  {"id":"banned","path":"/banned","params":[],"module":"b","layouts":["l"],
+   "meta":{"auth":{"session":"forbidden"}},"data":{}},
+  {"id":"public","path":"/public","params":[],"module":"p","layouts":[],"meta":{},
+   "data":{"summary":{"capability":"org.get","input":{"id":"pub"}}}},
+  {"id":"odd","path":"/odd","params":[],"module":"d","layouts":[],"meta":{"odd":{}},"data":{}}
+]}`
+
+type orgCtx struct {
+	Org string `json:"org"`
+}
+
+// orgMW gives the org the route's orgId param names.
+var orgMW = solidgo.NewMiddleware(func(_ context.Context, r *http.Request, _ struct{}) (orgCtx, error) {
+	return orgCtx{Org: r.PathValue("orgId")}, nil
+})
+
+// oddMW returns a value encoding/json can't write.
+var oddMW = solidgo.NewMiddleware(func(context.Context, *http.Request, struct{}) (func(), error) {
+	return func() {}, nil
+})
+
+func newContextApp(t *testing.T, logs *bytes.Buffer) (*solidgo.App, *solidgo.RouteManifest) {
+	t.Helper()
+	m, err := solidgo.ParseRouteManifest([]byte(contextRoutes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := solidgo.New(fstest.MapFS{"routes.json": {Data: []byte(contextRoutes)}},
+		solidgo.WithLogger(slog.New(slog.NewTextHandler(logs, nil))))
+	app.Use("auth", authMW)
+	app.Use("org", orgMW)
+	app.Use("odd", oddMW)
+	app.Handle("org.get", solidgo.NewLoader(func(ctx context.Context, in machineInput) (string, error) {
+		o, _ := orgMW.FromContext(ctx)
+		return in.ID + "/" + o.Org, nil
+	}))
+	return app, m
+}
+
+func frameTypes(frames []solidgo.DataStreamFrame) string {
+	types := make([]string, len(frames))
+	for i := range frames {
+		types[i] = string(frames[i].Type)
+	}
+	return strings.Join(types, ",")
+}
+
+// TestDataContextFrame checks that an allowed request gets the middleware
+// context right after match and before any data, freshly computed for each
+// path, and that a route without middleware values gets no context frame.
+func TestDataContextFrame(t *testing.T) {
+	var logs bytes.Buffer
+	app, m := newContextApp(t, &logs)
+	for _, org := range []string{"acme", "globex"} {
+		t.Run(org, func(t *testing.T) {
+			rec := dataGet(t, app, "/org/"+org, http.Header{"X-User": {"ada"}})
+			frames := checkStream(t, m, rec.Body.String())
+			if got := frameTypes(frames); got != "match,context,data,done" {
+				t.Fatalf("frames %s\n%s", got, rec.Body.String())
+			}
+			want := `{"auth":{"viewer":"ada"},"org":{"org":"` + org + `"}}`
+			if got := string(frames[1].Context); got != want {
+				t.Errorf("context %s, want %s", got, want)
+			}
+			if got := string(frames[2].Data); got != `"`+org+"/"+org+`"` {
+				t.Errorf("summary %s", got)
+			}
+		})
+	}
+
+	rec := dataGet(t, app, "/org/acme", nil)
+	frames := checkStream(t, m, rec.Body.String())
+	if got := string(frames[1].Context); got != `{"auth":{"viewer":""},"org":{"org":"acme"}}` {
+		t.Errorf("signed-out context %s", got)
+	}
+
+	rec = dataGet(t, app, "/public", http.Header{"X-User": {"ada"}})
+	frames = checkStream(t, m, rec.Body.String())
+	if got := frameTypes(frames); got != "match,data,done" {
+		t.Errorf("route without middleware: frames %s", got)
+	}
+}
+
+// TestDataContextDenied checks that a request the middleware turns away
+// never carries a context frame, even when an earlier middleware ran.
+func TestDataContextDenied(t *testing.T) {
+	var logs bytes.Buffer
+	app, m := newContextApp(t, &logs)
+	for path, want := range map[string]solidgo.FrameType{
+		"/locked": solidgo.FrameRedirect,
+		"/banned": solidgo.FrameStatus,
+	} {
+		t.Run(path, func(t *testing.T) {
+			rec := dataGet(t, app, path, nil)
+			frames := checkStream(t, m, rec.Body.String())
+			if got := frameTypes(frames); got != "match,"+string(want) {
+				t.Errorf("frames %s, want match,%s", got, want)
+			}
+			if strings.Contains(rec.Body.String(), `"context"`) {
+				t.Errorf("denied stream carries context: %s", rec.Body.String())
+			}
+		})
+	}
+}
+
+// TestDataContextUnencodable checks that a middleware value JSON can't
+// encode ends the stream with status 500 and no data.
+func TestDataContextUnencodable(t *testing.T) {
+	var logs bytes.Buffer
+	app, m := newContextApp(t, &logs)
+	rec := dataGet(t, app, "/odd", nil)
+	frames := checkStream(t, m, rec.Body.String())
+	if got := frameTypes(frames); got != "match,status" || frames[1].Status != http.StatusInternalServerError {
+		t.Errorf("frames %+v", frames)
+	}
+	if !strings.Contains(logs.String(), "encode middleware context") {
+		t.Errorf("encode failure not logged: %s", logs.String())
 	}
 }

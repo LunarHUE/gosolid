@@ -165,7 +165,7 @@ The server renders them into `<head>` with Solid's `useHead`, so the server entr
 
 ## Hydration
 
-On the server, `<RouterProvider>` sends the `context` it was given, and each `<RouterView>` sends its path's data through Solid's hydration channel (`getHydrationWriter`). The client's router adopts both before its first load, so a cold load makes no `/_data` request. Seed the cache before rendering and pass the view's middleware context:
+On the server, `<RouterProvider>` sends the `context` it was given, and each `<RouterView>` sends its path's data through Solid's hydration channel (`getHydrationWriter`). The client's router adopts both before its first load, so a cold load makes no `/_data` request. After that, each view gives its layouts and page the middleware context from the `context` frame of the `/_data` stream it loaded, so a navigation from a public page into a signed-in group, or from `/org/acme` to `/org/globex`, re-renders with the new context. A path the view has only seen server-rendered keeps the context the server sent. Seed the cache before rendering and pass the view's middleware context:
 
 ```tsx
 // ssr.tsx, run by the Go server's QuickJS runtime

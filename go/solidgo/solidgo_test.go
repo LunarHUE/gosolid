@@ -615,6 +615,8 @@ func TestParseDataStreamShapes(t *testing.T) {
 		"redirect":       match + `{"type":"redirect","location":"/auth/login?next=/a"}`,
 		"status":         match + `{"type":"status","status":403}` + "\n",
 		"status 503":     match + `{"type":"status","status":503}`,
+		"context":        match + `{"type":"context","context":{"auth":{"viewer":"ada"}}}` + "\n" + `{"type":"data","key":"a","ok":true,"data":1}` + "\n" + done,
+		"context only":   match + `{"type":"context","context":{}}` + "\n" + done,
 	}
 	for _, code := range solidgo.ErrorCodes() {
 		ok["code "+string(code)] = match + `{"type":"data","key":"a","ok":false,"error":{"code":"` + string(code) + `"}}` + "\n" + done
@@ -671,6 +673,18 @@ func TestParseDataStreamShapes(t *testing.T) {
 		"redirect then done":  match + `{"type":"redirect","location":"/x"}` + "\n" + done,
 		"data then redirect":  match + `{"type":"data","key":"a","ok":true,"data":1}` + "\n" + `{"type":"redirect","location":"/x"}`,
 		"two status frames":   match + `{"type":"status","status":403}` + "\n" + `{"type":"status","status":403}`,
+		"context no object":   match + `{"type":"context"}` + "\n" + done,
+		"context null":        match + `{"type":"context","context":null}` + "\n" + done,
+		"context array":       match + `{"type":"context","context":[1]}` + "\n" + done,
+		"context string":      match + `{"type":"context","context":"ada"}` + "\n" + done,
+		"context with key":    match + `{"type":"context","context":{},"key":"a"}` + "\n" + done,
+		"match with context":  `{"type":"match","buildId":"b","route":"r","context":{}}` + "\n" + done,
+		"data with context":   match + `{"type":"data","key":"a","ok":true,"data":1,"context":{}}` + "\n" + done,
+		"context after data":  match + `{"type":"data","key":"a","ok":true,"data":1}` + "\n" + `{"type":"context","context":{}}` + "\n" + done,
+		"two context frames":  match + `{"type":"context","context":{}}` + "\n" + `{"type":"context","context":{}}` + "\n" + done,
+		"context then status": match + `{"type":"context","context":{}}` + "\n" + `{"type":"status","status":403}`,
+		"context then redir":  match + `{"type":"context","context":{}}` + "\n" + `{"type":"redirect","location":"/x"}`,
+		"starts with context": `{"type":"context","context":{}}` + "\n" + done,
 	}
 	for name, in := range bad {
 		t.Run(name, func(t *testing.T) {
@@ -694,6 +708,8 @@ func TestCheckStream(t *testing.T) {
 		wantOK bool
 	}{
 		"complete":      {match + det + sum + done, true},
+		"with context":  {match + `{"type":"context","context":{"auth":{}}}` + "\n" + det + sum + done, true},
+		"context, gap":  {match + `{"type":"context","context":{"auth":{}}}` + "\n" + sum + done, false},
 		"missing key":   {match + sum + done, false},
 		"extra key":     {match + sum + det + `{"type":"data","key":"x","ok":true,"data":3}` + "\n" + done, false},
 		"unknown route": {`{"type":"match","buildId":"b","route":"nope"}` + "\n" + done, false},
@@ -750,7 +766,7 @@ func TestSharedContract(t *testing.T) {
 		})
 	}
 	// Between them the fixtures show every frame type.
-	for _, want := range []solidgo.FrameType{solidgo.FrameMatch, solidgo.FrameData, solidgo.FrameDone, solidgo.FrameRedirect, solidgo.FrameStatus} {
+	for _, want := range []solidgo.FrameType{solidgo.FrameMatch, solidgo.FrameContext, solidgo.FrameData, solidgo.FrameDone, solidgo.FrameRedirect, solidgo.FrameStatus} {
 		if !types[want] {
 			t.Errorf("no fixture has a %q frame", want)
 		}

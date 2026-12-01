@@ -1,0 +1,4 @@
+{"type":"match","buildId":"dev","route":"machines-detail","params":{"id":"m1"}}
+{"type":"context","context":{"auth":{"viewer":{"id":"u1","name":"Ada"}}}}
+{"type":"data","key":"summary","ok":true,"data":{"id":"m1","hostname":"m1.lab.internal"}}
+{"type":"done"}

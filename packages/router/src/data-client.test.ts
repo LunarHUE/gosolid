@@ -110,7 +110,7 @@ describe("createDataClient", () => {
 
     body.push(dataLine("logs", "ok") + done);
     body.close();
-    expect(await loading).toEqual({ kind: "done" });
+    expect(await loading).toEqual({ kind: "done", context: {} });
     flush();
     expect(logs.data()).toBe("ok");
   });
@@ -139,7 +139,7 @@ describe("createDataClient", () => {
 
     second.push(match + dataLine("summary", "from b") + done);
     second.close();
-    expect(await loadB).toEqual({ kind: "done" });
+    expect(await loadB).toEqual({ kind: "done", context: {} });
     flush();
     expect(summary.data()).toBe("from b");
   });
@@ -157,7 +157,7 @@ describe("createDataClient", () => {
     const summary = data.createDataRead<string>("summary");
 
     const old = data.load("/old");
-    expect(await data.load("/new")).toEqual({ kind: "done" });
+    expect(await data.load("/new")).toEqual({ kind: "done", context: {} });
     answer?.(ndjson(match + dataLine("summary", "old") + done));
     expect(await old).toEqual({ kind: "superseded" });
     flush();
@@ -192,7 +192,7 @@ describe("createDataClient", () => {
     const onVersionSkew = vi.fn<VersionSkewHandler>();
     const { fetch } = fakeFetch(ndjson(contract("data-stream.ndjson"), { "x-build-id": "b9" }));
     const data = createDataClient({ fetch, onVersionSkew });
-    expect(await data.load("/machines/m1")).toEqual({ kind: "done" });
+    expect(await data.load("/machines/m1")).toEqual({ kind: "done", context: {} });
     expect(onVersionSkew).not.toHaveBeenCalled();
   });
 
@@ -210,6 +210,57 @@ describe("createDataClient", () => {
     const data = client({ fetch, onStatus });
     expect(await data.load("/machines/m1")).toEqual({ kind: "status", status: 403 });
     expect(onStatus).toHaveBeenCalledWith(403);
+  });
+
+  it("adopts the context frame before any data", async () => {
+    const calls: string[] = [];
+    const { fetch } = fakeFetch(ndjson(contract("data-stream-context.ndjson")));
+    const data = client({
+      fetch,
+      onContext: (context) => calls.push(`context ${JSON.stringify(context)}`),
+      onData: (key) => calls.push(`data ${key}`),
+    });
+    expect(data.context()).toBeUndefined();
+    const viewer = { auth: { viewer: { id: "u1", name: "Ada" } } };
+    expect(await data.load("/machines/m1")).toEqual({ kind: "done", context: viewer });
+    expect(calls).toEqual([`context ${JSON.stringify(viewer)}`, "data summary"]);
+    flush();
+    expect(data.context()).toEqual(viewer);
+  });
+
+  it("sets the context as soon as its frame arrives", async () => {
+    const body = pipe();
+    const { fetch } = fakeFetch(ndjson(body.stream));
+    const data = client({ fetch });
+    const loading = data.load("/org/acme");
+    body.push(match + '{"type":"context","context":{"org":"acme"}}\n');
+    await settle();
+    expect(data.context()).toEqual({ org: "acme" });
+    body.push(done);
+    body.close();
+    expect(await loading).toEqual({ kind: "done", context: { org: "acme" } });
+  });
+
+  it("empties the context for a stream without a context frame and keeps it when the middleware says no", async () => {
+    const onContext = vi.fn<(context: unknown) => void>();
+    const { fetch } = fakeFetch(
+      ndjson(contract("data-stream-context.ndjson")),
+      ndjson(contract("data-stream-redirect.ndjson")),
+      ndjson(contract("data-stream.ndjson")),
+      ndjson(match + done),
+    );
+    const data = client({ fetch, onRedirect: () => {} });
+    const watched = client({ fetch, onContext, onRedirect: () => {} });
+    await data.load("/machines/m1");
+    expect((await data.load("/machines/m1")).kind).toBe("redirect");
+    flush();
+    expect(data.context()).toEqual({ auth: { viewer: { id: "u1", name: "Ada" } } });
+    expect(await data.load("/machines/m1")).toEqual({ kind: "done", context: {} });
+    flush();
+    expect(data.context()).toEqual({});
+    expect(await watched.load("/plain")).toEqual({ kind: "done", context: {} });
+    expect(onContext).toHaveBeenCalledOnce();
+    expect(onContext).toHaveBeenCalledWith({});
   });
 
   for (const [name, last] of [
@@ -251,7 +302,7 @@ describe("createDataClient", () => {
     const data = client({ fetch });
     const summary = data.createDataRead<Machine>("summary");
 
-    expect(await data.load("/machines/m1")).toEqual({ kind: "done" });
+    expect(await data.load("/machines/m1")).toEqual({ kind: "done", context: {} });
     flush();
     expect(summary.status()).toBe("error");
     expect(summary.data()).toBeUndefined();

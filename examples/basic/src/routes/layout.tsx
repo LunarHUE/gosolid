@@ -4,9 +4,7 @@ import { Show } from "solid-js";
 import type { LayoutProps } from "./$types";
 
 // Every page runs Go's auth middleware. Here it only looks the viewer up;
-// the (authed) group asks for more. /_data doesn't send middleware context,
-// so the client keeps the one the cold load rendered with, and this makes
-// sure it always holds the viewer.
+// the (authed) group asks for more.
 export const meta = defineMeta({ auth: { session: "optional" } });
 
 export default function RootLayout(props: LayoutProps) {
