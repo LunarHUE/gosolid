@@ -23,7 +23,8 @@ const DevBuildID = "dev"
 // has a not-found route: then the stream is that route's, sent with status
 // 404. A matched path streams a match frame, then runs the route's
 // middleware chain. A redirect or status stop sends one control frame and
-// ends the stream. Otherwise the route's data descriptors run at once, under
+// ends the stream. Otherwise a context frame carries the values the
+// middlewares returned, when there are any, and the route's data descriptors run at once, under
 // Limits.DataTimeout, and each result is written and flushed as it settles,
 // followed by done. Only the capabilities the route declares ever run.
 func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
@@ -99,6 +100,22 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 			_ = s.send(f)
 		}
 		return
+	}
+	if len(res.Context) > 0 {
+		b, err := json.Marshal(res.Context)
+		if err != nil {
+			err = fmt.Errorf("encode middleware context: %w", err)
+			a.logger.ErrorContext(r.Context(), "solidgo: /_data middleware context failed", "path", target, "err", err)
+			t.update(func(ev *RequestEvent) {
+				ev.Status = http.StatusInternalServerError
+				ev.Err = err
+			})
+			_ = s.send(DataStreamFrame{Type: FrameStatus, Status: http.StatusInternalServerError})
+			return
+		}
+		if s.send(DataStreamFrame{Type: FrameContext, Context: b}) != nil {
+			return
+		}
 	}
 	dataStart := time.Now()
 	ok = a.streamData(res.Ctx, r, s, match.Data)

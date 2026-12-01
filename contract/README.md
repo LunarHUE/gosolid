@@ -25,6 +25,7 @@ The route table the Vite plugin writes to `dist/routes.json` and the Go server e
 | `type` | Fields | Meaning |
 | --- | --- | --- |
 | `match` | `buildId`, `route`, `params` | Always the first frame. A client whose build ID differs from its own reloads the page instead of rendering. |
+| `context` | `context` | What the route's middlewares returned. Optional; see below. |
 | `data` | `key`, `ok`, then `data` or `error` | One per key in the route's `data`, in the order the loaders finish. Keys don't repeat. |
 | `done` | none | Ends a stream that ran its loaders. |
 | `redirect` | `location` | Middleware sent the client elsewhere. |
@@ -32,8 +33,8 @@ The route table the Vite plugin writes to `dist/routes.json` and the Go server e
 
 A stream takes one of two shapes:
 
-1. `match`, one `data` frame per key, then `done`.
-2. `match`, then a single `redirect` or `status` frame. Middleware runs before any loader, so a denied request has no `data` frames and no `done`.
+1. `match`, an optional `context` frame, one `data` frame per key, then `done`.
+2. `match`, then a single `redirect` or `status` frame. Middleware runs before any loader, so a denied request has no `context` frame, no `data` frames and no `done`.
 
 A stream that ends any other way was cut off.
 
@@ -42,6 +43,14 @@ The response is `application/x-ndjson; charset=utf-8` with `Cache-Control: no-st
 Some requests get no stream. A missing, repeated or unsafe `path` gets `400` with the JSON body `{"error":"bad_path"}`. A path no route matches gets `404` with `{"error":"no_route"}`, unless the table has a `not-found` route: then the stream is that route's, with status `404`.
 
 Middleware sees the request with the page path as its URL, so a login redirect built from the URL points back at the page, not at `/_data`. An off-origin redirect from middleware can't go in a `redirect` frame; the server logs it and sends `status` `500`.
+
+### context
+
+`context` is a JSON object mapping each middleware the route ran to the value it returned, the same map a cold load renders with as `props.context`. `{"auth":{"viewer":{"id":"u1","name":"Ada"}}}` becomes `props.context.auth.viewer`.
+
+The server sends it right after `match`, once the whole middleware chain has let the request through and before any loader starts. It sends it only when the chain returned at least one value, so a route without middleware streams `match`, its `data` frames and `done`. A client treats a stream without a `context` frame as an empty context. The context belongs to the path the stream is for: two views on different paths each keep their own.
+
+A middleware value that can't be encoded as JSON fails the request: the server logs the error and sends `status` `500` in place of the `context` frame.
 
 ### data
 
@@ -69,7 +78,8 @@ Middleware sees the request with the page path as its URL, so a login redirect b
 
 ## Fixtures
 
-- `data-stream.ndjson`: the loaders all succeed.
+- `data-stream.ndjson`: the loaders all succeed, on a stream without a `context` frame.
+- `data-stream-context.ndjson`: the auth middleware lets the viewer through and its context arrives before the data.
 - `data-stream-error.ndjson`: a loader fails with `not_found` and a safe message.
 - `data-stream-redirect.ndjson`: the auth middleware redirects a signed-out viewer to `/auth/login?next=/machines/m1`.
 - `data-stream-status.ndjson`: the auth middleware stops the request with `403`.
