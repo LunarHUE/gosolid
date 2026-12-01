@@ -24,7 +24,8 @@ func TestRun(t *testing.T) {
 		{"--version", []string{"--version"}, 0, "solidgo ", ""},
 		{"version extra", []string{"version", "x"}, 2, "", "usage: solidgo version"},
 		{"dev", []string{"dev"}, 1, "", "solidgo dev: not implemented yet"},
-		{"gen", []string{"gen"}, 1, "", "solidgo gen: not implemented yet"},
+		{"gen extra arg", []string{"gen", "x"}, 2, "", `unexpected argument "x"`},
+		{"gen bad flag", []string{"gen", "--nope"}, 2, "", "flag provided but not defined"},
 		{"build", []string{"build"}, 1, "", "solidgo build: not implemented yet"},
 		{"unknown", []string{"frob"}, 2, "", `unknown command "frob"`},
 	}
