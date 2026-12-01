@@ -2,11 +2,30 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import type { ViteDevServer } from "vite";
+import type { ProxyOptions, ViteDevServer } from "vite";
 import { serializeRouteManifest, type RouteManifest } from "./manifest.js";
 
 /** The HMR event the dev server sends browsers when Go reports it has restarted. */
 export const SERVER_RESTARTED_EVENT = "solidgo:server-restarted";
+
+/**
+ * The paths the Vite dev server answers itself. When Go is in front, its dev
+ * proxy forwards these same paths to Vite (`devProxyPrefixes` in
+ * go/solidgo/devproxy.go), plus `/__solidgo/`, so keep the two lists in step.
+ */
+export const VITE_PATH_PREFIXES: readonly string[] = ["/@vite/", "/@fs/", "/@id/", "/src/", "/node_modules/", "/_client/", "/__solidgo/"];
+
+/**
+ * A `server.proxy` table that sends every path outside
+ * {@link VITE_PATH_PREFIXES} to the Go server at `target`, so the app is
+ * opened on Vite's port. The two path sets don't overlap, so a request can't
+ * bounce between the servers. The Host header is kept, so Go sees the
+ * address the browser used.
+ */
+export function goServerProxy(target: string): Record<string, ProxyOptions> {
+  const vite = VITE_PATH_PREFIXES.map((prefix) => prefix.slice(1).replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  return { [`^/(?!${vite})`]: { target, changeOrigin: false, xfwd: true } };
+}
 
 /** Settings for the dev endpoints under `/__solidgo/`. */
 export interface DevEndpointsOptions {

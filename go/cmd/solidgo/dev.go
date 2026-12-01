@@ -193,9 +193,7 @@ func superviseDev(ctx context.Context, opts *devOptions, env devEnv) error {
 		return fmt.Errorf("start vite: %w", err)
 	}
 	defer vite.Stop(env.stopTimeout)
-	// Vite has no page of its own to serve: the app is the Go server, which
-	// proxies Vite's paths. Say so, since the Vite URL is the one printed.
-	env.logf("vite on %s, behind the Go server; open the Go server's address, not this one", opts.devURL())
+	env.logf("vite on %s", opts.devURL())
 
 	if opts.frontendOnly {
 		env.logf("frontend only: start your Go server with SOLIDGO_DEV=%s", opts.devURL())
