@@ -3,6 +3,10 @@ result-*
 .direnv
 node_modules
 dist
+# A fresh checkout of examples/basic embeds this before its first build.
+!examples/basic/dist/
+examples/basic/dist/*
+!examples/basic/dist/.gitkeep
 coverage
 *.tsbuildinfo
 .worktrees

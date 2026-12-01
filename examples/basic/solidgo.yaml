@@ -1,0 +1,12 @@
+# solidgo build and solidgo dev read this. Every path is relative to this file.
+go:
+  dir: .
+  pkg: .
+  args: ["--addr", "127.0.0.1:8080"]
+
+web:
+  dir: .
+  vite_port: 5173
+
+codegen:
+  out: ./src/capabilities.gen.ts
