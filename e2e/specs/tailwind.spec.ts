@@ -67,6 +67,7 @@ test.describe("production binary", () => {
     await expect(page.getByRole("link", { name: "paused", exact: true })).toHaveCSS("background-color", /oklch\(0\.51 0\.21 265/);
 
     await page.getByRole("link", { name: "all", exact: true }).click();
+    await expect(page).toHaveURL(/status=all/);
     await page.getByPlaceholder("Search projects").fill("registry");
     await page.getByRole("button", { name: "Search" }).click();
     await expect(page).toHaveURL(/q=registry/);
