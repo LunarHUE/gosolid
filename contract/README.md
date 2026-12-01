@@ -9,7 +9,9 @@ The route table the Vite plugin writes to `dist/routes.json` and the Go server e
 - `version` is `1`. A server refuses a table with any other version.
 - `routes` lists each page route.
   - `id` is unique and stable across builds.
+    The route with id `not-found` is the fallback for paths no other route matches. The server never matches it by its `path`, and its `data` inputs can't use `$param`.
   - `path` uses Go `net/http` pattern syntax, so `/machines/{id}` matches `/machines/m1` with `id` set to `m1`.
+    One difference: a path ending in `/` matches only itself, as if it ended in `{$}`. So `/` is the index page, not a catch-all, and `/docs/{path...}` is how a route takes every path under `/docs/`. Matching is exact, so `/machines/m1/` does not match `/machines/{id}`. Two routes that `net/http` would call conflicting make the whole table invalid.
   - `params` names every `{param}` in `path`, in order.
   - `module` is the page file, relative to the app root.
   - `layouts` lists the layout files that wrap the page, outermost first.
