@@ -1,0 +1,23 @@
+{
+  "name": "solidgo-app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "go run github.com/lunarhue/solidgo/go/cmd/solidgo gen && vite build && go build -o bin/server .",
+    "start": "./bin/server",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@lunarhue/solidgo": "workspace:*",
+    "@solidjs/web": "catalog:",
+    "solid-js": "catalog:"
+  },
+  "devDependencies": {
+    "@lunarhue/solidgo-vite": "workspace:*",
+    "@solidjs/vite-plugin": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}

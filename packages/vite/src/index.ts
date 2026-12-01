@@ -371,7 +371,7 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
         bundle: bundler.bundle,
       });
       if (logOptions.browser !== false) installBrowserLog(server, logOptions);
-      if (goEnabled()) installGoDev(server, resolveGoOptions(root, options.go), undefined, logOptions);
+      if (goEnabled()) installGoDev(server, resolveGoOptions(root, options.go), undefined, logOptions, dirname(resolved.routesDir));
     },
   };
 }

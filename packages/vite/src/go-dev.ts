@@ -399,9 +399,17 @@ export function nodeGoDeps(log: Pick<GoDevDeps, Level>, render?: (line: string) 
  * listening, rebuilds on watched changes, and stops the Go server when Vite
  * closes or the process gets SIGINT or SIGTERM. The Go server's JSON log
  * and the supervisor's own lines print through Vite's logger, without its
- * timestamp, formatted with `log`.
+ * timestamp, formatted with `log`. `solidgo gen` writes capabilities.gen.ts
+ * into `appDir`, the folder that holds the routes folder: src/ by default, or
+ * the Vite root with `routesDir: "routes"`.
  */
-export function installGoDev(server: ViteDevServer, go: ResolvedGoOptions, deps?: GoDevDeps, log: ResolvedLogOptions = resolveLogOptions()): void {
+export function installGoDev(
+  server: ViteDevServer,
+  go: ResolvedGoOptions,
+  deps?: GoDevDeps,
+  log: ResolvedLogOptions = resolveLogOptions(),
+  appDir = "src",
+): void {
   const root = server.config.root;
   const logger = server.config.logger;
   const used: GoDevDeps =
@@ -434,7 +442,7 @@ export function installGoDev(server: ViteDevServer, go: ResolvedGoOptions, deps?
     const address = http.address();
     if (address === null || typeof address === "string") return;
     const devUrl = devUrlFor(address);
-    dev = createGoDev({ root, go, devUrl, genOut: resolve(root, "src/capabilities.gen.ts"), log }, used);
+    dev = createGoDev({ root, go, devUrl, genOut: resolve(root, appDir, "capabilities.gen.ts"), log }, used);
     server.watcher.add([...dev.dirs]);
     const changed = (file: string): void => {
       const path = resolve(root, file);
