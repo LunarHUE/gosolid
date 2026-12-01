@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -461,7 +462,7 @@ func TestParseDataStream(t *testing.T) {
 	if got := strings.Join(types, ","); got != "match,data,data,done" {
 		t.Errorf("types = %s", got)
 	}
-	if frames[0].Params["id"] != "m1" || frames[1].Error == nil || frames[1].Error.Message == "" {
+	if frames[0].Params["id"] != "m1" || frames[1].Error == nil || frames[1].Error.Code != solidgo.ErrCodeTimeout {
 		t.Errorf("frames = %+v", frames)
 	}
 	m := readManifest(t, filepath.Join("testdata", "routes.json"))
@@ -478,8 +479,15 @@ func TestParseDataStreamShapes(t *testing.T) {
 	ok := map[string]string{
 		"no data":        match + done + "\n",
 		"null data":      match + `{"type":"data","key":"a","ok":true,"data":null}` + "\n" + done,
-		"failed loader":  match + `{"type":"data","key":"a","ok":false,"error":{"message":"x"}}` + "\n" + done,
+		"failed loader":  match + `{"type":"data","key":"a","ok":false,"error":{"code":"loader_failed"}}` + "\n" + done,
+		"error message":  match + `{"type":"data","key":"a","ok":false,"error":{"code":"timeout","message":"Timed out"}}` + "\n" + done,
 		"two data lines": match + `{"type":"data","key":"a","ok":true,"data":1}` + "\n" + `{"type":"data","key":"b","ok":true,"data":2}` + "\n" + done,
+		"redirect":       match + `{"type":"redirect","location":"/auth/login?next=/a"}`,
+		"status":         match + `{"type":"status","status":403}` + "\n",
+		"status 503":     match + `{"type":"status","status":503}`,
+	}
+	for _, code := range solidgo.ErrorCodes() {
+		ok["code "+string(code)] = match + `{"type":"data","key":"a","ok":false,"error":{"code":"` + string(code) + `"}}` + "\n" + done
 	}
 	for name, in := range ok {
 		t.Run(name, func(t *testing.T) {
@@ -492,7 +500,7 @@ func TestParseDataStreamShapes(t *testing.T) {
 		"empty":               ``,
 		"blank line":          match + "\n" + done,
 		"unknown field":       match + `{"type":"done","x":1}`,
-		"unknown type":        match + `{"type":"redirect"}` + "\n" + done,
+		"unknown type":        match + `{"type":"bogus"}` + "\n" + done,
 		"no type":             match + `{}` + "\n" + done,
 		"match without build": `{"type":"match","route":"r"}` + "\n" + done,
 		"match with key":      `{"type":"match","buildId":"b","route":"r","key":"a"}` + "\n" + done,
@@ -503,10 +511,36 @@ func TestParseDataStreamShapes(t *testing.T) {
 		"repeated key":        match + `{"type":"data","key":"a","ok":true,"data":1}` + "\n" + `{"type":"data","key":"a","ok":true,"data":1}` + "\n" + done,
 		"ok without data":     match + `{"type":"data","key":"a","ok":true}` + "\n" + done,
 		"error with data":     match + `{"type":"data","key":"a","ok":false,"error":{"message":"x"},"data":1}` + "\n" + done,
-		"error no message":    match + `{"type":"data","key":"a","ok":false,"error":{}}` + "\n" + done,
+		"error no code":       match + `{"type":"data","key":"a","ok":false,"error":{}}` + "\n" + done,
+		"error only message":  match + `{"type":"data","key":"a","ok":false,"error":{"message":"x"}}` + "\n" + done,
+		"unknown error code":  match + `{"type":"data","key":"a","ok":false,"error":{"code":"EOF"}}` + "\n" + done,
+		"error extra field":   match + `{"type":"data","key":"a","ok":false,"error":{"code":"timeout","stack":"x"}}` + "\n" + done,
+		"failed without err":  match + `{"type":"data","key":"a","ok":false}` + "\n" + done,
 		"data without ok":     match + `{"type":"data","key":"a","data":1}` + "\n" + done,
 		"data with route":     match + `{"type":"data","key":"a","ok":true,"data":1,"route":"r"}` + "\n" + done,
 		"done with key":       match + `{"type":"done","key":"a"}`,
+		"match with status":   `{"type":"match","buildId":"b","route":"r","status":403}` + "\n" + done,
+		"data with location":  match + `{"type":"data","key":"a","ok":true,"data":1,"location":"/x"}` + "\n" + done,
+		"empty location":      match + `{"type":"redirect","location":""}`,
+		"no location":         match + `{"type":"redirect"}`,
+		"absolute location":   match + `{"type":"redirect","location":"https://evil.com/"}`,
+		"scheme-relative":     match + `{"type":"redirect","location":"//evil.com/"}`,
+		"backslash location":  match + `{"type":"redirect","location":"/\\evil.com/"}`,
+		"relative location":   match + `{"type":"redirect","location":"login"}`,
+		"control char":        match + `{"type":"redirect","location":"/a\u000d\u000aSet-Cookie: x"}`,
+		"C1 control char":     match + `{"type":"redirect","location":"/a\u0085"}`,
+		"redirect with key":   match + `{"type":"redirect","location":"/x","key":"a"}`,
+		"redirect w/ status":  match + `{"type":"redirect","location":"/x","status":302}`,
+		"status with loc":     match + `{"type":"status","status":403,"location":"/x"}`,
+		"no status":           match + `{"type":"status"}`,
+		"status 200":          match + `{"type":"status","status":200}`,
+		"status 302":          match + `{"type":"status","status":302}`,
+		"status 600":          match + `{"type":"status","status":600}`,
+		"status string":       match + `{"type":"status","status":"403"}`,
+		"starts with status":  `{"type":"status","status":403}` + "\n" + done,
+		"redirect then done":  match + `{"type":"redirect","location":"/x"}` + "\n" + done,
+		"data then redirect":  match + `{"type":"data","key":"a","ok":true,"data":1}` + "\n" + `{"type":"redirect","location":"/x"}`,
+		"two status frames":   match + `{"type":"status","status":403}` + "\n" + `{"type":"status","status":403}`,
 	}
 	for name, in := range bad {
 		t.Run(name, func(t *testing.T) {
@@ -535,6 +569,9 @@ func TestCheckStream(t *testing.T) {
 		"unknown route": {`{"type":"match","buildId":"b","route":"nope"}` + "\n" + done, false},
 		"missing param": {`{"type":"match","buildId":"b","route":"machines-detail"}` + "\n" + sum + det + done, false},
 		"extra param":   {`{"type":"match","buildId":"b","route":"machines-detail","params":{"id":"m1","x":"y"}}` + "\n" + sum + det + done, false},
+		"redirect":      {match + `{"type":"redirect","location":"/login"}`, true},
+		"status":        {match + `{"type":"status","status":403}`, true},
+		"denied nope":   {`{"type":"match","buildId":"b","route":"nope"}` + "\n" + `{"type":"status","status":403}`, false},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -552,25 +589,52 @@ func TestCheckStream(t *testing.T) {
 	}
 }
 
-// TestSharedContract checks the fixtures in the repo's contract/ directory,
-// which the TypeScript packages test against too. It skips the files that
-// are not there.
+// TestSharedContract checks every fixture in the repo's contract/
+// directory, which the TypeScript packages test against too. It skips when
+// the directory is not there, as in a copy of the Go module on its own.
 func TestSharedContract(t *testing.T) {
 	dir := filepath.Join("..", "..", "contract")
 	routesPath := filepath.Join(dir, "routes.json")
-	streamPath := filepath.Join(dir, "data-stream.ndjson")
-	exists := func(p string) bool {
-		_, err := os.Stat(p)
-		return err == nil
-	}
-	if !exists(routesPath) {
+	if _, err := os.Stat(routesPath); err != nil {
 		t.Skip("contract/routes.json not present")
 	}
 	m := readManifest(t, routesPath)
-	if !exists(streamPath) {
-		t.Skip("contract/data-stream.ndjson not present")
+
+	streams, err := filepath.Glob(filepath.Join(dir, "*.ndjson"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := m.CheckStream(readStream(t, streamPath)); err != nil {
-		t.Error(err)
+	if len(streams) == 0 {
+		t.Fatal("no contract/*.ndjson fixtures")
+	}
+	types := map[solidgo.FrameType]bool{}
+	for _, path := range streams {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			frames := readStream(t, path)
+			if err := m.CheckStream(frames); err != nil {
+				t.Error(err)
+			}
+			for i := range frames {
+				types[frames[i].Type] = true
+			}
+		})
+	}
+	// Between them the fixtures show every frame type.
+	for _, want := range []solidgo.FrameType{solidgo.FrameMatch, solidgo.FrameData, solidgo.FrameDone, solidgo.FrameRedirect, solidgo.FrameStatus} {
+		if !types[want] {
+			t.Errorf("no fixture has a %q frame", want)
+		}
+	}
+
+	b, err := os.ReadFile(filepath.Join(dir, "error-codes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var codes []solidgo.ErrorCode
+	if err := json.Unmarshal(b, &codes); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(codes, solidgo.ErrorCodes()) {
+		t.Errorf("contract/error-codes.json = %v, Go has %v", codes, solidgo.ErrorCodes())
 	}
 }

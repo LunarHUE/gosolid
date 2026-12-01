@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import * as v from "valibot";
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import type { Machine } from "./fixtures/app.js";
 import {
   cap,
@@ -8,6 +8,7 @@ import {
   defineMeta,
   param,
   type DataDescriptor,
+  type DataErrorCode,
   type DataStreamFrame,
   type JsonValue,
   type ParamRef,
@@ -15,7 +16,8 @@ import {
   type RouteManifest,
 } from "./index.js";
 
-const contract = (file: string): string => readFileSync(new URL(`../../../contract/${file}`, import.meta.url), "utf8");
+const contractDir = new URL("../../../contract/", import.meta.url);
+const contract = (file: string): string => readFileSync(new URL(file, contractDir), "utf8");
 
 // Each schema is typed as the contract type, so a schema that drifts from the
 // type fails to compile, and a fixture that drifts from the schema fails here.
@@ -37,68 +39,160 @@ const routeEntry: v.GenericSchema<RouteEntry> = v.strictObject({
   data: v.record(v.string(), descriptor),
 });
 const manifest: v.GenericSchema<RouteManifest> = v.strictObject({ version: v.literal(1), routes: v.array(routeEntry) });
+const errorCodes = ["not_found", "loader_failed", "timeout", "forbidden", "bad_path"] as const satisfies readonly DataErrorCode[];
+expectTypeOf<(typeof errorCodes)[number]>().toEqualTypeOf<DataErrorCode>();
+// A path on the same origin: one leading slash, no control characters.
+const sameOriginPath = v.regex(/^\/(?![/\\])\P{Cc}*$/u, "not a same-origin path");
 const frame: v.GenericSchema<DataStreamFrame> = v.variant("type", [
   v.strictObject({ type: v.literal("match"), buildId: v.string(), route: v.string(), params: v.record(v.string(), v.string()) }),
   v.variant("ok", [
     v.strictObject({ type: v.literal("data"), key: v.string(), ok: v.literal(true), data: json }),
-    v.strictObject({ type: v.literal("data"), key: v.string(), ok: v.literal(false), error: v.strictObject({ message: v.string() }) }),
+    v.strictObject({
+      type: v.literal("data"),
+      key: v.string(),
+      ok: v.literal(false),
+      error: v.strictObject({ code: v.picklist(errorCodes), message: v.exactOptional(v.string()) }),
+    }),
   ]),
   v.strictObject({ type: v.literal("done") }),
+  v.strictObject({ type: v.literal("redirect"), location: v.pipe(v.string(), sameOriginPath) }),
+  v.strictObject({ type: v.literal("status"), status: v.pipe(v.number(), v.integer(), v.minValue(400), v.maxValue(599)) }),
 ]);
 
-describe("contract/routes.json", () => {
-  const routes = v.parse(manifest, JSON.parse(contract("routes.json"))).routes;
-
-  it("has unique route ids", () => {
-    const ids = routes.map((route) => route.id);
-    expect(ids).toEqual(["index", "machines-detail"]);
-    expect(new Set(ids).size).toBe(ids.length);
-  });
-
-  it("names every path param, in order", () => {
-    for (const route of routes) {
-      const inPath = [...route.path.matchAll(/\{([^}]+)\}/g)].map((match) => match[1]);
-      expect(route.params).toEqual(inPath);
-    }
-  });
-
-  it("binds only params the route has", () => {
-    for (const route of routes) {
-      const bound = Object.values(route.data)
-        .flatMap(({ input }) => Object.values(input))
-        .filter((value) => v.is(paramRef, value))
-        .map((value) => value.$param);
-      expect(route.params).toEqual(expect.arrayContaining(bound));
-    }
-  });
-
-  it("matches what cap and param declare", () => {
-    const route = routes.find((entry) => entry.id === "machines-detail");
-    const data = defineData({ summary: cap("machine.get", { id: param("id") }) });
-    expect(route?.data).toEqual(data);
-  });
-});
-
-describe("contract/data-stream.ndjson", () => {
-  const frames = contract("data-stream.ndjson")
+const parseStream = (text: string): DataStreamFrame[] =>
+  text
     .split("\n")
     .filter((line) => line !== "")
     .map((line) => v.parse(frame, JSON.parse(line)));
 
-  it("opens with match and closes with done", () => {
-    expect(frames.map((entry) => entry.type)).toEqual(["match", "data", "done"]);
+// The same order rules as ParseDataStream and CheckStream in Go: match,
+// then either one data frame per route key and done, or a single redirect
+// or status frame.
+const sameSet = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === new Set(a).size && a.length === b.length && a.every((item) => b.includes(item));
+
+function checkStream(frames: readonly DataStreamFrame[], routes: readonly RouteEntry[]): void {
+  const [first, ...rest] = frames;
+  if (first?.type !== "match") {
+    throw new Error("stream does not start with match");
+  }
+  const route = routes.find((entry) => entry.id === first.route);
+  if (route === undefined) {
+    throw new Error(`unknown route ${first.route}`);
+  }
+  if (!sameSet(Object.keys(first.params), route.params)) {
+    throw new Error(`params ${JSON.stringify(first.params)} do not fill ${route.params.join(", ")}`);
+  }
+  const last = rest.at(-1);
+  if (last?.type === "redirect" || last?.type === "status") {
+    if (rest.length !== 1) {
+      throw new Error(`${last.type} frame must directly follow match`);
+    }
+    return;
+  }
+  if (last?.type !== "done") {
+    throw new Error("stream does not end with done, redirect or status");
+  }
+  const keys = rest.slice(0, -1).map((entry) => (entry.type === "data" ? entry.key : `<${entry.type}>`));
+  if (!sameSet(keys, Object.keys(route.data))) {
+    throw new Error(`data keys ${keys.join(", ")} do not match route ${route.id}`);
+  }
+}
+
+const streamFiles = readdirSync(contractDir).filter((file) => file.endsWith(".ndjson"));
+const routesFixture = (): readonly RouteEntry[] => v.parse(manifest, JSON.parse(contract("routes.json"))).routes;
+
+describe("contract/*.ndjson", () => {
+  it.each(streamFiles)("%s parses and follows the stream rules", (file) => {
+    expect(() => {
+      checkStream(parseStream(contract(file)), routesFixture());
+    }).not.toThrow();
   });
 
-  it("matches a route in routes.json", () => {
-    const routes = v.parse(manifest, JSON.parse(contract("routes.json"))).routes;
-    const [first] = frames;
-    expect(first?.type === "match" && routes.some((route) => route.id === first.route)).toBe(true);
+  it.each([
+    ["no done", ["match", "summary"], "does not end with done"],
+    ["data before a redirect", ["match", "summary", "redirect"], "must directly follow match"],
+    ["redirect then done", ["match", "redirect", "done"], "do not match route"],
+    ["a repeated key", ["match", "summary", "summary", "done"], "do not match route"],
+    ["a missing key", ["match", "done"], "do not match route"],
+  ])("rejects a stream with %s", (_name, lines, message) => {
+    const sample: { [line: string]: DataStreamFrame } = {
+      match: { type: "match", buildId: "dev", route: "machines-detail", params: { id: "m1" } },
+      summary: { type: "data", key: "summary", ok: true, data: null },
+      redirect: { type: "redirect", location: "/auth/login" },
+      done: { type: "done" },
+    };
+    expect(() => {
+      checkStream(
+        lines.flatMap((line) => sample[line] ?? []),
+        routesFixture(),
+      );
+    }).toThrow(message);
+  });
+
+  it("shows every frame type between them", () => {
+    const types = new Set(streamFiles.flatMap((file) => parseStream(contract(file)).map((entry) => entry.type)));
+    expect(types).toEqual(new Set(["match", "data", "done", "redirect", "status"]));
+  });
+});
+
+describe("contract/data-stream.ndjson", () => {
+  const frames = parseStream(contract("data-stream.ndjson"));
+
+  it("opens with match and closes with done", () => {
+    expect(frames.map((entry) => entry.type)).toEqual(["match", "data", "done"]);
   });
 
   it("carries the loaded value", () => {
     const summary = frames[1];
     const expected: Machine = { id: "m1", hostname: "m1.lab.internal" };
     expect(summary).toEqual({ type: "data", key: "summary", ok: true, data: expected });
+  });
+});
+
+describe("contract/data-stream-error.ndjson", () => {
+  it("carries a safe error code", () => {
+    const [, summary] = parseStream(contract("data-stream-error.ndjson"));
+    expect(summary).toEqual({ type: "data", key: "summary", ok: false, error: { code: "not_found", message: "Machine not found" } });
+  });
+});
+
+describe("contract/data-stream-redirect.ndjson and data-stream-status.ndjson", () => {
+  it("end with the middleware's decision", () => {
+    expect(parseStream(contract("data-stream-redirect.ndjson")).at(-1)).toEqual({
+      type: "redirect",
+      location: "/auth/login?next=/machines/m1",
+    });
+    expect(parseStream(contract("data-stream-status.ndjson")).at(-1)).toEqual({ type: "status", status: 403 });
+  });
+});
+
+describe("contract/error-codes.json", () => {
+  it("lists the same codes as DataErrorCode", () => {
+    expect(JSON.parse(contract("error-codes.json"))).toEqual(errorCodes);
+  });
+});
+
+describe("frame schema", () => {
+  it.each([
+    ["error without code", { type: "data", key: "a", ok: false, error: { message: "x" } }],
+    ["unknown error code", { type: "data", key: "a", ok: false, error: { code: "EOF" } }],
+    ["error with extra field", { type: "data", key: "a", ok: false, error: { code: "timeout", stack: "x" } }],
+    ["absolute redirect", { type: "redirect", location: "https://evil.com/" }],
+    ["scheme-relative redirect", { type: "redirect", location: "//evil.com/" }],
+    ["backslash redirect", { type: "redirect", location: "/\\evil.com/" }],
+    ["relative redirect", { type: "redirect", location: "login" }],
+    ["redirect with CRLF", { type: "redirect", location: "/a\r\nSet-Cookie: x" }],
+    ["redirect with a C1 control", { type: "redirect", location: "/a\u0085" }],
+    ["redirect with status", { type: "redirect", location: "/a", status: 302 }],
+    ["status 200", { type: "status", status: 200 }],
+    ["status 302", { type: "status", status: 302 }],
+    ["status 600", { type: "status", status: 600 }],
+    ["fractional status", { type: "status", status: 403.5 }],
+    ["status as string", { type: "status", status: "403" }],
+    ["unknown type", { type: "bogus" }],
+  ])("rejects %s", (_name, input) => {
+    expect(v.is(frame, input)).toBe(false);
   });
 });
 

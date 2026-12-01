@@ -1,6 +1,6 @@
 # Contract fixtures
 
-Go and TypeScript both read these files in their tests. `go test` checks that the server emits and accepts them, and `vitest` checks them against the types in `@lunarhue/solidgo`. Change a fixture and both suites have to pass again.
+Go and TypeScript both read these files in their tests. `go test` (`TestSharedContract`) parses every `*.ndjson` stream and `routes.json` with the server's strict decoders, and `vitest` checks the same files against Valibot schemas typed as the `@lunarhue/solidgo` types. Change a fixture, or the shapes on either side, and both suites have to pass again.
 
 ## routes.json
 
@@ -16,10 +16,54 @@ The route table the Vite plugin writes to `dist/routes.json` and the Go server e
   - `meta` maps a middleware name to the rule the route gives it. The server runs those middlewares before any data or rendering.
   - `data` maps a key to the capability that loads it. In `input`, `{ "$param": "id" }` stands for the matched `id` param and any other JSON value is passed through as it is.
 
-## data-stream.ndjson
+## The /_data stream
 
-One response from `GET /_data?path=/machines/m1`, one JSON object per line.
+`GET /_data?path=/machines/m1` answers with NDJSON: one JSON object per line, each with a `type`. Unknown fields are an error on both sides.
 
-1. `match` comes first. It carries the server's build ID, the matched route and its params. A client whose build ID differs reloads the page instead of rendering.
-2. `data` arrives once per key in the route's `data`, in the order the loaders finish. `ok: true` carries `data`, and `ok: false` carries `error` with a `message`.
-3. `done` ends the stream. A stream that closes without it was cut off.
+| `type` | Fields | Meaning |
+| --- | --- | --- |
+| `match` | `buildId`, `route`, `params` | Always the first frame. A client whose build ID differs from its own reloads the page instead of rendering. |
+| `data` | `key`, `ok`, then `data` or `error` | One per key in the route's `data`, in the order the loaders finish. Keys don't repeat. |
+| `done` | none | Ends a stream that ran its loaders. |
+| `redirect` | `location` | Middleware sent the client elsewhere. |
+| `status` | `status` | Middleware stopped the request with that HTTP status. |
+
+A stream takes one of two shapes:
+
+1. `match`, one `data` frame per key, then `done`.
+2. `match`, then a single `redirect` or `status` frame. Middleware runs before any loader, so a denied request has no `data` frames and no `done`.
+
+A stream that ends any other way was cut off.
+
+### data
+
+`ok: true` carries `data`, which may be any JSON value, `null` included.
+
+`ok: false` carries `error` and no `data`. `error.code` is required and is one of the codes below. `error.message` is optional, and when present it is a fixed string written for the user, never the text of a Go error. The server logs the real error and keeps it there.
+
+| `code` | When |
+| --- | --- |
+| `not_found` | The loader found nothing for its input. |
+| `loader_failed` | The loader returned any other error. |
+| `timeout` | The loader ran past the server's data deadline. |
+| `forbidden` | The loader refused the viewer. |
+| `bad_path` | The requested path was malformed or unsafe. |
+
+`error-codes.json` lists the same codes. Go compares it with `solidgo.ErrorCodes()` and vitest with the `DataErrorCode` schema, so adding a code means changing all three.
+
+### redirect
+
+`location` is a path on the same origin. It starts with exactly one `/`, so `//evil.com` and `/\evil.com` are refused, and it has no control characters. The client navigates there, usually to a login page that returns with `next`.
+
+### status
+
+`status` is an integer from 400 to 599, such as `403` for a signed-in viewer without access. The client renders its error view for that status.
+
+## Fixtures
+
+- `data-stream.ndjson`: the loaders all succeed.
+- `data-stream-error.ndjson`: a loader fails with `not_found` and a safe message.
+- `data-stream-redirect.ndjson`: the auth middleware redirects a signed-out viewer to `/auth/login?next=/machines/m1`.
+- `data-stream-status.ndjson`: the auth middleware stops the request with `403`.
+
+Between them the fixtures use every frame type, and both test suites check that they still do.

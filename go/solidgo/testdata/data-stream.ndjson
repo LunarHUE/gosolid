@@ -1,4 +1,4 @@
 {"type":"match","buildId":"test-build","route":"machines-detail","params":{"id":"m1"}}
-{"type":"data","key":"detail","ok":false,"error":{"message":"upstream timed out"}}
+{"type":"data","key":"detail","ok":false,"error":{"code":"timeout"}}
 {"type":"data","key":"summary","ok":true,"data":{"id":"m1","online":true}}
 {"type":"done"}
