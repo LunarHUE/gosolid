@@ -266,7 +266,12 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
     });
     server = started;
     const took = formatMs(performance.now() - began);
-    deps.info(ran ? line("✓", `restarted in ${took}`) : line("✓", `ready in ${took}  (${goTarget(go)})`));
+    if (ran) {
+      deps.info(line("✓", `restarted in ${took}`));
+    } else {
+      deps.info(line("✓", `ready in ${took}  (server running on ${goTarget(go)})`));
+      deps.info(formatEvent("vite", "➜", `proxied via ${options.devUrl}`, log));
+    }
     ran = true;
     void started.exited.then((code) => {
       if (server === started) {

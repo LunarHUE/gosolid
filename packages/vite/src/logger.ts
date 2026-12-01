@@ -86,10 +86,10 @@ export function badge(source: LogSource, color: boolean, tint: Paint = sourceCol
   return `  ${tint(color, source)}${" ".repeat(4 - source.length)}  `;
 }
 
-/** A status mark: `✓` done, `○` in progress, `✗` failed, `↻` reloaded. */
-export type LogMark = "✓" | "○" | "✗" | "↻";
+/** A status mark: `✓` done, `○` in progress, `✗` failed, `↻` reloaded, `➜` endpoint. */
+export type LogMark = "✓" | "○" | "✗" | "↻" | "➜";
 
-const markColors: Record<LogMark, Paint> = { "✓": green, "○": dim, "✗": red, "↻": cyan };
+const markColors: Record<LogMark, Paint> = { "✓": green, "○": dim, "✗": red, "↻": cyan, "➜": cyan };
 
 /** A lifecycle line such as `  go    ✓ ready in 2.1s`. */
 export function formatEvent(source: LogSource, mark: LogMark, text: string, options: Pick<ResolvedLogOptions, "color">): string {

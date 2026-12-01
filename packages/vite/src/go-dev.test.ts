@@ -130,7 +130,8 @@ describe("createGoDev", () => {
     expect(info()).toEqual([
       `info   go    ○ building ${join("..", SERVER_BINARY)}...`,
       "info   go    ✓ gen unchanged in Nms",
-      "info   go    ✓ ready in Nms  (http://127.0.0.1:8080)",
+      "info   go    ✓ ready in Nms  (server running on http://127.0.0.1:8080)",
+      "info   vite  ➜ proxied via http://127.0.0.1:5174",
     ]);
 
     log.length = 0;
