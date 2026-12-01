@@ -41,6 +41,7 @@ type App struct {
 	mu          sync.RWMutex
 	caps        map[string]capEntry
 	middlewares map[string]mwEntry
+	clientMeta  map[string]bool
 	resolve     func(*http.Request) []ViewRequest
 }
 
@@ -100,6 +101,7 @@ func New(webFS fs.FS, opts ...Option) *App {
 		logger:      slog.Default(),
 		caps:        map[string]capEntry{},
 		middlewares: map[string]mwEntry{},
+		clientMeta:  map[string]bool{},
 	}
 	for _, opt := range opts {
 		opt(a)
@@ -198,7 +200,8 @@ func (a *App) Handle(name string, e Endpoint) {
 // Use registers a middleware under name. A middleware runs only for routes
 // whose meta has a name key, e.g. meta: {auth: {session: "required"}}, and
 // gets that key's value as its rule. Putting the key on a route group's
-// layout applies the middleware to the whole group.
+// layout applies the middleware to the whole group. A meta key with no
+// middleware fails the request unless [App.AllowClientMeta] declares it.
 //
 // Use panics if name is invalid or already registered.
 func (a *App) Use(name string, m Interceptor) {
@@ -266,7 +269,11 @@ func (a *App) RunMiddleware(ctx context.Context, name string, r *http.Request, r
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrUnknownMiddleware, name)
 	}
-	return e.run(ctx, name, r, rule, a.limits)
+	v, err := e.run(ctx, name, r, rule, a.limits)
+	if err != nil {
+		return nil, err
+	}
+	return context.WithValue(ctx, e.key, v), nil
 }
 
 // ServeHTTP serves the app. Before routing, it rejects URLs longer than
@@ -275,7 +282,10 @@ func (a *App) RunMiddleware(ctx context.Context, name string, r *http.Request, r
 //
 //   - /_client/... from webFS's "client" directory, or the dev proxy
 //   - /_data: not implemented yet (501)
-//   - every other GET or HEAD: rendered by the Runtime
+//   - every other GET or HEAD: rendered by the Runtime, after each view's
+//     middleware chain (see [App.RunMiddlewareChain]) lets it through. A
+//     redirect stop answers 302, a status stop its code, and any other
+//     chain error 500, all without calling the Runtime.
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !a.guardIngress(w, r) {
 		return
@@ -316,14 +326,25 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	}
+	ctx := r.Context()
+	var contexts []map[string]any
+	if a.matcher != nil {
+		// Middleware decides before the runtime wakes: a denied request
+		// never reaches Render or a loader.
+		ctx, contexts, err = a.runViewChains(r, views)
+		if err != nil {
+			a.writeChainError(w, r, err)
+			return
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	tw := &trackingWriter{ResponseWriter: w}
-	req := RenderRequest{URL: r.URL.RequestURI(), BuildID: a.buildID, Views: views}
-	err = a.runtime.Render(r.Context(), req, a.Call, tw)
+	req := RenderRequest{URL: r.URL.RequestURI(), BuildID: a.buildID, Views: views, Contexts: contexts}
+	err = a.runtime.Render(ctx, req, a.Call, tw)
 	if err == nil {
 		return
 	}
-	a.logger.ErrorContext(r.Context(), "solidgo: render failed", "url", req.URL, "err", err)
+	a.logger.ErrorContext(ctx, "solidgo: render failed", "url", req.URL, "err", err)
 	if tw.wrote {
 		// Headers and part of the body are out; the status can't change.
 		return

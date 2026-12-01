@@ -55,7 +55,12 @@ type capEntry struct {
 
 type mwEntry struct {
 	info MiddlewareInfo
-	run  func(ctx context.Context, name string, r *http.Request, rule json.RawMessage, limits Limits) (context.Context, error)
+	// key is the context key the middleware's value goes under: the
+	// *Middleware itself, so [Middleware.FromContext] finds it.
+	key any
+	// run decodes the rule, calls the middleware and returns its context
+	// value. A redirect or status error comes back already re-checked.
+	run func(ctx context.Context, name string, r *http.Request, rule json.RawMessage, limits Limits) (any, error)
 }
 
 // Endpoint is something [App.Handle] can register: a [*Loader] or a
@@ -196,7 +201,8 @@ func (m *Middleware[R, C]) interceptor() mwEntry {
 			Rule:    reflect.TypeFor[R](),
 			Context: reflect.TypeFor[C](),
 		},
-		run: func(ctx context.Context, name string, r *http.Request, raw json.RawMessage, limits Limits) (context.Context, error) {
+		key: m,
+		run: func(ctx context.Context, name string, r *http.Request, raw json.RawMessage, limits Limits) (any, error) {
 			var rule R
 			if err := decodeInput(raw, &rule, limits); err != nil {
 				return nil, fmt.Errorf("%w: rule for middleware %q: %w", ErrBadInput, name, err)
@@ -205,7 +211,7 @@ func (m *Middleware[R, C]) interceptor() mwEntry {
 			if err != nil {
 				return nil, fmt.Errorf("solidgo: middleware %q: %w", name, checkControlError(err))
 			}
-			return context.WithValue(ctx, m, c), nil
+			return c, nil
 		},
 	}
 }
