@@ -52,6 +52,9 @@ import {
   type DevStyleGraph,
 } from "./virtual.js";
 
+// The public entry: the plugin, its options, and the route scanner, manifest
+// and typegen helpers for tools that work without a Vite build. Everything
+// else in this package is plugin plumbing that tests import from its module.
 export {
   buildRouteManifest,
   serializeRouteManifest,
@@ -63,123 +66,10 @@ export {
   type RouteManifest,
   type RouteModuleExports,
 } from "./manifest.js";
-export { clientImportError, moduleSide, serverImportError, stripClientOnlyLoaders } from "./boundaries.js";
-export {
-  isClientPage,
-  NOT_FOUND_ROUTE_ID,
-  NOT_FOUND_ROUTE_PATH,
-  routesFromFiles,
-  scanRoutes,
-  type ScanRoutesOptions,
-  type ScannedRoute,
-  type ScannedRoutes,
-} from "./routes.js";
-export {
-  buildManifestFor,
-  CLIENT_DIR,
-  createSsrBundler,
-  environmentsConfig,
-  loadRouteManifest,
-  resolveBuildOptions,
-  ROUTES_FILE,
-  SSR_FILE,
-  isDevBundle,
-  type AppEntries,
-  type BuildOptions,
-  type ResolvedBuildOptions,
-  type SsrBundler,
-} from "./build.js";
-export {
-  ASSETS_ID,
-  buildAssets,
-  devAssets,
-  devStyles,
-  devStyleUrl,
-  ENTRY_CLIENT_ID,
-  ENTRY_SERVER_ID,
-  entryClientModule,
-  entryServerModule,
-  ROUTES_ID,
-  routesModule,
-  type AppModules,
-  type ClientAssets,
-  type DevStyleGraph,
-  type DevStyles,
-  type ManifestChunk,
-  type RouteAssets,
-  type ViteManifest,
-} from "./virtual.js";
-export {
-  browserLogHandler,
-  CLIENT_LOG_EVENT,
-  codegenWatch,
-  createCodegenRunner,
-  DEV_CONSOLE_ID,
-  DEV_STYLES_ID,
-  devConsoleModule,
-  devStylesModule,
-  globToRegExp,
-  goServerProxy,
-  installBrowserLog,
-  installDevConsole,
-  installDevEndpoints,
-  installDevStyles,
-  SERVER_RESTARTED_EVENT,
-  SOURCE_CHANGED_EVENT,
-  VITE_PATH_PREFIXES,
-  type CodegenRunner,
-  type CodegenRunnerOptions,
-  type CodegenWatch,
-  type DevConsoleEvent,
-  type DevConsoleHot,
-  type DevConsoleScope,
-  type DevEndpoints,
-  type DevEndpointsOptions,
-  type DevStylesDocument,
-  type DevStylesElement,
-  type DevStylesObserver,
-  type RunCommand,
-} from "./dev.js";
-export {
-  createGoDev,
-  devUrlFor,
-  goTarget,
-  installGoDev,
-  nodeGoDeps,
-  resolveGoOptions,
-  SERVER_BINARY,
-  STOP_TIMEOUT,
-  type GoCommand,
-  type GoDev,
-  type GoDevDeps,
-  type GoDevOptions,
-  type GoProcess,
-  type ResolvedGoOptions,
-  type RunResult,
-  type SolidGoGoOptions,
-} from "./go-dev.js";
-export {
-  ASSET_PREFIXES,
-  BROWSER_LOG_LIMIT,
-  createSolidGoLogger,
-  formatBrowserLog,
-  formatGoLine,
-  formatMs,
-  formatDone,
-  formatEvent,
-  formatRequest,
-  formatViteMessage,
-  isNoise,
-  resolveLogOptions,
-  type BrowserLogLevel,
-  type BrowserLogPayload,
-  type GoLogLine,
-  type LogMark,
-  type LogSource,
-  type LogTimings,
-  type ResolvedLogOptions,
-  type SolidGoLogOptions,
-} from "./logger.js";
+export { scanRoutes, type ScanRoutesOptions, type ScannedRoute, type ScannedRoutes } from "./routes.js";
+export type { BuildOptions, ResolvedBuildOptions } from "./build.js";
+export type { SolidGoGoOptions } from "./go-dev.js";
+export type { SolidGoLogOptions } from "./logger.js";
 export { generateRouteTypes, writeRouteTypes, type GeneratedFile, type TypegenOptions, type WriteRouteTypesResult } from "./typegen.js";
 
 /** Settings for the SolidGo Vite plugin. */
