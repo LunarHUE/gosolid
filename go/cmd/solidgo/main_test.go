@@ -23,10 +23,12 @@ func TestRun(t *testing.T) {
 		{"version", []string{"version"}, 0, "solidgo ", ""},
 		{"--version", []string{"--version"}, 0, "solidgo ", ""},
 		{"version extra", []string{"version", "x"}, 2, "", "usage: solidgo version"},
-		{"dev", []string{"dev"}, 1, "", "solidgo dev: not implemented yet"},
+		{"dev extra arg", []string{"dev", "x"}, 2, "", `unexpected argument "x"`},
+		{"dev bad flag", []string{"dev", "--nope"}, 2, "", "flag provided but not defined"},
 		{"gen extra arg", []string{"gen", "x"}, 2, "", `unexpected argument "x"`},
 		{"gen bad flag", []string{"gen", "--nope"}, 2, "", "flag provided but not defined"},
-		{"build", []string{"build"}, 1, "", "solidgo build: not implemented yet"},
+		{"build extra arg", []string{"build", "x"}, 2, "", `unexpected argument "x"`},
+		{"build bad flag", []string{"build", "--nope"}, 2, "", "flag provided but not defined"},
 		{"unknown", []string{"frob"}, 2, "", `unknown command "frob"`},
 	}
 	for _, tt := range tests {
