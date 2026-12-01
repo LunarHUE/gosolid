@@ -116,6 +116,24 @@ export type LayoutProps = {
     expect(root).toContain("export type NotFoundProps = {");
   });
 
+  it("gives a folder with error.tsx its ErrorProps, even with no page or layout", () => {
+    const generated = generate([...files, "(authed)/machines/error.tsx", "(authed)/machines/[id]/error.tsx"]);
+    const machines = content(generated, ".solidgo/types/(authed)/machines/$types.d.ts");
+    expect(machines).toContain("export type Params = Record<string, never>;\n");
+    expect(machines).toContain(`export type ErrorProps = {
+  error: unknown;
+  /** Renders the boundary again and loads the route's failed data keys again. */
+  reset: () => void;
+  params: Params;
+};
+`);
+    const machine = content(generated, ".solidgo/types/(authed)/machines/[id]/$types.d.ts");
+    expect(machine).toContain("export type Params = { id: string };\n");
+    expect(machine).toContain("export type PageProps = {");
+    expect(machine).toContain("export type ErrorProps = {");
+    expect(content(generate(), ".solidgo/types/$types.d.ts")).not.toContain("ErrorProps");
+  });
+
   it("types a splat param as a string", () => {
     expect(content(generate(), ".solidgo/types/docs/[...path]/$types.d.ts")).toContain("export type Params = { path: string };\n");
   });

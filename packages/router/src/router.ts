@@ -80,10 +80,18 @@ export interface ClientRoute {
   /** The layouts around the page, outermost first. */
   readonly layouts?: readonly RouteModuleSource[];
   /**
-   * The `error.tsx` modules in scope, outermost first. The nearest one renders
-   * in place of the page when the page throws.
+   * The `error.tsx` modules in scope, outermost first. Each one is the error
+   * boundary of its level in `errorLevels`: it renders in place of that
+   * level when anything at or below it throws.
    */
   readonly errors?: readonly RouteModuleSource[];
+  /**
+   * For each of `errors`, the level its boundary wraps, as an index into
+   * `[...layouts, page]`. An `error.tsx` sits below its own folder's layout,
+   * so a crash under it leaves that layout on screen. Defaults to the page's
+   * level for every error module. Where two share a level, the nearest wins.
+   */
+  readonly errorLevels?: readonly number[];
   /** The page's data keys. Defaults to the page module's `data` export. */
   readonly data?: { readonly [key: string]: DataDescriptor };
 }
@@ -103,8 +111,9 @@ export interface RouteMatch {
 /** Props of the component `error.tsx` exports. */
 export interface RouteErrorProps {
   readonly error: unknown;
-  /** Renders the page again. */
+  /** Renders the boundary's content again, and loads the route's failed data keys again. */
   readonly reset: () => void;
+  readonly params: { readonly [name: string]: string };
 }
 
 /** Props of a `<RouterView status>` component. */
@@ -447,7 +456,8 @@ interface ViewState {
   readonly status: "loading" | "ready" | "not-found" | "stopped";
   readonly params: { readonly [name: string]: string };
   readonly layouts: readonly RouteModule[];
-  readonly errors?: readonly RouteModule[];
+  /** The error module whose boundary wraps each level of `[...layouts, page]`. */
+  readonly boundaries?: readonly (RouteModule | undefined)[];
   readonly page?: RouteModule;
   readonly route?: ClientRoute;
   readonly entry?: DataCacheEntry;
@@ -513,16 +523,31 @@ function readKey(entry: DataCacheEntry, key: string): DataRead<unknown> {
   return { ...read, data, status: () => (entry.values.has(key) ? "success" : read.status()) };
 }
 
-// A page wrapped in the boundary of its nearest error module. Kept per pair,
-// so a view that stays on the route keeps its page mounted.
+// The error module of each level of `[...layouts, page]`: the nearest one
+// whose boundary wraps that level, or undefined. `page` is the page's level.
+function boundariesOf(page: number, errors: readonly RouteModule[], at: readonly number[] | undefined): (RouteModule | undefined)[] {
+  const out: (RouteModule | undefined)[] = [];
+  errors.forEach((error, i) => (out[at?.[i] ?? page] = error));
+  return out;
+}
+
+// Loads every key of the level's data that failed again. `data` is the
+// record of DataReads the router built for the level.
+function retryFailed(data: unknown): void {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  for (const read of Object.values(data as Record<string, DataRead<unknown>>)) if (read.status() === "error") read.retry();
+}
+
+// A level wrapped in the boundary of its error module. Kept per pair, so a
+// view that stays on the route keeps the level mounted.
 const boundaries = new WeakMap<object, WeakMap<object, Component<Record<string, unknown>>>>();
 
-function withBoundary(page: unknown, error: unknown): unknown {
-  if (typeof page !== "function" || typeof error !== "function") return page;
-  let byError = boundaries.get(page);
+function withBoundary(component: unknown, error: unknown): unknown {
+  if (typeof component !== "function" || typeof error !== "function") return component;
+  let byError = boundaries.get(component);
   if (byError === undefined) {
     byError = new WeakMap();
-    boundaries.set(page, byError);
+    boundaries.set(component, byError);
   }
   let wrapped = byError.get(error);
   if (wrapped === undefined) {
@@ -534,10 +559,16 @@ function withBoundary(page: unknown, error: unknown): unknown {
             get error() {
               return err();
             },
-            reset,
+            reset: () => {
+              retryFailed(props["data"]);
+              reset();
+            },
+            get params() {
+              return props["params"];
+            },
           }),
         get children() {
-          return renderDynamic(merge(props, { component: page }));
+          return renderDynamic(merge(props, { component }));
         },
       });
     byError.set(error, wrapped);
@@ -621,7 +652,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         status: "ready",
         params: found?.params ?? {},
         layouts: modules.slice(0, layouts.length),
-        errors: modules.slice(layouts.length, layouts.length + errors.length),
+        boundaries: boundariesOf(layouts.length, modules.slice(layouts.length, layouts.length + errors.length), target.errorLevels),
         route: target,
         ...(entry === undefined ? {} : { entry }),
         ...(page === undefined ? {} : { page }),
@@ -636,7 +667,8 @@ export function RouterView(props: RouterViewProps): JSX.Element {
 
   // What the view shows when the middleware stops `resolved` with `status`:
   // the status inside the layouts both routes share, which got their
-  // context from the route before, so they render as they did.
+  // context from the route before, so they render as they did, in the same
+  // error boundaries.
   function stoppedState(resolved: ViewState, status: number): ViewState {
     const layouts: RouteModule[] = [];
     for (const [i, layout] of resolved.layouts.entries()) {
@@ -649,6 +681,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       httpStatus: status,
       params: resolved.params,
       layouts,
+      boundaries: current.boundaries?.slice(0, layouts.length) ?? [],
       ...(current.entry === undefined ? {} : { entry: current.entry }),
     };
   }
@@ -727,10 +760,16 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     if (current.entry !== undefined) router.cache.release(current.entry);
   });
 
+  // How many of the route's outer layouts the view leaves out.
+  const skipped = (): number => {
+    const { layouts } = state();
+    return props.skipLayout === true ? layouts.length : props.skipLayout === false ? 0 : Math.min(props.skipLayout ?? 0, layouts.length);
+  };
+
   // The layouts and page whose components and heads render, outermost first.
   const modules = createMemo((): readonly RouteModule[] => {
     const { layouts, page, status } = state();
-    const skip = props.skipLayout === true ? layouts.length : props.skipLayout === false ? 0 : (props.skipLayout ?? 0);
+    const skip = skipped();
     if (page === undefined) return status === "stopped" ? layouts.slice(skip) : [];
     return [...layouts.slice(skip), page];
   });
@@ -802,15 +841,20 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     });
   };
 
-  // The component at each level: the layouts, then the page in its error
-  // boundary, or the status in its place.
+  // The component at each level: the layouts, then the page, or the status
+  // in its place. Each level sits in the boundary of its error module, so a
+  // crash stays inside the layouts above it. A boundary of a layout the view
+  // skips moves down to the first level it renders.
   const components = createMemo((): readonly unknown[] => {
     const now = state();
-    const list: unknown[] = modules().map((module) => module.default);
-    if (now.status === "stopped") return [...list, StatusLeaf];
-    const error = now.errors?.at(-1);
-    if (error !== undefined && list.length > 0) list.push(withBoundary(list.pop(), error.default));
-    return list;
+    const skip = skipped();
+    const levels = now.boundaries ?? [];
+    const list: unknown[] = modules().map((module, i) => {
+      let error = levels[skip + i];
+      if (i === 0) for (let above = skip - 1; error === undefined && above >= 0; above--) error = levels[above];
+      return error === undefined ? module.default : withBoundary(module.default, error.default);
+    });
+    return now.status === "stopped" ? [...list, StatusLeaf] : list;
   });
 
   function level(index: number): JSX.Element {

@@ -34,7 +34,7 @@ export default defineConfig({
 | ---------------- | ---------------------------------------------------------------------------- |
 | `page.tsx`       | The page for the folder's path. `src/routes/page.tsx` is `/`.               |
 | `layout.tsx`     | Wraps every page in its folder and below.                                    |
-| `error.tsx`      | The error view for its folder and below.                                     |
+| `error.tsx`      | The error view for its folder and below. It renders inside the folder's layout. |
 | `not-found.tsx`  | The fallback for paths no route matches. Top level or a top-level group only. |
 | `(name)/`        | A route group. It scopes layouts and `meta` and adds nothing to the URL.     |
 | `[id]/`          | A param. It becomes `{id}` in the Go pattern.                                |
@@ -80,7 +80,7 @@ The plugin writes these, and rewrites a file only when its content changes, so `
 | File                                   | What it holds                                                                                          |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `.solidgo/routes.gen.d.ts`             | Every page route in `RouteRegistry`, keyed by id (`"/machines/[id]"`), with its `params` and `search`. |
-| `.solidgo/types/<folder>/$types.d.ts`  | `PageProps`, `LayoutProps` or `NotFoundProps` for the files in that folder of `src/routes`.            |
+| `.solidgo/types/<folder>/$types.d.ts`  | `PageProps`, `LayoutProps`, `NotFoundProps` or `ErrorProps` for the files in that folder of `src/routes`. |
 | `.solidgo/context.gen.d.ts`            | `InferContext`, re-exported from `@lunarhue/solidgo`, which the `$types` files use.                    |
 
 A page's `context` has one key per middleware named in the `meta` of the page or any layout above it, typed from `ServerMiddleware`. A page with no `auth` layout above it has no `props.context.auth`, and reading it is a compile error. When a route goes away, its `$types.d.ts` goes too.

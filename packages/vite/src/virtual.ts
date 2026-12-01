@@ -56,7 +56,8 @@ export type ViteManifest = { readonly [key: string]: ManifestChunk };
 
 /**
  * The source of `virtual:solidgo/routes`: `export const routes`, one entry
- * per scanned route with its id, Go pattern, layouts, error modules and page.
+ * per scanned route with its id, Go pattern, layouts, error modules, the
+ * level each error module wraps, and page.
  * `paths` turns a module path relative to the app root into the specifier to
  * import it by. With `lazy`, every module is a `() => import()`.
  */
@@ -77,7 +78,8 @@ export function routesModule(scanned: ScannedRoutes, paths: (module: string) => 
     const layouts = route.layouts.map(ref).join(", ");
     const errors = route.errors.map(ref).join(", ");
     const page = ref(route.module);
-    return `  { id: ${JSON.stringify(route.id)}, path: ${JSON.stringify(route.path)}, layouts: [${layouts}], errors: [${errors}], page: ${page} },`;
+    const levels = route.errorLevels.join(", ");
+    return `  { id: ${JSON.stringify(route.id)}, path: ${JSON.stringify(route.path)}, layouts: [${layouts}], errors: [${errors}], errorLevels: [${levels}], page: ${page} },`;
   });
   return [...lines, "export const routes = [", ...entries, "];", ""].join("\n");
 }

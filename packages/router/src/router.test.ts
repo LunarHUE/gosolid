@@ -416,6 +416,28 @@ function show(table: readonly ClientRoute[], page: RouterHistory, view: Record<s
   return { container, dispose };
 }
 
+// Route modules for the error boundary tests: a layout, an error view and a module that throws.
+const wrap = (name: string): RouteModule => ({
+  default: (props: { readonly children: JSX.Element }) =>
+    el("div", {
+      class: name,
+      get children() {
+        return props.children;
+      },
+    }),
+});
+const catcher = (name: string, seen?: (props: RouteErrorProps) => void): RouteModule => ({
+  default: (props: RouteErrorProps) => {
+    seen?.(props);
+    return `${name} caught ${props.error instanceof Error ? props.error.message : "?"} at ${JSON.stringify(props.params)}`;
+  },
+});
+const thrower = (message: string): RouteModule => ({
+  default: () => {
+    throw new Error(message);
+  },
+});
+
 describe("generated route tables", () => {
   const missing: RouteModule = { default: (props: { readonly params: object }) => el("p", { class: "missing", children: `missing ${JSON.stringify(props.params)}` }) };
   const notFound: ClientRoute = { id: "not-found", path: "/_not-found", layouts: [themeLayout], page: () => Promise.resolve(missing) };
@@ -489,6 +511,104 @@ describe("generated route tables", () => {
     await settle();
     expect(container.textContent).toBe("fixed");
     dispose();
+  });
+
+  describe("error boundaries", () => {
+    it("keeps a page crash inside the layouts above its nearest error module", async () => {
+      const route: ClientRoute = {
+        id: "/machines/[id]",
+        path: "/machines/{id}",
+        layouts: [wrap("outer"), wrap("inner")],
+        errors: [catcher("root"), catcher("machine")],
+        errorLevels: [1, 2],
+        page: thrower("page boom"),
+      };
+      const { container, dispose } = show([route], createMemoryHistory(["/machines/m1"]));
+      await settle();
+      expect(container.querySelector(".outer > .inner")?.textContent).toBe(`machine caught page boom at {"id":"m1"}`);
+      dispose();
+    });
+
+    it("catches a layout crash in the boundary above that layout", async () => {
+      const route: ClientRoute = {
+        id: "/",
+        path: "/",
+        layouts: [wrap("outer"), thrower("layout boom")],
+        errors: [catcher("root"), catcher("inner")],
+        errorLevels: [1, 2],
+        page: { default: () => "page" },
+      };
+      const { container, dispose } = show([route], createMemoryHistory(["/"]));
+      await settle();
+      expect(container.querySelector(".outer")?.textContent).toBe("root caught layout boom at {}");
+      dispose();
+    });
+
+    it("moves the boundary of a skipped layout to the first level the view renders", async () => {
+      const route: ClientRoute = {
+        id: "/",
+        path: "/",
+        layouts: [thrower("never rendered")],
+        errors: [catcher("root")],
+        errorLevels: [0],
+        page: thrower("page boom"),
+      };
+      const { container, dispose } = show([route], createMemoryHistory(["/"]), { skipLayout: true });
+      await settle();
+      expect(container.textContent).toBe("root caught page boom at {}");
+      dispose();
+    });
+
+    it("loads failed data keys again on reset, then renders the page", async () => {
+      let fail = true;
+      const fetch = vi.fn<(url: string) => Promise<Response>>(() => {
+        const frame = fail
+          ? { type: "data", key: "summary", ok: false, error: { code: "loader_failed", message: "down" } }
+          : { type: "data", key: "summary", ok: true, data: { id: "m1", hostname: "m1.lab" } };
+        const lines = [{ type: "match", buildId: "b1", route: "/machines/[id]", params: { id: "m1" } }, frame, { type: "done" }];
+        return Promise.resolve(new Response(lines.map((line) => `${JSON.stringify(line)}\n`).join(""), { headers: { "content-type": "application/x-ndjson" } }));
+      });
+      const page: RouteModule = {
+        data: machineData,
+        default: (props: MachineProps) =>
+          el("p", {
+            get children() {
+              const error = props.data.summary.error();
+              if (error !== undefined) throw error;
+              return props.data.summary.data()?.hostname ?? "loading";
+            },
+          }),
+      };
+      let reset: (() => void) | undefined;
+      const route: ClientRoute = {
+        id: "/machines/[id]",
+        path: "/machines/{id}",
+        errors: [catcher("machine", (props) => (reset = props.reset))],
+        page,
+      };
+      const container = document.createElement("div");
+      const dispose = render(
+        () =>
+          createComponent(RouterProvider, {
+            routes: [route],
+            history: createMemoryHistory(["/machines/m1"]),
+            cache: createSharedDataCache({ fetch }),
+            get children() {
+              return createComponent(RouterView, {});
+            },
+          }),
+        container,
+      );
+      await settle();
+      expect(container.textContent).toBe(`machine caught down at {"id":"m1"}`);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      fail = false;
+      reset?.();
+      await settle();
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(container.textContent).toBe("m1.lab");
+      dispose();
+    });
   });
 
   it("preloadRoutes loads the matched route's modules, or the not-found route's", async () => {

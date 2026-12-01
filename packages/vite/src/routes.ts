@@ -28,6 +28,13 @@ export interface ScannedRoute {
   readonly layouts: readonly string[];
   /** The `error.tsx` files in scope, outermost first. The last one is the nearest. */
   readonly errors: readonly string[];
+  /**
+   * For each of `errors`, the level its boundary wraps: the index into
+   * `[...layouts, page]` of the first module under it. An `error.tsx` catches
+   * what renders below its own folder's layout, so a folder's layout stays
+   * outside its boundary.
+   */
+  readonly errorLevels: readonly number[];
 }
 
 /** What the scanner found, sorted by id so the output is the same on every machine. */
@@ -124,14 +131,20 @@ export function routesFromFiles(files: readonly string[], routesDir: string): Sc
       throw new Error(`solidgo: ${modulePath(folder.dir)}: a splat [...name] must be the last segment of a route path.`);
     }
 
-    const chain = (kind: "layout" | "error"): string[] => {
-      const found: string[] = [];
-      for (let depth = 0; depth <= parts.length; depth++) {
-        const file = folders.get(parts.slice(0, depth).join("/"))?.files[kind];
-        if (file !== undefined) found.push(modulePath(file));
+    // The layouts and error files at or above the folder, outermost first,
+    // and for each error file the count of layouts at or above its folder.
+    const layouts: string[] = [];
+    const errors: string[] = [];
+    const errorLevels: number[] = [];
+    for (let depth = 0; depth <= parts.length; depth++) {
+      const own = folders.get(parts.slice(0, depth).join("/"))?.files;
+      if (own?.layout !== undefined) layouts.push(modulePath(own.layout));
+      if (own?.error !== undefined) {
+        errors.push(modulePath(own.error));
+        errorLevels.push(layouts.length);
       }
-      return found;
-    };
+    }
+    const scope = { layouts, errors, errorLevels };
 
     const notFound = folder.files["not-found"];
     if (notFound !== undefined) {
@@ -145,8 +158,7 @@ export function routesFromFiles(files: readonly string[], routesDir: string): Sc
         path: NOT_FOUND_ROUTE_PATH,
         params: [],
         module: modulePath(notFound),
-        layouts: chain("layout"),
-        errors: chain("error"),
+        ...scope,
       });
     }
 
@@ -174,8 +186,7 @@ export function routesFromFiles(files: readonly string[], routesDir: string): Sc
       path: `/${pathParts.join("/")}`,
       params,
       module: modulePath(page),
-      layouts: chain("layout"),
-      errors: chain("error"),
+      ...scope,
     });
   }
 
