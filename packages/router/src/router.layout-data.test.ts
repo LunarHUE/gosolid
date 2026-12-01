@@ -4,8 +4,17 @@
 import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, flush, merge, type Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMemoryHistory, type DataRead } from "./index.js";
-import { createSharedDataCache, RouterProvider, RouterView, useRevalidator, type ClientRoute, type Revalidator, type RouteModule } from "./router.js";
+import type { DataRead } from "./index.js";
+import {
+  createMemoryHistory,
+  createSharedDataCache,
+  RouterProvider,
+  RouterView,
+  useRevalidator,
+  type ClientRoute,
+  type Revalidator,
+  type RouteModule,
+} from "./router.js";
 
 function el(tag: string, props: Record<string, unknown>): JSX.Element {
   // Dynamic's props are generic over the tag.

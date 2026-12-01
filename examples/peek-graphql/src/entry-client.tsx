@@ -3,8 +3,14 @@
 // it loads the modules of every peek in ?p= before hydrating, since the
 // server rendered those too, and its scroll manager leaves the page where
 // it is when only ?p= changes.
-import { createBrowserHistory, createScrollManager, type HistoryLocation } from "@lunarhue/solidgo";
-import { createSharedDataCache, preloadRoutes, RouterProvider } from "@lunarhue/solidgo/router";
+import {
+  createBrowserHistory,
+  createScrollManager,
+  createSharedDataCache,
+  preloadRoutes,
+  RouterProvider,
+  type HistoryLocation,
+} from "@lunarhue/solidgo/router";
 import { hydrate } from "@solidjs/web";
 import { routes } from "virtual:solidgo/routes";
 import App from "./app.tsx";

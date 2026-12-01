@@ -3,8 +3,9 @@
 import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, flush, merge, type Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cap, createMemoryHistory, defineData, param, type DataRead, type RouterHistory } from "./index.js";
+import { cap, defineData, param, type DataRead } from "./index.js";
 import {
+  createMemoryHistory,
   createSharedDataCache,
   isLinkActive,
   Link,
@@ -19,6 +20,7 @@ import {
   type Navigation,
   type Revalidator,
   type Router,
+  type RouterHistory,
 } from "./router.js";
 
 function el(tag: string, props: Record<string, unknown>): JSX.Element {

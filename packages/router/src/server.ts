@@ -97,7 +97,7 @@ const DocumentContext = createContext<DocumentState | undefined>(undefined);
 
 function useDocument(part: string): DocumentState {
   const doc = useContext(DocumentContext);
-  if (doc === undefined) throw new Error(`solidgo: <${part}> renders only inside the document createServerEntry renders.`);
+  if (doc === undefined) throw new Error(`solidgo: <${part}> must be inside createServerEntry's document`);
   return doc;
 }
 

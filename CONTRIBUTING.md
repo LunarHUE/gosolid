@@ -149,8 +149,10 @@ commit.
 
 ## Size
 
-Each npm entry point has a limit in its package's `size-limit` list, and
-`bun run size` fails when an entry goes over.
+Each npm entry point has a limit in its package's size-limit config
+(`package.json` or `.size-limit.mjs`), and `bun run size` fails when an entry
+goes over. The router's browser checks read `isServer` as `false`, like an
+app's client build.
 
 - A feature should cost nothing for people who don't use it. Put it in its own
   entry point before you put it in core.

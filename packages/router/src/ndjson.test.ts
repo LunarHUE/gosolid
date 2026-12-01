@@ -193,26 +193,18 @@ describe("parseFrame", () => {
   it.each([
     ["an array", "[]"],
     ["an unknown type", '{"type":"nope"}'],
-    ["an unknown field", '{"type":"done","extra":1}'],
-    ["a match without params", '{"type":"match","buildId":"b","route":"r"}'],
-    ["a data frame without data", '{"type":"data","key":"k","ok":true}'],
-    [
-      "an unknown error code",
-      '{"type":"data","key":"k","ok":false,"error":{"code":"boom"}}',
-    ],
-    [
-      "an error with a stack",
-      '{"type":"data","key":"k","ok":false,"error":{"code":"timeout","stack":"x"}}',
-    ],
+    ["a data frame without a key", '{"type":"data","ok":true,"data":1}'],
     ["an off-origin redirect", '{"type":"redirect","location":"//evil.com"}'],
     ["a backslash redirect", '{"type":"redirect","location":"/\\\\evil.com"}'],
-    ["a 3xx status", '{"type":"status","status":302}'],
-    ["a context frame without context", '{"type":"context"}'],
-    ["a context that is an array", '{"type":"context","context":[1]}'],
-    ["a context that is null", '{"type":"context","context":null}'],
-    ["a context frame with a key", '{"type":"context","context":{},"key":"k"}'],
+    ["a redirect without a location", '{"type":"redirect"}'],
   ])("rejects %s", (_name, line) => {
     expect(() => parseFrame(line)).toThrow(DataStreamError);
+  });
+
+  // The client checks only what it relies on. index.test.ts holds the
+  // contract fixtures to the exact frame shapes.
+  it("leaves the other fields to the contract", () => {
+    expect(parseFrame('{"type":"done","extra":1}')).toEqual({ type: "done", extra: 1 });
   });
 
   it("keeps a null data value and an error without a message", () => {

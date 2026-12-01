@@ -8,6 +8,6 @@ afterEach(() => {
 
 describe("hydrateApp", () => {
   it("fails without the element the server rendered into", async () => {
-    await expect(hydrateApp({ routes: [] })).rejects.toThrow("the page has no #app to hydrate");
+    await expect(hydrateApp({ routes: [] })).rejects.toThrow("no #app to hydrate");
   });
 });

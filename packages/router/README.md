@@ -2,10 +2,10 @@
 
 The Solid 2 side of SolidGo: route authoring helpers, the types that describe the contract with the Go server, and the client router.
 
-This is a 0.1 release. The root entry has the authoring helpers, contract types, history and `href()`. `@lunarhue/solidgo/data` has the `/_data` client, `@lunarhue/solidgo/router` has `<RouterProvider>`, `<RouterView>`, `<Link>`, `useSearchParam`, the view state hooks, `matchRoutes()` and `preloadRoutes()`, and `@lunarhue/solidgo/server` and `@lunarhue/solidgo/client` have the entries `@lunarhue/solidgo-vite` generates.
+This is a 0.1 release. The root entry has the route authoring helpers, contract types and `href()`. `@lunarhue/solidgo/data` has the `/_data` client, `@lunarhue/solidgo/router` has `<RouterProvider>`, `<RouterView>`, `<Link>`, `useSearchParam`, the view state hooks, history, the scroll manager, `matchRoutes()` and `preloadRoutes()`, and `@lunarhue/solidgo/server` and `@lunarhue/solidgo/client` have the entries `@lunarhue/solidgo-vite` generates.
 
 ```sh
-bun add @lunarhue/solidgo solid-js @solidjs/web valibot
+bun add @lunarhue/solidgo solid-js @solidjs/web
 ```
 
 ```tsx
@@ -90,8 +90,7 @@ export default function Root() {
 `<RouterProvider>` holds the routes and a data cache. Each `<RouterView>` follows its own history and renders its route's layouts and page as an ordinary Solid subtree, so `useContext()` works inside it as anywhere else. A background page and a peek are two views over two histories, sharing one cache:
 
 ```tsx
-import { createBrowserHistory } from "@lunarhue/solidgo";
-import { createSharedDataCache, Link, RouterProvider, RouterView } from "@lunarhue/solidgo/router";
+import { createBrowserHistory, createSharedDataCache, Link, RouterProvider, RouterView } from "@lunarhue/solidgo/router";
 
 const cache = createSharedDataCache();
 
@@ -107,7 +106,7 @@ A view without `history` follows the provider's. The generated entries give the 
 
 A view with no route for the path renders the `not-found` route, the one `not-found.tsx` makes, unless it has a `notFound` component of its own. Each layout and the page sit in the error boundary of their nearest `error.tsx`. An `error.tsx` catches what renders below its own folder's layout, so when a page or nested layout throws, the error view renders in its place and the layouts above it stay. The error view gets `error`, `params` and `reset`. `reset()` loads the route's failed data keys again and renders the boundary's content again.
 
-When middleware turns a navigation away with a status, such as 403, the view moves to the new URL and renders its `status` component in place of the page, inside the layouts the two routes share, and the title becomes the status, such as `403 Forbidden`. `useViewStatus()` reads the status, and the next navigation clears it. The provider's `onStatus` still hears it.
+When middleware turns a navigation away with a status, such as 403, the view moves to the new URL and renders its `status` component in place of the page, inside the layouts the two routes share, and the title becomes the status code, such as `403`. `useViewStatus()` reads the status, and the next navigation clears it. The provider's `onStatus` still hears it.
 
 ```tsx
 <RouterView status={(props) => <p role="alert">The server answered {props.status}.</p>} />
@@ -163,7 +162,7 @@ defineClientCapability("graphql", {
 
 ## Search params
 
-A page's `search` export is a Valibot schema for its query string. The page reads it with `props.search()`, which updates in place when the query changes. A param the schema rejects falls back to its default, and the others keep their values:
+A page's `search` export is a schema for its query string. Any [Standard Schema v1](https://standardschema.dev) library works, such as Valibot, Zod or ArkType, as long as it validates synchronously; the router calls `~standard.validate` and depends on none of them. The page reads it with `props.search()`, which updates in place when the query changes. A param the schema rejects falls back to its default, and the others keep their values:
 
 ```tsx
 export const search = v.object({
@@ -275,7 +274,7 @@ It takes the loaded component's props plus `fallback`. The server renders `fallb
 The router keeps its own history over the browser's. Each entry gets a `__idx` in `history.state`, so the router knows how far Back or Forward went and can save scroll positions per entry.
 
 ```ts
-import { createBrowserHistory, createScrollManager } from "@lunarhue/solidgo";
+import { createBrowserHistory, createScrollManager } from "@lunarhue/solidgo/router";
 
 const history = createBrowserHistory();
 

@@ -2,7 +2,8 @@ import { renderToString } from "@solidjs/web";
 import { describe, expect, it } from "vitest";
 import { createDataClient } from "./data.js";
 import type { Machine } from "./fixtures/app.js";
-import { createMemoryHistory, createScrollManager, type DataRead, type DataStatus } from "./index.js";
+import type { DataRead, DataStatus } from "./index.js";
+import { createMemoryHistory, createScrollManager } from "./router.js";
 
 function read<T>(value: T | undefined, status: DataStatus): DataRead<T> {
   return { data: () => value, status: () => status, error: () => undefined, retry: () => {} };

@@ -221,6 +221,11 @@ describe("frame schema", () => {
     ["fractional status", { type: "status", status: 403.5 }],
     ["status as string", { type: "status", status: "403" }],
     ["unknown type", { type: "bogus" }],
+    ["done with an unknown field", { type: "done", extra: 1 }],
+    ["match without params", { type: "match", buildId: "b", route: "r" }],
+    ["match with a non-string param", { type: "match", buildId: "b", route: "r", params: { id: 1 } }],
+    ["data without data", { type: "data", key: "k", ok: true }],
+    ["data with an unknown field", { type: "data", key: "k", ok: true, data: 1, extra: 1 }],
     ["context without context", { type: "context" }],
     ["context as array", { type: "context", context: [1] }],
     ["context as null", { type: "context", context: null }],
@@ -251,5 +256,16 @@ describe("authoring helpers", () => {
     expect(v.is(dataKey, "$layout[0].orgs")).toBe(true);
     expect(v.is(dataKey, "$layout[12].a")).toBe(true);
     for (const key of ["", "$orgs", "$layout[01].a", "$layout[0].", "$layout[x].a"]) expect(v.is(dataKey, key)).toBe(false);
+  });
+});
+
+describe("entries", () => {
+  it("keeps history and scroll in @lunarhue/solidgo/router, out of the root", async () => {
+    const root = await import("./index.js");
+    const router = await import("./router.js");
+    for (const name of ["createBrowserHistory", "createMemoryHistory", "createScrollManager"]) {
+      expect(root).not.toHaveProperty(name);
+      expect(router).toHaveProperty(name);
+    }
   });
 });

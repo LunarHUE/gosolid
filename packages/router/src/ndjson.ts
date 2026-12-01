@@ -5,7 +5,7 @@
 // Like history.ts, the module type-checks without the DOM lib: a
 // `ReadableStream` fits ByteStream, and AbortSignalLike falls back to the
 // parts of a signal the reader uses.
-import type { DataErrorCode, DataStreamFrame, JsonValue, MiddlewareContextValue } from "./index.js";
+import type { DataStreamFrame } from "./index.js";
 
 /** The parts of a `ReadableStream<Uint8Array>` the reader uses. */
 export interface ByteStream {
@@ -49,76 +49,25 @@ export class DataStreamError extends Error {
   }
 }
 
-const errorCodes: readonly string[] = ["not_found", "loader_failed", "timeout", "forbidden", "bad_path"] satisfies DataErrorCode[];
-
-type Fields = Readonly<Record<string, unknown>>;
-
-function isFields(value: unknown): value is Fields {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isErrorCode(value: unknown): value is DataErrorCode {
-  return typeof value === "string" && errorCodes.includes(value);
-}
-
-function isStringMap(value: unknown): value is Readonly<Record<string, string>> {
-  return isFields(value) && Object.values(value).every((entry) => typeof entry === "string");
-}
+const frameTypes: readonly unknown[] = ["match", "context", "data", "done", "redirect", "status"] satisfies DataStreamFrame["type"][];
 
 // One leading slash, no control characters: `//evil.com` and `/\evil.com` fail.
 const sameOriginPath = /^\/(?![/\\])\P{Cc}*$/u;
 
-/** Checks one parsed line against the contract. Returns the frame, or a reason it isn't one. */
+/**
+ * Checks one parsed line: an object of a known frame type, a data frame with
+ * its key, and a redirect that stays on this origin. The Go server writes the
+ * other fields; the contract tests hold it to their exact shape.
+ */
 function toFrame(value: unknown): DataStreamFrame | string {
-  if (!isFields(value)) return "frame is not an object";
-  const allow = (...keys: string[]): string | undefined => {
-    const extra = Object.keys(value).find((key) => key !== "type" && !keys.includes(key));
-    return extra === undefined ? undefined : `unknown field "${extra}"`;
-  };
-  switch (value.type) {
-    case "match": {
-      const { buildId, route, params } = value;
-      if (typeof buildId !== "string" || typeof route !== "string" || !isStringMap(params)) return "bad match frame";
-      return allow("buildId", "route", "params") ?? { type: "match", buildId, route, params };
-    }
-    case "context": {
-      const { context } = value;
-      if (!isFields(context)) return "bad context frame";
-      // JSON.parse produced it, so each value is a JSON value.
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-      return allow("context") ?? { type: "context", context: context as MiddlewareContextValue };
-    }
-    case "data": {
-      const { key, ok } = value;
-      if (typeof key !== "string") return "bad data frame";
-      if (ok === true && "data" in value) {
-        // JSON.parse produced it, so it is a JSON value.
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-        const data = value.data as JsonValue;
-        return allow("key", "ok", "data") ?? { type: "data", key, ok, data };
-      }
-      const { error } = value;
-      if (ok !== false || !isFields(error) || !isErrorCode(error.code)) return "bad data frame";
-      const { code, message } = error;
-      if (message !== undefined && typeof message !== "string") return "bad data frame";
-      if (Object.keys(error).some((field) => field !== "code" && field !== "message")) return "bad data error";
-      return allow("key", "ok", "error") ?? { type: "data", key, ok, error: message === undefined ? { code } : { code, message } };
-    }
-    case "done":
-      return allow() ?? { type: "done" };
-    case "redirect": {
-      const { location } = value;
-      if (typeof location !== "string" || !sameOriginPath.test(location)) return "bad redirect location";
-      return allow("location") ?? { type: "redirect", location };
-    }
-    case "status": {
-      const { status } = value;
-      if (typeof status !== "number" || !Number.isInteger(status) || status < 400 || status > 599) return "bad status";
-      return allow("status") ?? { type: "status", status };
-    }
-    default:
-      return "unknown frame type";
+  if (typeof value !== "object" || value === null || !("type" in value) || !frameTypes.includes(value.type)) return "not a frame";
+  if (value.type === "data" && !("key" in value && typeof value.key === "string")) return "bad data frame";
+  if (value.type === "redirect" && !("location" in value && typeof value.location === "string" && sameOriginPath.test(value.location))) {
+    return "bad redirect location";
   }
+  // Checked above as far as the client relies on it.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return value as DataStreamFrame;
 }
 
 /** Parses one NDJSON line. Throws DataStreamError if it isn't a valid frame. */
