@@ -66,7 +66,8 @@ func ParseRouteManifest(b []byte) (*RouteManifest, error) {
 }
 
 // Validate reports the first problem in m. Two routes whose paths net/http
-// would consider conflicting are an error.
+// would consider conflicting are an error. A path ending in "/" is checked
+// as if it ended in "{$}", the way [NewMatcher] treats it.
 func (m *RouteManifest) Validate() error {
 	if m.Version != ManifestVersion {
 		return fmt.Errorf("version %d, want %d", m.Version, ManifestVersion)
@@ -92,7 +93,7 @@ func (m *RouteManifest) Validate() error {
 		if !slices.Equal(params, r.Params) && (len(params) > 0 || len(r.Params) > 0) {
 			return fmt.Errorf("route %q: params %v, but path %q has %v", r.ID, r.Params, r.Path, params)
 		}
-		if err := registerPattern(mux, r.Path); err != nil {
+		if err := registerPattern(mux, r.Path, http.NotFoundHandler()); err != nil {
 			return fmt.Errorf("route %q: %w", r.ID, err)
 		}
 		for name := range r.Meta {
@@ -147,15 +148,15 @@ func pathParams(path string) ([]string, error) {
 	return names, nil
 }
 
-// registerPattern lets net/http parse the pattern, which catches bad
-// wildcards and conflicts with earlier routes.
-func registerPattern(mux *http.ServeMux, path string) (err error) {
+// registerPattern lets net/http parse the pattern for path, which catches
+// bad wildcards and conflicts with earlier routes.
+func registerPattern(mux *http.ServeMux, path string, h http.Handler) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("path %q: %v", path, r)
 		}
 	}()
-	mux.Handle(http.MethodGet+" "+path, http.NotFoundHandler())
+	mux.Handle(http.MethodGet+" "+muxPattern(path), h)
 	return nil
 }
 
@@ -173,8 +174,7 @@ func checkParamRefs(input json.RawMessage, params []string) error {
 	walk = func(v any) error {
 		switch t := v.(type) {
 		case map[string]any:
-			if ref, ok := t["$param"]; ok && len(t) == 1 {
-				name, _ := ref.(string)
+			if name, ok := paramRefName(t); ok {
 				if !slices.Contains(params, name) {
 					return fmt.Errorf("input references unknown param %q", name)
 				}
