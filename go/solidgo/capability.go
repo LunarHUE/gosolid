@@ -88,7 +88,7 @@ func registerCap[In, Out any](app *App, name string, kind Kind, fn func(context.
 		},
 		call: func(ctx context.Context, raw json.RawMessage) (any, error) {
 			var in In
-			if err := decodeStrict(raw, &in); err != nil {
+			if err := decodeInput(raw, &in, app.limits); err != nil {
 				return nil, fmt.Errorf("%w for %q: %w", ErrBadInput, name, err)
 			}
 			return fn(ctx, in)
@@ -152,6 +152,7 @@ type Decision[C any] struct {
 	ctx      C
 	location string
 	status   int
+	err      error
 }
 
 // Allow lets the request through. c flows to downstream loaders and to the
@@ -161,9 +162,22 @@ func Allow[C any](c C) Decision[C] {
 }
 
 // Redirect sends the client to location with 302 Found (or a redirect
-// control frame on /_data).
+// control frame on /_data). location must be a same-origin path such as
+// "/login?next=/x". A target that could leave the origin ("//evil.com",
+// "/\evil.com", "https://...", "javascript:...") or that holds a control
+// character makes the decision invalid: [App.RunMiddleware] returns an error
+// wrapping [ErrBadRedirect] instead of redirecting. Use [ExternalRedirect]
+// for intentional off-origin redirects.
 func Redirect[C any](location string) Decision[C] {
-	return Decision[C]{kind: DecisionRedirect, location: location, status: http.StatusFound}
+	return Decision[C]{kind: DecisionRedirect, location: location, status: http.StatusFound, err: validateRedirect(location)}
+}
+
+// ExternalRedirect sends the client to another origin, such as an OAuth
+// identity provider, with 302 Found. rawURL must be an absolute http or
+// https URL with a host, no userinfo and no control characters; anything
+// else makes the decision invalid, as with [Redirect].
+func ExternalRedirect[C any](rawURL string) Decision[C] {
+	return Decision[C]{kind: DecisionRedirect, location: rawURL, status: http.StatusFound, err: validateExternalRedirect(rawURL)}
 }
 
 // Status stops the request with the given HTTP status code.
@@ -180,6 +194,9 @@ func (d Decision[C]) Context() C { return d.ctx }
 // Location returns the redirect target.
 func (d Decision[C]) Location() string { return d.location }
 
+// Err reports why a redirect target was rejected, or nil.
+func (d Decision[C]) Err() error { return d.err }
+
 // StatusCode returns the HTTP status for a redirect or status decision.
 func (d Decision[C]) StatusCode() int { return d.status }
 
@@ -191,6 +208,9 @@ func (d Decision[C]) outcome() (Outcome, error) {
 	case DecisionRedirect:
 		if d.location == "" {
 			return Outcome{}, errors.New("redirect with empty location")
+		}
+		if d.err != nil {
+			return Outcome{}, d.err
 		}
 	case DecisionStatus:
 		if d.status < 400 || d.status > 599 {
@@ -228,7 +248,7 @@ func Middleware[R, C any](app *App, name string, fn func(ctx context.Context, re
 		},
 		run: func(ctx context.Context, r *http.Request, params map[string]string, raw json.RawMessage) (Outcome, error) {
 			var rule R
-			if err := decodeStrict(raw, &rule); err != nil {
+			if err := decodeInput(raw, &rule, app.limits); err != nil {
 				return Outcome{}, fmt.Errorf("%w: rule for middleware %q: %w", ErrBadInput, name, err)
 			}
 			d, err := fn(ctx, MiddlewareReq[R]{HTTP: r, Params: params, Rule: rule})
