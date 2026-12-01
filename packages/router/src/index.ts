@@ -30,6 +30,7 @@ export {
   type SearchValue,
   type UntypedHrefOptions,
 } from "./href.js";
+export { clientOnly, type ClientOnlyComponent, type ClientOnlyProps } from "./client-only.js";
 export {
   clearClientCapabilities,
   defineClientCapability,

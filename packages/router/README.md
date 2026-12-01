@@ -239,6 +239,21 @@ cache.stream(path, { machine: __goFetch("machine.get", { id }), metrics: __goFet
 renderToStream(() => <Document cache={cache} context={req.contexts?.[0]} />).pipe({ write: __hostWrite, end: () => __hostDone() });
 ```
 
+## Client-only components
+
+`clientOnly(loader)` wraps a component that needs the browser, such as an editor, a chart or a map:
+
+```tsx
+import { clientOnly } from "@lunarhue/solidgo";
+
+const Chart = clientOnly(() => import("./Chart.client"));
+
+<Chart series={points()} fallback={<div class="chart-skeleton" />} />;
+<button onPointerEnter={() => void Chart.preload()}>Show chart</button>;
+```
+
+It takes the loaded component's props plus `fallback`. The server renders `fallback`, and so does the client while it hydrates, so the markup matches; the browser then loads the module and swaps the component in. Created after hydration, as on an SPA navigation, it starts loading at once, and a module already loaded renders without the fallback. `preload()` starts the import early. A failed import throws to the nearest `error.tsx` or `<Errored>`, and the next one tries again. With `@lunarhue/solidgo-vite`, the server bundle never contains the loader or what it imports.
+
 ## History
 
 The router keeps its own history over the browser's. Each entry gets a `__idx` in `history.state`, so the router knows how far Back or Forward went and can save scroll positions per entry.
