@@ -89,13 +89,18 @@ func parseBuildFlags(args []string, stderr io.Writer) (buildOptions, int) {
 // buildApp runs codegen, the frontend build and the Go build, in that
 // order, and stops at the first failure.
 func buildApp(ctx context.Context, opts *buildOptions, env buildEnv) error {
+	// Each step can take a while on a cold cache (the first go build
+	// compiles quickjs-ng's C), so say what is running.
+	step := func(what string) { _, _ = fmt.Fprintf(env.stderr, "solidgo build: %s\n", what) }
 	if !opts.skipGen {
+		step("gen")
 		if err := env.gen(ctx, genOptionsFor(&opts.cfg), env.stdout); err != nil {
 			return fmt.Errorf("gen: %w", err)
 		}
 	}
 	if !opts.skipWeb {
 		web := procSpec{name: "bun", args: []string{"run", "build"}, dir: opts.cfg.Web.Dir}
+		step(web.String())
 		if err := env.runner.Run(ctx, web); err != nil {
 			return fmt.Errorf("%s in %s: %w", web, display(web.dir), err)
 		}
@@ -108,6 +113,7 @@ func buildApp(ctx context.Context, opts *buildOptions, env buildEnv) error {
 		args: []string{"build", "-o", opts.out, goBuildTarget(&opts.cfg)},
 		dir:  opts.cfg.Go.Dir,
 	}
+	step(goBuild.String())
 	if err := env.runner.Run(ctx, goBuild); err != nil {
 		return fmt.Errorf("go build: %w", err)
 	}

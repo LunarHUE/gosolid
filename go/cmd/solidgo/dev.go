@@ -18,9 +18,10 @@ import (
 	"time"
 )
 
-// defaultViteCmd starts Vite through the web package's dev script. dev
-// appends the host and port flags.
-const defaultViteCmd = "bun run dev --"
+// defaultViteCmd starts the web package's own Vite directly rather than
+// through its dev script, which is often solidgo dev itself. dev appends
+// the host and port flags.
+const defaultViteCmd = "bunx vite"
 
 // stopTimeout is how long a child gets to exit after SIGTERM before it is
 // killed.
@@ -99,7 +100,7 @@ func parseDevFlags(args []string, stderr io.Writer) (devOptions, int) {
 	var o configOverrides
 	o.register(fset, true)
 	vitePort := fset.Int("vite-port", 0, "Vite dev server port (overrides web.vite_port)")
-	viteCmd := fset.String("vite-cmd", defaultViteCmd, "command that starts Vite, run in the web directory;\nsolidgo appends --host 127.0.0.1 --port <port> --strictPort")
+	viteCmd := fset.String("vite-cmd", defaultViteCmd, "command that starts Vite, run in the web directory;\nsolidgo appends --host 127.0.0.1 --port <port> --strictPort.\nDon't point it at a script that runs solidgo dev")
 	frontendOnly := fset.Bool("frontend-only", false, "run Vite only, for a Go server you start yourself")
 	interval := fset.Duration("interval", 300*time.Millisecond, "how often to poll the Go sources for changes")
 	fset.Usage = func() {
@@ -192,7 +193,9 @@ func superviseDev(ctx context.Context, opts *devOptions, env devEnv) error {
 		return fmt.Errorf("start vite: %w", err)
 	}
 	defer vite.Stop(env.stopTimeout)
-	env.logf("vite on %s", opts.devURL())
+	// Vite has no page of its own to serve: the app is the Go server, which
+	// proxies Vite's paths. Say so, since the Vite URL is the one printed.
+	env.logf("vite on %s, behind the Go server; open the Go server's address, not this one", opts.devURL())
 
 	if opts.frontendOnly {
 		env.logf("frontend only: start your Go server with SOLIDGO_DEV=%s", opts.devURL())

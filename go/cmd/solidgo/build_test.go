@@ -57,8 +57,22 @@ func TestBuild(t *testing.T) {
 			if got := r.log(); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("log = %q, want %q", got, tt.want)
 			}
-			if !strings.Contains(stderr.String(), tt.stderr) || (tt.stderr == "" && stderr.Len() > 0) {
+			if !strings.Contains(stderr.String(), tt.stderr) {
 				t.Errorf("stderr = %q, want it to contain %q", stderr.String(), tt.stderr)
+			}
+			// A successful build prints one progress line per step, and nothing else.
+			if tt.code == 0 {
+				var steps []string
+				for _, line := range strings.Split(strings.TrimSuffix(stderr.String(), "\n"), "\n") {
+					steps = append(steps, strings.ReplaceAll(strings.TrimPrefix(line, "solidgo build: "), tt.replace, "$OUT"))
+				}
+				want := make([]string, len(tt.want))
+				for i, w := range tt.want {
+					want[i] = strings.TrimPrefix(w, "run ")
+				}
+				if !reflect.DeepEqual(steps, want) {
+					t.Errorf("progress = %q, want %q", steps, want)
+				}
 			}
 			if tt.code == 0 && !strings.HasPrefix(stdout.String(), "built ") {
 				t.Errorf("stdout = %q", stdout.String())
