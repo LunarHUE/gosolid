@@ -1,6 +1,84 @@
 # peek-graphql
 
-Not written yet. This app will show two things the router core leaves to userland:
+A fleet dashboard that opens machines and alerts in peek drawers stacked over the page, and loads every route through a GraphQL capability. It shows three things the router core leaves to the app:
 
-- a peek drawer, built on `<RouterView>` and `app.ResolveViews`, that opens a detail page over the list and can be promoted to a full page without fetching again
-- a GraphQL capability adapter in Go, with a client capability that seeds the GraphQL cache from the `/_data` stream
+- **Peeks.** The drawers live in the URL as `?p=` values. Each one is an ordinary `<RouterView>`, and the page behind them never renders again while they open, stack and close.
+- **A GraphQL adapter.** Go registers one `graphql` capability. On the client, `defineClientCapability("graphql", { hydrate })` merges every result into a normalized cache, so when a peek polls a machine, the table behind it updates too.
+- **A backend split.** The web server reaches the data only through a `Backend` interface: in process for the single production binary, or over HTTP to a separate API server in dev.
+
+## Run it
+
+After `bun install` at the repo root:
+
+```sh
+cd examples/peek-graphql
+bun run build:app      # solidgo gen, vite build, then bin/server and bin/api
+bun run start          # bin/server on http://127.0.0.1:8080, backend in process
+```
+
+That is the production shape: one binary, the Vite build embedded, and GraphQL running as function calls in the same process.
+
+To put the backend behind HTTP, as it would be with a controller on a lab VM, run three servers:
+
+```sh
+bun run api                                    # cmd/api: GraphQL on http://127.0.0.1:8081/graphql
+API_URL=http://127.0.0.1:8081 bun run dev      # Vite on :5173, which builds and runs Go on :8080
+```
+
+Open http://127.0.0.1:5173. Vite rebuilds and restarts the Go server when a `.go` file changes, and the Go server sends every query to the API server. `bin/server -api http://127.0.0.1:8081` does the same without Vite. Stop the API server and the routes fail with `loader_failed`, while the web server keeps running.
+
+`bun run e2e` runs the Playwright suite against `bin/server`, so build it first. `E2E_BASE_URL=http://127.0.0.1:5173 bun run e2e` runs it against the dev servers instead.
+
+## Peeks
+
+`/alerts?p=/machines/m1&p=/alerts/a1` is the alerts page with machine m1 in a drawer and alert a1 in a second drawer on top of it.
+
+On the server, `webui.Views` is the `app.ResolveViews` function. It returns the page view at the request's path and a `peek-0`, `peek-1` and so on for each `?p=` value. Each value must be a same-origin path that `solidgo.ValidatePath` accepts. The first one that isn't ends the stack, and there are at most three. SolidGo then runs the data of every view side by side and renders them all into the first response, so a cold load of `/?p=/machines/m1` arrives with the fleet table and the machine both in the HTML.
+
+On the client, `src/peek.ts` gives each view its own history over the browser's:
+
+- The page view's history hides `?p=` and ignores navigations that change only `?p=`. That is why the page stays mounted while peeks come and go.
+- A peek's history reads and writes its own `?p=` value. A `<Link>` inside a peek moves that peek and closes the ones above it, and Back and Forward step through peeks like any other navigation.
+
+Every view sits under one `<RouterProvider>` and shares its data cache, which keeps one entry per path. **Open as page** pushes the peek's path as the page URL. The page view finds `/machines/m1` already in the cache and renders without a `/_data` request.
+
+`<PeekContext>` and `<PeekIndex>` are plain Solid contexts that `app.tsx` provides above the views. `useContext` reaches them from inside a peek like from anywhere else. `<PeekLink>` uses them to open a drawer from the page, or to stack one when it's already inside a drawer.
+
+A page sets its drawer with `meta.peek`, which `src/meta.ts` adds to `AppMeta`:
+
+```ts
+export const meta = defineMeta({ peek: { width: "md", title: "Machine" } });
+```
+
+Go never reads it. `app.AllowClientMeta("peek")` tells the middleware chain to skip the key.
+
+`src/entry-client.tsx` replaces the generated client entry for two reasons. It loads the route modules of every `?p=` peek before hydrating, because the server rendered those too, and its scroll manager leaves the page where it is when only `?p=` changes.
+
+## GraphQL
+
+A route declares its query like any other data:
+
+```ts
+export const data = defineData({
+  machine: gql(MachineQuery, { id: param("id") }),
+});
+```
+
+`gql()` is `cap("graphql", { query, ...variables })`. Go's input type is `map[string]string`: the document under `query` and each variable under its own name. Because variables are top-level strings, `param()` and `search()` can fill them. The data comes over the usual paths, streamed on a cold load and over `/_data` after that.
+
+`src/graphql.ts` is the adapter. Its `hydrate` hook gets every `graphql` value the router receives, whether from server rendering, a navigation or a preload. It merges each object that has a `__typename` and an `id` into one entry per entity. `useQuery(MachineQuery, props.data.machine)` reads the route's value with each entity's fields replaced by the newest the cache has. The **Live** checkbox on a machine revalidates its path every two seconds. The fleet table behind the peek then shows the new CPU without loading its own query again. The server skips the cache and renders from the payload, since a cache there would be shared by every request in the runtime.
+
+## What's where
+
+| File | What it shows |
+| --- | --- |
+| `main.go` | The web binary: `//go:embed all:dist`, `WithDist`, `WithDevProxy(SOLIDGO_DEV)`, the QuickJS factory, the logger, and `-api` / `API_URL` choosing the backend. |
+| `cmd/api/main.go` | A stand-alone GraphQL server over the same in-process backend. |
+| `backend/` | The `Backend` interface, `InProcessBackend` (graph-gophers/graphql-go over an in-memory fleet), `RemoteBackend` and the HTTP `Handler`. |
+| `webui/webui.go` | `webui.New(backend, opts...)`: the `?p=` views, the `graphql` capability and `AllowClientMeta("peek")`. `solidgo gen --pkg ./webui` reads it. |
+| `src/app.tsx` | The page view, one drawer per peek, and the contexts they share. |
+| `src/peek.ts` | `?p=` parsing, the page and peek histories, `PeekContext` and `PeekIndex`. |
+| `src/graphql.ts` | `gql()`, the `hydrate` hook, the normalized cache and `useQuery()`. |
+| `src/entry-client.tsx` | Hydration that loads peek routes first and doesn't scroll on `?p=` changes. |
+| `src/routes/` | The fleet table, the alerts list, and the machine and alert pages that open as peeks. |
+| `e2e/peek.spec.ts` | Cold-load SSR of stacked peeks, opening and closing them, promoting one without `/_data`, and polling across views. |
