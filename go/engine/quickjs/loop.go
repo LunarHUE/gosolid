@@ -25,7 +25,10 @@ type worker struct {
 // boot creates an engine, registers the raw host functions the prelude
 // wraps, and runs the prelude and the bundle.
 func (r *Runtime) boot() (*worker, error) {
-	e, err := newEngine(engineConfig{})
+	e, err := newEngine(engineConfig{
+		memoryLimit:  r.limits.MemoryLimitBytes,
+		maxStackSize: r.limits.MaxStackSizeBytes,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -82,22 +85,30 @@ type renderState struct {
 	inflight int
 	timers   map[int64]time.Time
 
+	maxOutput  int64
+	written    int64
+	maxTimers  int
+	timerCount int // timers scheduled so far, fired or not
+
 	done     bool
 	jsErr    string // set when the bundle passed an error to __hostDone
 	writeErr error
+	limitErr error // ErrOutputLimit or ErrTimerLimit
 }
 
-func newRenderState(ctx context.Context, allowed func(string) bool, loader solidgo.LoaderFunc, out io.Writer, log *slog.Logger) *renderState {
+func newRenderState(ctx context.Context, allowed func(string) bool, loader solidgo.LoaderFunc, out io.Writer, log *slog.Logger, limits Limits) *renderState {
 	lctx, cancel := context.WithCancel(ctx)
 	st := &renderState{
-		ctx:     lctx,
-		cancel:  cancel,
-		allowed: allowed,
-		loader:  loader,
-		log:     log,
-		out:     out,
-		results: make(chan fetchResult, 16),
-		timers:  make(map[int64]time.Time),
+		ctx:       lctx,
+		cancel:    cancel,
+		allowed:   allowed,
+		loader:    loader,
+		log:       log,
+		out:       out,
+		results:   make(chan fetchResult, 16),
+		timers:    make(map[int64]time.Time),
+		maxOutput: limits.MaxOutputBytes,
+		maxTimers: limits.MaxTimersPerRender,
 	}
 	st.flusher, _ = out.(http.Flusher)
 	return st
@@ -168,11 +179,13 @@ func (w *worker) render(ctx context.Context, arg []byte, st *renderState) error 
 }
 
 // check turns the render's state plus err from the last JS call into the
-// error Render returns. A failed write explains a JS exception that
-// __hostWrite threw, so it comes first.
+// error Render returns. A broken limit or a failed write explains a JS
+// exception that a host function threw, so those come first.
 func (w *worker) check(err error) error {
 	st := w.st
 	switch {
+	case st.limitErr != nil:
+		return st.limitErr
 	case st.writeErr != nil:
 		return fmt.Errorf("quickjs: write response: %w", st.writeErr)
 	case err != nil:
@@ -223,6 +236,17 @@ func (st *renderState) nextDeadline() (time.Time, bool) {
 
 var errNoRender = errors.New("no render in progress")
 
+// overLimit records a broken limit and interrupts the engine, so the
+// exception the host function throws can't be caught and ignored. The
+// engine is destroyed after the render, so the interrupt is never cleared.
+func (w *worker) overLimit(err error) error {
+	if w.st.limitErr == nil {
+		w.st.limitErr = err
+	}
+	w.e.interrupt()
+	return err
+}
+
 func (w *worker) hostWrite(chunk string) (string, error) {
 	st := w.st
 	if st == nil || st.done {
@@ -231,6 +255,13 @@ func (w *worker) hostWrite(chunk string) (string, error) {
 	if st.writeErr != nil {
 		return "", errors.New("response write failed")
 	}
+	if st.limitErr != nil {
+		return "", st.limitErr
+	}
+	if int64(len(chunk)) > st.maxOutput-st.written {
+		return "", w.overLimit(ErrOutputLimit)
+	}
+	st.written += int64(len(chunk))
 	if _, err := io.WriteString(st.out, chunk); err != nil {
 		st.writeErr = err
 		return "", errors.New("response write failed")
@@ -337,6 +368,10 @@ func (w *worker) hostTimer(arg string) (string, error) {
 	if err := json.Unmarshal([]byte(arg), &t); err != nil {
 		return "", err
 	}
+	if st.timerCount >= st.maxTimers {
+		return "", w.overLimit(ErrTimerLimit)
+	}
+	st.timerCount++
 	st.timers[t.ID] = time.Now().Add(time.Duration(t.MS * float64(time.Millisecond)))
 	return "", nil
 }
