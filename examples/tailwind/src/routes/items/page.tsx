@@ -26,7 +26,8 @@ export default function ItemsPage(props: PageProps) {
   const navigate = useNavigate();
   const onSubmit = (event: SubmitEvent & { currentTarget: HTMLFormElement }) => {
     event.preventDefault();
-    const q = String(new FormData(event.currentTarget).get("q") ?? "").trim();
+    const value = new FormData(event.currentTarget).get("q");
+    const q = typeof value === "string" ? value.trim() : "";
     void navigate("/items", { search: { status: props.search().status, ...(q === "" ? {} : { q }) } });
   };
   return (
