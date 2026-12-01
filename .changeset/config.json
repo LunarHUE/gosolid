@@ -3,7 +3,7 @@
   "baseBranch": "main",
   "access": "public",
   "ignore": [],
-  "fixed": [["@lunarhue/solidgo", "@lunarhue/solidgo-vite"]],
+  "fixed": [["@lunarhue/solidgo", "@lunarhue/solidgo-vite", "@lunarhue/create-solidgo"]],
   "linked": [],
   "privatePackages": {
     "version": false,

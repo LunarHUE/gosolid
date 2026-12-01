@@ -1,0 +1,46 @@
+{
+  "name": "@lunarhue/create-solidgo",
+  "license": "MIT",
+  "version": "0.1.0",
+  "description": "Scaffolds a new SolidGo app: bun create @lunarhue/solidgo my-app.",
+  "keywords": ["solid", "solid-js", "go", "create", "scaffold", "starter"],
+  "homepage": "https://github.com/LunarHUE/solidgo#readme",
+  "bugs": "https://github.com/LunarHUE/solidgo/issues",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LunarHUE/solidgo.git",
+    "directory": "packages/create-solidgo"
+  },
+  "files": [
+    "dist"
+  ],
+  "bin": {
+    "create-solidgo": "./dist/cli.js"
+  },
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "@lunarhue/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "check:package": "publint --strict --pack npm && attw --pack . --profile esm-only"
+  }
+}
