@@ -1,0 +1,13 @@
+{
+  "name": "solidgo-app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "dev": "bun run --filter @solidgo-app/web dev",
+    "build": "bun run --filter @solidgo-app/web build",
+    "start": "bun run --filter @solidgo-app/web start",
+    "typecheck": "bun run --filter '*' typecheck"
+  }
+}

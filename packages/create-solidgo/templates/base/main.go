@@ -1,0 +1,81 @@
+// Command solidgo-app is one Go binary that embeds its Vite build and serves
+// pages, /_data and /_client from it.
+package main
+
+import (
+	"context"
+	"embed"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/lunarhue/solidgo/go/engine/quickjs"
+	"github.com/lunarhue/solidgo/go/solidgo"
+)
+
+// dist holds routes.json, ssr.js and client/ from vite build. A fresh
+// checkout has only .gitkeep files here, so the package builds before the
+// frontend does.
+//
+//go:embed all:dist
+var dist embed.FS
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "solidgo-app:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	addr := flag.String("addr", "127.0.0.1:8080", "address to listen on")
+	flag.Parse()
+
+	// `vite` sets SOLIDGO_DEV when it starts this binary. Then the Vite dev
+	// server serves the client, routes.json and ssr.js, and dist/ is ignored.
+	dev := os.Getenv("SOLIDGO_DEV")
+	app, err := solidgo.New(
+		solidgo.WithDist(dist),
+		solidgo.WithDevProxy(dev),
+		solidgo.WithRuntimeFactory(quickjs.Factory(quickjs.Config{})),
+		solidgo.WithLogger(solidgo.LoggerConfig{SetDefault: true}),
+	)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = app.Close() }()
+	register(app)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", *addr)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Handler: app, ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdown)
+	}()
+	if dev != "" {
+		if err := app.NotifyDevServerReady(ctx); err != nil {
+			slog.Warn("telling Vite the server is up", "err", err)
+		}
+	} else {
+		slog.Info("listening", "addr", "http://"+ln.Addr().String(), "build", app.BuildID())
+	}
+	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}

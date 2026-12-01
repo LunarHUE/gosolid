@@ -16,6 +16,12 @@ examples/tailwind/dist/client/*
 !examples/peek-graphql/dist/
 examples/peek-graphql/dist/*
 !examples/peek-graphql/dist/.gitkeep
+!packages/create-solidgo/templates/**/dist/
+packages/create-solidgo/templates/**/dist/*
+!packages/create-solidgo/templates/**/dist/.gitkeep
+!packages/create-solidgo/templates/**/dist/client/
+packages/create-solidgo/templates/**/dist/client/*
+!packages/create-solidgo/templates/**/dist/client/.gitkeep
 coverage
 *.tsbuildinfo
 .worktrees

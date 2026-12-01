@@ -6,6 +6,9 @@
   "workspaces": {
     "packages": [
       "packages/*",
+      "packages/create-solidgo/templates/base",
+      "packages/create-solidgo/templates/monorepo/apps/*",
+      "packages/create-solidgo/templates/monorepo/packages/*",
       "e2e",
       "examples/*",
       "scripts"
