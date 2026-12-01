@@ -10,12 +10,12 @@ After `bun install` at the repo root:
 cd examples/basic
 bun run build:app      # solidgo build: gen, vite build, then go build -o bin/server
 bun run start          # runs bin/server on http://127.0.0.1:8080
-bun run dev            # solidgo dev: the same app on http://127.0.0.1:8080, rebuilt on change
+bun run dev            # solidgo dev: the same app on http://127.0.0.1:5173, rebuilt on change
 ```
 
 `build` and `dev` build the workspace packages first, since `vite.config.ts` loads the SolidGo plugin from its `dist/`.
 
-In dev, open the Go server's address (8080), not Vite's (5173). Vite sits behind Go, which proxies its paths, and has no page of its own.
+In dev, Vite is in front: `solidgo({ goServer: "http://127.0.0.1:8080" })` in `vite.config.ts` makes it proxy every path it doesn't serve itself (pages, `/_data`, the login form) to the Go server `solidgo dev` runs on 8080. Opening 8080 directly still works, since Go proxies Vite's paths the other way.
 
 `bin/server` takes `--addr`, `--build-id` (or `BUILD_ID`; the default is a hash of the embedded build) and `--slow`, how long the metrics loader takes (800ms by default). Pass them after `--`: `bun run start -- --addr 127.0.0.1:9000`.
 
