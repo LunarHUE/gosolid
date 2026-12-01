@@ -129,18 +129,17 @@ function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
 }
 
+// The globals as this module uses them, undefined where they don't exist.
+declare const location: { assign(url: string): void } | undefined;
+declare const fetch: ((url: string, init: DataFetchInit) => Promise<DataResponse>) | undefined;
+
 /** A full page load of `path`, in a browser. Does nothing elsewhere. */
 export function hardNavigate(path: string): void {
-  const location: unknown = Reflect.get(globalThis, "location");
-  if (typeof location !== "object" || location === null || !("assign" in location)) return;
-  const { assign } = location;
-  if (typeof assign === "function") Reflect.apply(assign, location, [path]);
+  if (typeof location === "object") location.assign(path);
 }
 
 function globalFetch(url: string, init: DataFetchInit): Promise<DataResponse> {
-  const fetch: unknown = Reflect.get(globalThis, "fetch");
-  if (typeof fetch !== "function") return Promise.reject(new Error("solidgo: no global fetch"));
-  return Promise.resolve(Reflect.apply(fetch, globalThis, [url, init]));
+  return typeof fetch === "function" ? fetch(url, init) : Promise.reject(new Error("solidgo: no global fetch"));
 }
 
 /** Creates a client that loads `/_data` streams into reactive reads. */

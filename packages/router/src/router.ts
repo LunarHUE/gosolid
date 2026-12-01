@@ -247,8 +247,8 @@ export interface Router {
   revalidate(path?: string): Promise<void>;
 }
 
-const RouterContext = createContext<Router>();
-const ViewContext = createContext<ViewHandle | null>(null);
+const RouterContext = /* @__PURE__ */ createContext<Router>();
+const ViewContext = /* @__PURE__ */ createContext<ViewHandle | null>(null);
 
 /** The router of the nearest `<RouterProvider>`. Throws outside one. */
 export function useRouter(): Router {
@@ -518,15 +518,6 @@ interface ViewState {
   readonly httpStatus?: number;
 }
 
-const statusText: { readonly [status: number]: string } = {
-  401: "Unauthorized",
-  403: "Forbidden",
-  404: "Not Found",
-  429: "Too Many Requests",
-  500: "Internal Server Error",
-  503: "Service Unavailable",
-};
-
 function searchObject(search: string): Record<string, string | string[]> {
   const out: Record<string, string | string[]> = {};
   for (const [key, value] of parseQuery(search)) {
@@ -541,7 +532,7 @@ function searchObject(search: string): Record<string, string | string[]> {
 // Runs a Standard Schema synchronously.
 function validate(schema: StandardSchemaV1, value: unknown): StandardSchemaV1.Result<unknown> {
   const result = schema["~standard"].validate(value);
-  if (result instanceof Promise) throw new TypeError("solidgo: search schemas must validate synchronously");
+  if (result instanceof Promise) throw new TypeError("solidgo: search schema must be sync");
   return result;
 }
 
@@ -643,7 +634,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const router = useRouter() as InternalRouter;
   const given = untrack(() => props.history) ?? router.history;
-  if (given === undefined) throw new Error("solidgo: <RouterView> needs a history. Pass one to it or to <RouterProvider>.");
+  if (given === undefined) throw new Error("solidgo: <RouterView> needs a history");
   const history: RouterHistory = given;
   const name = untrack(() => props.name) ?? "page";
   let navId = 0;
@@ -885,7 +876,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion
       const heads = modules().map((module) => module.head?.(pageProps as never));
       const code = now.httpStatus;
-      if (code !== undefined) heads.push({ title: `${code} ${statusText[code] ?? "Error"}` });
+      if (code !== undefined) heads.push({ title: String(code) });
       return mergeHeads(heads);
     });
     if (isServer) useHead(() => headTags(head() ?? undefined));
@@ -1238,14 +1229,12 @@ const linkKeys = [
   "ref",
 ] as const;
 
+const isFunction = (value: unknown): value is (...args: unknown[]) => unknown => typeof value === "function";
+
 // Calls a user's handler in either of Solid's forms: a function, or `[fn, data]`.
 function callHandler(handler: unknown, event: Event): void {
-  if (typeof handler === "function") {
-    Reflect.apply(handler, undefined, [event]);
-  } else if (Array.isArray(handler)) {
-    const [fn, data]: unknown[] = handler;
-    if (typeof fn === "function") Reflect.apply(fn, undefined, [data, event]);
-  }
+  if (isFunction(handler)) handler(event);
+  else if (Array.isArray(handler) && isFunction(handler[0])) handler[0](handler[1], event);
 }
 
 interface ClickLike {
@@ -1255,18 +1244,16 @@ interface ClickLike {
   readonly altKey: boolean;
   readonly ctrlKey: boolean;
   readonly shiftKey: boolean;
-  readonly currentTarget: unknown;
+  readonly currentTarget: { getAttribute?(name: string): string | null } | null;
   preventDefault(): void;
 }
 
 function ownsClick(event: ClickLike): boolean {
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return false;
   const anchor = event.currentTarget;
-  const getAttribute: unknown = typeof anchor === "object" && anchor !== null ? Reflect.get(anchor, "getAttribute") : undefined;
-  if (typeof getAttribute !== "function") return true;
-  const attr = (name: string): unknown => Reflect.apply(getAttribute, anchor, [name]);
-  const target = attr("target");
-  return (target === null || target === "" || target === "_self") && attr("download") === null;
+  if (anchor?.getAttribute === undefined) return true;
+  const target = anchor.getAttribute("target");
+  return (target === null || target === "" || target === "_self") && anchor.getAttribute("download") === null;
 }
 
 /**
@@ -1376,7 +1363,7 @@ export function Link<const Route extends RouteId>(props: LinkProps<Route>): JSX.
       },
       ref(anchor: HTMLAnchorElement) {
         const own: unknown = props.ref;
-        for (const fn of Array.isArray(own) ? own : [own]) if (typeof fn === "function") Reflect.apply(fn, undefined, [anchor]);
+        for (const fn of Array.isArray(own) ? own : [own]) if (isFunction(fn)) fn(anchor);
         watch(anchor);
       },
     }),

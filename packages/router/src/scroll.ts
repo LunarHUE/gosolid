@@ -75,14 +75,14 @@ interface ScrollWindow {
   readonly history: { scrollRestoration: "auto" | "manual" };
 }
 
-function isScrollWindow(value: unknown): value is ScrollWindow {
-  return typeof value === "object" && value !== null && "scrollTo" in value && "document" in value;
-}
+// The globals as this module uses them, undefined during server rendering.
+declare const window: ScrollWindow | undefined;
+declare const requestAnimationFrame: ((fn: () => void) => number) | undefined;
+declare const cancelAnimationFrame: (id: number) => void;
 
 function globalWindow(): ScrollWindow {
-  const win: unknown = Reflect.get(globalThis, "window");
-  if (!isScrollWindow(win)) throw new Error("solidgo: the default scroll target needs a window");
-  return win;
+  if (typeof window === "undefined") throw new Error("solidgo: scrolling needs a window");
+  return window;
 }
 
 function windowTarget(): ScrollTarget {
@@ -115,11 +115,9 @@ const same = (a: ScrollPosition, b: ScrollPosition): boolean => a.x === b.x && a
 
 // Runs `fn` on the next animation frame, or soon where there are no frames.
 function nextFrame(fn: () => void): () => void {
-  const raf: unknown = Reflect.get(globalThis, "requestAnimationFrame");
-  const caf: unknown = Reflect.get(globalThis, "cancelAnimationFrame");
-  if (typeof raf === "function" && typeof caf === "function") {
-    const id: unknown = Reflect.apply(raf, globalThis, [fn]);
-    return () => Reflect.apply(caf, globalThis, [id]);
+  if (typeof requestAnimationFrame === "function") {
+    const id = requestAnimationFrame(fn);
+    return () => cancelAnimationFrame(id);
   }
   const id = setTimeout(fn, 16);
   return () => clearTimeout(id);

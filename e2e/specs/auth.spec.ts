@@ -57,7 +57,7 @@ test("an SPA navigation to a forbidden route gets a 403 status frame", async ({ 
   // The status takes the page's place, so URL, title and content agree.
   await expect(page.getByRole("heading", { name: "Machines" })).toHaveCount(0);
   await expect(page.locator("main .authed .blocked")).toBeVisible();
-  await expect(page).toHaveTitle("403 Forbidden");
+  await expect(page).toHaveTitle("403");
   expect(await hasMark(page)).toBe(true);
   // The next navigation clears it.
   await page.getByRole("link", { name: "Machines", exact: true }).click();

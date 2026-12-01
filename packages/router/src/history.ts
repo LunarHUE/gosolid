@@ -103,14 +103,12 @@ export interface HistoryWindow {
   removeEventListener(type: "popstate" | "beforeunload", listener: (event: { preventDefault(): void }) => void): void;
 }
 
-function isHistoryWindow(value: unknown): value is HistoryWindow {
-  return typeof value === "object" && value !== null && "history" in value && "location" in value;
-}
+// The global window as this module uses it, undefined during server rendering.
+declare const window: HistoryWindow | undefined;
 
 function globalWindow(): HistoryWindow {
-  const win: unknown = Reflect.get(globalThis, "window");
-  if (!isHistoryWindow(win)) throw new Error("solidgo: createBrowserHistory needs a window");
-  return win;
+  if (typeof window === "undefined") throw new Error("solidgo: createBrowserHistory needs a window");
+  return window;
 }
 
 /** What we keep in `history.state`: the entry's index and the app's own state. */
@@ -231,7 +229,7 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
   function target(to: string, idx: number, state: unknown): HistoryLocation {
     const url = new URL(to, win.location.href);
     if (url.origin !== win.location.origin) {
-      throw new Error(`solidgo: cannot navigate to ${url.origin}, which is another origin`);
+      throw new Error(`solidgo: ${url.origin} is another origin`);
     }
     return { pathname: url.pathname, search: url.search, hash: url.hash, state, idx };
   }

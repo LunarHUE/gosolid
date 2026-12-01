@@ -280,7 +280,7 @@ describe("middleware on navigation", () => {
     // The page is gone, the shared theme layout stays, and the title says why.
     expect(container.textContent).toBe("403 at /machines/denied");
     expect(seen.at(-1)).toBe(403);
-    expect(document.title).toBe("403 Forbidden");
+    expect(document.title).toBe("403");
 
     // The next navigation clears it.
     await page.push("/machines/m1");
