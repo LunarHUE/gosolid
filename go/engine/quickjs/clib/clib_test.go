@@ -1,12 +1,28 @@
 package clib
 
 import (
+	"os"
 	"regexp"
 	"testing"
 )
 
-func TestVersionIsSemver(t *testing.T) {
-	if !regexp.MustCompile(`^\d+\.\d+\.\d+$`).MatchString(Version) {
-		t.Errorf("Version = %q, want MAJOR.MINOR.PATCH", Version)
+func TestVersionMatchesHeader(t *testing.T) {
+	h, err := os.ReadFile("quickjs.h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := func(name string) string {
+		m := regexp.MustCompile(`#define QJS_VERSION_` + name + `\s+(\S+)`).FindSubmatch(h)
+		if m == nil {
+			t.Fatalf("quickjs.h has no QJS_VERSION_%s", name)
+		}
+		return string(m[1])
+	}
+	got := part("MAJOR") + "." + part("MINOR") + "." + part("PATCH")
+	if suffix := part("SUFFIX"); suffix != `""` {
+		t.Errorf("quickjs.h is a prerelease (suffix %s)", suffix)
+	}
+	if got != Version {
+		t.Errorf("quickjs.h is %s, Version = %s", got, Version)
 	}
 }
