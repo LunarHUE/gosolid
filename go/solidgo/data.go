@@ -40,7 +40,9 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := q["path"][0]
-	match, ok, err := a.matcher.Match(target)
+	a.devSync(r.Context())
+	mx := a.matcher()
+	match, ok, err := mx.Match(target)
 	switch {
 	case errors.Is(err, ErrBadPath):
 		writeJSONError(w, http.StatusBadRequest, CodeBadPath)
@@ -52,7 +54,7 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 	}
 	status := http.StatusOK
 	if !ok {
-		if match, ok = a.matcher.NotFound(); !ok {
+		if match, ok = mx.NotFound(); !ok {
 			writeJSONError(w, http.StatusNotFound, CodeNoRoute)
 			return
 		}

@@ -257,7 +257,8 @@ func TestAllowClientMeta(t *testing.T) {
 	app.AllowClientMeta("bad key")
 }
 
-// chainRuntime counts renders and calls machine.get once per render.
+// chainRuntime counts renders and calls machine.get once per render. The
+// routes it renders must declare machine.get in their data.
 type chainRuntime struct {
 	renders int
 	got     solidgo.RenderRequest
@@ -277,13 +278,14 @@ func (*chainRuntime) Close() error { return nil }
 
 const chainRoutes = `{"version":1,"routes":[
   {"id":"machine","path":"/machines/{id}","params":["id"],"module":"m","layouts":[],
-   "meta":{"auth":{"session":"required"},"peek":{"surface":"peek"}},"data":{}},
+   "meta":{"auth":{"session":"required"},"peek":{"surface":"peek"}},
+   "data":{"m":{"capability":"machine.get","input":{"id":{"$param":"id"}}}}},
   {"id":"admin","path":"/admin","params":[],"module":"a","layouts":[],"meta":{"auth":{"session":"forbidden"}},"data":{}},
   {"id":"external","path":"/sso","params":[],"module":"s","layouts":[],"meta":{"guard":{"mode":"external"}},"data":{}},
   {"id":"broken","path":"/broken","params":[],"module":"b","layouts":[],"meta":{"auth":{"session":"secret-rule-text","x":1}},"data":{}},
   {"id":"typo","path":"/typo","params":[],"module":"t","layouts":[],"meta":{"athu":{}},"data":{}},
   {"id":"fail","path":"/fail","params":[],"module":"f","layouts":[],"meta":{"guard":{"mode":"fail"}},"data":{}},
-  {"id":"open","path":"/open","params":[],"module":"o","layouts":[],"meta":{},"data":{}},
+  {"id":"open","path":"/open","params":[],"module":"o","layouts":[],"meta":{},"data":{"m":{"capability":"machine.get"}}},
   {"id":"not-found","path":"/404","params":[],"module":"nf","layouts":[],"meta":{"auth":{"session":"required"}},"data":{}}
 ]}`
 

@@ -8,11 +8,10 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // Paths the handler reserves.
@@ -29,14 +28,21 @@ const HeaderBuildID = "X-Build-ID"
 // so mount it with mux.Handle("/", app). Register everything before serving;
 // registration after that is safe but racy in meaning.
 type App struct {
-	webFS    fs.FS
-	buildID  string
-	devProxy *url.URL
-	runtime  Runtime
-	limits   Limits
-	logger   *slog.Logger
-	mux      *http.ServeMux
-	matcher  *Matcher
+	webFS   fs.FS
+	buildID string
+	limits  Limits
+	logger  *slog.Logger
+	mux     *http.ServeMux
+	assets  assetCache
+
+	// routes holds the active *Matcher, nil without a routes.json. The dev
+	// reloader swaps it.
+	routes atomic.Pointer[Matcher]
+	// rt holds the active Runtime. The dev reloader swaps it.
+	rt atomic.Pointer[runtimeSlot]
+	// dev is non-nil when a dev proxy is set.
+	dev        *devServer
+	devFactory func([]byte) (Runtime, error)
 
 	mu          sync.RWMutex
 	caps        map[string]capEntry
@@ -53,28 +59,10 @@ func WithBuildID(id string) Option {
 	return func(a *App) { a.buildID = id }
 }
 
-// WithDevProxy sends /_client/ requests (assets, Vite HMR) to a dev server
-// such as "http://localhost:5173". An empty string turns the proxy off, so
-// WithDevProxy(os.Getenv("SOLIDGO_DEV")) works in production too.
-// [New] panics if the URL is not an absolute http or https URL.
-func WithDevProxy(rawURL string) Option {
-	return func(a *App) {
-		if rawURL == "" {
-			a.devProxy = nil
-			return
-		}
-		u, err := url.Parse(rawURL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			panic(fmt.Sprintf("solidgo: WithDevProxy: want an http(s) URL, got %q", rawURL))
-		}
-		a.devProxy = u
-	}
-}
-
 // WithRuntime sets the engine that renders pages. Without one, page
-// requests get 503 Service Unavailable.
+// requests get 503 Service Unavailable. The App never closes it.
 func WithRuntime(rt Runtime) Option {
-	return func(a *App) { a.runtime = rt }
+	return func(a *App) { a.rt.Store(&runtimeSlot{rt: rt}) }
 }
 
 // WithLogger sets the logger for errors the client never sees, such as a
@@ -111,14 +99,21 @@ func New(webFS fs.FS, opts ...Option) *App {
 		if err != nil {
 			panic(fmt.Sprintf("solidgo: %v", err))
 		}
-		a.matcher = m
+		a.routes.Store(m)
 	}
 	a.mux = http.NewServeMux()
-	a.mux.Handle(ClientPrefix, a.clientHandler())
+	a.mux.HandleFunc(ClientPrefix, a.serveAsset)
 	a.mux.HandleFunc(DataPath, a.serveData)
 	a.mux.HandleFunc("/", a.serveRender)
+	if a.dev != nil {
+		a.dev.start(a)
+	}
 	return a
 }
+
+// matcher returns the active route matcher, nil when the app has no
+// routes.json.
+func (a *App) matcher() *Matcher { return a.routes.Load() }
 
 // BuildID returns the configured build ID.
 func (a *App) BuildID() string { return a.buildID }
@@ -278,16 +273,29 @@ func (a *App) RunMiddleware(ctx context.Context, name string, r *http.Request, r
 // Limits.MaxURLLength (414) and queries with more than
 // Limits.MaxQueryParams parameters (400). Then it serves:
 //
-//   - /_client/... from webFS's "client" directory, or the dev proxy
+//   - /__solidgo/...: always 404. Those paths belong to the Vite dev
+//     server, and the App only fetches them itself.
+//   - with a dev proxy (see [WithDevProxy]): Vite's client modules, HMR
+//     WebSocket and /_client/ assets, forwarded to Vite
+//   - /_client/... from webFS's "client" directory, with a strong ETag
 //   - /_data?path=...: the route's data as an NDJSON stream (see
 //     [DataStreamFrame]), after the route's middleware chain lets it
 //     through
 //   - every other GET or HEAD: rendered by the Runtime, after each view's
 //     middleware chain (see [App.RunMiddlewareChain]) lets it through. A
 //     redirect stop answers 302, a status stop its code, and any other
-//     chain error 500, all without calling the Runtime.
+//     chain error 500, all without calling the Runtime. A page no route
+//     matches gets 404 and the not-found route, if there is one.
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !a.guardIngress(w, r) {
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, DevInternalPrefix) {
+		http.NotFound(w, r)
+		return
+	}
+	if a.dev != nil && a.dev.proxies(r) {
+		a.dev.proxy.ServeHTTP(w, r)
 		return
 	}
 	if a.buildID != "" {
@@ -295,87 +303,6 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mux.ServeHTTP(w, r)
 }
-
-func (a *App) clientHandler() http.Handler {
-	if a.devProxy != nil {
-		// Keep the /_client/ prefix: Vite is configured with base "/_client/".
-		return httputil.NewSingleHostReverseProxy(a.devProxy)
-	}
-	if a.webFS == nil {
-		return http.NotFoundHandler()
-	}
-	sub, err := fs.Sub(a.webFS, "client")
-	if err != nil {
-		return http.NotFoundHandler()
-	}
-	return http.StripPrefix(ClientPrefix, http.FileServerFS(sub))
-}
-
-func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
-		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
-		return
-	}
-	if a.runtime == nil {
-		http.Error(w, "solidgo: no runtime configured", http.StatusServiceUnavailable)
-		return
-	}
-	views, err := a.resolveRequestViews(r)
-	if err != nil {
-		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
-		return
-	}
-	ctx := r.Context()
-	var contexts []map[string]any
-	if a.matcher != nil {
-		// Middleware decides before the runtime wakes: a denied request
-		// never reaches Render or a loader.
-		ctx, contexts, err = a.runViewChains(r, views)
-		if err != nil {
-			a.writeChainError(w, r, err)
-			return
-		}
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	tw := &trackingWriter{ResponseWriter: w}
-	req := RenderRequest{URL: r.URL.RequestURI(), BuildID: a.buildID, Views: views, Contexts: contexts}
-	err = a.runtime.Render(ctx, req, a.Call, tw)
-	if err == nil {
-		return
-	}
-	a.logger.ErrorContext(ctx, "solidgo: render failed", "url", req.URL, "err", err)
-	if tw.wrote {
-		// Headers and part of the body are out; the status can't change.
-		return
-	}
-	http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-}
-
-// trackingWriter records whether any body bytes went out, so a render error
-// can still become a 500 when nothing has been sent.
-type trackingWriter struct {
-	http.ResponseWriter
-	wrote bool
-}
-
-func (t *trackingWriter) Write(p []byte) (int, error) {
-	if len(p) > 0 {
-		t.wrote = true
-	}
-	return t.ResponseWriter.Write(p)
-}
-
-// Flush forwards to the underlying writer when it supports flushing, so
-// runtimes can stream chunks.
-func (t *trackingWriter) Flush() {
-	if f, ok := t.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
-	}
-}
-
-// Unwrap lets http.ResponseController reach the underlying writer.
-func (t *trackingWriter) Unwrap() http.ResponseWriter { return t.ResponseWriter }
 
 func writeJSONError(w http.ResponseWriter, status int, code string) {
 	w.Header().Set("Content-Type", "application/json")
