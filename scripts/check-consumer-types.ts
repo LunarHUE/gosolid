@@ -43,7 +43,20 @@ import {
   type RouteManifest,
 } from "@lunarhue/solidgo";
 import { createDataClient, readNDJSON, withChunkSkewFallback } from "@lunarhue/solidgo/data";
-import { createSharedDataCache, Link, RouterProvider, RouterView, useNavigate, type ClientRoute } from "@lunarhue/solidgo/router";
+import {
+  createSharedDataCache,
+  isLinkActive,
+  Link,
+  RouterProvider,
+  RouterView,
+  useLocation,
+  useNavigate,
+  useNavigation,
+  useParams,
+  useRevalidator,
+  type ClientRoute,
+  type HeadDescriptor,
+} from "@lunarhue/solidgo/router";
 
 export interface Machine {
   readonly id: string;
@@ -85,6 +98,16 @@ export const routes: ClientRoute[] = [{ id: "/machines/[id]", path: "/machines/{
 export const cache = createSharedDataCache({ ttl: 5_000 });
 export const app = (): JSX.Element =>
   RouterProvider({ routes, cache, children: [RouterView({ history: createMemoryHistory(["/machines/m1"]) }), Link({ to: "/machines/[id]", params: { id: "m1" }, preload: "intent" })] });
+export const nav = () =>
+  Link({ to: "/machines/[id]", params: { id: "m1" }, activeClass: "on", inactiveClass: "off", activeOptions: { exact: true, includeSearch: true } });
+export const useViewState = () => {
+  const location = useLocation();
+  const params = useParams<{ id: string }>();
+  const navigation = useNavigation();
+  const { revalidate, state } = useRevalidator();
+  return { location, params, navigation, revalidate, state, active: isLinkActive("/machines", location()) };
+};
+export const head = (): HeadDescriptor => ({ titleTemplate: (title) => \`\${title} | Acme\`, links: [{ rel: "canonical", href: "/machines" }] });
 export const useGo = () => {
   const navigate = useNavigate();
   return () => navigate("/machines/[id]", { params: { id: "m2" }, replace: true });
