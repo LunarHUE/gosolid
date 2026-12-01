@@ -37,8 +37,9 @@ type RouteMatch struct {
 	// keeps the position where it first appeared even when a later level
 	// overrides its rule.
 	MetaOrder []string
-	// Data lists the route's data descriptors sorted by key, with every
-	// {"$param": name} in their inputs replaced by the matched value.
+	// Data lists the route's data descriptors, its layouts' included, sorted
+	// by key, with every {"$param": name} in their inputs replaced by the
+	// matched value and every {"$search": name} by the query's value.
 	Data []ResolvedData
 }
 
@@ -56,7 +57,7 @@ type ResolvedData struct {
 type Matcher struct {
 	mux      *http.ServeMux
 	routes   []compiledRoute
-	notFound *RouteMatch
+	notFound *compiledRoute
 }
 
 type compiledRoute struct {
@@ -120,11 +121,10 @@ func NewMatcher(m RouteManifest, opts ...MatcherOption) (*Matcher, error) {
 			return nil, err
 		}
 		if entry.ID == NotFoundRouteID {
-			rm, err := cr.match(map[string]string{})
-			if err != nil {
+			if _, err := cr.match(map[string]string{}, nil); err != nil {
 				return nil, fmt.Errorf("route %q: %w", entry.ID, err)
 			}
-			mx.notFound = &rm
+			mx.notFound = &cr
 			continue
 		}
 		idx := len(mx.routes)
@@ -178,8 +178,17 @@ func compileRoute(entry RouteEntry, layoutMeta map[string]map[string]json.RawMes
 // match "/machines/{id}". A data input that refers to a param the match
 // lacks gives an error wrapping [ErrMissingParam].
 //
+// Every {"$search": name} in the route's data binds to "". Use
+// [Matcher.MatchQuery] to bind them to a request's query.
+//
 // A nil *Matcher matches nothing.
 func (mx *Matcher) Match(rawPath string) (RouteMatch, bool, error) {
+	return mx.MatchQuery(rawPath, nil)
+}
+
+// MatchQuery is [Matcher.Match] with the query of the request, which fills
+// every {"$search": name} in the route's data inputs with query.Get(name).
+func (mx *Matcher) MatchQuery(rawPath string, query url.Values) (RouteMatch, bool, error) {
 	clean, err := ValidatePath(rawPath)
 	if err != nil {
 		return RouteMatch{}, false, err
@@ -204,7 +213,7 @@ func (mx *Matcher) Match(rawPath string) (RouteMatch, bool, error) {
 	for _, name := range cr.entry.Params {
 		params[name] = c.req.PathValue(name)
 	}
-	rm, err := cr.match(params)
+	rm, err := cr.match(params, query)
 	if err != nil {
 		return RouteMatch{}, false, fmt.Errorf("route %q: %w", cr.entry.ID, err)
 	}
@@ -224,20 +233,25 @@ func (mx *Matcher) routeCount() int {
 }
 
 // NotFound returns the route with ID [NotFoundRouteID], if the manifest has
-// one, with its meta merged and data resolved. It has no params.
+// one, with its meta merged and data resolved. It has no params, and its
+// {"$search": name} inputs bind to "".
 func (mx *Matcher) NotFound() (RouteMatch, bool) {
+	return mx.NotFoundQuery(nil)
+}
+
+// NotFoundQuery is [Matcher.NotFound] with the query of the request, which
+// fills every {"$search": name} in the route's data inputs.
+func (mx *Matcher) NotFoundQuery(query url.Values) (RouteMatch, bool) {
 	if mx == nil || mx.notFound == nil {
 		return RouteMatch{}, false
 	}
-	rm := *mx.notFound
-	rm.Params = map[string]string{}
-	rm.Meta = maps.Clone(rm.Meta)
-	rm.MetaOrder = slices.Clone(rm.MetaOrder)
-	rm.Data = slices.Clone(rm.Data)
-	return rm, true
+	// NewMatcher bound it once already, and a route without params can't
+	// fail to bind.
+	rm, err := mx.notFound.match(map[string]string{}, query)
+	return rm, err == nil
 }
 
-func (cr *compiledRoute) match(params map[string]string) (RouteMatch, error) {
+func (cr *compiledRoute) match(params map[string]string, query url.Values) (RouteMatch, error) {
 	rm := RouteMatch{
 		Route:     cr.entry,
 		Params:    params,
@@ -248,7 +262,7 @@ func (cr *compiledRoute) match(params map[string]string) (RouteMatch, error) {
 	for _, t := range cr.data {
 		rd := ResolvedData{Key: t.key, Capability: t.capability}
 		if t.hasInput {
-			v, err := bindParams(t.input, params)
+			v, err := bindRefs(t.input, params, query)
 			if err != nil {
 				return RouteMatch{}, fmt.Errorf("data %q: %w", t.key, err)
 			}
@@ -261,21 +275,25 @@ func (cr *compiledRoute) match(params map[string]string) (RouteMatch, error) {
 	return rm, nil
 }
 
-// bindParams returns a copy of the input template v with every
-// {"$param": name} object replaced by params[name].
-func bindParams(v any, params map[string]string) (any, error) {
+// bindRefs returns a copy of the input template v with every
+// {"$param": name} object replaced by params[name] and every
+// {"$search": name} by query.Get(name).
+func bindRefs(v any, params map[string]string, query url.Values) (any, error) {
 	switch t := v.(type) {
 	case map[string]any:
-		if name, ok := paramRefName(t); ok {
+		if name, ok := refName(t, "$param"); ok {
 			val, found := params[name]
 			if !found {
 				return nil, fmt.Errorf("%w: %q", ErrMissingParam, name)
 			}
 			return val, nil
 		}
+		if name, ok := refName(t, "$search"); ok {
+			return query.Get(name), nil
+		}
 		out := make(map[string]any, len(t))
 		for k, child := range t {
-			b, err := bindParams(child, params)
+			b, err := bindRefs(child, params, query)
 			if err != nil {
 				return nil, err
 			}
@@ -285,7 +303,7 @@ func bindParams(v any, params map[string]string) (any, error) {
 	case []any:
 		out := make([]any, len(t))
 		for i, child := range t {
-			b, err := bindParams(child, params)
+			b, err := bindRefs(child, params, query)
 			if err != nil {
 				return nil, err
 			}
@@ -297,9 +315,10 @@ func bindParams(v any, params map[string]string) (any, error) {
 	}
 }
 
-// paramRefName reports whether obj is a {"$param": name} reference.
-func paramRefName(obj map[string]any) (string, bool) {
-	ref, ok := obj["$param"]
+// refName reports whether obj is a {kind: name} reference, where kind is
+// "$param" or "$search".
+func refName(obj map[string]any, kind string) (string, bool) {
+	ref, ok := obj[kind]
 	if !ok || len(obj) != 1 {
 		return "", false
 	}

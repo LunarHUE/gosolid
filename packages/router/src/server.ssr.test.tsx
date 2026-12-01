@@ -2,7 +2,7 @@ import type { JSX } from "@solidjs/web";
 import { describe, expect, it } from "vitest";
 import type { ClientRoute, RouteModule } from "./router.js";
 import { createServerEntry, Head, Outlet, Scripts, type ClientAssets, type RenderRequest, type ServerHost } from "./server.js";
-import { cap, defineData, param, type JsonValue } from "./index.js";
+import { cap, defineData, param, search, type JsonValue } from "./index.js";
 import type { Machine } from "./fixtures/app.js";
 
 const machine: RouteModule = {
@@ -83,6 +83,35 @@ describe("createServerEntry", () => {
     expect(html).toContain('<script type="module" src="/_client/assets/entry-client-abc.js"></script>');
     expect(html).toMatch(/<title[^>]*>Machine<\/title>/);
     expect(html).toMatch(/<div id="app"><main[^>]*><h1[^>]*class="hostname"[^>]*>m1\.lab<\/h1><\/main><\/div>/);
+  });
+
+  it("loads each layout's data with the page's, reads the query, and gives each its own keys", async () => {
+    const h = host();
+    const orgLayout: RouteModule = {
+      default: (props: { readonly data: { readonly org: { data(): Machine | undefined } }; readonly children?: JSX.Element }) => (
+        <section class="org" data-keys={Object.keys(props.data).join(",")}>
+          {props.data.org.data()?.hostname}
+          {props.children}
+        </section>
+      ),
+      data: defineData({ org: cap("machine.get", { id: search("org") }) }),
+    };
+    const list: RouteModule = {
+      default: (props: { readonly data: { readonly [key: string]: unknown } }) => <p class="keys">{Object.keys(props.data).join(",")}</p>,
+      data: defineData({ list: cap("machine.search", { q: search("q"), page: param("id"), limit: 5 }) }),
+    };
+    const table: readonly ClientRoute[] = [{ id: "/machines/[id]", path: "/machines/{id}", layouts: [layout, orgLayout], page: list }];
+    createServerEntry({ routes: table, assets, host: h.host })(request("/machines/m1?q=gpu&org=o1&tab=logs"));
+    const html = await h.html;
+    expect(h.fetches).toEqual([
+      ["machine.get", { id: "o1" }],
+      ["machine.search", { q: "gpu", page: "m1", limit: 5 }],
+    ]);
+    expect(html).toMatch(/<section[^>]*data-keys="org"[^>]*>(<!--\$-->)?m1\.lab/);
+    expect(html).toMatch(/<p[^>]*class="keys"[^>]*>list<\/p>/);
+    // The client finds the values under the path plus the params the data reads.
+    expect(html).toContain('"solidgo:data:/machines/m1?org=o1&q=gpu"');
+    expect(html).toContain('"$layout[1].org"');
   });
 
   it("renders the not-found route for a path nothing matches", async () => {

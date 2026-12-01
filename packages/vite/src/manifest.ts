@@ -12,10 +12,15 @@ export interface ParamRef {
   readonly $param: string;
 }
 
+/** Stands for a query param in a capability's input. */
+export interface SearchRef {
+  readonly $search: string;
+}
+
 /** One `data` entry of a route: which capability loads it, and with what input. */
 export interface DataDescriptor {
   readonly capability: string;
-  readonly input: { readonly [key: string]: JsonValue | ParamRef };
+  readonly input: { readonly [key: string]: JsonValue | ParamRef | SearchRef };
 }
 
 /** One route in routes.json. */
@@ -26,6 +31,7 @@ export interface RouteEntry {
   readonly module: string;
   readonly layouts: readonly string[];
   readonly meta: { readonly [middleware: string]: JsonValue };
+  /** The page's keys, and each layout's as `$layout[i].key`. */
   readonly data: { readonly [key: string]: DataDescriptor };
 }
 
@@ -59,7 +65,8 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 
 /**
  * A copy of `value` as JSON, or an error naming `where` if it holds anything
- * JSON can't. With `params`, every `{ $param }` must name one of them.
+ * JSON can't. With `params`, every `{ $param }` must name one of them, and a
+ * `{ $search }` passes through.
  */
 function toJson(value: unknown, where: string, params?: readonly string[]): JsonValue {
   if (value === null || typeof value === "string" || typeof value === "boolean") return value;
@@ -78,6 +85,11 @@ function toJson(value: unknown, where: string, params?: readonly string[]): Json
       }
       return { $param: ref };
     }
+    const query = value.$search;
+    if (params !== undefined && keys.length === 1 && typeof query === "string") {
+      if (query === "") throw new Error(`solidgo: ${where} reads a search param with an empty name.`);
+      return { $search: query };
+    }
     // fromEntries defines keys as own properties, so "__proto__" stays a plain key.
     return Object.fromEntries(keys.map((key) => [key, toJson(value[key], `${where}.${key}`, params)]));
   }
@@ -94,12 +106,15 @@ function readMeta(module: string, meta: unknown, into: Map<string, JsonValue>): 
   }
 }
 
-function readData(module: string, data: unknown, params: readonly string[]): Record<string, DataDescriptor> {
-  if (data === undefined) return {};
+// `prefix` goes before each key in routes.json: "" for the page, `$layout[i].`
+// for the layout at index i.
+function readData(module: string, data: unknown, params: readonly string[], prefix = ""): [string, DataDescriptor][] {
+  if (data === undefined) return [];
   if (!isRecord(data)) throw new Error(`solidgo: ${module}: export data must be a plain object.`);
-  const entries = Object.entries(data).map(([key, descriptor]): [string, DataDescriptor] => {
+  return Object.entries(data).map(([key, descriptor]): [string, DataDescriptor] => {
     const where = `${module}: data.${key}`;
     if (key === "") throw new Error(`solidgo: ${module}: data has an empty key.`);
+    if (key.startsWith("$")) throw new Error(`solidgo: ${where}: keys starting with "$" are reserved.`);
     if (!isRecord(descriptor) || typeof descriptor.capability !== "string" || !isRecord(descriptor.input)) {
       throw new Error(`solidgo: ${where} must be { capability, input }, as cap() returns.`);
     }
@@ -107,19 +122,25 @@ function readData(module: string, data: unknown, params: readonly string[]): Rec
       throw new Error(`solidgo: ${where}: "${descriptor.capability}" is not a valid capability name.`);
     }
     const input = Object.entries(descriptor.input).map(([field, value]) => [field, toJson(value, `${where}.input.${field}`, params)] as const);
-    return [key, { capability: descriptor.capability, input: Object.fromEntries(input) }];
+    return [prefix + key, { capability: descriptor.capability, input: Object.fromEntries(input) }];
   });
-  return Object.fromEntries(entries);
 }
 
 function routeEntry(route: ScannedRoute, readModule: ReadRouteModule): RouteEntry {
   // Layouts give their meta to every route under them. An inner layout, and
-  // then the page, overrides an outer one key by key.
+  // then the page, overrides an outer one key by key. Each layout's data
+  // keeps keys of its own, as `$layout[i].key`.
   const meta = new Map<string, JsonValue>();
-  for (const layout of route.layouts) readMeta(layout, readModule(layout)?.meta, meta);
+  const data: [string, DataDescriptor][] = [];
+  route.layouts.forEach((layout, i) => {
+    const exports = readModule(layout);
+    readMeta(layout, exports?.meta, meta);
+    data.push(...readData(layout, exports?.data, route.params, `$layout[${i}].`));
+  });
   // The server never loads a page.client module, so it adds no meta or data.
   const page = route.clientOnly === true ? undefined : readModule(route.module);
   readMeta(route.module, page?.meta, meta);
+  data.push(...readData(route.module, page?.data, route.params));
   return {
     id: route.id,
     path: route.path,
@@ -127,13 +148,14 @@ function routeEntry(route: ScannedRoute, readModule: ReadRouteModule): RouteEntr
     module: route.module,
     layouts: route.layouts,
     meta: Object.fromEntries(meta),
-    data: readData(route.module, page?.data, route.params),
+    data: Object.fromEntries(data),
   };
 }
 
 /**
  * Builds routes.json from scanned routes. `readModule` gives each page's and
- * layout's `meta` and `data` exports. Without it every route has empty `meta`
+ * layout's `meta` and `data` exports. A layout's data goes in the data of
+ * every route under it, as `$layout[i].key`. Without it every route has empty `meta`
  * and `data`. Throws if an export holds something routes.json can't carry,
  * such as a function, or a `param()` the route doesn't have.
  */

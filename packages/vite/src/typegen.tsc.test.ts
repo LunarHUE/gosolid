@@ -18,6 +18,8 @@ export interface Viewer { readonly email: string }
 declare module "@lunarhue/solidgo" {
   interface ServerCapabilities {
     "machine.get": { input: { id: string }; output: { hostname: string } };
+    "machine.list": { input: { q: string; page?: string; limit: number }; output: { hostname: string }[] };
+    "org.list": { input: { tab?: string }; output: { name: string }[] };
   }
   interface ServerMiddleware {
     // Shaped like a rule-narrowed entry from solidgo gen.
@@ -46,10 +48,32 @@ import type { LayoutProps } from "./$types";
 export default (props: LayoutProps) => props.children;
 `,
   "src/routes/(authed)/layout.ts": `
-import { defineMeta } from "@lunarhue/solidgo";
+import { cap, defineData, defineMeta, search } from "@lunarhue/solidgo";
 import type { LayoutProps } from "./$types";
 export const meta = defineMeta({ auth: { session: "required" } });
-export default (props: LayoutProps) => props.context.auth.viewer.email;
+export const data = defineData({ orgs: cap("org.list", { tab: search("tab") }) });
+export default (props: LayoutProps) => {
+  const names: string[] | undefined = props.data.orgs.data()?.map((org) => org.name);
+  // @ts-expect-error the page's keys belong to the page
+  const summary = props.data.summary;
+  return [props.context.auth.viewer.email, names, summary, props.children].join(" ");
+};
+`,
+  "src/routes/(authed)/machines/page.ts": `
+import { cap, defineData, search } from "@lunarhue/solidgo";
+import type { PageProps } from "./$types";
+export const data = defineData({ list: cap("machine.list", { q: search("q"), page: search("page"), limit: 20 }) });
+export default (props: PageProps) => {
+  const hostnames: string[] | undefined = props.data.list.data()?.map((machine) => machine.hostname);
+  // @ts-expect-error the layout's keys belong to the layout
+  const orgs = props.data.orgs;
+  return [hostnames, orgs].join(" ");
+};
+`,
+  "src/routes/(authed)/machines/bad.ts": `
+import { cap, search } from "@lunarhue/solidgo";
+// @ts-expect-error limit is a number, so a search param can't fill it
+export const bad = cap("machine.list", { q: "x", limit: search("limit") });
 `,
   "src/routes/(authed)/machines/[id]/page.ts": `
 import * as v from "valibot";
@@ -129,6 +153,7 @@ import type { RouteRegistry } from "@lunarhue/solidgo";
 export const id: RouteRegistry["/machines/[id]"]["params"] = { id: "m1" };
 export const tab: RouteRegistry["/machines/[id]"]["search"]["tab"] = "logs";
 export const none: RouteRegistry["/login"]["params"] = {};
+export const list: RouteRegistry["/machines"]["params"] = {};
 export const term: RouteRegistry["/terminal/[id]"]["params"] = { id: "t1" };
 // @ts-expect-error the route needs an id
 export const missing: RouteRegistry["/machines/[id]"]["params"] = {};
@@ -144,7 +169,7 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
 const root = mkdtempSync(join(packageDir, ".typegen-tsc-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-it("generates types that tsc accepts, with context from the layout chain", () => {
+it("generates types that tsc accepts, with context from the layout chain and each layout's own data", () => {
   for (const [file, source] of Object.entries(app)) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
     writeFileSync(join(root, file), source);

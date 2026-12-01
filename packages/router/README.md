@@ -19,6 +19,22 @@ export const data = defineData({
 });
 ```
 
+`param("id")` stands for the matched route param. `search("page")` stands for the `page` query param of the URL, its first value or `""`, so `cap("machine.list", { page: search("page") })` loads `/machines?page=2` with `{ page: "2" }`. Either fits any string field of the input, optional ones included. A route whose data reads `search()` params loads again when one of them changes; any other query param, such as a client-side filter, never reaches `/_data`.
+
+A `layout.tsx` can export `data` too. The layout gets reads of its own keys as `props.data`, apart from the page's, and Go loads them side by side with the page's on a cold load and on `/_data`. Moving between routes under the same layout keeps its data: the router seeds the new route with the values it has and asks `/_data` to skip that layout. A change to the layout's params or `search()` inputs loads it again, and so do `useRevalidator()` and a Go restart in dev.
+
+```tsx
+// src/routes/(authed)/orgs/[org]/layout.tsx
+import { cap, defineData, param } from "@lunarhue/solidgo";
+import type { LayoutProps } from "./$types";
+
+export const data = defineData({ org: cap("org.get", { id: param("org") }) });
+
+export default function OrgLayout(props: LayoutProps) {
+  return <nav>{props.data.org.data()?.name}{props.children}</nav>;
+}
+```
+
 `cap` only accepts capabilities the Go app registered, with the input types Go declared. `go generate` writes those into `capabilities.gen.ts` by augmenting `ServerCapabilities` and `ServerMiddleware`. Apps add their own route metadata by augmenting `AppMeta`:
 
 ```ts

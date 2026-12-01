@@ -10,9 +10,9 @@ import { createComponent, createContext, merge, useContext, type Component } fro
 import { createSharedDataCache } from "./cache.js";
 import { createMemoryHistory } from "./history.js";
 import type { JsonValue } from "./index.js";
-import { BUILD_ID_META, resolveInput } from "./internal.js";
+import { BUILD_ID_META, dataSearch, resolveInput, routeData, type Descriptors } from "./internal.js";
 import { matchRoutes, notFoundRoute } from "./match.js";
-import { preloadRoutes, RouterProvider, RouterView, type ClientRoute } from "./router.js";
+import { preloadRoutes, RouterProvider, RouterView, type ClientRoute, type RouteModuleSource } from "./router.js";
 
 export { BUILD_ID_META } from "./internal.js";
 
@@ -173,6 +173,8 @@ function DefaultRoot(): JSX.Element {
 }
 
 const pathOf = (path: string): string => path.replace(/[?#].*$/s, "");
+const searchOf = (url: string): string => /^[^?#]*(\?[^#]*)?/s.exec(url)?.[1] ?? "";
+const dataOf = (source: RouteModuleSource | undefined): Descriptors | undefined => (typeof source === "object" ? source.data : undefined);
 
 /**
  * Installs `__render` on the host for Go's QuickJS runtime, and returns it.
@@ -194,17 +196,20 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
     let routes = options.routes;
     for (const path of paths) routes = await preloadRoutes(routes, path);
 
+    // The page's and its layouts' loaders all start at once. The view on the
+    // request's own path reads the request's query; the cache key is the one
+    // the view computes, its path plus the query params the data reads.
     const cache = createSharedDataCache();
     for (const path of paths) {
       const found = matchRoutes(routes, path);
       if (found === undefined) continue;
-      const { page } = found.route;
-      const data = found.route.data ?? (typeof page === "function" ? undefined : page.data);
+      const search = path === pathOf(req.url) ? searchOf(req.url) : "";
+      const data = routeData(found.route.data ?? dataOf(found.route.page), (found.route.layouts ?? []).map(dataOf));
       const fetches: Record<string, Promise<JsonValue>> = {};
-      for (const [key, descriptor] of Object.entries(data ?? {})) {
-        fetches[key] = host["__goFetch"](descriptor.capability, resolveInput(descriptor, found.params));
+      for (const [key, descriptor] of Object.entries(data)) {
+        fetches[key] = host["__goFetch"](descriptor.capability, resolveInput(descriptor, found.params, search));
       }
-      cache.stream(path, fetches);
+      cache.stream(path + dataSearch(data, search), fetches);
     }
 
     const first = paths[0] ?? "/";

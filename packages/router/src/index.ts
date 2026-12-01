@@ -81,11 +81,20 @@ export interface ParamRef<Name extends string = string> {
   readonly $param: Name;
 }
 
-/** One `data` entry of a route: which capability loads it, and with what input. */
+/** Stands for the URL's query param `Name` in a capability's input: its first value, or `""` without one. */
+export interface SearchRef<Name extends string = string> {
+  readonly $search: Name;
+}
+
+/**
+ * One `data` entry of a route: which capability loads it, and with what input.
+ * In routes.json, a layout's keys are `$layout[i].key`, `i` being its index in
+ * `layouts`; keys starting with `$` are otherwise reserved.
+ */
 export interface DataDescriptor {
   readonly capability: string;
-  /** A ParamRef is replaced by the matched param. Anything else is sent as it is. */
-  readonly input: { readonly [key: string]: JsonValue | ParamRef };
+  /** A ParamRef is replaced by the matched param and a SearchRef by the query param. Anything else is sent as it is. */
+  readonly input: { readonly [key: string]: JsonValue | ParamRef | SearchRef };
 }
 
 /** One route in routes.json. */
@@ -196,8 +205,10 @@ export type CapabilityOutput<Name extends CapabilityName> = ServerCapabilities[N
   ? O
   : never;
 
-/** A capability's input, where a string field may come from a route param instead. */
-export type BoundInput<Input> = { readonly [Key in keyof Input]: Input[Key] extends string ? Input[Key] | ParamRef : Input[Key] };
+/** A capability's input, where a string field, optional or not, may come from a route param or a query param instead. */
+export type BoundInput<Input> = {
+  readonly [Key in keyof Input]: Exclude<Input[Key], undefined> extends string ? Input[Key] | ParamRef | SearchRef : Input[Key];
+};
 
 /** A call to a capability, as declared in a route's `data`. */
 export interface CapabilityRef<Name extends CapabilityName = CapabilityName> extends DataDescriptor {
@@ -221,7 +232,7 @@ export function defineData<const Data extends { readonly [key: string]: Capabili
 
 /** Declares a call to the Go capability `name`. */
 export function cap<Name extends CapabilityName>(name: Name, input: BoundInput<CapabilityInput<Name>>): CapabilityRef<Name> {
-  // BoundInput of a JSON-shaped capability input is JSON plus ParamRefs.
+  // BoundInput of a JSON-shaped capability input is JSON plus ParamRefs and SearchRefs.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   return { capability: name, input: input as DataDescriptor["input"] };
 }
@@ -229,6 +240,16 @@ export function cap<Name extends CapabilityName>(name: Name, input: BoundInput<C
 /** Stands for the matched route param `name` in a capability's input. */
 export function param<const Name extends string>(name: Name): ParamRef<Name> {
   return { $param: name };
+}
+
+/**
+ * Stands for the URL's query param `name` in a capability's input, so
+ * `cap("machine.list", { page: search("page") })` loads `/machines?page=2`
+ * with `{ page: "2" }`. A route that reads one loads its data again when that
+ * param changes; other query params stay on the client.
+ */
+export function search<const Name extends string>(name: Name): SearchRef<Name> {
+  return { $search: name };
 }
 
 // ---------------------------------------------------------------------------

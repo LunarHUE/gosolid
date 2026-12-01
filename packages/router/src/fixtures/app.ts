@@ -13,6 +13,10 @@ declare module "../index.js" {
   interface ServerCapabilities {
     readonly "machine.get": { readonly input: { readonly id: string }; readonly output: Machine };
     readonly "machine.list": { readonly input: { readonly limit: number }; readonly output: readonly Machine[] };
+    readonly "machine.search": {
+      readonly input: { readonly q: string; readonly page?: string; readonly limit: number };
+      readonly output: readonly Machine[];
+    };
   }
 
   interface ServerMiddleware {

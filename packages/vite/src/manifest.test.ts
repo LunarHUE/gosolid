@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
 import {
   param,
+  search,
   type DataDescriptor,
   type JsonValue,
   type ParamRef,
   type RouteEntry,
   type RouteManifest,
+  type SearchRef,
 } from "@lunarhue/solidgo";
 import * as v from "valibot";
 import { describe, expect, it } from "vitest";
@@ -18,9 +20,15 @@ const json: v.GenericSchema<JsonValue> = v.lazy(() =>
   v.union([v.string(), v.number(), v.boolean(), v.null(), v.array(json), v.record(v.string(), json)]),
 );
 const paramRef: v.GenericSchema<ParamRef> = v.strictObject({ $param: v.string() });
+const searchRef: v.GenericSchema<SearchRef> = v.strictObject({ $search: v.pipe(v.string(), v.nonEmpty()) });
+const dataKey = v.pipe(
+  v.string(),
+  v.nonEmpty(),
+  v.check((key) => !key.startsWith("$") || /^\$layout\[(?:0|[1-9]\d*)\]\../s.test(key)),
+);
 const descriptor: v.GenericSchema<DataDescriptor> = v.strictObject({
   capability: v.string(),
-  input: v.record(v.string(), v.union([paramRef, json])),
+  input: v.record(v.string(), v.union([paramRef, searchRef, json])),
 });
 const routeEntry: v.GenericSchema<RouteEntry> = v.strictObject({
   id: v.string(),
@@ -29,7 +37,7 @@ const routeEntry: v.GenericSchema<RouteEntry> = v.strictObject({
   module: v.string(),
   layouts: v.array(v.string()),
   meta: v.record(v.string(), json),
-  data: v.record(v.string(), descriptor),
+  data: v.record(dataKey, descriptor),
 });
 const manifestSchema: v.GenericSchema<RouteManifest> = v.strictObject({ version: v.literal(1), routes: v.array(routeEntry) });
 
@@ -37,10 +45,12 @@ const contract: unknown = JSON.parse(readFileSync(new URL("../../../contract/rou
 
 const modules = (entries: Readonly<Record<string, RouteModuleExports>>) => (module: string) => entries[module];
 
-const appFiles = ["page.tsx", "layout.tsx", "(authed)/layout.tsx", "(authed)/machines/[id]/page.tsx"];
+const appFiles = ["page.tsx", "layout.tsx", "(authed)/layout.tsx", "(authed)/machines/[id]/page.tsx", "(authed)/orgs/layout.tsx", "(authed)/orgs/page.tsx"];
 const appModules = modules({
   "src/routes/(authed)/layout.tsx": { meta: { auth: { session: "required" } } },
   "src/routes/(authed)/machines/[id]/page.tsx": { data: { summary: { capability: "machine.get", input: { id: param("id") } } } },
+  "src/routes/(authed)/orgs/layout.tsx": { data: { orgs: { capability: "org.list", input: {} } } },
+  "src/routes/(authed)/orgs/page.tsx": { data: { members: { capability: "org.members", input: { page: search("page") } } } },
 });
 
 const withoutIds = (m: RouteManifest) => m.routes.map((route) => ({ ...route, id: "" }));
@@ -53,7 +63,7 @@ describe("buildRouteManifest", () => {
     const manifest = buildRouteManifest(routesFromFiles(appFiles, "src/routes"), appModules);
     const fixture = v.parse(manifestSchema, contract);
     expect(withoutIds(manifest)).toEqual(withoutIds(fixture));
-    expect(manifest.routes.map((route) => route.id)).toEqual(["/", "/machines/[id]"]);
+    expect(manifest.routes.map((route) => route.id)).toEqual(["/", "/machines/[id]", "/orgs"]);
   });
 
   it("passes the contract schema", () => {
@@ -91,18 +101,22 @@ describe("buildRouteManifest", () => {
     });
   });
 
-  it("takes data from the page only", () => {
-    const scanned = routesFromFiles(["layout.tsx", "page.tsx"], "src/routes");
+  it("gives each layout's data keys of its own, $layout[i].key", () => {
+    const scanned = routesFromFiles(["layout.tsx", "[org]/layout.tsx", "[org]/page.tsx"], "src/routes");
     const manifest = buildRouteManifest(
       scanned,
       modules({
         "src/routes/layout.tsx": { data: { viewer: { capability: "viewer.get", input: {} } } },
-        "src/routes/page.tsx": { data: { fleet: { capability: "fleet.list", input: { limit: 20, tags: ["a"], nested: { x: null } } } } },
+        "src/routes/[org]/layout.tsx": { data: { viewer: { capability: "org.get", input: { id: param("org"), tab: search("tab") } } } },
+        "src/routes/[org]/page.tsx": { data: { fleet: { capability: "fleet.list", input: { limit: 20, tags: ["a"], nested: { x: null } } } } },
       }),
     );
     expect(manifest.routes[0]?.data).toEqual({
+      "$layout[0].viewer": { capability: "viewer.get", input: {} },
+      "$layout[1].viewer": { capability: "org.get", input: { id: { $param: "org" }, tab: { $search: "tab" } } },
       fleet: { capability: "fleet.list", input: { limit: 20, tags: ["a"], nested: { x: null } } },
     });
+    expect(v.parse(manifestSchema, manifest)).toEqual(manifest);
   });
 
   it("takes meta from the layouts alone for a page.client route, and never reads the page", () => {
@@ -118,7 +132,7 @@ describe("buildRouteManifest", () => {
 
   it("writes the same bytes for the same routes", () => {
     const one = serializeRouteManifest(buildRouteManifest(routesFromFiles(appFiles, "src/routes"), appModules));
-    const two = serializeRouteManifest(buildRouteManifest(routesFromFiles(["(authed)/machines/[id]/page.tsx", "(authed)/layout.tsx", "layout.tsx", "page.tsx"], "src/routes"), appModules));
+    const two = serializeRouteManifest(buildRouteManifest(routesFromFiles(["(authed)/orgs/page.tsx", "(authed)/machines/[id]/page.tsx", "(authed)/layout.tsx", "layout.tsx", "(authed)/orgs/layout.tsx", "page.tsx"], "src/routes"), appModules));
     expect(two).toBe(one);
     expect(one.endsWith("}\n")).toBe(true);
   });
@@ -142,6 +156,23 @@ describe("buildRouteManifest errors", () => {
     expect(() =>
       build(["[org]/page.tsx"], { data: { x: { capability: "x.get", input: { id: { $param: "id" } } } } }, "src/routes/[org]/page.tsx"),
     ).toThrow("but the route has the params org.");
+  });
+
+  it("refuses a layout $param the route doesn't have", () => {
+    const scanned = routesFromFiles(["layout.tsx", "page.tsx"], "src/routes");
+    const exports = { data: { org: { capability: "org.get", input: { id: { $param: "org" } } } } };
+    expect(() => buildRouteManifest(scanned, modules({ "src/routes/layout.tsx": exports }))).toThrow(
+      'src/routes/layout.tsx: data.org.input.id refers to the param "org", but the route has no params.',
+    );
+  });
+
+  it("refuses reserved keys and empty search names", () => {
+    expect(() => build(["page.tsx"], { data: { $x: { capability: "x.get", input: {} } } })).toThrow(
+      'src/routes/page.tsx: data.$x: keys starting with "$" are reserved.',
+    );
+    expect(() => build(["page.tsx"], { data: { x: { capability: "x.get", input: { q: { $search: "" } } } } })).toThrow(
+      "data.x.input.q reads a search param with an empty name",
+    );
   });
 
   it("refuses a $param on the not-found route", () => {

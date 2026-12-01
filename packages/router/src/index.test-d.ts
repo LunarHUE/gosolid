@@ -6,6 +6,7 @@ import {
   defineData,
   defineMeta,
   param,
+  search,
   type CapabilityRef,
   type DataError,
   type DataErrorCode,
@@ -16,6 +17,7 @@ import {
   type InferSearch,
   type JsonValue,
   type ParamRef,
+  type SearchRef,
 } from "./index.js";
 
 describe("cap", () => {
@@ -28,6 +30,17 @@ describe("cap", () => {
     cap("machine.get", { id: 1 });
     // @ts-expect-error limit is a number, so a param can't fill it
     cap("machine.list", { limit: param("limit") });
+  });
+
+  it("takes search params for string fields, optional ones included", () => {
+    expectTypeOf(search("page")).toEqualTypeOf<SearchRef<"page">>();
+    expectTypeOf(cap("machine.search", { q: search("q"), page: search("page"), limit: 20 })).toEqualTypeOf<
+      CapabilityRef<"machine.search">
+    >();
+    cap("machine.search", { q: param("q"), limit: 20 });
+    cap("machine.get", { id: search("id") });
+    // @ts-expect-error limit is a number, so a search param can't fill it
+    cap("machine.search", { q: "x", limit: search("limit") });
   });
 });
 

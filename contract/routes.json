@@ -25,6 +25,26 @@
           "input": { "id": { "$param": "id" } }
         }
       }
+    },
+    {
+      "id": "orgs",
+      "path": "/orgs",
+      "params": [],
+      "module": "src/routes/(authed)/orgs/page.tsx",
+      "layouts": ["src/routes/layout.tsx", "src/routes/(authed)/layout.tsx", "src/routes/(authed)/orgs/layout.tsx"],
+      "meta": {
+        "auth": { "session": "required" }
+      },
+      "data": {
+        "$layout[2].orgs": {
+          "capability": "org.list",
+          "input": {}
+        },
+        "members": {
+          "capability": "org.members",
+          "input": { "page": { "$search": "page" } }
+        }
+      }
     }
   ]
 }
