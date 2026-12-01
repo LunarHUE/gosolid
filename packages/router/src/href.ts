@@ -4,6 +4,7 @@
 //
 // Pure TypeScript: no Solid, no DOM, safe to run anywhere.
 import type { RouteRegistry } from "./index.js";
+import { formatQuery, type QueryPair } from "./query.js";
 
 /** The id of a route in RouteRegistry, such as `/machines/[id]`. */
 export type RouteId = Extract<keyof RouteRegistry, string>;
@@ -47,14 +48,14 @@ function encodeParam(route: string, name: string, value: unknown, splat: boolean
   return splat ? text.split("/").map(encodeURIComponent).join("/") : encodeURIComponent(text);
 }
 
-export function appendSearch(query: URLSearchParams, key: string, value: unknown): void {
+export function appendSearch(query: QueryPair[], key: string, value: unknown): void {
   if (value === undefined || value === null) return;
   if (Array.isArray(value)) {
     for (const item of value) appendSearch(query, key, item);
   } else if (typeof value === "object") {
-    query.append(key, JSON.stringify(value));
+    query.push([key, JSON.stringify(value)]);
   } else if (typeof value === "string" || typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
-    query.append(key, String(value));
+    query.push([key, String(value)]);
   }
 }
 
@@ -64,9 +65,9 @@ export function buildHref(route: string, options: UntypedHrefOptions = {}): stri
   const path = route.replace(/\[(\.\.\.)?([^\]]+)\]/g, (_, splat: string | undefined, name: string) =>
     encodeParam(route, name, params[name], splat !== undefined),
   );
-  const query = new URLSearchParams();
+  const query: QueryPair[] = [];
   for (const [key, value] of Object.entries(options.search ?? {})) appendSearch(query, key, value);
-  const search = query.toString();
+  const search = formatQuery(query);
   const hash = options.hash === undefined || options.hash === "" ? "" : options.hash.startsWith("#") ? options.hash : `#${options.hash}`;
   return path + (search === "" ? "" : `?${search}`) + hash;
 }

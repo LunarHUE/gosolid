@@ -32,6 +32,7 @@ import { applyHead, headTags, type HeadDescriptor } from "./head.js";
 import { appendSearch, buildHref, type HrefArgs, type HrefOptions, type RouteId, type UntypedHrefOptions } from "./href.js";
 import type { DataDescriptor, DataRead, JsonValue, ParamRef } from "./index.js";
 import { compareSpecificity, compilePattern, matchPattern } from "./match.js";
+import { formatQuery, parseQuery, resolvePath } from "./query.js";
 
 export {
   createSharedDataCache,
@@ -197,7 +198,7 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
       return undefined;
     },
     async preload(path) {
-      const { pathname } = new URL(path, "http://solidgo.invalid");
+      const { pathname } = resolvePath(path, "/");
       const found = router.match(pathname);
       if (found === undefined) return;
       cache.prefetch(pathname);
@@ -285,7 +286,7 @@ function resolveInput(descriptor: DataDescriptor, params: { readonly [name: stri
 
 function searchObject(search: string): Record<string, string | string[]> {
   const out: Record<string, string | string[]> = {};
-  for (const [key, value] of new URLSearchParams(search)) {
+  for (const [key, value] of parseQuery(search)) {
     const existing = out[key];
     if (existing === undefined) out[key] = value;
     else if (Array.isArray(existing)) existing.push(value);
@@ -615,10 +616,9 @@ export function useSearchParam<const Schema extends GenericSchema>(
   const write: SetSearchParam<Schema> = (value, options) => {
     const { history } = view();
     const { pathname, search, hash, state } = history.location();
-    const query = new URLSearchParams(search);
-    query.delete(key);
+    const query = parseQuery(search).filter(([name]) => name !== key);
     appendSearch(query, key, value);
-    const text = query.toString();
+    const text = formatQuery(query);
     const to = pathname + (text === "" ? "" : `?${text}`) + hash;
     return options?.push === true ? history.push(to) : history.replace(to, state);
   };

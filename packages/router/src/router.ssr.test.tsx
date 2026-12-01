@@ -168,6 +168,30 @@ describe("head and hydration on the server", () => {
   });
 });
 
+describe("rendering in QuickJS", () => {
+  it("renders without URL or URLSearchParams, as in QuickJS", () => {
+    const url = globalThis.URL;
+    const params = globalThis.URLSearchParams;
+    Reflect.deleteProperty(globalThis, "URL");
+    Reflect.deleteProperty(globalThis, "URLSearchParams");
+    try {
+      const html = renderToString(() => (
+        <RouterProvider routes={routes} cache={seeded()}>
+          <RouterView history={createMemoryHistory(["/machines/m1?tab=logs#top"])} />
+          <Link to="/machines/[id]" params={{ id: "m2" }} search={{ tab: "logs" }}>
+            m2
+          </Link>
+        </RouterProvider>
+      ));
+      expect(html).toMatch(/dark.*m1.*m1\.lab/);
+      expect(html).toContain('href="/machines/m2?tab=logs"');
+    } finally {
+      globalThis.URL = url;
+      globalThis.URLSearchParams = params;
+    }
+  });
+});
+
 describe("hydration fixture", () => {
   it("writes the page hydration.test.ts adopts", async () => {
     const cache = createSharedDataCache({ fetch: vi.fn<(url: string) => Promise<Response>>() });
