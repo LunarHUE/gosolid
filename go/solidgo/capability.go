@@ -50,50 +50,89 @@ func validName(name string) bool { return nameRE.MatchString(name) }
 
 type capEntry struct {
 	info CapabilityInfo
-	call func(ctx context.Context, input json.RawMessage) (any, error)
+	call func(ctx context.Context, name string, input json.RawMessage, limits Limits) (any, error)
 }
 
 type mwEntry struct {
 	info MiddlewareInfo
-	run  func(ctx context.Context, r *http.Request, params map[string]string, rule json.RawMessage) (Outcome, error)
+	run  func(ctx context.Context, name string, r *http.Request, rule json.RawMessage, limits Limits) (context.Context, error)
 }
 
-// Loader registers a typed read. The route declares it with
-// cap("name", {...}); Go decodes the input into In and JSON-encodes Out.
-// Codegen reflects In and Out into TypeScript types.
-//
-// Loader panics if name is invalid or already registered, the same way
-// http.ServeMux.Handle does.
-func Loader[In, Out any](app *App, name string, fn func(ctx context.Context, in In) (Out, error)) {
-	registerCap(app, name, KindLoader, fn)
+// Endpoint is something [App.Handle] can register: a [*Loader] or a
+// [*Capability]. Make one with [NewLoader], [NewLoaderNoInput] or
+// [NewCapability]. Other packages can't implement it.
+type Endpoint interface {
+	endpoint() capEntry
 }
 
-// Capability registers a protocol-level capability, such as a GraphQL
-// executor, whose output is typed on the TypeScript side. It behaves like
-// [Loader] on the server.
-func Capability[In any](app *App, name string, fn func(ctx context.Context, in In) (json.RawMessage, error)) {
-	registerCap(app, name, KindCapability, fn)
+// Loader is a typed read. The route declares it with cap("name", {...});
+// Go decodes the input into In and JSON-encodes Out. Codegen reflects In
+// and Out into TypeScript types.
+type Loader[In, Out any] struct {
+	fn func(ctx context.Context, in In) (Out, error)
 }
 
-func registerCap[In, Out any](app *App, name string, kind Kind, fn func(context.Context, In) (Out, error)) {
+// NewLoader returns a loader that calls fn. It panics if fn is nil.
+func NewLoader[In, Out any](fn func(ctx context.Context, in In) (Out, error)) *Loader[In, Out] {
 	if fn == nil {
-		panic("solidgo: nil function for capability " + name)
+		panic("solidgo: NewLoader: nil function")
 	}
-	app.addCap(capEntry{
+	return &Loader[In, Out]{fn: fn}
+}
+
+// NewLoaderNoInput returns a loader that takes no input. Its input type is
+// struct{}, so the route passes {} or nothing.
+func NewLoaderNoInput[Out any](fn func(ctx context.Context) (Out, error)) *Loader[struct{}, Out] {
+	if fn == nil {
+		panic("solidgo: NewLoaderNoInput: nil function")
+	}
+	return &Loader[struct{}, Out]{fn: func(ctx context.Context, _ struct{}) (Out, error) { return fn(ctx) }}
+}
+
+func (l *Loader[In, Out]) endpoint() capEntry {
+	if l == nil || l.fn == nil {
+		panic("solidgo: nil Loader")
+	}
+	return newCapEntry(KindLoader, l.fn)
+}
+
+// Capability is a protocol-level endpoint, such as a GraphQL executor,
+// whose output is typed on the TypeScript side. The server treats it like a
+// [Loader].
+type Capability[In any] struct {
+	fn func(ctx context.Context, in In) (json.RawMessage, error)
+}
+
+// NewCapability returns a capability that calls fn. It panics if fn is nil.
+func NewCapability[In any](fn func(ctx context.Context, in In) (json.RawMessage, error)) *Capability[In] {
+	if fn == nil {
+		panic("solidgo: NewCapability: nil function")
+	}
+	return &Capability[In]{fn: fn}
+}
+
+func (c *Capability[In]) endpoint() capEntry {
+	if c == nil || c.fn == nil {
+		panic("solidgo: nil Capability")
+	}
+	return newCapEntry(KindCapability, c.fn)
+}
+
+func newCapEntry[In, Out any](kind Kind, fn func(context.Context, In) (Out, error)) capEntry {
+	return capEntry{
 		info: CapabilityInfo{
-			Name:   name,
 			Kind:   kind,
 			Input:  reflect.TypeFor[In](),
 			Output: reflect.TypeFor[Out](),
 		},
-		call: func(ctx context.Context, raw json.RawMessage) (any, error) {
+		call: func(ctx context.Context, name string, raw json.RawMessage, limits Limits) (any, error) {
 			var in In
-			if err := decodeInput(raw, &in, app.limits); err != nil {
+			if err := decodeInput(raw, &in, limits); err != nil {
 				return nil, fmt.Errorf("%w for %q: %w", ErrBadInput, name, err)
 			}
 			return fn(ctx, in)
 		},
-	})
+	}
 }
 
 // decodeStrict decodes raw into v and rejects unknown fields and trailing
@@ -113,153 +152,60 @@ func decodeStrict(raw json.RawMessage, v any) error {
 	return nil
 }
 
-// MiddlewareReq is what a middleware sees for one request. R is the rule
-// type the route's meta declares, e.g. {session: "required"}.
-type MiddlewareReq[R any] struct {
-	HTTP   *http.Request
-	Params map[string]string
-	Rule   R
+// Interceptor is something [App.Use] can register: a [*Middleware] made
+// with [NewMiddleware]. Other packages can't implement it.
+type Interceptor interface {
+	interceptor() mwEntry
 }
 
-// DecisionKind is the outcome of a middleware.
-type DecisionKind int
-
-// Decision kinds. The zero value is DecisionAllow so an empty Decision lets
-// the request through with a zero context.
-const (
-	DecisionAllow DecisionKind = iota
-	DecisionRedirect
-	DecisionStatus
-)
-
-func (k DecisionKind) String() string {
-	switch k {
-	case DecisionAllow:
-		return "allow"
-	case DecisionRedirect:
-		return "redirect"
-	case DecisionStatus:
-		return "status"
-	default:
-		return fmt.Sprintf("DecisionKind(%d)", int(k))
-	}
-}
-
-// Decision is a middleware result: let the request through with a typed
-// context C, redirect it, or stop it with a status code.
-type Decision[C any] struct {
-	kind     DecisionKind
-	ctx      C
-	location string
-	status   int
-	err      error
-}
-
-// Allow lets the request through. c flows to downstream loaders and to the
-// route group as props.context.<name>.
-func Allow[C any](c C) Decision[C] {
-	return Decision[C]{kind: DecisionAllow, ctx: c}
-}
-
-// Redirect sends the client to location with 302 Found (or a redirect
-// control frame on /_data). location must be a same-origin path such as
-// "/login?next=/x". A target that could leave the origin ("//evil.com",
-// "/\evil.com", "https://...", "javascript:...") or that holds a control
-// character makes the decision invalid: [App.RunMiddleware] returns an error
-// wrapping [ErrBadRedirect] instead of redirecting. Use [ExternalRedirect]
-// for intentional off-origin redirects.
-func Redirect[C any](location string) Decision[C] {
-	return Decision[C]{kind: DecisionRedirect, location: location, status: http.StatusFound, err: validateRedirect(location)}
-}
-
-// ExternalRedirect sends the client to another origin, such as an OAuth
-// identity provider, with 302 Found. rawURL must be an absolute http or
-// https URL with a host, no userinfo and no control characters; anything
-// else makes the decision invalid, as with [Redirect].
-func ExternalRedirect[C any](rawURL string) Decision[C] {
-	return Decision[C]{kind: DecisionRedirect, location: rawURL, status: http.StatusFound, err: validateExternalRedirect(rawURL)}
-}
-
-// Status stops the request with the given HTTP status code.
-func Status[C any](code int) Decision[C] {
-	return Decision[C]{kind: DecisionStatus, status: code}
-}
-
-// Kind reports which constructor made d.
-func (d Decision[C]) Kind() DecisionKind { return d.kind }
-
-// Context returns the value passed to Allow.
-func (d Decision[C]) Context() C { return d.ctx }
-
-// Location returns the redirect target.
-func (d Decision[C]) Location() string { return d.location }
-
-// Err reports why a redirect target was rejected, or nil.
-func (d Decision[C]) Err() error { return d.err }
-
-// StatusCode returns the HTTP status for a redirect or status decision.
-func (d Decision[C]) StatusCode() int { return d.status }
-
-func (d Decision[C]) outcome() (Outcome, error) {
-	o := Outcome{Kind: d.kind, Location: d.location, Status: d.status}
-	switch d.kind {
-	case DecisionAllow:
-		o.Context = d.ctx
-	case DecisionRedirect:
-		if d.location == "" {
-			return Outcome{}, errors.New("redirect with empty location")
-		}
-		if d.err != nil {
-			return Outcome{}, d.err
-		}
-	case DecisionStatus:
-		if d.status < 400 || d.status > 599 {
-			return Outcome{}, fmt.Errorf("status decision needs a 4xx or 5xx code, got %d", d.status)
-		}
-	default:
-		return Outcome{}, fmt.Errorf("unknown decision kind %d", int(d.kind))
-	}
-	return o, nil
-}
-
-// Outcome is a [Decision] with its context type erased, as returned by
-// [App.RunMiddleware].
-type Outcome struct {
-	Kind     DecisionKind
-	Context  any
-	Location string
-	Status   int
-}
-
-// Middleware registers a deterministic Go check (auth, RBAC, tenant) that
-// runs before any loader or render, on both SSR and /_data. R is the rule
-// type routes declare in meta; C is the context it produces.
+// Middleware is a deterministic Go check (auth, RBAC, tenant) that runs
+// before any loader or render, on both SSR and /_data. R is the rule type
+// routes declare in meta; C is the context it produces.
 //
-// Middleware panics if name is invalid or already registered.
-func Middleware[R, C any](app *App, name string, fn func(ctx context.Context, req MiddlewareReq[R]) (Decision[C], error)) {
+// The *Middleware is also the context key for C: when the check passes,
+// downstream loaders read C with [Middleware.FromContext].
+type Middleware[R, C any] struct {
+	fn func(ctx context.Context, r *http.Request, rule R) (C, error)
+}
+
+// NewMiddleware returns a middleware that calls fn. fn lets the request
+// through by returning (c, nil). It stops the request by returning an
+// error: one made by [Redirect], [ExternalRedirect] or [Status], possibly
+// wrapped, or any other error, which fails the request. NewMiddleware
+// panics if fn is nil.
+func NewMiddleware[R, C any](fn func(ctx context.Context, r *http.Request, rule R) (C, error)) *Middleware[R, C] {
 	if fn == nil {
-		panic("solidgo: nil function for middleware " + name)
+		panic("solidgo: NewMiddleware: nil function")
 	}
-	app.addMiddleware(mwEntry{
+	return &Middleware[R, C]{fn: fn}
+}
+
+// FromContext returns the context value m produced for this request, if m
+// ran and let the request through.
+func (m *Middleware[R, C]) FromContext(ctx context.Context) (C, bool) {
+	c, ok := ctx.Value(m).(C)
+	return c, ok
+}
+
+func (m *Middleware[R, C]) interceptor() mwEntry {
+	if m == nil || m.fn == nil {
+		panic("solidgo: nil Middleware")
+	}
+	return mwEntry{
 		info: MiddlewareInfo{
-			Name:    name,
 			Rule:    reflect.TypeFor[R](),
 			Context: reflect.TypeFor[C](),
 		},
-		run: func(ctx context.Context, r *http.Request, params map[string]string, raw json.RawMessage) (Outcome, error) {
+		run: func(ctx context.Context, name string, r *http.Request, raw json.RawMessage, limits Limits) (context.Context, error) {
 			var rule R
-			if err := decodeInput(raw, &rule, app.limits); err != nil {
-				return Outcome{}, fmt.Errorf("%w: rule for middleware %q: %w", ErrBadInput, name, err)
+			if err := decodeInput(raw, &rule, limits); err != nil {
+				return nil, fmt.Errorf("%w: rule for middleware %q: %w", ErrBadInput, name, err)
 			}
-			d, err := fn(ctx, MiddlewareReq[R]{HTTP: r, Params: params, Rule: rule})
+			c, err := m.fn(ctx, r, rule)
 			if err != nil {
-				return Outcome{}, err
+				return nil, fmt.Errorf("solidgo: middleware %q: %w", name, checkControlError(err))
 			}
-			o, err := d.outcome()
-			if err != nil {
-				return Outcome{}, fmt.Errorf("solidgo: middleware %q: %w", name, err)
-			}
-			return o, nil
+			return context.WithValue(ctx, m, c), nil
 		},
-	})
+	}
 }

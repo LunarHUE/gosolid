@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -62,19 +63,19 @@ type AuthCtx struct {
 
 func testApp() *solidgo.App {
 	app := solidgo.New(nil)
-	solidgo.Loader(app, "machine.get", func(context.Context, MachineInput) (Machine, error) {
+	app.Handle("machine.get", solidgo.NewLoader(func(context.Context, MachineInput) (Machine, error) {
 		return Machine{internal: "x"}, nil
-	})
-	solidgo.Loader(app, "fleet.ids", func(context.Context, struct{}) ([]string, error) { return nil, nil })
-	solidgo.Capability(app, "graphql", func(context.Context, struct {
+	}))
+	app.Handle("fleet.ids", solidgo.NewLoaderNoInput(func(context.Context) ([]string, error) { return nil, nil }))
+	app.Handle("graphql", solidgo.NewCapability(func(context.Context, struct {
 		Query     string         `json:"query"`
 		Variables map[string]any `json:"variables,omitempty"`
 	}) (json.RawMessage, error) {
 		return nil, nil
-	})
-	solidgo.Middleware(app, "auth", func(context.Context, solidgo.MiddlewareReq[AuthRule]) (solidgo.Decision[AuthCtx], error) {
-		return solidgo.Allow(AuthCtx{}), nil
-	})
+	}))
+	app.Use("auth", solidgo.NewMiddleware(func(context.Context, *http.Request, AuthRule) (AuthCtx, error) {
+		return AuthCtx{}, nil
+	}))
 	return app
 }
 

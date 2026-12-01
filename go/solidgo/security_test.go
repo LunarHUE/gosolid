@@ -44,7 +44,7 @@ func newGuardedHandler(t *testing.T, opts ...solidgo.Option) (http.Handler, *cou
 	t.Helper()
 	rt := &countingRuntime{}
 	app := solidgo.New(nil, append([]solidgo.Option{solidgo.WithRuntime(rt)}, opts...)...)
-	return app.Handler(), rt
+	return app, rt
 }
 
 func TestIngressURLTooLong(t *testing.T) {
@@ -93,7 +93,7 @@ func TestIngressQueryParamBomb(t *testing.T) {
 
 func TestNosniffHeaders(t *testing.T) {
 	webFS := fstest.MapFS{"client/client.js": {Data: []byte("x")}}
-	h := solidgo.New(webFS).Handler()
+	h := solidgo.New(webFS)
 	for _, target := range []string{"/_data?path=/", "/_client/client.js", "/_client/missing.js"} {
 		if got := serve(t, h, http.MethodGet, target).Header().Get("X-Content-Type-Options"); got != "nosniff" {
 			t.Errorf("%s: X-Content-Type-Options = %q", target, got)
@@ -154,7 +154,7 @@ func TestCallEnforcesLimits(t *testing.T) {
 			t.Errorf("Call %s: err = %v", name, err)
 		}
 		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", http.NoBody)
-		if _, err := app.RunMiddleware(ctx, "auth", r, nil, []byte(input)); !errors.Is(err, solidgo.ErrBadInput) {
+		if _, err := app.RunMiddleware(ctx, "auth", r, []byte(input)); !errors.Is(err, solidgo.ErrBadInput) {
 			t.Errorf("RunMiddleware %s: err = %v", name, err)
 		}
 	}
@@ -207,7 +207,8 @@ func TestValidatePath(t *testing.T) {
 
 func TestRedirectSafety(t *testing.T) {
 	for _, loc := range []string{"/", "/login?next=/machines/m1", "/a#frag", "/a/b?x=https://evil.com"} {
-		if err := solidgo.Redirect[struct{}](loc).Err(); err != nil {
+		var re *solidgo.RedirectError
+		if err := solidgo.Redirect(loc); !errors.As(err, &re) || re.Location != loc {
 			t.Errorf("Redirect(%q): %v", loc, err)
 		}
 	}
@@ -223,13 +224,14 @@ func TestRedirectSafety(t *testing.T) {
 		"/a\tb",
 		"/\x00",
 	} {
-		if err := solidgo.Redirect[struct{}](loc).Err(); !errors.Is(err, solidgo.ErrBadRedirect) {
+		if err := solidgo.Redirect(loc); !errors.Is(err, solidgo.ErrBadRedirect) {
 			t.Errorf("Redirect(%q): err = %v, want ErrBadRedirect", loc, err)
 		}
 	}
 
 	for _, u := range []string{"https://idp.example.com/auth", "http://localhost:8080/cb?state=x"} {
-		if err := solidgo.ExternalRedirect[struct{}](u).Err(); err != nil {
+		var re *solidgo.RedirectError
+		if err := solidgo.ExternalRedirect(u); !errors.As(err, &re) || re.Location != u || !re.External {
 			t.Errorf("ExternalRedirect(%q): %v", u, err)
 		}
 	}
@@ -245,7 +247,7 @@ func TestRedirectSafety(t *testing.T) {
 		"ftp://example.com",
 		"",
 	} {
-		if err := solidgo.ExternalRedirect[struct{}](u).Err(); !errors.Is(err, solidgo.ErrBadRedirect) {
+		if err := solidgo.ExternalRedirect(u); !errors.Is(err, solidgo.ErrBadRedirect) {
 			t.Errorf("ExternalRedirect(%q): err = %v, want ErrBadRedirect", u, err)
 		}
 	}
@@ -253,20 +255,21 @@ func TestRedirectSafety(t *testing.T) {
 
 func TestMiddlewareRejectsOpenRedirect(t *testing.T) {
 	app := solidgo.New(nil)
-	solidgo.Middleware(app, "bad", func(_ context.Context, req solidgo.MiddlewareReq[struct{}]) (solidgo.Decision[struct{}], error) {
-		return solidgo.Redirect[struct{}](req.HTTP.URL.Query().Get("next")), nil
-	})
-	solidgo.Middleware(app, "idp", func(context.Context, solidgo.MiddlewareReq[struct{}]) (solidgo.Decision[struct{}], error) {
-		return solidgo.ExternalRedirect[struct{}]("https://idp.example.com/auth"), nil
-	})
+	app.Use("bad", solidgo.NewMiddleware(func(_ context.Context, r *http.Request, _ struct{}) (struct{}, error) {
+		return struct{}{}, solidgo.Redirect(r.URL.Query().Get("next"))
+	}))
+	app.Use("idp", solidgo.NewMiddleware(func(context.Context, *http.Request, struct{}) (struct{}, error) {
+		return struct{}{}, solidgo.ExternalRedirect("https://idp.example.com/auth")
+	}))
 	ctx := t.Context()
 	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/?next=//evil.com", http.NoBody)
-	if o, err := app.RunMiddleware(ctx, "bad", r, nil, nil); !errors.Is(err, solidgo.ErrBadRedirect) {
-		t.Errorf("open redirect = %+v, %v", o, err)
+	var re *solidgo.RedirectError
+	if _, err := app.RunMiddleware(ctx, "bad", r, nil); !errors.Is(err, solidgo.ErrBadRedirect) || errors.As(err, &re) {
+		t.Errorf("open redirect: err = %v", err)
 	}
-	o, err := app.RunMiddleware(ctx, "idp", r, nil, nil)
-	if err != nil || o.Kind != solidgo.DecisionRedirect || o.Location != "https://idp.example.com/auth" {
-		t.Errorf("external redirect = %+v, %v", o, err)
+	_, err := app.RunMiddleware(ctx, "idp", r, nil)
+	if !errors.As(err, &re) || !re.External || re.Location != "https://idp.example.com/auth" {
+		t.Errorf("external redirect: err = %v", err)
 	}
 }
 
@@ -299,7 +302,7 @@ func TestViewAmplification(t *testing.T) {
 		}
 		return out
 	})
-	h := app.Handler()
+	h := app
 	if rec := serve(t, h, http.MethodGet, "/x?"+strings.Repeat("p=/y&", 20)); rec.Code != http.StatusBadRequest {
 		t.Errorf("21 views = %d", rec.Code)
 	}
