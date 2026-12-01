@@ -9,7 +9,7 @@ Bun process in production.
   that resolves flushes its HTML fragment and hydration data into the same
   response. The browser hydrates from that data and fetches nothing again.
 - **Go capabilities, typed in TypeScript.** You register loaders, middleware
-  and protocol adapters in Go. `go generate` writes `capabilities.gen.ts`, so
+  and protocol adapters in Go. `solidgo gen` writes `capabilities.gen.ts`, so
   a route that asks for `cap("machine.get", { id })` gets Go's input and output
   types. Middleware narrows `props.context` per route group: inside
   `(authed)/`, `props.context.auth.viewer` is a non-null `Viewer`.
@@ -22,59 +22,126 @@ Bun process in production.
 
 [docs/SPEC.md](docs/SPEC.md) is the full V1 design.
 
-## Dev loop
+## Pre-release status
 
-`vite.config.ts` is the only config file and `vite` is the only dev command.
-Give the plugin a `go` option and the Vite dev server runs `solidgo gen`,
-builds your Go package, starts it with `SOLIDGO_DEV` pointing back at Vite,
-and rebuilds it when a `.go` file changes. Open Vite's port: it proxies pages,
-`/_data` and your own routes to Go.
+Nothing is on npm or tagged yet. The Go SDK, codegen, Vite plugin, router and
+three example apps all work end to end, and CI runs them, but the API can
+still change before 0.1. Server actions and mutations wait for v2. V8-isolate
+platforms such as Cloudflare Workers are out of scope: SolidGo targets Linux
+binaries and containers.
+
+## Quickstart
+
+Until the first release, the fastest start is copying
+[examples/basic](examples/basic) out of a checkout. The pieces an app needs:
+
+```sh
+go get github.com/lunarhue/solidgo/go
+bun add @lunarhue/solidgo @solidjs/web solid-js
+bun add -d @lunarhue/solidgo-vite @solidjs/vite-plugin vite
+```
+
+`vite.config.ts` is the only config file. With the `go` option, `vite` runs
+`solidgo gen`, builds and starts the Go server with `SOLIDGO_DEV` pointing back
+at Vite, rebuilds it when a `.go` file changes, and proxies pages, `/_data` and
+your own routes to it. Open Vite's port.
 
 ```ts
 // vite.config.ts
+import solid from "@solidjs/vite-plugin";
+import { solidgo } from "@lunarhue/solidgo-vite";
+import { defineConfig } from "vite";
+
+const addr = "127.0.0.1:8080";
+
 export default defineConfig({
-  plugins: [solidgo({ go: { pkg: "./cmd/web", args: ["--addr", "127.0.0.1:8080"] } })],
+  plugins: [solidgo({ go: { addr, args: ["--addr", addr] } }), solid({ ssr: true })],
 });
 ```
 
+The Go side embeds the Vite build, registers capabilities, and serves the app.
+`*solidgo.App` is an `http.Handler`.
+
+```go
+// main.go
+package main
+
+import (
+	"context"
+	"embed"
+	"flag"
+	"log"
+	"net/http"
+	"os"
+
+	"github.com/lunarhue/solidgo/go/engine/quickjs"
+	"github.com/lunarhue/solidgo/go/solidgo"
+)
+
+// A fresh checkout needs a dist/.gitkeep so this builds before `vite build` runs.
+//
+//go:embed all:dist
+var dist embed.FS
+
+type SiteInfo struct {
+	Name string `json:"name"`
+}
+
+func main() {
+	addr := flag.String("addr", "127.0.0.1:8080", "address to listen on")
+	flag.Parse()
+
+	app, err := solidgo.New(
+		solidgo.WithDist(dist),
+		// `vite` sets SOLIDGO_DEV in dev. Empty in production, where dist is served.
+		solidgo.WithDevProxy(os.Getenv("SOLIDGO_DEV")),
+		solidgo.WithRuntimeFactory(quickjs.Factory(quickjs.Config{})),
+		solidgo.WithLogger(solidgo.LoggerConfig{SetDefault: true}),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	app.Handle("site.info", solidgo.NewLoaderNoInput(func(context.Context) (SiteInfo, error) {
+		return SiteInfo{Name: "Hello from Go"}, nil
+	}))
+
+	log.Fatal(http.ListenAndServe(*addr, app))
+}
+```
+
+A route asks for Go data with `defineData` and `cap`. `solidgo gen` typed
+`site.info` from the Go registration, and the plugin writes `./$types`.
+
+```tsx
+// src/routes/page.tsx
+import { cap, defineData } from "@lunarhue/solidgo";
+import type { PageProps } from "./$types";
+
+export const data = defineData({ site: cap("site.info", {}) });
+
+export default function HomePage(props: PageProps) {
+  return <h1>{props.data.site.data()?.name ?? "Loading…"}</h1>;
+}
+```
+
+Run `vite` for dev. Production is `solidgo gen && vite build && go build`,
+which gives one binary with the client, `ssr.js` and `routes.json` inside.
+
 To run Go yourself, under Delve or `air`, set `go.external` or
 `SOLIDGO_GO_SERVER=http://127.0.0.1:8080`. Vite then proxies to that server
-and still runs codegen, but doesn't build or start Go.
+and still runs codegen, but doesn't build or start Go. The Go CLI has one
+command, `solidgo gen`, which writes `src/capabilities.gen.ts` from the
+package's registrations. It takes `--dir`, `--pkg`, `--out` and `--watch`, and
+reads no config file.
 
-The Go CLI is one command, `solidgo gen`, which writes
-`src/capabilities.gen.ts` from the package's registrations. It takes `--dir`,
-`--pkg`, `--out` and `--watch`, and reads no config file. Production is
-`solidgo gen && vite build && go build`.
+## Examples
 
-## Spike numbers
-
-The design comes out of a spike that passed `go test -race` and 36 headless
-Chromium checks. On that spike:
-
-| Measure | Result |
+| Example | What it shows |
 | --- | --- |
-| Stripped Go binary | 8.47 MB |
-| Warm SSR render of `/` | ~1.8 ms on one core, ~0.255 ms/op across 8 CPUs |
-| JS heap per engine | ~855 KB, ~15-20 MB Go RSS in total |
-| Incremental Go rebuild | ~2.2 s |
-| Client bundle | 74 KB minified, 28.5 KB gzipped |
-
-These are spike figures. The framework will publish its own once it runs end
-to end.
-
-## Status
-
-Pre-release. Nothing is on npm or tagged yet, and the API will change.
-The V1 plan, in order:
-
-1. Core Go SDK and the Go to TypeScript codegen.
-2. The Vite plugin and route typegen.
-3. The client router.
-4. Reference adapters: GraphQL, a peek example app and container packaging.
-
-Server actions and mutations wait for v2. V8-isolate platforms such as
-Cloudflare Workers are out of scope. SolidGo targets Linux binaries and
-containers.
+| [examples/basic](examples/basic) | Public and signed-in route groups, Go auth middleware, fast and slow streaming loaders, search params, a leave guard and `head`. The `e2e/` suite runs against its binary. |
+| [examples/tailwind](examples/tailwind) | Tailwind CSS v4 through `@tailwindcss/vite`, styled on first paint in dev and production. |
+| [examples/peek-graphql](examples/peek-graphql) | Detail pages in stacked peek drawers kept in `?p=`, a GraphQL capability adapter, and a backend that runs in process or behind an HTTP API. |
 
 ## Packages
 

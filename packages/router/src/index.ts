@@ -26,7 +26,7 @@ export {
 //     interface ServerCapabilities { "machine.get": { input: { id: string }; output: Machine } }
 //   }
 //
-// `go generate` writes ServerCapabilities and ServerMiddleware into
+// `solidgo gen` writes ServerCapabilities and ServerMiddleware into
 // capabilities.gen.ts, and the Vite plugin writes RouteRegistry. AppMeta is the
 // app's own, for route metadata only TypeScript reads.
 // ---------------------------------------------------------------------------

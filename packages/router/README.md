@@ -2,7 +2,7 @@
 
 The Solid 2 side of SolidGo: route authoring helpers, the types that describe the contract with the Go server, and the client router.
 
-This is a 0.1 release. The root entry has the route authoring helpers, contract types and `href()`. `@lunarhue/solidgo/data` has the `/_data` client, `@lunarhue/solidgo/router` has `<RouterProvider>`, `<RouterView>`, `<Link>`, `useSearchParam`, the view state hooks, history, the scroll manager, `matchRoutes()` and `preloadRoutes()`, and `@lunarhue/solidgo/server` and `@lunarhue/solidgo/client` have the entries `@lunarhue/solidgo-vite` generates.
+This is a pre-0.1 release, and the API can still change. The root entry has the route authoring helpers, contract types and `href()`. `@lunarhue/solidgo/data` has the `/_data` client (`createDataClient`, `DataLoadError`, `DataStreamError`, `withChunkSkewFallback`), `@lunarhue/solidgo/router` has `<RouterProvider>`, `<RouterView>`, `<Link>`, `useSearchParam`, the view state hooks, history, the scroll manager, `matchRoutes()` and `preloadRoutes()`, and `@lunarhue/solidgo/server` and `@lunarhue/solidgo/client` have the entries `@lunarhue/solidgo-vite` generates. A page's `search` export takes any synchronous [Standard Schema v1](https://standardschema.dev) schema: Valibot, Zod or ArkType (see [Search params](#search-params)).
 
 ```sh
 bun add @lunarhue/solidgo solid-js @solidjs/web
@@ -35,7 +35,7 @@ export default function OrgLayout(props: LayoutProps) {
 }
 ```
 
-`cap` only accepts capabilities the Go app registered, with the input types Go declared. `go generate` writes those into `capabilities.gen.ts` by augmenting `ServerCapabilities` and `ServerMiddleware`. Apps add their own route metadata by augmenting `AppMeta`:
+`cap` only accepts capabilities the Go app registered, with the input types Go declared. `solidgo gen` writes those into `capabilities.gen.ts` by augmenting `ServerCapabilities` and `ServerMiddleware`. Apps add their own route metadata by augmenting `AppMeta`:
 
 ```ts
 declare module "@lunarhue/solidgo" {
@@ -230,7 +230,11 @@ The server renders them into `<head>` with Solid's `useHead`, so the server entr
 
 ## Hydration
 
-On the server, `<RouterProvider>` sends the `context` it was given, and each `<RouterView>` sends its path's data through Solid's hydration channel (`getHydrationWriter`). The client's router adopts both before its first load, so a cold load makes no `/_data` request. After that, each view gives its layouts and page the middleware context from the `context` frame of the `/_data` stream it loaded, so a navigation from a public page into a signed-in group, or from `/org/acme` to `/org/globex`, re-renders with the new context. A path the view has only seen server-rendered keeps the context the server sent. Seed the cache before rendering and pass the view's middleware context:
+`createServerEntry` and `hydrateApp` (see [Entries](#entries)) do all of this for you, and the entries `@lunarhue/solidgo-vite` generates call them. A cold load streams each view's data into the page, and the client adopts it without a `/_data` request.
+
+### Hand-written render and hydrate (advanced)
+
+Read on only if you write `__render` yourself instead of calling `createServerEntry`. On the server, `<RouterProvider>` sends the `context` it was given, and each `<RouterView>` sends its path's data through Solid's hydration channel (`getHydrationWriter`). The client's router adopts both before its first load, so a cold load makes no `/_data` request. After that, each view gives its layouts and page the middleware context from the `context` frame of the `/_data` stream it loaded, so a navigation from a public page into a signed-in group, or from `/org/acme` to `/org/globex`, re-renders with the new context. A path the view has only seen server-rendered keeps the context the server sent. Seed the cache before rendering and pass the view's middleware context:
 
 ```tsx
 // ssr.tsx, run by the Go server's QuickJS runtime

@@ -247,15 +247,15 @@ Instead of hardcoding peeks into core:
 
 ## 7. Dev Server, HMR & Attached-Server Topologies
 
-### Core Rule: Go Owns the Browser Port (by default)
-In both dev and prod, the browser talks to Go's port (e.g. `http://localhost:8080`) so cookies, `SameSite`, `/api/*`, `/graphql`, `/_data`, and Go `Middleware` run on the real origin with zero CORS or proxy-rule duplication.
+### Core Rule: Vite in Front in Dev, Go in Front in Production
+In production the browser talks only to Go's port. In dev, with `solidgo({ go: { ... } })` in `vite.config.ts`, the browser opens Vite's port. Vite serves its own paths (`/@vite/`, `/@fs/`, `/@id/`, `/src/`, `/node_modules/`, `/_client/`, `/__solidgo/`) and proxies everything else to Go with the `Host` header kept, so cookies, `SameSite`, `/api/*`, `/graphql`, `/_data` and Go `Middleware` behave as they do on Go's port. The two path sets are disjoint, so requests can't loop.
 
-When `SOLIDGO_DEV=http://127.0.0.1:5173` (or `solidgo.WithDevProxy(...)`) is set:
-- **Client HMR (~30–50 ms, zero Go restart):** `app.Handler()` proxies Vite client modules (`/@vite/client`, `/@fs/*`, `/src/*`, `/node_modules/.vite/*`) and Vite's HMR WebSocket to Vite.
-- **SSR & route hot-reload (~50–100 ms, zero Go restart):** `@lunarhue/solidgo-vite` serves live `/__solidgo/routes.json` and `/__solidgo/ssr.js` (incrementally rebuilt with Rolldown) with an invalidation signal. `solidgo.App` swaps its in-memory `RouteManifest` and recycles its `quickjs-ng` pool (~15 ms), keeping 100% dev/prod QuickJS parity without a Node-side loader RPC bridge.
-- **Go hot-reload (~2 s via isolated `quickjs/clib`):** On startup in dev mode, `solidgo.App` pings `POST <SOLIDGO_DEV>/__solidgo/server-ready` so Vite broadcasts a `solidgo:server-restarted` HMR event to refresh active `/_data` loaders in open tabs — regardless of what restarted the Go binary.
+Vite starts Go with `SOLIDGO_DEV` set to its own address, which Go passes to `solidgo.WithDevProxy(...)`:
+- **Client HMR (~30–50 ms, zero Go restart):** Vite serves client modules and its HMR WebSocket directly.
+- **SSR & route hot-reload (~50–100 ms, zero Go restart):** `@lunarhue/solidgo-vite` serves live `/__solidgo/routes.json` and `/__solidgo/ssr.js` (incrementally rebuilt with Rolldown) with an invalidation signal. `solidgo.App` swaps its in-memory `RouteManifest` and recycles its `quickjs-ng` pool (~15 ms), keeping dev/prod QuickJS parity without a Node-side loader RPC bridge.
+- **Go hot-reload (~2 s via isolated `quickjs/clib`):** Vite rebuilds and restarts Go on `.go` changes. On startup in dev, `solidgo.App` pings `POST <SOLIDGO_DEV>/__solidgo/server-ready` so Vite broadcasts a `solidgo:server-restarted` HMR event to refresh active `/_data` loaders in open tabs, whatever restarted the Go binary.
 
-**Vite in front in dev.** With `solidgo({ go: { ... } })` the dev proxy flips: the browser opens Vite's port, Vite serves its own paths (`/@vite/`, `/@fs/`, `/@id/`, `/src/`, `/node_modules/`, `/_client/`, `/__solidgo/`) and proxies everything else to Go with the `Host` header kept, so Middleware, cookies and redirects behave as they do on Go's port. The two path sets are disjoint, so requests can't loop. Go still needs `SOLIDGO_DEV` to fetch `ssr.js` and `routes.json`. Production is unchanged: Go owns the port.
+`*App` also proxies Vite's client paths (`/@vite/client`, `/@fs/*`, `/src/*`, `/node_modules/.vite/*`) and HMR WebSocket itself, so opening Go's port in dev still works. That is the fallback for running Go without the plugin's `go` option; see topology 2 below.
 
 ### Configuration (`vite.config.ts`)
 `vite.config.ts` is the only config file and `vite` is the only dev command. The `go` option of `solidgo({ ... })` tells the dev server how to build and run the Go server:
@@ -310,7 +310,7 @@ SolidGo eliminates the root cause of React2Shell-class RCEs structurally (no cli
 4. **Cross-Request Isolation & Hydration XSS:**
    - Freeze JS intrinsics (`Object.prototype`, `Array.prototype`, etc.) in the QuickJS prelude at boot.
    - Poison-on-error + post-reset heap watermark: any render that errors, times out, cancels, or exceeds the watermark destroys and replaces its `JSRuntime`.
-   - Opt-in `WithFreshContextPerRequest(true)` creates a fresh `JSContext` per request from precompiled `.qjsb` bytecode (~1–2 ms overhead, zero shared JS state).
+   - Opt-in `quickjs.Config{FreshContextPerRequest: true}` gives every render a new engine loaded from precompiled `.qjsb` bytecode and destroys it afterward (one engine boot per render, zero shared JS state).
    - Escape `<`, `>`, `&`, `\u2028`, `\u2029` in all streamed `<script>` hydration payloads.
 
 ---
@@ -321,7 +321,7 @@ SolidGo eliminates the root cause of React2Shell-class RCEs structurally (no cli
 |---|---|
 | **Navigation guards (`guardLeave`)** | Owned `History` wrapper stamps monotonic `__idx` in `history.state`; `popstate` rolls back on reject (`history.go(prev - next)`), plus `beforeunload` for tab close. |
 | **Version skew across deploys** | Go sends `X-Build-ID` on `/_data`. Mismatched `BuildID` or failed dynamic `import()` falls back to `window.location.assign(target)`. |
-| **Dev-mode HMR** | `SOLIDGO_DEV=http://127.0.0.1:5173`: Go owns the browser port, proxies Vite HMR + client modules, and hot-reloads `/__solidgo/{routes.json,ssr.js}` into QuickJS (~50 ms client HMR, zero Go restart). |
+| **Dev-mode HMR** | `solidgo({ go: { ... } })`: the browser opens Vite's port, Vite proxies app requests to Go, and Go hot-reloads `/__solidgo/{routes.json,ssr.js}` from `SOLIDGO_DEV` into QuickJS (~50 ms client HMR, zero Go restart). |
 | **Rapid-click races** | Monotonic `navId` + `AbortController` per navigation; aborts previous `/_data` stream (cancelling Go goroutines) and drops stale chunks. |
 | **Intent preloading** | `<Link preload="intent">` prefetches route chunk + short-TTL `/_data` on pointer-enter/focus. |
 | **Scroll & focus** | Scroll positions keyed by history `__idx` (restored on Back/Forward, top/`#hash` on forward, untouched on peek open/close); `onNavigate` hook for focus announcements. |
@@ -330,14 +330,9 @@ SolidGo eliminates the root cause of React2Shell-class RCEs structurally (no cli
 
 ---
 
-## 10. Proven Spike Baseline
+## 10. Spike Baseline
 
-Verified in our Phase 1 + Phase 2 spike with `go test -race` + 36/36 headless Chromium E2E checks:
-- **Single stripped Go binary:** 8.47 MB (links only `libc`, `libm`, `libpthread`, `libresolv`)
-- **Warm SSR render (`/`):** ~1.8 ms single-core; ~0.255 ms/op (~3,900 renders/s) across 8 CPUs
-- **Per-engine JS heap:** ~855 KB (~15–20 MB total Go RSS — serverless-container & ARM-edge ready)
-- **Go incremental rebuild:** ~2.2 s (with `quickjs-ng` amalgamation isolated in `quickjs/clib/`)
-- **Client bundle:** 74 KB minified (28.5 KB gzipped); zero re-fetch on hydration via Solid 2.0's native `$R` stream handoff
+The design came out of a spike that passed `go test -race` and 36 headless Chromium checks. On that spike: a stripped Go binary of 8.47 MB, a warm SSR render of `/` in ~1.8 ms on one core, ~855 KB of JS heap per engine, ~2.2 s incremental Go rebuilds, and a 28.5 KB gzipped client bundle. These are spike figures, not measurements of the current framework.
 
 ---
 
@@ -370,7 +365,7 @@ solidgo/
 │   └── vite/                  # @lunarhue/solidgo-vite (Vite 8 plugin + route/typegen)
 │
 ├── contract/                  # Shared routes.json + /_data NDJSON fixtures tested by BOTH `go test` and `vitest`
-├── examples/                  # Separate go.mod per example (basic, peek-graphql)
+├── examples/                  # Separate go.mod per example (basic, tailwind, peek-graphql)
 ├── e2e/                       # Playwright Chromium suite against real compiled Go binaries
 └── scripts/                   # pack.ts, check-consumer-types.ts, docs-only.ts, check-changeset.ts
 ```
@@ -379,9 +374,6 @@ solidgo/
 
 ---
 
-## 12. Suggested Build Order
+## 12. V1 Status
 
-1. **Milestone 1 — Core Go SDK + Codegen (`solidgo`):** `Loader`, `Capability`, `Middleware`, `ResolveViews`, `BuildID`, dev-proxy mode, and `capabilities.gen.ts` generator.
-2. **Milestone 2 — Vite Plugin + Route Typegen (`@lunarhue/solidgo-vite`):** file-route scanner, `routes.json`, `.solidgo/routes.gen.d.ts`, `./$types` via `rootDirs`, client/SSR build split.
-3. **Milestone 3 — Client Router (`@lunarhue/solidgo`):** `History` with `__idx` rollback + `guardLeave`, `<RouterProvider>`, `<RouterView>`, `<Link>` / `href()` / `navigate()`, inline `data()`/`status()`/`error()`, Valibot `search` + `useSearchParam`, `<head>`, scroll restoration, intent preload.
-4. **Milestone 4 — Reference Adapters:** GraphQL capability adapter + composable Peek example app + serverless/edge container packaging test.
+All four V1 milestones have landed: the Go SDK and `solidgo gen` codegen, the Vite plugin and route typegen, the client router (Standard Schema `search`, `guardLeave`, `<head>`, scroll restoration, preloading), and the reference adapters in `examples/peek-graphql`. What remains before 0.1 is API cleanup and the first release.
