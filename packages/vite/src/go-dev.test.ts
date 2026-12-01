@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createGoDev,
   devUrlFor,
-  formatGoLog,
   goTarget,
   installGoDev,
   nodeGoDeps,
@@ -114,6 +113,15 @@ async function firstCommand(gen: ResolvedGoOptions["gen"], solidgo: boolean): Pr
 }
 
 describe("createGoDev", () => {
+  it("reports each step that succeeds with its target", async () => {
+    const { deps } = fakeDeps();
+    const steps: string[] = [];
+    const dev = createGoDev(options(), { ...deps, step: (name, target, ms) => steps.push(`${name} ${target} ${ms >= 0}`) });
+    dev.trigger();
+    await dev.idle();
+    await dev.close();
+    expect(steps).toEqual([`go gen src/capabilities.gen.ts true`, `go build ${join("..", SERVER_BINARY)} true`]);
+  });
 
   it("runs gen, builds and starts the server with SOLIDGO_DEV", async () => {
     const { deps, log, started } = fakeDeps();
@@ -219,22 +227,6 @@ describe("createGoDev", () => {
   });
 });
 
-describe("formatGoLog", () => {
-  it("formats slog JSON lines", () => {
-    expect(formatGoLog(`{"time":"2026-01-01T00:00:00Z","level":"INFO","msg":"listening","addr":"http://127.0.0.1:8080","n":1}`)).toEqual({
-      level: "info",
-      text: "[go] INFO listening addr=http://127.0.0.1:8080 n=1",
-    });
-    expect(formatGoLog(`{"level":"WARN","msg":"slow"}`).level).toBe("warn");
-    expect(formatGoLog(`{"level":"ERROR","msg":"boom"}`).level).toBe("error");
-  });
-
-  it("passes other lines through", () => {
-    expect(formatGoLog("panic: oops")).toEqual({ level: "info", text: "[go] panic: oops" });
-    expect(formatGoLog("[1,2]")).toEqual({ level: "info", text: "[go] [1,2]" });
-  });
-});
-
 describe("installGoDev", () => {
   let dir: string | undefined;
   afterEach(() => {
@@ -289,7 +281,7 @@ describe.skipIf(process.platform === "win32")("nodeGoDeps", () => {
     const lines: string[] = [];
     const deps = nodeGoDeps({ ...quiet, info: (line) => lines.push(line) });
     const proc = deps.start({ command: "sh", args: ["-c", `echo '{"level":"INFO","msg":"up"}'; exec sleep 30`], cwd: tmpdir() });
-    await vi.waitFor(() => expect(lines).toEqual(["[go] INFO up"]));
+    await vi.waitFor(() => expect(lines).toEqual(["    up"]));
     await proc.stop(5000);
     expect(await proc.exited).toBeNull();
   });
@@ -298,7 +290,7 @@ describe.skipIf(process.platform === "win32")("nodeGoDeps", () => {
     const lines: string[] = [];
     const deps = nodeGoDeps({ ...quiet, info: (line) => lines.push(line) });
     const proc = deps.start({ command: "sh", args: ["-c", `trap '' TERM; echo ready; while :; do sleep 1; done`], cwd: tmpdir() });
-    await vi.waitFor(() => expect(lines).toEqual(["[go] ready"]));
+    await vi.waitFor(() => expect(lines).toEqual(["ready"]));
     const before = Date.now();
     await proc.stop(200);
     expect(Date.now() - before).toBeGreaterThanOrEqual(150);

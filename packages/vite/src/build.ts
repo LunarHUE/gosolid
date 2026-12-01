@@ -33,6 +33,8 @@ export interface ResolvedBuildOptions {
 
 /** The server bundle's file name inside `outDir`. */
 export const SSR_FILE = "ssr.js";
+/** The global the server bundle's exports, if it has any, are assigned to. */
+export const SSR_GLOBAL = "__solidgo_ssr";
 /** The route table's file name inside `outDir`. */
 export const ROUTES_FILE = "routes.json";
 /** The client build's folder inside `outDir`. */
@@ -129,7 +131,9 @@ export function environmentsConfig(options: ResolvedBuildOptions, entries: Prese
         rolldownOptions: {
           input: options.ssrEntry,
           platform: "neutral",
-          output: { format: "iife", entryFileNames: SSR_FILE, codeSplitting: false },
+          // The entry talks to QuickJS through globals. The name only keeps
+          // Rolldown from warning when the entry also has exports.
+          output: { format: "iife", name: SSR_GLOBAL, entryFileNames: SSR_FILE, codeSplitting: false },
         },
       },
     };
