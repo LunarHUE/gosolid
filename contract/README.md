@@ -16,17 +16,22 @@ The route table the Vite plugin writes to `dist/routes.json` and the Go server e
   - `module` is the page file, relative to the app root.
   - `layouts` lists the layout files that wrap the page, outermost first.
   - `meta` maps a middleware name to the rule the route gives it. The server runs those middlewares before any data or rendering.
-  - `data` maps a key to the capability that loads it. In `input`, `{ "$param": "id" }` stands for the matched `id` param and any other JSON value is passed through as it is.
+  - `data` maps a key to the capability that loads it. In `input`, `{ "$param": "id" }` stands for the matched `id` param, `{ "$search": "page" }` for the first `page` query param of the URL (`""` when it has none), and any other JSON value is passed through as it is.
+    A key `$layout[i].name` belongs to the layout `layouts[i]`, which gets it as its own data key `name`. Each layout level has its own keys, so `$layout[0].orgs`, `$layout[1].orgs` and the page's `orgs` are three keys. Every other key starting with `$` is reserved, and `i` is written without leading zeros. A table without layout data has no `$` keys, the same as before.
 
 ## The /_data stream
 
 `GET /_data?path=/machines/m1` answers with NDJSON: one JSON object per line, each with a `type`. Unknown fields are an error on both sides.
 
+`path` may carry a query, escaped with the rest of it: `/_data?path=%2Fmachines%3Fpage%3D2` loads `/machines?page=2` and binds each `$search` input to it. The client sends only the query params the route's data reads, and none for a route that reads none.
+
+`skip` lists layout levels whose data the client already has, as `skip=0,1`. Their loaders don't run and their keys get no data frames. A client sends it when it moves between routes under the same layout, so the layout's data loads once. A level the route doesn't have skips nothing.
+
 | `type` | Fields | Meaning |
 | --- | --- | --- |
 | `match` | `buildId`, `route`, `params` | Always the first frame. A client whose build ID differs from its own reloads the page instead of rendering. |
 | `context` | `context` | What the route's middlewares returned. Optional; see below. |
-| `data` | `key`, `ok`, then `data` or `error` | One per key in the route's `data`, in the order the loaders finish. Keys don't repeat. |
+| `data` | `key`, `ok`, then `data` or `error` | One per key in the route's `data`, layout keys included and skipped levels left out, in the order the loaders finish. Layout and page loaders run side by side. Keys don't repeat. |
 | `done` | none | Ends a stream that ran its loaders. |
 | `redirect` | `location` | Middleware sent the client elsewhere. |
 | `status` | `status` | Middleware stopped the request with that HTTP status. |
@@ -40,9 +45,9 @@ A stream that ends any other way was cut off.
 
 The response is `application/x-ndjson; charset=utf-8` with `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and, when the server has a build ID, `X-Build-ID`. The server flushes after every frame. A server without a build ID sends `buildId: "dev"`.
 
-Some requests get no stream. A missing, repeated or unsafe `path` gets `400` with the JSON body `{"error":"bad_path"}`. A path no route matches gets `404` with `{"error":"no_route"}`, unless the table has a `not-found` route: then the stream is that route's, with status `404`.
+Some requests get no stream. A missing, repeated or unsafe `path` (a query with a fragment, a control character or too many params counts as unsafe), or a `skip` that isn't a comma-separated list of levels, gets `400` with the JSON body `{"error":"bad_path"}`. A path no route matches gets `404` with `{"error":"no_route"}`, unless the table has a `not-found` route: then the stream is that route's, with status `404`.
 
-Middleware sees the request with the page path as its URL, so a login redirect built from the URL points back at the page, not at `/_data`. An off-origin redirect from middleware can't go in a `redirect` frame; the server logs it and sends `status` `500`.
+Middleware sees the request with the page path and its query as its URL, so a login redirect built from the URL points back at the page, not at `/_data`. An off-origin redirect from middleware can't go in a `redirect` frame; the server logs it and sends `status` `500`.
 
 ### context
 
@@ -83,5 +88,6 @@ A middleware value that can't be encoded as JSON fails the request: the server l
 - `data-stream-error.ndjson`: a loader fails with `not_found` and a safe message.
 - `data-stream-redirect.ndjson`: the auth middleware redirects a signed-out viewer to `/auth/login?next=/machines/m1`.
 - `data-stream-status.ndjson`: the auth middleware stops the request with `403`.
+- `data-stream-layout.ndjson`: the `orgs` route streams its layout's `$layout[2].orgs` key next to its own `members`, which reads the `page` search param.
 
 Between them the fixtures use every frame type, and both test suites check that they still do.

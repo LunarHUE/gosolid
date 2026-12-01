@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -40,13 +41,17 @@ type RouteEntry struct {
 	Layouts []string `json:"layouts"`
 	// Meta maps a middleware name to the rule the route gives it.
 	Meta map[string]json.RawMessage `json:"meta"`
-	// Data maps a key to the capability that loads it.
+	// Data maps a key to the capability that loads it. A key of the form
+	// "$layout[i].name" belongs to the layout Layouts[i], which gets it as
+	// its own data prop "name"; see [LayoutDataKey]. Other keys starting
+	// with "$" are reserved.
 	Data map[string]DataDescriptor `json:"data"`
 }
 
 // DataDescriptor is one entry of a route's data export. In Input, an object
-// {"$param": "id"} stands for the matched id param; any other JSON value
-// passes through unchanged.
+// {"$param": "id"} stands for the matched id param, {"$search": "page"} for
+// the first value of the page query param ("" when absent), and any other
+// JSON value passes through unchanged.
 type DataDescriptor struct {
 	Capability string          `json:"capability"`
 	Input      json.RawMessage `json:"input,omitempty"`
@@ -105,10 +110,15 @@ func (m *RouteManifest) Validate() error {
 			if key == "" {
 				return fmt.Errorf("route %q: empty data key", r.ID)
 			}
+			if level, _, err := parseDataKey(key); err != nil {
+				return fmt.Errorf("route %q: data %q: %w", r.ID, key, err)
+			} else if level >= len(r.Layouts) {
+				return fmt.Errorf("route %q: data %q: the route has %d layouts", r.ID, key, len(r.Layouts))
+			}
 			if !validName(d.Capability) {
 				return fmt.Errorf("route %q: data %q: invalid capability name %q", r.ID, key, d.Capability)
 			}
-			if err := checkParamRefs(d.Input, params); err != nil {
+			if err := checkRefs(d.Input, params); err != nil {
 				return fmt.Errorf("route %q: data %q: %w", r.ID, key, err)
 			}
 		}
@@ -160,9 +170,32 @@ func registerPattern(mux *http.ServeMux, path string, h http.Handler) (err error
 	return nil
 }
 
-// checkParamRefs makes sure every {"$param": name} in an input template
-// names a param of the route.
-func checkParamRefs(input json.RawMessage, params []string) error {
+// LayoutDataKey returns the routes.json data key of the layout Layouts[level]
+// for its own key name: LayoutDataKey(0, "orgs") is "$layout[0].orgs". The
+// /_data stream sends the layout's data frames under the same key.
+func LayoutDataKey(level int, name string) string {
+	return "$layout[" + strconv.Itoa(level) + "]." + name
+}
+
+// parseDataKey splits a routes.json data key. A page key gives level -1. A
+// "$layout[i].name" key gives i and name. Any other key starting with "$"
+// is an error.
+func parseDataKey(key string) (level int, name string, err error) {
+	if !strings.HasPrefix(key, "$") {
+		return -1, key, nil
+	}
+	rest, ok := strings.CutPrefix(key, "$layout[")
+	digits, name, found := strings.Cut(rest, "].")
+	n, convErr := strconv.Atoi(digits)
+	if !ok || !found || convErr != nil || n < 0 || strconv.Itoa(n) != digits || name == "" {
+		return 0, "", errors.New(`keys starting with "$" are reserved; a layout's keys look like "$layout[0].name"`)
+	}
+	return n, name, nil
+}
+
+// checkRefs makes sure every {"$param": name} in an input template names a
+// param of the route and every {"$search": name} names a query param.
+func checkRefs(input json.RawMessage, params []string) error {
 	if len(input) == 0 {
 		return nil
 	}
@@ -174,9 +207,15 @@ func checkParamRefs(input json.RawMessage, params []string) error {
 	walk = func(v any) error {
 		switch t := v.(type) {
 		case map[string]any:
-			if name, ok := paramRefName(t); ok {
+			if name, ok := refName(t, "$param"); ok {
 				if !slices.Contains(params, name) {
 					return fmt.Errorf("input references unknown param %q", name)
+				}
+				return nil
+			}
+			if name, ok := refName(t, "$search"); ok {
+				if name == "" {
+					return errors.New("input references an empty search param")
 				}
 				return nil
 			}

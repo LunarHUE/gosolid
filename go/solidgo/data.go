@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -16,9 +18,13 @@ import (
 // build to name.
 const DevBuildID = "dev"
 
-// serveData answers GET /_data?path=<escaped path> with an NDJSON stream.
+// serveData answers GET /_data?path=<escaped path>[&skip=<levels>] with an
+// NDJSON stream. path may end in a query, as in "/machines?page=2", which
+// fills the {"$search": name} inputs of the route's data. skip lists layout
+// levels, as in "0,1", whose data the client already has: their loaders
+// don't run and their keys get no frames.
 //
-// A missing, repeated or unsafe path gets 400 {"error":"bad_path"}, and a
+// A missing, repeated or unsafe path or skip gets 400 {"error":"bad_path"}, and a
 // path no route matches gets 404 {"error":"no_route"}, unless the manifest
 // has a not-found route: then the stream is that route's, sent with status
 // 404. A matched path streams a match frame, then runs the route's
@@ -39,15 +45,26 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || len(q["path"]) != 1 {
+	if err != nil || len(q["path"]) != 1 || len(q["skip"]) > 1 {
 		writeJSONError(w, http.StatusBadRequest, CodeBadPath)
 		return
 	}
 	target := q["path"][0]
 	t.claim(KindData, target)
+	rawPath, rawQuery, _ := strings.Cut(target, "?")
+	query, err := a.targetQuery(rawQuery)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, CodeBadPath)
+		return
+	}
+	skip, err := parseSkip(q.Get("skip"))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, CodeBadPath)
+		return
+	}
 	a.timedDevSync(r.Context(), t)
 	mx := a.matcher()
-	match, ok, err := mx.Match(target)
+	match, ok, err := mx.MatchQuery(rawPath, query)
 	switch {
 	case errors.Is(err, ErrBadPath):
 		writeJSONError(w, http.StatusBadRequest, CodeBadPath)
@@ -60,7 +77,7 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 	}
 	status := http.StatusOK
 	if !ok {
-		if match, ok = mx.NotFound(); !ok {
+		if match, ok = mx.NotFoundQuery(query); !ok {
 			writeJSONError(w, http.StatusNotFound, CodeNoRoute)
 			return
 		}
@@ -118,7 +135,7 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	dataStart := time.Now()
-	ok = a.streamData(res.Ctx, r, s, match.Data)
+	ok = a.streamData(res.Ctx, r, s, skipLayouts(match.Data, skip))
 	dataDur := time.Since(dataStart)
 	t.update(func(ev *RequestEvent) { ev.Data = dataDur })
 	if !ok {
@@ -127,14 +144,65 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 	_ = s.send(DataStreamFrame{Type: FrameDone})
 }
 
+// targetQuery parses the query of a /_data path. It refuses one with a
+// fragment, a control character or more than Limits.MaxQueryParams pairs.
+func (a *App) targetQuery(rawQuery string) (url.Values, error) {
+	if strings.Contains(rawQuery, "#") || hasControl(rawQuery) || tooManyParams(rawQuery, a.limits.MaxQueryParams) {
+		return nil, fmt.Errorf("%w: unsafe query %q", ErrBadPath, rawQuery)
+	}
+	return url.ParseQuery(rawQuery)
+}
+
+func hasControl(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c < 0x20 || c == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+// parseSkip parses the skip param of /_data: layout levels, comma
+// separated, such as "0,2". An empty one skips nothing.
+func parseSkip(raw string) (map[int]bool, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	skip := map[int]bool{}
+	for part := range strings.SplitSeq(raw, ",") {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 || strconv.Itoa(n) != part {
+			return nil, fmt.Errorf("%w: skip %q", ErrBadPath, raw)
+		}
+		skip[n] = true
+	}
+	return skip, nil
+}
+
+// skipLayouts returns data without the keys of the layout levels in skip.
+func skipLayouts(data []ResolvedData, skip map[int]bool) []ResolvedData {
+	if len(skip) == 0 {
+		return data
+	}
+	out := make([]ResolvedData, 0, len(data))
+	for _, d := range data {
+		if level, _, err := parseDataKey(d.Key); err == nil && level >= 0 && skip[level] {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
 // pageRequest returns a clone of the /_data request r whose URL is the page
-// at target, an escaped path [ValidatePath] accepted, with no query. A
-// middleware then sees the same URL it would on a cold load of the page, so
-// a login redirect's next= points at the page and not at /_data.
+// at target, an escaped path [ValidatePath] accepted plus the query the
+// client sent with it. A middleware then sees the same URL it would on a
+// cold load of the page, so a login redirect's next= points at the page and
+// not at /_data.
 func pageRequest(r *http.Request, target string) *http.Request {
 	pr := r.Clone(r.Context())
 	if u, err := url.Parse(target); err == nil {
-		pr.URL.Path, pr.URL.RawPath, pr.URL.RawQuery = u.Path, u.RawPath, ""
+		pr.URL.Path, pr.URL.RawPath, pr.URL.RawQuery = u.Path, u.RawPath, u.RawQuery
 		pr.RequestURI = pr.URL.RequestURI()
 	}
 	return pr
