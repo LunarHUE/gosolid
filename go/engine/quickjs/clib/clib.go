@@ -1,13 +1,16 @@
-// Package clib will hold the quickjs-ng C amalgamation, compiled by cgo.
+// Package clib compiles the vendored quickjs-ng amalgamation with cgo. It
+// has no Go API beyond [Version]: package quickjs blank-imports it for the C
+// symbols and includes quickjs.h from this directory.
 //
-// It is a package of its own so cgo compiles the large C sources only when
-// they change: edits to the Go side of the engine then rebuild in about two
-// seconds instead of about a minute. Nothing outside engine/quickjs should
-// import it.
+// The 3 MB amalgamation lives in a package of its own so the Go build cache
+// compiles it once. Editing Go code or bridge.c in engine/quickjs then
+// rebuilds in about two seconds instead of about a minute. Nothing outside
+// engine/quickjs should import it.
 //
-// For now it pins the upstream version and contains no C code, so the
-// module still builds with CGO_ENABLED=0.
+// The C sources are copied unmodified from the quickjs-ng release; see
+// README.md for the source URL and checksums.
 package clib
 
-// Version is the quickjs-ng release the amalgamation will be taken from.
+// Version is the quickjs-ng release the amalgamation was taken from. A test
+// checks it against the QJS_VERSION_* macros in quickjs.h.
 const Version = "0.18.0"
