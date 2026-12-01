@@ -56,6 +56,7 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	status := http.StatusOK
 	loader := LoaderFunc(a.Call)
 	var contexts []map[string]any
+	route := ""
 	if mx := a.matcher(); mx != nil {
 		matches, err := MatchViews(mx, views)
 		if err != nil {
@@ -86,6 +87,7 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(matches) > 0 {
 			t.route(matches[0].Match)
+			route = matches[0].Match.Route.ID
 		}
 		// Middleware decides before the runtime wakes: a denied request
 		// never reaches Render or a loader.
@@ -133,6 +135,11 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	if busy {
 		w.Header().Set("Retry-After", "1")
 		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+		return
+	}
+	// Dev mode shows the error; production never puts it in the body.
+	if a.dev != nil {
+		a.writeDevRenderError(w, r, route, err)
 		return
 	}
 	http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)

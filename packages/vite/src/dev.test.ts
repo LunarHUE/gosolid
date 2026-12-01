@@ -15,6 +15,7 @@ import {
   browserLogHandler,
   installDevConsole,
   SERVER_RESTARTED_EVENT,
+  SOURCE_CHANGED_EVENT,
   type DevConsoleEvent,
   type DevConsoleScope,
   type RunCommand,
@@ -128,9 +129,18 @@ describe("dev endpoints", () => {
 
   it("ignores changes to generated types", async () => {
     const app = await start({ "src/routes/page.ts": page("admin") });
+    const send = vi.spyOn(app.server.ws, "send");
     const rev = (await fetch(app.url("/__solidgo/routes.json"))).headers.get("x-solidgo-ssr-rev");
     app.server.watcher.emit("change", join(app.dir, ".solidgo/routes.gen.d.ts"));
     expect((await fetch(app.url("/__solidgo/routes.json"))).headers.get("x-solidgo-ssr-rev")).toBe(rev);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("broadcasts solidgo:source-changed when a source file changes", async () => {
+    const app = await start({ "src/routes/page.ts": page("admin") });
+    const send = vi.spyOn(app.server.ws, "send");
+    app.server.watcher.emit("change", write(app.dir, "src/routes/page.ts", page("owner")));
+    expect(send).toHaveBeenCalledWith({ type: "custom", event: SOURCE_CHANGED_EVENT, data: { file: "src/routes/page.ts" } });
   });
 
   it("broadcasts solidgo:server-restarted on server-ready", async () => {
