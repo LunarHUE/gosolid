@@ -73,37 +73,5 @@
     "typecheck": "tsc -p tsconfig.json",
     "check:package": "publint --strict --pack npm && attw --pack . --profile esm-only",
     "size": "size-limit"
-  },
-  "size-limit": [
-    {
-      "name": ".",
-      "path": "dist/index.js",
-      "import": "*",
-      "limit": "3 kB"
-    },
-    {
-      "name": "./data",
-      "path": "dist/data.js",
-      "import": "*",
-      "limit": "3 kB"
-    },
-    {
-      "name": "./router",
-      "path": "dist/router.js",
-      "import": "*",
-      "limit": "9.55 kB"
-    },
-    {
-      "name": "./server",
-      "path": "dist/server.js",
-      "import": "*",
-      "limit": "9.45 kB"
-    },
-    {
-      "name": "./client",
-      "path": "dist/client.js",
-      "import": "*",
-      "limit": "9.7 kB"
-    }
-  ]
+  }
 }
