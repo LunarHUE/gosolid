@@ -1,0 +1,218 @@
+package solidgo
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"sync"
+)
+
+// ErrRuntimeBusy means a [Runtime] had no free engine for a render. The
+// handler answers 503 Service Unavailable with Retry-After: 1. A Runtime
+// reports it by returning an error that wraps ErrRuntimeBusy or that has a
+// Busy() bool method returning true, so engines don't have to import this
+// package's errors.
+var ErrRuntimeBusy = errors.New("solidgo: runtime busy")
+
+// ErrUndeclaredCapability means the runtime asked for a capability that no
+// rendered route declares in its data. Test with errors.Is.
+var ErrUndeclaredCapability = errors.New("solidgo: capability not declared by the route")
+
+// isBusy reports whether err says the runtime was out of engines.
+func isBusy(err error) bool {
+	if errors.Is(err, ErrRuntimeBusy) {
+		return true
+	}
+	var b interface{ Busy() bool }
+	return errors.As(err, &b) && b.Busy()
+}
+
+// serveRender renders a page with the active Runtime.
+//
+// With a routes.json, the first view decides the status: when no route
+// matches it, the response is 404 with the not-found route rendered, or a
+// plain 404 when the manifest has no not-found route. A later view no route
+// matches renders the not-found route without changing the status. The
+// runtime may only load the capabilities the rendered routes declare.
+func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+	views, err := a.resolveRequestViews(r)
+	if err != nil {
+		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+		return
+	}
+	a.devSync(r.Context())
+
+	ctx := r.Context()
+	status := http.StatusOK
+	loader := LoaderFunc(a.Call)
+	var contexts []map[string]any
+	if mx := a.matcher(); mx != nil {
+		matches, err := MatchViews(mx, views)
+		if err != nil {
+			if errors.Is(err, ErrBadPath) {
+				http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+				return
+			}
+			a.logger.ErrorContext(ctx, "solidgo: route match failed", "path", r.URL.EscapedPath(), "err", err)
+			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			return
+		}
+		notFound, hasNotFound := mx.NotFound()
+		for i := range matches {
+			if matches[i].Matched {
+				continue
+			}
+			if i == 0 {
+				if !hasNotFound {
+					http.NotFound(w, r)
+					return
+				}
+				status = http.StatusNotFound
+			}
+			if hasNotFound {
+				matches[i].Match = notFound
+			}
+		}
+		// Middleware decides before the runtime wakes: a denied request
+		// never reaches Render or a loader.
+		ctx, contexts, err = a.runViewChains(r, matches)
+		if err != nil {
+			a.writeChainError(w, r, err)
+			return
+		}
+		loader = a.scopedLoader(matches)
+	}
+
+	rt, release := a.acquireRuntime()
+	defer release()
+	if rt == nil {
+		http.Error(w, "solidgo: no runtime configured", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	rw := &renderWriter{w: w, status: status}
+	req := RenderRequest{URL: r.URL.RequestURI(), BuildID: a.buildID, Views: views, Contexts: contexts}
+	err = rt.Render(ctx, req, loader, rw)
+	if err == nil {
+		rw.commit()
+		return
+	}
+	busy := isBusy(err)
+	if busy {
+		a.logger.WarnContext(ctx, "solidgo: runtime busy", "url", req.URL, "err", err)
+	} else {
+		a.logger.ErrorContext(ctx, "solidgo: render failed", "url", req.URL, "err", err)
+	}
+	if rw.committed {
+		// Headers and part of the body are out; the status can't change.
+		return
+	}
+	w.Header().Del("Content-Type")
+	if busy {
+		w.Header().Set("Retry-After", "1")
+		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+		return
+	}
+	http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+}
+
+// scopedLoader returns a LoaderFunc that runs only the capabilities the
+// routes in matches declare in their data, so a page's JS can't call one its
+// route never asked for.
+func (a *App) scopedLoader(matches []ViewMatch) LoaderFunc {
+	allowed := map[string]bool{}
+	for i := range matches {
+		for _, d := range matches[i].Match.Data {
+			allowed[d.Capability] = true
+		}
+	}
+	return func(ctx context.Context, name string, input json.RawMessage) (any, error) {
+		if !allowed[name] {
+			a.logger.WarnContext(ctx, "solidgo: runtime called an undeclared capability", "capability", name)
+			return nil, fmt.Errorf("%w: %q", ErrUndeclaredCapability, name)
+		}
+		return a.Call(ctx, name, input)
+	}
+}
+
+// renderWriter holds back the status until the runtime writes or flushes,
+// so a render that fails first can still become a 500 or 503.
+type renderWriter struct {
+	w         http.ResponseWriter
+	status    int
+	committed bool
+}
+
+func (rw *renderWriter) commit() {
+	if !rw.committed {
+		rw.committed = true
+		rw.w.WriteHeader(rw.status)
+	}
+}
+
+func (rw *renderWriter) Write(p []byte) (int, error) {
+	rw.commit()
+	return rw.w.Write(p)
+}
+
+// Flush sends the status and forwards to the underlying writer when it
+// supports flushing, so runtimes can stream chunks.
+func (rw *renderWriter) Flush() {
+	rw.commit()
+	if f, ok := rw.w.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer.
+func (rw *renderWriter) Unwrap() http.ResponseWriter { return rw.w }
+
+// runtimeSlot holds one Runtime. Renders hold mu for reading; closing the
+// runtime takes it for writing, so Close waits for renders in flight.
+type runtimeSlot struct {
+	rt     Runtime
+	mu     sync.RWMutex
+	closed bool
+}
+
+// acquireRuntime returns the active Runtime and a func to call when the
+// render is done. The Runtime is nil when none is set.
+func (a *App) acquireRuntime() (rt Runtime, release func()) {
+	for {
+		s := a.rt.Load()
+		if s == nil || s.rt == nil {
+			return nil, func() {}
+		}
+		s.mu.RLock()
+		if !s.closed {
+			return s.rt, s.mu.RUnlock
+		}
+		// Swapped out and closed since the Load: the next Load sees the
+		// new one.
+		s.mu.RUnlock()
+	}
+}
+
+// swapRuntime makes rt the active Runtime and closes the old one once its
+// renders finish.
+func (a *App) swapRuntime(rt Runtime) {
+	old := a.rt.Swap(&runtimeSlot{rt: rt})
+	if old == nil || old.rt == nil {
+		return
+	}
+	go func() {
+		old.mu.Lock()
+		defer old.mu.Unlock()
+		old.closed = true
+		if err := old.rt.Close(); err != nil {
+			a.logger.Warn("solidgo: closing replaced runtime", "err", err)
+		}
+	}()
+}

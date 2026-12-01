@@ -44,7 +44,7 @@ func TestNewLoadsMatcher(t *testing.T) {
 		t.Skip("contract/routes.json not present")
 	}
 	a := New(fstest.MapFS{RoutesFile: {Data: b}})
-	if a.matcher == nil {
+	if a.matcher() == nil {
 		t.Fatal("routes.json in webFS was not loaded")
 	}
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/machines/m1", http.NoBody)
@@ -52,7 +52,7 @@ func TestNewLoadsMatcher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := MatchViews(a.matcher, views)
+	got, err := MatchViews(a.matcher(), views)
 	if err != nil || len(got) != 1 || !got[0].Matched {
 		t.Fatalf("MatchViews = %+v %v", got, err)
 	}
@@ -62,10 +62,10 @@ func TestNewLoadsMatcher(t *testing.T) {
 		len(m.Data) != 1 || string(m.Data[0].Input) != `{"id":"m1"}` {
 		t.Errorf("match = %+v", m)
 	}
-	if rm, ok, err := a.matcher.Match("/"); err != nil || !ok || rm.Route.ID != "index" {
+	if rm, ok, err := a.matcher().Match("/"); err != nil || !ok || rm.Route.ID != "index" {
 		t.Errorf("index = %q %v %v", rm.Route.ID, ok, err)
 	}
-	if New(nil).matcher != nil {
+	if New(nil).matcher() != nil {
 		t.Error("matcher without webFS")
 	}
 }

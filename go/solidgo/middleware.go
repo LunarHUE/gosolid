@@ -85,30 +85,23 @@ func (a *App) RunMiddlewareChain(ctx context.Context, r *http.Request, match Rou
 	return res, nil
 }
 
-// runViewChains matches each view and runs its middleware chain. Views run
-// in order, each starting from the ctx the one before it produced, so the
-// returned ctx holds every view's values; when two views run the same
-// middleware, loaders see the later view's value. A view no route matches
-// runs the not-found route's chain, if the manifest has one. The second
-// result holds each view's [ChainResult.Context], in view order.
-func (a *App) runViewChains(r *http.Request, views []ViewRequest) (context.Context, []map[string]any, error) {
+// runViewChains runs the middleware chain of each view in matches. Views
+// run in order, each starting from the ctx the one before it produced, so
+// the returned ctx holds every view's values; when two views run the same
+// middleware, loaders see the later view's value. A view whose Matched is
+// false runs the chain of the route in its Match, which is the not-found
+// route or, without one, nothing. The second result holds each view's
+// [ChainResult.Context], in view order.
+func (a *App) runViewChains(r *http.Request, matches []ViewMatch) (context.Context, []map[string]any, error) {
 	ctx := r.Context()
-	matches, err := MatchViews(a.matcher, views)
-	if err != nil {
-		return nil, nil, err
-	}
 	contexts := make([]map[string]any, len(matches))
 	for i := range matches {
 		vm := &matches[i]
-		match, ok := vm.Match, vm.Matched
-		if !ok {
-			match, ok = a.matcher.NotFound()
-		}
-		if !ok {
+		if !vm.Matched && vm.Match.Route.ID == "" {
 			contexts[i] = map[string]any{}
 			continue
 		}
-		res, err := a.RunMiddlewareChain(ctx, r, match)
+		res, err := a.RunMiddlewareChain(ctx, r, vm.Match)
 		if err != nil {
 			return nil, nil, fmt.Errorf("view %q: %w", vm.View.Name, err)
 		}
