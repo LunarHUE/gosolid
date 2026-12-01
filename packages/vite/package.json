@@ -31,7 +31,9 @@
   },
   "devDependencies": {
     "@lunarhue/solidgo": "workspace:*",
+    "@solidjs/web": "catalog:",
     "@types/node": "catalog:",
+    "solid-js": "catalog:",
     "valibot": "catalog:",
     "vite": "catalog:"
   },
@@ -50,7 +52,7 @@
       "path": "dist/index.js",
       "import": "*",
       "ignore": ["vite", "node:child_process", "node:fs", "node:module", "node:path"],
-      "limit": "13.5 kB"
+      "limit": "14.75 kB"
     }
   ]
 }

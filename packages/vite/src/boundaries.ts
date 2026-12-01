@@ -1,0 +1,138 @@
+// Client/server module boundaries.
+//
+// - `*.client.ts(x)` modules hold browser-only code, so the server bundle
+//   may not import them.
+// - `*.server.ts(x)` modules, `src/root.tsx` and the server entry only run
+//   in QuickJS, so the browser build may not import them.
+// - `clientOnly(() => import("./Widget"))` loses its loader in the server
+//   bundle, so the widget never enters ssr.js even though that bundle is one
+//   file with every dynamic import inlined.
+//
+// `import type` is erased before Vite resolves anything, so it crosses
+// either boundary freely.
+import { parseSync } from "vite";
+
+/** Where a module may run, by its file name: `*.client.ts(x)` or `*.server.ts(x)`. */
+export function moduleSide(file: string): "client" | "server" | undefined {
+  const match = /\.(client|server)\.tsx?$/.exec(file.split("?")[0] ?? file);
+  return match?.[1] === "client" ? "client" : match?.[1] === "server" ? "server" : undefined;
+}
+
+/** Whether `id` could name a `*.client`, `*.server` or app module, before resolving it. Cheap, so resolveId can skip most imports. */
+export const mayCross = (id: string, appFiles: readonly string[]): boolean => {
+  const path = id.split("?")[0] ?? id;
+  if (/\.(client|server)(\.tsx?)?$/.test(path)) return true;
+  return appFiles.some((file) => {
+    const base = file.slice(file.lastIndexOf("/") + 1).replace(/\.tsx?$/, "");
+    return path.endsWith(base) || path.endsWith(`${base}.tsx`) || path.endsWith(`${base}.ts`);
+  });
+};
+
+/** The message a build fails with when the server bundle imports a `*.client` module. */
+export function clientImportError(file: string, importer: string | undefined): string {
+  const from = importer === undefined ? "" : ` from ${importer}`;
+  return (
+    `solidgo: the server bundle imports the browser-only module ${file}${from}. ` +
+    `Load it with clientOnly(() => import("…")), import it inside if (!isServer) { … }, ` +
+    `or move the route to page.client.tsx.`
+  );
+}
+
+/** The message a build fails with when the browser build imports a server-only module. */
+export function serverImportError(file: string, importer: string | undefined): string {
+  const from = importer === undefined ? "" : ` from ${importer}`;
+  return `solidgo: the browser build imports the server-only module ${file}${from}. Import only its types with import type, or move the shared code to a module without .server.`;
+}
+
+const MARKER = "__solidgo_client_module:";
+
+/**
+ * A line to append to a `*.client` module in a server build. Only a dynamic
+ * import can bring one in, and the bundler drops it when that import sits in
+ * a dead `if (!isServer)` branch. The string survives minifying, so
+ * `clientModulesIn` finds a module that stayed.
+ */
+export const clientModuleMarker = (file: string): string => `\nglobalThis.__solidgo_client_module = ${JSON.stringify(MARKER + file)};\n`;
+
+/** The `*.client` modules whose marker is in `code`. */
+export function clientModulesIn(code: string): string[] {
+  return [...code.matchAll(/__solidgo_client_module:([^"'`]+)/g)].map((match) => match[1] ?? "");
+}
+
+/** The modules `clientOnly` is imported from. */
+const CLIENT_ONLY_SOURCES: readonly string[] = ["@lunarhue/solidgo"];
+
+interface Node {
+  readonly type: string;
+  readonly start: number;
+  readonly end: number;
+  readonly [key: string]: unknown;
+}
+
+const isNode = (value: unknown): value is Node =>
+  typeof value === "object" && value !== null && typeof (value as { type?: unknown }).type === "string";
+
+function walk(node: Node, visit: (node: Node) => void): void {
+  visit(node);
+  for (const key of Object.keys(node)) {
+    const value = node[key];
+    if (Array.isArray(value)) {
+      for (const item of value) if (isNode(item)) walk(item, visit);
+    } else if (isNode(value)) {
+      walk(value, visit);
+    }
+  }
+}
+
+const name = (node: unknown): string | undefined =>
+  isNode(node) && node.type === "Identifier" && typeof node.name === "string" ? node.name : undefined;
+
+/**
+ * `code` with the arguments of every `clientOnly(...)` call blanked out, or
+ * undefined when it has none. `clientOnly` must be imported from
+ * `@lunarhue/solidgo`, by name or through a namespace. The arguments become
+ * spaces, newlines kept, so every other line and column stays where it was
+ * and the module needs no new source map. `file` picks the parser's
+ * language by its extension.
+ */
+export function stripClientOnlyLoaders(code: string, file: string): string | undefined {
+  if (!code.includes("clientOnly")) return undefined;
+  const { program } = parseSync(file.split("?")[0] ?? file, code);
+  const locals = new Set<string>();
+  const namespaces = new Set<string>();
+  for (const statement of program.body) {
+    if (statement.type !== "ImportDeclaration" || !CLIENT_ONLY_SOURCES.includes(statement.source.value)) continue;
+    for (const specifier of statement.specifiers) {
+      if (specifier.type === "ImportNamespaceSpecifier") namespaces.add(specifier.local.name);
+      else if (specifier.type === "ImportSpecifier" && name(specifier.imported) === "clientOnly") locals.add(specifier.local.name);
+    }
+  }
+  if (locals.size === 0 && namespaces.size === 0) return undefined;
+
+  const isClientOnly = (callee: unknown): boolean => {
+    const local = name(callee);
+    if (local !== undefined) return locals.has(local);
+    if (!isNode(callee) || callee.type !== "MemberExpression" || callee.computed === true) return false;
+    const object = name(callee.object);
+    return object !== undefined && namespaces.has(object) && name(callee.property) === "clientOnly";
+  };
+  const ranges: (readonly [number, number])[] = [];
+  if (!isNode(program)) return undefined;
+  walk(program, (node) => {
+    const args = node.arguments;
+    if (node.type !== "CallExpression" || !Array.isArray(args) || args.length === 0 || !isClientOnly(node.callee)) return;
+    const first: unknown = args[0];
+    // Up to the closing parenthesis, so a trailing comma goes too.
+    if (isNode(first)) ranges.push([first.start, node.end - 1]);
+  });
+  if (ranges.length === 0) return undefined;
+  let out = "";
+  let at = 0;
+  // oxlint-disable-next-line unicorn/no-array-sort -- ranges is this function's own
+  for (const [start, end] of ranges.sort((a, b) => a[0] - b[0])) {
+    if (start < at) continue;
+    out += code.slice(at, start) + code.slice(start, end).replace(/[^\n\r]/g, " ");
+    at = end;
+  }
+  return out + code.slice(at);
+}

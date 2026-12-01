@@ -16,6 +16,15 @@ import {
   type BuildOptions,
   type ResolvedBuildOptions,
 } from "./build.js";
+import {
+  clientImportError,
+  clientModuleMarker,
+  clientModulesIn,
+  mayCross,
+  moduleSide,
+  serverImportError,
+  stripClientOnlyLoaders,
+} from "./boundaries.js";
 import { DEV_CONSOLE_ID, devConsoleModule, goServerProxy, installBrowserLog, installDevEndpoints } from "./dev.js";
 import { goTarget, installGoDev, resolveGoOptions, type SolidGoGoOptions } from "./go-dev.js";
 import { createSolidGoLogger, formatEvent, resolveLogOptions, type SolidGoLogOptions } from "./logger.js";
@@ -50,7 +59,9 @@ export {
   type RouteManifest,
   type RouteModuleExports,
 } from "./manifest.js";
+export { clientImportError, moduleSide, serverImportError, stripClientOnlyLoaders } from "./boundaries.js";
 export {
+  isClientPage,
   NOT_FOUND_ROUTE_ID,
   NOT_FOUND_ROUTE_PATH,
   routesFromFiles,
@@ -254,6 +265,11 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
   const existing = (name: string): string | undefined => (existsSync(appFile(name)) ? normalizePath(appFile(name)) : undefined);
   const appModules = (): AppModules => ({ root: existing("root"), app: existing("app") });
   const modulePath = (module: string): string => normalizePath(resolve(root, module));
+  // Modules that only run in QuickJS, besides *.server.ts(x).
+  const serverOnly = (): string[] => [normalizePath(appFile("root")), modulePath(build.ssrEntry)];
+  const shortPath = (file: string): string => normalizePath(relative(root, file));
+  // In dev, who imported each *.client module the server resolved, for load's error.
+  const clientImporters = new Map<string, string>();
   const clientUrl = (): string =>
     entries.client === ENTRY_CLIENT_ID ? devUrl(ENTRY_CLIENT_ID) : `/${posix.normalize(normalizePath(entries.client ?? build.clientEntry))}`;
   return {
@@ -290,9 +306,29 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
     configResolved(config) {
       root = config.root;
     },
-    async resolveId(id, importer) {
+    async resolveId(id, importer, importOptions) {
       if (id === DEV_CONSOLE_ID) return devConsole === false ? undefined : devConsoleId;
       if (VIRTUAL_IDS.includes(id)) return `\0${id}`;
+      // A *.client module never reaches the server bundle, and a server-only
+      // module never reaches the browser, in dev and in builds alike.
+      const consumer = this.environment.config.consumer;
+      if (importer !== undefined && mayCross(id, serverOnly())) {
+        const found = await this.resolve(id, importer, { ...importOptions, skipSelf: true });
+        if (found === null || found.external) return found;
+        const file = found.id.split("?")[0] ?? found.id;
+        const side = moduleSide(file) ?? (serverOnly().includes(file) ? "server" : undefined);
+        const from = importer.startsWith("\0") ? importer.slice(1) : shortPath(importer);
+        // A dynamic import may sit in an `if (!isServer)` branch the bundler
+        // drops, so a build checks what is left of it in generateBundle. The
+        // dev server doesn't say which kind of import it resolves, so there
+        // load fails instead, once the server really imports the module.
+        if (side === "client" && consumer === "server") {
+          if (this.environment.mode !== "build") clientImporters.set(file, from);
+          else if (importOptions.kind !== "dynamic-import") return this.error(clientImportError(shortPath(file), from));
+        }
+        if (side === "server" && consumer === "client") return this.error(serverImportError(shortPath(file), from));
+        return found;
+      }
       // Vite turns Node built-ins into imports the IIFE expects as globals.
       // QuickJS has none of them, so fail the build instead, unless a package
       // of that name is installed.
@@ -305,6 +341,10 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
     },
     load(id) {
       if (id === devConsoleId) return devConsole === false ? undefined : devConsoleModule(devConsole);
+      if (this.environment.config.consumer === "server" && this.environment.mode !== "build" && moduleSide(id) === "client") {
+        const file = id.split("?")[0] ?? id;
+        return this.error(clientImportError(shortPath(file), clientImporters.get(file)));
+      }
       const config = this.environment.config;
       const client = config.consumer === "client";
       switch (id.slice(1)) {
@@ -322,12 +362,19 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
           return undefined;
       }
     },
-    // The dev console rides on the client entry, so it reaches pages Go
-    // renders too. Builds never add it. The import goes on the first line,
-    // without a newline, so the entry's line numbers stay right. The virtual
-    // entry imports it itself.
+    // On the server, clientOnly() loses its loader, so what it imports stays
+    // out of ssr.js. The dev console rides on the client entry, so it reaches
+    // pages Go renders too. Builds never add it. The import goes on the first
+    // line, without a newline, so the entry's line numbers stay right. The
+    // virtual entry imports it itself.
     transform(code, id) {
       const config = this.environment.config;
+      if (config.consumer === "server") {
+        if (id.startsWith("\0") || id.includes("/node_modules/") || !/\.[cm]?[jt]sx?$/.test(id.split("?")[0] ?? id)) return undefined;
+        const stripped = stripClientOnlyLoaders(code, id);
+        const marker = this.environment.mode === "build" && moduleSide(id) === "client" ? clientModuleMarker(shortPath(id.split("?")[0] ?? id)) : "";
+        return stripped === undefined && marker === "" ? undefined : { code: (stripped ?? code) + marker, map: null };
+      }
       if (devConsole === false || config.consumer !== "client" || isInternal(config)) return undefined;
       if (id.split("?")[0] !== normalizePath(resolve(root, build.clientEntry))) return undefined;
       return { code: `import ${JSON.stringify(DEV_CONSOLE_ID)};${code}`, map: null };
@@ -335,6 +382,15 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
     buildStart() {
       scanned = scan();
       if (scanned !== undefined) writeRouteTypes(root, scanned, resolved);
+    },
+    // A *.client module that a dynamic import brought into the server bundle
+    // and that the bundler couldn't drop.
+    generateBundle(_output, bundle) {
+      if (this.environment.config.consumer !== "server") return;
+      for (const chunk of Object.values(bundle)) {
+        const [file] = chunk.type === "chunk" ? clientModulesIn(chunk.code) : [];
+        if (file !== undefined) this.error(clientImportError(file, undefined));
+      }
     },
     // The ssr build drops emitted assets, so routes.json is written here
     // rather than emitted.

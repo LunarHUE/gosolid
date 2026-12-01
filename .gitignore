@@ -16,3 +16,4 @@ bin/
 e2e/playwright-report
 e2e/test-results
 .typegen-tsc-*
+.build-boundaries-*

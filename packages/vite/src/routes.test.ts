@@ -120,6 +120,21 @@ describe("routesFromFiles", () => {
     expect(forward.routes.map((route) => route.id)).toEqual(["/", "/a", "/a/[id]", "/m", "/z", "not-found"]);
   });
 
+  it("makes a client-only route from page.client.tsx", () => {
+    const routes = scan("layout.tsx", "(authed)/layout.tsx", "(authed)/terminal/[id]/page.client.tsx", "about/page.client.ts", "page.tsx");
+    expect(byId(routes, "/terminal/[id]")).toEqual({
+      id: "/terminal/[id]",
+      path: "/terminal/{id}",
+      params: ["id"],
+      module: "src/routes/(authed)/terminal/[id]/page.client.tsx",
+      layouts: ["src/routes/layout.tsx", "src/routes/(authed)/layout.tsx"],
+      errors: [],
+      clientOnly: true,
+    });
+    expect(byId(routes, "/about")).toMatchObject({ module: "src/routes/about/page.client.ts", clientOnly: true });
+    expect(byId(routes, "/")).not.toHaveProperty("clientOnly");
+  });
+
   it("writes module paths with / whatever the routesDir separator", () => {
     expect(routesFromFiles(["page.tsx"], "src\\routes\\").routes[0]?.module).toBe("src/routes/page.tsx");
     expect(routesFromFiles(["page.tsx"], ".").routes[0]?.module).toBe("page.tsx");
@@ -127,6 +142,13 @@ describe("routesFromFiles", () => {
 });
 
 describe("routesFromFiles errors", () => {
+  it("refuses page.tsx and page.client.tsx in one folder", () => {
+    expect(() => scan("a/page.tsx", "a/page.client.tsx")).toThrow(
+      "solidgo: src/routes/a/page.tsx and src/routes/a/page.client.tsx are both the page of one folder. Keep page.tsx for a page the server renders, or page.client.tsx for one only the browser renders.",
+    );
+    expect(() => scan("a/page.client.ts", "a/page.client.tsx")).toThrow("are both the page of one folder. Keep one.");
+  });
+
   it("refuses one path in two groups", () => {
     expect(() => scan("(a)/foo/page.tsx", "(b)/foo/page.tsx")).toThrow(
       "src/routes/(a)/foo/page.tsx (/foo) and src/routes/(b)/foo/page.tsx (/foo) match the same paths",
