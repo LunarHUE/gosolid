@@ -1,0 +1,292 @@
+import { readdirSync } from "node:fs";
+import { relative, resolve, sep } from "node:path";
+
+/** The id of the fallback route that `not-found.tsx` makes. The Go server never matches it by path. */
+export const NOT_FOUND_ROUTE_ID = "not-found";
+
+/**
+ * The path the not-found route gets in routes.json. The server never matches
+ * it, but it must still be a valid pattern that conflicts with no other route.
+ */
+export const NOT_FOUND_ROUTE_PATH = "/_not-found";
+
+/** One page route found in the routes folder. */
+export interface ScannedRoute {
+  /**
+   * Stable across builds: the URL path in file-route form, with groups left
+   * out, such as `/`, `/machines/[id]` or `/docs/[...path]`. The not-found
+   * route's id is `not-found`.
+   */
+  readonly id: string;
+  /** A Go `net/http` pattern, such as `/machines/{id}` or `/docs/{path...}`. */
+  readonly path: string;
+  /** The names of the `{param}` segments in `path`, in order. */
+  readonly params: readonly string[];
+  /** The page file, relative to the app root. */
+  readonly module: string;
+  /** The layout files that wrap the page, outermost first. */
+  readonly layouts: readonly string[];
+  /** The `error.tsx` files in scope, outermost first. The last one is the nearest. */
+  readonly errors: readonly string[];
+}
+
+/** What the scanner found, sorted by id so the output is the same on every machine. */
+export interface ScannedRoutes {
+  readonly routes: readonly ScannedRoute[];
+}
+
+/** Where the scanner looks. */
+export interface ScanRoutesOptions {
+  /** The app root that `routesDir` and every module path are relative to. Defaults to the working directory. */
+  readonly root?: string;
+}
+
+type Special = "page" | "layout" | "error" | "not-found";
+
+type Segment =
+  | { readonly kind: "group" }
+  | { readonly kind: "literal"; readonly value: string }
+  | { readonly kind: "param"; readonly name: string }
+  | { readonly kind: "splat"; readonly name: string };
+
+const specials: readonly string[] = ["page", "layout", "error", "not-found"] satisfies Special[];
+const isSpecial = (name: string): name is Special => specials.includes(name);
+// Go requires a wildcard name to be an identifier.
+const paramName = /^[\p{L}_][\p{L}\p{N}_]*$/u;
+// Characters that would change the meaning of a net/http pattern, or that a
+// browser escapes before the path reaches the server.
+const badLiteral = /[[\]{}()%?#\s\\]/;
+
+function parseSegment(segment: string, file: string): Segment {
+  const fail = (why: string): never => {
+    throw new Error(`solidgo: ${file}: folder "${segment}" ${why}.`);
+  };
+  if (segment.startsWith("(") || segment.endsWith(")")) {
+    if (!/^\([^()[\]{}/\\]+\)$/.test(segment)) fail("is not a valid route group. Write a group as (name)");
+    return { kind: "group" };
+  }
+  if (segment.startsWith("[...")) {
+    const name = segment.slice(4, -1);
+    if (!segment.endsWith("]") || !paramName.test(name)) fail("is not a valid splat. Write it as [...name], where name is an identifier");
+    return { kind: "splat", name };
+  }
+  if (segment.startsWith("[")) {
+    const name = segment.slice(1, -1);
+    if (!segment.endsWith("]") || !paramName.test(name)) fail("is not a valid param. Write it as [name], where name is an identifier");
+    return { kind: "param", name };
+  }
+  if (badLiteral.test(segment)) fail("has a character that can't appear in a route path");
+  return { kind: "literal", value: segment };
+}
+
+interface Folder {
+  readonly dir: string;
+  readonly files: Partial<Record<Special, string>>;
+}
+
+const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * Builds the route list from file paths relative to the routes folder, written
+ * with `/`. `routesDir` is the routes folder relative to the app root, and
+ * prefixes every module path. Throws on a malformed folder name, a splat that
+ * isn't last, or two routes net/http would call conflicting.
+ *
+ * Files other than `page`, `layout`, `error` and `not-found` (`.tsx` or `.ts`)
+ * are left alone, so components can sit beside the routes that use them.
+ */
+export function routesFromFiles(files: readonly string[], routesDir: string): ScannedRoutes {
+  const base = routesDir.replace(/\\/g, "/").replace(/\/+$/, "");
+  const modulePath = (file: string): string => (base === "" || base === "." ? file : `${base}/${file}`);
+
+  const folders = new Map<string, Folder>();
+  for (const file of files) {
+    const parts = file.split("/");
+    const name = parts.pop() ?? "";
+    const kind = name.replace(/\.tsx?$/, "");
+    if (kind === name || !isSpecial(kind) || parts.some((part) => part.startsWith("."))) continue;
+    const dir = parts.join("/");
+    const folder = folders.get(dir) ?? { dir, files: {} };
+    folders.set(dir, folder);
+    const taken = folder.files[kind];
+    if (taken !== undefined) {
+      throw new Error(`solidgo: ${modulePath(taken)} and ${modulePath(file)} are both the ${kind} of one folder. Keep one.`);
+    }
+    folder.files[kind] = file;
+  }
+
+  const routes: ScannedRoute[] = [];
+  for (const folder of folders.values()) {
+    const parts = folder.dir === "" ? [] : folder.dir.split("/");
+    const segments = parts.map((part) => parseSegment(part, modulePath(folder.dir)));
+    const splatAt = segments.findIndex((segment) => segment.kind === "splat");
+    if (splatAt !== -1 && segments.slice(splatAt + 1).some((segment) => segment.kind !== "group")) {
+      throw new Error(`solidgo: ${modulePath(folder.dir)}: a splat [...name] must be the last segment of a route path.`);
+    }
+
+    const chain = (kind: "layout" | "error"): string[] => {
+      const found: string[] = [];
+      for (let depth = 0; depth <= parts.length; depth++) {
+        const file = folders.get(parts.slice(0, depth).join("/"))?.files[kind];
+        if (file !== undefined) found.push(modulePath(file));
+      }
+      return found;
+    };
+
+    const notFound = folder.files["not-found"];
+    if (notFound !== undefined) {
+      if (segments.some((segment) => segment.kind !== "group")) {
+        throw new Error(
+          `solidgo: ${modulePath(notFound)}: not-found goes at the top of the routes folder or in a top-level route group, since it is the fallback for every path.`,
+        );
+      }
+      routes.push({
+        id: NOT_FOUND_ROUTE_ID,
+        path: NOT_FOUND_ROUTE_PATH,
+        params: [],
+        module: modulePath(notFound),
+        layouts: chain("layout"),
+        errors: chain("error"),
+      });
+    }
+
+    const page = folder.files.page;
+    if (page === undefined) continue;
+    const idParts: string[] = [];
+    const pathParts: string[] = [];
+    const params: string[] = [];
+    for (const segment of segments) {
+      if (segment.kind === "group") continue;
+      if (segment.kind === "literal") {
+        idParts.push(segment.value);
+        pathParts.push(segment.value);
+        continue;
+      }
+      if (params.includes(segment.name)) {
+        throw new Error(`solidgo: ${modulePath(page)}: the param "${segment.name}" appears twice in one route path.`);
+      }
+      params.push(segment.name);
+      idParts.push(segment.kind === "param" ? `[${segment.name}]` : `[...${segment.name}]`);
+      pathParts.push(segment.kind === "param" ? `{${segment.name}}` : `{${segment.name}...}`);
+    }
+    routes.push({
+      id: `/${idParts.join("/")}`,
+      path: `/${pathParts.join("/")}`,
+      params,
+      module: modulePath(page),
+      layouts: chain("layout"),
+      errors: chain("error"),
+    });
+  }
+
+  const notFounds = routes.filter((route) => route.id === NOT_FOUND_ROUTE_ID);
+  if (notFounds.length > 1) {
+    throw new Error(`solidgo: ${notFounds.map((route) => route.module).join(" and ")} are both not-found routes. Keep one.`);
+  }
+  routes.sort((a, b) => compareText(a.id, b.id) || compareText(a.module, b.module));
+  checkConflicts(routes);
+  return { routes };
+}
+
+/**
+ * Scans `routesDir` and returns its routes. `routesDir` is relative to
+ * `options.root`, or absolute. Module paths in the result are relative to the
+ * root and use `/` on every OS.
+ */
+export function scanRoutes(routesDir: string, options: ScanRoutesOptions = {}): ScannedRoutes {
+  const root = resolve(options.root ?? ".");
+  const dir = resolve(root, routesDir);
+  const files: string[] = [];
+  const walk = (abs: string, rel: string): void => {
+    for (const entry of readdirSync(abs, { withFileTypes: true })) {
+      if (entry.name.startsWith(".")) continue;
+      const path = rel === "" ? entry.name : `${rel}/${entry.name}`;
+      if (entry.isDirectory()) walk(resolve(abs, entry.name), path);
+      else if (entry.isFile()) files.push(path);
+    }
+  };
+  walk(dir, "");
+  return routesFromFiles(files, relative(root, dir).split(sep).join("/"));
+}
+
+// ---------------------------------------------------------------------------
+// Conflicts, as net/http's ServeMux decides them. Every route is registered as
+// GET, and a path ending in "/" (only "/" here) as if it ended in "{$}".
+// ---------------------------------------------------------------------------
+
+type PatternSegment = { readonly kind: "literal"; readonly value: string } | { readonly kind: "wild" } | { readonly kind: "multi" };
+
+type Relationship = "equivalent" | "moreGeneral" | "moreSpecific" | "disjoint" | "overlaps";
+
+// "/" stands for the {$} that ends a path ending in a slash.
+function patternSegments(path: string): PatternSegment[] {
+  if (path === "/") return [{ kind: "literal", value: "/" }];
+  return path
+    .slice(1)
+    .split("/")
+    .map((part) => {
+      if (part.endsWith("...}")) return { kind: "multi" };
+      if (part.startsWith("{")) return { kind: "wild" };
+      return { kind: "literal", value: part };
+    });
+}
+
+function compareSegments(a: PatternSegment, b: PatternSegment): Relationship {
+  if (a.kind === "multi" && b.kind === "multi") return "equivalent";
+  if (a.kind === "multi") return "moreGeneral";
+  if (b.kind === "multi") return "moreSpecific";
+  if (a.kind === "wild" && b.kind === "wild") return "equivalent";
+  if (a.kind === "wild") return b.kind === "literal" && b.value === "/" ? "disjoint" : "moreGeneral";
+  if (b.kind === "wild") return a.value === "/" ? "disjoint" : "moreSpecific";
+  return a.value === b.value ? "equivalent" : "disjoint";
+}
+
+function combine(a: Relationship, b: Relationship): Relationship {
+  if (a === "equivalent") return b;
+  if (a === "disjoint" || b === "disjoint") return "disjoint";
+  if (a === "overlaps") return "overlaps";
+  if (b === "equivalent") return a;
+  return a === b ? a : "overlaps";
+}
+
+function comparePaths(p1: string, p2: string): Relationship {
+  const a = patternSegments(p1);
+  const b = patternSegments(p2);
+  const aMulti = a.at(-1)?.kind === "multi";
+  const bMulti = b.at(-1)?.kind === "multi";
+  if (a.length !== b.length && !aMulti && !bMulti) return "disjoint";
+  let rel: Relationship = "equivalent";
+  const shared = Math.min(a.length, b.length);
+  for (let i = 0; i < shared; i++) {
+    const sa = a[i];
+    const sb = b[i];
+    if (sa === undefined || sb === undefined) break;
+    rel = combine(rel, compareSegments(sa, sb));
+    if (rel === "disjoint") return rel;
+  }
+  if (a.length === b.length) return rel;
+  if (a.length < b.length && aMulti) return combine(rel, "moreGeneral");
+  if (b.length < a.length && bMulti) return combine(rel, "moreSpecific");
+  return "disjoint";
+}
+
+function checkConflicts(routes: readonly ScannedRoute[]): void {
+  for (let i = 0; i < routes.length; i++) {
+    for (let j = i + 1; j < routes.length; j++) {
+      const a = routes[i];
+      const b = routes[j];
+      if (a === undefined || b === undefined) continue;
+      const rel = comparePaths(a.path, b.path);
+      if (rel === "equivalent") {
+        throw new Error(
+          `solidgo: ${a.module} (${a.path}) and ${b.module} (${b.path}) match the same paths. Route groups add no URL segment, and param names don't tell routes apart.`,
+        );
+      }
+      if (rel === "overlaps") {
+        throw new Error(
+          `solidgo: ${a.module} (${a.path}) and ${b.module} (${b.path}) both match some paths and neither is more specific, so net/http would refuse them.`,
+        );
+      }
+    }
+  }
+}

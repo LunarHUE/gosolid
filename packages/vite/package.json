@@ -30,6 +30,9 @@
     "vite": "^8.0.0"
   },
   "devDependencies": {
+    "@lunarhue/solidgo": "workspace:*",
+    "@types/node": "catalog:",
+    "valibot": "catalog:",
     "vite": "catalog:"
   },
   "publishConfig": {
@@ -46,8 +49,8 @@
       "name": ".",
       "path": "dist/index.js",
       "import": "*",
-      "ignore": ["vite"],
-      "limit": "1 kB"
+      "ignore": ["vite", "node:fs", "node:path"],
+      "limit": "4 kB"
     }
   ]
 }
