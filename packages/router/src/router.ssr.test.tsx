@@ -1,7 +1,8 @@
-import { renderToString, type JSX } from "@solidjs/web";
-import { createContext, useContext } from "solid-js";
+import { generateHydrationScript, renderToString, type JSX } from "@solidjs/web";
+import { createComponent, createContext, useContext } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { cap, createMemoryHistory, defineData, param, type DataRead } from "./index.js";
+import { HydrationApp } from "./fixtures/hydration-app.js";
 import { createSharedDataCache, Link, RouterProvider, RouterView, type ClientRoute, type RouteModule } from "./router.js";
 
 const Theme = createContext("light");
@@ -90,5 +91,88 @@ describe("router on the server", () => {
     expect(html).toContain('href="/machines/m1"');
     expect(html).toMatch(/light.*m1.*m1\.lab/);
     expect(html).not.toContain("<main");
+  });
+});
+
+function seeded() {
+  const cache = createSharedDataCache({ fetch: vi.fn<(url: string) => Promise<Response>>() });
+  cache.seed("/machines/m1", { summary: { id: "m1", hostname: "m1.lab" } });
+  return cache;
+}
+
+describe("head and hydration on the server", () => {
+  const headRoutes: readonly ClientRoute[] = [
+    {
+      id: "/machines/[id]",
+      path: "/machines/{id}",
+      page: page(MachinePage, {
+        data: defineData({ summary: cap("machine.get", { id: param("id") }) }),
+        head: (props: { readonly data: { readonly summary: DataRead<{ readonly hostname: string }> } }) => ({
+          title: props.data.summary.data()?.hostname ?? "Machine",
+          meta: [{ name: "description", content: "A <machine>" }],
+        }),
+      }),
+    },
+    { id: "/", path: "/{$}", page: page(Home, { head: () => ({ title: "Home", meta: [{ property: "og:title", content: "Home" }] }) }) },
+  ];
+
+  // Renders a whole document, as an app's server entry does, and splits off its <head>.
+  function renderApp(views: () => JSX.Element, cache = seeded()): { html: string; head: string } {
+    const html = renderToString(() => (
+      <html>
+        <head>
+          <meta name="author" content="app" />
+        </head>
+        <body>
+          <RouterProvider routes={headRoutes} cache={cache} context={{ auth: { viewer: "ada" } }}>
+            {views()}
+          </RouterProvider>
+        </body>
+      </html>
+    ));
+    return { html, head: html.slice(0, html.indexOf("</head>")) };
+  }
+
+  it("renders the page's title and managed meta into <head>", () => {
+    const { head } = renderApp(() => <RouterView history={createMemoryHistory(["/machines/m1"])} />);
+    expect(head).toMatch(/<title[^>]*>m1\.lab<\/title>/);
+    expect(head).toMatch(/<meta name="author" content="app">/);
+    expect(head).toMatch(/<meta[^>]*name="description"[^>]*content="A &lt;machine>"[^>]*data-solidgo-head/);
+  });
+
+  it("lets the page view own <head> when a peek renders beside it", () => {
+    const { head } = renderApp(() => (
+      <>
+        <RouterView history={createMemoryHistory(["/"])} />
+        <RouterView name="peek" history={createMemoryHistory(["/machines/m1"])} skipLayout />
+      </>
+    ));
+    expect(head).toMatch(/<title[^>]*>Home<\/title>/);
+    expect(head).toContain('property="og:title"');
+    expect(head).not.toContain("m1.lab");
+    expect(head).not.toContain("description");
+  });
+
+  it("sends the context and each fully loaded path's data to the client", () => {
+    const { html } = renderApp(() => <RouterView history={createMemoryHistory(["/machines/m1"])} />);
+    expect(html).toContain("solidgo:context");
+    expect(html).toContain("ada");
+    expect(html).toContain("solidgo:data:/machines/m1");
+    expect(html).toContain("m1.lab");
+  });
+
+  it("sends nothing for a path whose data is still missing", () => {
+    const cache = createSharedDataCache({ fetch: vi.fn<(url: string) => Promise<Response>>() });
+    const { html } = renderApp(() => <RouterView history={createMemoryHistory(["/machines/m2"])} />, cache);
+    expect(html).not.toContain("solidgo:data:");
+  });
+});
+
+describe("hydration fixture", () => {
+  it("writes the page hydration.test.ts adopts", async () => {
+    const cache = createSharedDataCache({ fetch: vi.fn<(url: string) => Promise<Response>>() });
+    cache.seed("/machines/m1", { summary: { id: "m1", hostname: "m1.lab" } });
+    const body = renderToString(() => createComponent(HydrationApp, { cache, path: "/machines/m1", context: { auth: { viewer: "ada" } } }));
+    await expect(`${generateHydrationScript()}\n<div id="app">${body}</div>\n`).toMatchFileSnapshot("./fixtures/hydration.html");
   });
 });

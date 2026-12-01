@@ -1,17 +1,19 @@
 // The `@lunarhue/solidgo/router` entry: `<RouterProvider>`, `<RouterView>`,
-// `<Link>` and `useNavigate()`.
+// `<Link>`, `useNavigate()` and `useSearchParam()`.
 //
 // Written with createComponent instead of JSX, so the published files hold no
 // compiled DOM or SSR templates and work under any Solid JSX setup, on the
 // client and in server rendering alike. Each view renders its layouts and page
 // as an ordinary Solid subtree, so `useContext()` inside a view sees providers
 // above the router and those its layouts render.
-import { Dynamic, isServer, type JSX } from "@solidjs/web";
+import { Dynamic, getHydrationWriter, isServer, takeHydrationValue, useHead, type JSX } from "@solidjs/web";
 import {
   createComponent,
   createContext,
+  createEffect,
   createMemo,
   createSignal,
+  isHydratable,
   merge,
   omit,
   onCleanup,
@@ -21,12 +23,13 @@ import {
   type Accessor,
   type Component,
 } from "solid-js";
-import { safeParse, type GenericSchema } from "valibot";
+import { safeParse, type GenericSchema, type InferInput, type InferOutput } from "valibot";
 import { createSharedDataCache, type DataCacheEntry, type SharedDataCache } from "./cache.js";
 import { getClientCapability } from "./capabilities.js";
 import type { DataLoadResult } from "./data-client.js";
 import type { HistoryLocation, RouterHistory } from "./history.js";
-import { buildHref, type HrefArgs, type HrefOptions, type RouteId, type UntypedHrefOptions } from "./href.js";
+import { applyHead, headTags, type HeadDescriptor } from "./head.js";
+import { appendSearch, buildHref, type HrefArgs, type HrefOptions, type RouteId, type UntypedHrefOptions } from "./href.js";
 import type { DataDescriptor, DataRead, JsonValue, ParamRef } from "./index.js";
 import { compareSpecificity, compilePattern, matchPattern } from "./match.js";
 
@@ -37,6 +40,7 @@ export {
   type SharedDataCache,
   type SharedDataCacheOptions,
 } from "./cache.js";
+export { MANAGED_ATTR, type HeadDescriptor, type HeadMeta } from "./head.js";
 
 // ---------------------------------------------------------------------------
 // Route definitions.
@@ -50,6 +54,8 @@ export interface RouteModule {
   readonly data?: { readonly [key: string]: DataDescriptor };
   /** The page's `search` schema. */
   readonly search?: GenericSchema;
+  /** The page's `head` export: its title and `<meta>` tags, from the same props as the page. */
+  readonly head?: (props: never) => HeadDescriptor;
 }
 
 /** A module, or a function that imports it on first use. */
@@ -127,14 +133,25 @@ export interface RouterProviderProps {
   readonly routes: readonly ClientRoute[];
   /** Shared by every view under the provider. Defaults to a new cache. */
   readonly cache?: SharedDataCache;
-  /** The middleware context the server rendered with, which pages and layouts get as `context`. */
-  readonly context?: { readonly [name: string]: unknown };
+  /**
+   * The middleware context the server rendered with, which pages and layouts
+   * get as `context`. On the client it defaults to the one the server sent.
+   */
+  readonly context?: { readonly [name: string]: unknown } | undefined;
   /** Pass `import.meta.hot` in dev, so a Go server restart reloads the data on screen. */
   readonly hot?: HotEvents | undefined;
   /** A data load ended with an HTTP status instead of data. */
   readonly onStatus?: (status: number, path: string) => void;
   readonly children?: JSX.Element;
 }
+
+// Keys of the values a server render hands the client through Solid's
+// hydration channel (getHydrationWriter on the server, takeHydrationValue on
+// the client).
+const CONTEXT_KEY = "solidgo:context";
+const dataKey = (path: string): string => `solidgo:data:${path}`;
+
+type Context = { readonly [name: string]: unknown };
 
 const isLoader = (source: RouteModuleSource): source is () => Promise<RouteModule> => typeof source === "function";
 
@@ -145,6 +162,17 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
   routes.sort((a, b) => compareSpecificity(a.pattern, b.pattern));
   const modules = new Map<() => Promise<RouteModule>, Promise<RouteModule>>();
   const views = new Map<string, ViewHandle>();
+
+  // The server sends the context it rendered with; the client adopts it when
+  // the app passes none of its own.
+  let hydratedContext: Context | undefined;
+  if (isServer) {
+    const context = untrack(() => props.context);
+    if (context !== undefined && isHydratable()) getHydrationWriter()?.write(CONTEXT_KEY, context);
+  } else {
+    const taken = takeHydrationValue<Context>(CONTEXT_KEY);
+    if (taken?.status === "resolved") hydratedContext = taken.value;
+  }
 
   const load = (source: RouteModuleSource): RouteModule | Promise<RouteModule> => {
     if (!isLoader(source)) return source;
@@ -160,7 +188,7 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
 
   const router: InternalRouter = {
     cache,
-    context: () => props.context ?? {},
+    context: () => props.context ?? hydratedContext ?? {},
     match(pathname) {
       for (const { route, pattern } of routes) {
         const params = matchPattern(pattern, pathname);
@@ -222,6 +250,11 @@ export interface RouterViewProps {
   readonly history: RouterHistory;
   /** Leave the route's layouts out: all of them for true, or the outermost n for a number. */
   readonly skipLayout?: boolean | number;
+  /**
+   * Whether the page's `head` export sets the document's title and `<meta>`.
+   * Defaults to true without `skipLayout`, so a peek leaves the page's head alone.
+   */
+  readonly head?: boolean;
   /** Shown while the first route's chunks load. */
   readonly fallback?: JSX.Element;
   /** Shown when no route matches. */
@@ -261,14 +294,27 @@ function searchObject(search: string): Record<string, string | string[]> {
   return out;
 }
 
+// Parses `raw` with `schema`. A value the schema rejects falls back to what it
+// gives for `empty`, which is its defaults.
+function parseWith(schema: GenericSchema, raw: unknown, empty: unknown): unknown {
+  const parsed = safeParse(schema, raw);
+  if (parsed.success) return parsed.output;
+  const defaults = safeParse(schema, empty);
+  return defaults.success ? defaults.output : undefined;
+}
+
 function parseSearch(schema: GenericSchema | undefined, search: string): unknown {
   const raw = searchObject(search);
   if (schema === undefined) return raw;
+  // A bad key keeps the schema's default, and the good ones keep their values.
   const parsed = safeParse(schema, raw);
   if (parsed.success) return parsed.output;
-  // A bad query string falls back to the schema's defaults.
-  const defaults = safeParse(schema, {});
-  return defaults.success ? defaults.output : raw;
+  const good = { ...raw };
+  for (const issue of parsed.issues) {
+    const key = issue.path?.[0]?.key;
+    if (typeof key === "string") delete good[key];
+  }
+  return parseWith(schema, good, {}) ?? raw;
 }
 
 /** Renders the route its history points at, inside the route's layouts. */
@@ -280,6 +326,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   let navId = 0;
   let current: ViewState;
   let stopHydrate: (() => void) | undefined;
+  const writer = isServer && isHydratable() ? getHydrationWriter() : undefined;
 
   const descriptors = (state: ViewState): { readonly [key: string]: DataDescriptor } =>
     state.route?.data ?? state.page?.data ?? {};
@@ -300,6 +347,15 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     return entry.listen(deliver);
   }
 
+  // Server: sends the client every value of the route's data, once all of
+  // them are in, so the client renders from them without asking `/_data`.
+  function publish(state: ViewState): void {
+    const { entry } = state;
+    if (writer === undefined || entry === undefined || state.status !== "ready") return;
+    if (!Object.keys(descriptors(state)).every((key) => entry.values.has(key))) return;
+    writer.write(dataKey(entry.path), Object.fromEntries(entry.values));
+  }
+
   function watchResult(id: number, entry: DataCacheEntry, result: Promise<DataLoadResult> | undefined): void {
     void result?.then((outcome) => {
       if (id !== navId) return;
@@ -314,6 +370,11 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   } {
     const found = router.match(location.pathname);
     if (found === undefined) return { state: { location, status: "not-found", params: {}, layouts: [] } };
+    if (!isServer) {
+      // A path the server rendered comes with its data.
+      const taken = takeHydrationValue<{ readonly [key: string]: JsonValue }>(dataKey(location.pathname));
+      if (taken?.status === "resolved") router.cache.seed(location.pathname, taken.value);
+    }
     // Data and chunks load side by side.
     const entry = router.cache.acquire(location.pathname, { load: !isServer });
     const sources = [...(found.route.layouts ?? []), found.route.page];
@@ -341,6 +402,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     current = next;
     stopHydrate?.();
     stopHydrate = hydrateFrom(next);
+    publish(next);
     set(next);
     if (previous.entry !== undefined) router.cache.release(previous.entry);
   }
@@ -352,6 +414,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       : initial.state;
   const [state, setState] = createSignal<ViewState>(current, { ownedWrite: true });
   stopHydrate = hydrateFrom(current);
+  publish(current);
   if (initial.entry !== undefined) watchResult(navId, initial.entry, initial.entry.result);
 
   async function navigate(location: HistoryLocation, pending?: ReturnType<typeof resolve>): Promise<void> {
@@ -407,27 +470,46 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     return reads;
   });
 
-  function level(index: number): JSX.Element {
-    return renderDynamic({
-      get component() {
-        return chain()[index]?.default;
-      },
-      get params() {
-        return state().params;
-      },
-      get context() {
-        return router.context();
-      },
-      get search() {
-        return search();
-      },
-      get data() {
-        return data();
-      },
-      get children() {
-        return index + 1 < chain().length ? level(index + 1) : undefined;
-      },
+  // What the page and its `head` get. `search` is an accessor.
+  const pageProps = {
+    get params() {
+      return state().params;
+    },
+    get context() {
+      return router.context();
+    },
+    search,
+    get data() {
+      return data();
+    },
+  };
+
+  if (untrack(() => props.head) ?? !untrack(() => props.skipLayout)) {
+    // null while the first route loads, so the server's tags stay until it renders.
+    const head = createMemo((): HeadDescriptor | undefined | null => {
+      const { status, page } = state();
+      if (status === "loading") return null;
+      // The props type is the route's own; the router builds them for any route.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+      return page?.head?.(pageProps as never);
     });
+    if (isServer) useHead(() => headTags(head() ?? undefined));
+    createEffect(head, (next) => {
+      if (next !== null) applyHead(document, next);
+    });
+  }
+
+  function level(index: number): JSX.Element {
+    return renderDynamic(
+      merge(pageProps, {
+        get component() {
+          return chain()[index]?.default;
+        },
+        get children() {
+          return index + 1 < chain().length ? level(index + 1) : undefined;
+        },
+      }),
+    );
   }
 
   return createComponent(ViewContext, {
@@ -498,6 +580,49 @@ export function useNavigate(): Navigate {
     const untyped = options as (UntypedHrefOptions & NavigateOptions) | undefined;
     return go(targetView(router, nearest, untyped?.view), buildHref(route, untyped), untyped);
   };
+}
+
+/** What `useSearchParam` reads. Undefined only when the schema rejects a missing param. */
+export type SearchParamValue<Schema extends GenericSchema> = undefined extends InferInput<Schema>
+  ? InferOutput<Schema>
+  : InferOutput<Schema> | undefined;
+
+/** How a `useSearchParam` setter moves. */
+export interface SearchParamOptions {
+  /** Add a history entry instead of replacing the current one. */
+  readonly push?: boolean;
+}
+
+/** Writes one search param. Undefined removes it. Resolves to false if a guard blocked it. */
+export type SetSearchParam<Schema extends GenericSchema> = (value: InferOutput<Schema> | undefined, options?: SearchParamOptions) => Promise<boolean>;
+
+/**
+ * Reads and writes the query param `key` of the nearest view (else `page`),
+ * parsed with `schema`. A value the schema rejects reads as its default. A
+ * write replaces the history entry, through the view's guards, and every
+ * reader of the view's URL updates.
+ */
+export function useSearchParam<const Schema extends GenericSchema>(
+  key: string,
+  schema: Schema,
+): [read: Accessor<SearchParamValue<Schema>>, write: SetSearchParam<Schema>] {
+  const router = useRouter();
+  const nearest = useView();
+  const view = (): ViewHandle => targetView(router, nearest, undefined);
+  // parseWith returns what the schema gives, which is SearchParamValue<Schema>.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  const read = createMemo(() => parseWith(schema, searchObject(view().location().search)[key], undefined) as SearchParamValue<Schema>);
+  const write: SetSearchParam<Schema> = (value, options) => {
+    const { history } = view();
+    const { pathname, search, hash, state } = history.location();
+    const query = new URLSearchParams(search);
+    query.delete(key);
+    appendSearch(query, key, value);
+    const text = query.toString();
+    const to = pathname + (text === "" ? "" : `?${text}`) + hash;
+    return options?.push === true ? history.push(to) : history.replace(to, state);
+  };
+  return [read, write];
 }
 
 // ---------------------------------------------------------------------------
