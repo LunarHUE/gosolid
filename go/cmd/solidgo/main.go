@@ -5,8 +5,6 @@
 //	solidgo build    build the client, the SSR bundle and the Go binary
 //	solidgo version  print the version
 //	solidgo help     print usage
-//
-// dev and build are not implemented yet.
 package main
 
 import (
@@ -28,9 +26,9 @@ type command struct {
 
 func commands() []command {
 	return []command{
-		{"dev", "run the Go server against the Vite dev server", notImplemented("dev")},
+		{"dev", "run the Go server against the Vite dev server", runDev},
 		{"gen", "write capabilities.gen.ts from the app's registrations", runGen},
-		{"build", "build the client, the SSR bundle and the Go binary", notImplemented("build")},
+		{"build", "build the client, the SSR bundle and the Go binary", runBuild},
 		{"version", "print the version", runVersion},
 		{"help", "print usage, or help for one command", runHelp},
 	}
@@ -112,11 +110,4 @@ func resolveVersion() string {
 		return info.Main.Version
 	}
 	return "(devel)"
-}
-
-func notImplemented(name string) func([]string, io.Writer, io.Writer) int {
-	return func(_ []string, _, stderr io.Writer) int {
-		_, _ = fmt.Fprintf(stderr, "solidgo %s: not implemented yet\n", name)
-		return 1
-	}
 }
