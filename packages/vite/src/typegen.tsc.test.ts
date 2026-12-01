@@ -45,7 +45,7 @@ export const search = v.object({ tab: v.optional(v.picklist(["overview", "logs"]
 export default (props: PageProps) => {
   const email: string = props.context.auth.viewer.email;
   const id: string = props.params.id;
-  const tab: "overview" | "logs" = props.search.tab;
+  const tab: "overview" | "logs" = props.search().tab;
   const hostname: string | undefined = props.data.summary.data()?.hostname;
   return [email, id, tab, hostname].join(" ");
 };

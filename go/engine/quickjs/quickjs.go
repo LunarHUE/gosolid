@@ -209,7 +209,7 @@ func (r *Runtime) Render(ctx context.Context, req solidgo.RenderRequest, loader 
 	if len(req.Views) == 0 {
 		return fmt.Errorf("quickjs: no views to render for %q", req.URL)
 	}
-	arg, err := json.Marshal([]renderArg{{URL: req.URL, BuildID: req.BuildID, Views: req.Views}})
+	arg, err := json.Marshal([]renderArg{{URL: req.URL, BuildID: req.BuildID, Views: req.Views, Contexts: req.Contexts}})
 	if err != nil {
 		return err
 	}
@@ -283,10 +283,13 @@ func (r *Runtime) recycle(w *worker) (bool, error) {
 }
 
 // renderArg is the request object passed to globalThis.__render.
+// contexts[i] is the middleware context of views[i], which the bundle gives
+// its router as props.context; the router sends it on to the client.
 type renderArg struct {
-	URL     string                `json:"url"`
-	BuildID string                `json:"buildId"`
-	Views   []solidgo.ViewRequest `json:"views"`
+	URL      string                `json:"url"`
+	BuildID  string                `json:"buildId"`
+	Views    []solidgo.ViewRequest `json:"views"`
+	Contexts []map[string]any      `json:"contexts,omitempty"`
 }
 
 func (r *Runtime) isClosed() bool {

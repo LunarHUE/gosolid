@@ -2,7 +2,7 @@
 
 The Solid 2 side of SolidGo: route authoring helpers, the types that describe the contract with the Go server, and the client router.
 
-This is a 0.1 release. The root entry has the authoring helpers, contract types, history and `href()`. `@lunarhue/solidgo/data` has the `/_data` client, and `@lunarhue/solidgo/router` has `<RouterProvider>`, `<RouterView>` and `<Link>`.
+This is a 0.1 release. The root entry has the authoring helpers, contract types, history and `href()`. `@lunarhue/solidgo/data` has the `/_data` client, and `@lunarhue/solidgo/router` has `<RouterProvider>`, `<RouterView>`, `<Link>` and `useSearchParam`.
 
 ```sh
 bun add @lunarhue/solidgo solid-js @solidjs/web valibot
@@ -66,6 +66,65 @@ defineClientCapability("graphql", {
   hydrate(input, payload) { graphcache.seed(input, payload); },
   subscribe(input) { return api.createQuery(input); },
 });
+```
+
+## Search params
+
+A page's `search` export is a Valibot schema for its query string. The page reads it with `props.search()`, which updates in place when the query changes. A param the schema rejects falls back to its default, and the others keep their values:
+
+```tsx
+export const search = v.object({
+  tab: v.optional(v.picklist(["overview", "metrics", "logs"]), "overview"),
+});
+
+export default function MachinePage(props: PageProps) {
+  return <Tabs value={props.search().tab} />;
+}
+```
+
+`href()`, `<Link>` and `useNavigate()` check `search` against the target route's schema.
+
+A filter that only one component cares about doesn't have to live in the route file. `useSearchParam` reads and writes one param of the view the component is in:
+
+```tsx
+import { useSearchParam } from "@lunarhue/solidgo/router";
+
+const [status, setStatus] = useSearchParam("status", v.optional(v.picklist(["all", "open"]), "all"));
+setStatus("open"); // replaces ?status=..., keeping the rest of the URL
+setStatus(undefined, { push: true }); // removes it, as a new history entry
+```
+
+Writes go through the view's history, so `guardLeave` can block them, and every component reading the param updates.
+
+## Head
+
+A page's `head` export gets the page's props and returns its title and `<meta>` tags:
+
+```tsx
+export const head = (props: PageProps) => ({
+  title: props.data.detail.data()?.hostname ?? "Machine",
+  meta: [{ name: "description", content: "One machine" }],
+});
+```
+
+The server renders them into `<head>` with Solid's `useHead`, so the server entry has to render the whole document. On the client the router sets `document.title` and replaces the `<meta>` tags it marked with `data-solidgo-head`; tags the app wrote itself stay. Only the page view sets the head. A view with `skipLayout`, such as a peek, leaves it alone unless it gets `head`.
+
+## Hydration
+
+On the server, `<RouterProvider>` sends the `context` it was given, and each `<RouterView>` sends its path's data once every key of the route is in, through Solid's hydration channel (`getHydrationWriter`). The client's router adopts both before its first load, so a cold load makes no `/_data` request. Seed the cache before rendering and pass the view's middleware context:
+
+```tsx
+// ssr.tsx, run by the Go server's QuickJS runtime
+globalThis.__render = async (req) => {
+  const cache = createSharedDataCache();
+  cache.seed(path, await loadData(path)); // from __goFetch
+  const html = renderToString(() => <Document cache={cache} context={req.contexts?.[0]} />);
+  __hostWrite(html);
+  __hostDone();
+};
+
+// client.tsx
+hydrate(() => <App cache={createSharedDataCache()} />, document);
 ```
 
 ## History

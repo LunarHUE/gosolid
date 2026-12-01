@@ -47,7 +47,7 @@ function encodeParam(route: string, name: string, value: unknown, splat: boolean
   return splat ? text.split("/").map(encodeURIComponent).join("/") : encodeURIComponent(text);
 }
 
-function appendSearch(query: URLSearchParams, key: string, value: unknown): void {
+export function appendSearch(query: URLSearchParams, key: string, value: unknown): void {
   if (value === undefined || value === null) return;
   if (Array.isArray(value)) {
     for (const item of value) appendSearch(query, key, item);

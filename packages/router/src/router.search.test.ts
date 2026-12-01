@@ -1,0 +1,261 @@
+// @vitest-environment jsdom
+// Route search schemas, useSearchParam and <head> patching in the browser.
+import { Dynamic, render, type JSX } from "@solidjs/web";
+import { createComponent, flush, merge, type Component } from "solid-js";
+import * as v from "valibot";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createMemoryHistory, type RouterHistory } from "./index.js";
+import { createSharedDataCache, RouterProvider, RouterView, useSearchParam, type ClientRoute, type RouteModule } from "./router.js";
+
+function el(tag: string, props: Record<string, unknown>): JSX.Element {
+  // Dynamic's props are generic over the tag.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return createComponent(Dynamic as unknown as Component<Record<string, unknown>>, merge({ component: tag }, props));
+}
+
+/** Answers every `/_data` request with a route that has no data. */
+function emptyFetch() {
+  return vi.fn<(url: string) => Promise<Response>>(() =>
+    Promise.resolve(
+      new Response(`${JSON.stringify({ type: "match", buildId: "b1", route: "/", params: {} })}\n${JSON.stringify({ type: "done" })}\n`, {
+        headers: { "content-type": "application/x-ndjson" },
+      }),
+    ),
+  );
+}
+
+const filterSchema = v.optional(v.picklist(["all", "open"]), "all");
+
+function FilterReader(props: { readonly id: string }): JSX.Element {
+  const [filter] = useSearchParam("filter", filterSchema);
+  return el("span", {
+    id: props.id,
+    get children() {
+      return filter();
+    },
+  });
+}
+
+function FilterButtons(): JSX.Element {
+  const [, setFilter] = useSearchParam("filter", filterSchema);
+  return [
+    el("button", { id: "open", onClick: () => void setFilter("open"), children: "open" }),
+    el("button", { id: "clear", onClick: () => void setFilter(undefined), children: "clear" }),
+  ];
+}
+
+interface ListProps {
+  readonly search: () => { readonly tab: "a" | "b"; readonly q: string };
+}
+
+const listPage: RouteModule = {
+  default: (props: ListProps) => [
+    el("p", {
+      class: "search",
+      get children() {
+        return `${props.search().tab}|${props.search().q}`;
+      },
+    }),
+    createComponent(FilterReader, { id: "first" }),
+    createComponent(FilterReader, { id: "second" }),
+    createComponent(FilterButtons, {}),
+  ],
+  search: v.object({ tab: v.optional(v.picklist(["a", "b"]), "a"), q: v.optional(v.string(), "") }),
+  head: (props: ListProps) => ({
+    title: `List ${props.search().tab}`,
+    meta: [
+      { name: "description", content: `Tab ${props.search().tab}` },
+      { property: "og:title", content: "List" },
+    ],
+  }),
+};
+
+const routes: readonly ClientRoute[] = [
+  { id: "/list", path: "/list", page: listPage },
+  { id: "/plain", path: "/plain", page: { default: () => el("p", { class: "plain", children: "plain" }) } },
+];
+
+function mount(options: { page: RouterHistory; peek?: RouterHistory }) {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const fetch = emptyFetch();
+  const dispose = render(
+    () =>
+      createComponent(RouterProvider, {
+        routes,
+        cache: createSharedDataCache({ fetch }),
+        get children() {
+          const views = [el("section", { id: "page", children: createComponent(RouterView, { history: options.page }) })];
+          if (options.peek !== undefined) {
+            views.push(el("section", { id: "peek", children: createComponent(RouterView, { name: "peek", history: options.peek, skipLayout: true }) }));
+          }
+          return views;
+        },
+      }),
+    container,
+  );
+  const find = (selector: string): Element | null => container.querySelector(selector);
+  return {
+    find,
+    text: (selector: string): string => find(selector)?.textContent ?? "",
+    click: (selector: string): void => container.querySelector<HTMLButtonElement>(selector)?.click(),
+    dispose: () => {
+      dispose();
+      container.remove();
+    },
+  };
+}
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 10; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flush();
+  }
+}
+
+afterEach(() => {
+  document.head.replaceChildren();
+  document.title = "";
+});
+
+/** A `<meta>` the app wrote itself. */
+function userMeta(): HTMLMetaElement {
+  const meta = document.createElement("meta");
+  meta.name = "author";
+  meta.content = "the app";
+  document.head.append(meta);
+  return meta;
+}
+
+/** The router's `<meta>` tags, as `name=content`. */
+function managed(): string[] {
+  return Array.from(
+    document.head.querySelectorAll("meta[data-solidgo-head]"),
+    (meta) => `${meta.getAttribute("name") ?? meta.getAttribute("property")}=${meta.getAttribute("content")}`,
+  );
+}
+
+describe("route search", () => {
+  it("parses the query with the schema's defaults", async () => {
+    const view = mount({ page: createMemoryHistory(["/list"]) });
+    await settle();
+    expect(view.text("p.search")).toBe("a|");
+    view.dispose();
+
+    const given = mount({ page: createMemoryHistory(["/list?tab=b&q=disk"]) });
+    await settle();
+    expect(given.text("p.search")).toBe("b|disk");
+    given.dispose();
+  });
+
+  it("falls back to the default for a bad param and keeps the good ones", async () => {
+    const view = mount({ page: createMemoryHistory(["/list?tab=zzz&q=disk"]) });
+    await settle();
+    expect(view.text("p.search")).toBe("a|disk");
+    view.dispose();
+  });
+
+  it("updates props.search() in place when the query changes", async () => {
+    const page = createMemoryHistory(["/list"]);
+    const view = mount({ page });
+    await settle();
+    const node = view.find("p.search");
+
+    await page.push("/list?tab=b");
+    await settle();
+    expect(view.text("p.search")).toBe("b|");
+    expect(view.find("p.search")).toBe(node);
+    view.dispose();
+  });
+});
+
+describe("useSearchParam", () => {
+  it("reads one param, with the schema's default for a missing or bad value", async () => {
+    const view = mount({ page: createMemoryHistory(["/list?filter=bogus"]) });
+    await settle();
+    expect(view.text("#first")).toBe("all");
+    view.dispose();
+  });
+
+  it("writes through the view's history and updates every reader", async () => {
+    const page = createMemoryHistory(["/list?tab=b#top"]);
+    const view = mount({ page });
+    await settle();
+    expect([view.text("#first"), view.text("#second")]).toEqual(["all", "all"]);
+
+    view.click("#open");
+    await settle();
+    expect([view.text("#first"), view.text("#second")]).toEqual(["open", "open"]);
+    // Replaced, keeping the rest of the URL, and the route's own search still parses.
+    expect(page.location()).toMatchObject({ pathname: "/list", search: "?tab=b&filter=open", hash: "#top", idx: 0 });
+    expect(view.text("p.search")).toBe("b|");
+
+    view.click("#clear");
+    await settle();
+    expect(page.location().search).toBe("?tab=b");
+    expect(view.text("#first")).toBe("all");
+    view.dispose();
+  });
+
+  it("goes through guardLeave", async () => {
+    const page = createMemoryHistory(["/list"]);
+    const view = mount({ page });
+    await settle();
+    const guard = vi.fn<() => boolean>(() => false);
+    page.guardLeave(guard);
+
+    view.click("#open");
+    await settle();
+    expect(guard).toHaveBeenCalledTimes(1);
+    expect(page.location().search).toBe("");
+    expect(view.text("#first")).toBe("all");
+    view.dispose();
+  });
+});
+
+describe("head", () => {
+  it("sets the title and managed meta, and follows the page's props", async () => {
+    const own = userMeta();
+    const page = createMemoryHistory(["/list?tab=b"]);
+    const view = mount({ page });
+    await settle();
+    expect(document.title).toBe("List b");
+    expect(managed()).toEqual(["description=Tab b", "og:title=List"]);
+
+    await page.replace("/list?tab=a");
+    await settle();
+    expect(document.title).toBe("List a");
+    expect(managed()).toEqual(["description=Tab a", "og:title=List"]);
+    expect(own.isConnected).toBe(true);
+    expect(own.content).toBe("the app");
+    view.dispose();
+  });
+
+  it("drops the managed meta on a route without head and keeps the title", async () => {
+    const own = userMeta();
+    const page = createMemoryHistory(["/list"]);
+    const view = mount({ page });
+    await settle();
+
+    await page.push("/plain");
+    await settle();
+    expect(managed()).toEqual([]);
+    expect(document.title).toBe("List a");
+    expect(own.isConnected).toBe(true);
+    view.dispose();
+  });
+
+  it("leaves the page's head alone when a peek opens", async () => {
+    const peek = createMemoryHistory(["/plain"]);
+    const view = mount({ page: createMemoryHistory(["/plain"]), peek });
+    await settle();
+    document.title = "Page";
+
+    await peek.push("/list?tab=b");
+    await settle();
+    expect(view.text("#peek p.search")).toBe("b|");
+    expect(document.title).toBe("Page");
+    expect(managed()).toEqual([]);
+    view.dispose();
+  });
+});

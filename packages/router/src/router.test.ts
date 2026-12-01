@@ -41,7 +41,7 @@ const Theme = createContext("light");
 
 interface MachineProps {
   readonly params: { readonly id: string };
-  readonly search: { readonly tab: string };
+  readonly search: () => { readonly tab: string };
   readonly data: { readonly summary: DataRead<{ readonly hostname: string }> };
 }
 
@@ -51,7 +51,7 @@ function MachinePage(props: MachineProps): JSX.Element {
   return el("p", {
     class: "machine",
     get children() {
-      return `${app}|${theme}|${props.params.id}|${props.search.tab}|${props.data.summary.data()?.hostname ?? "loading"}`;
+      return `${app}|${theme}|${props.params.id}|${props.search().tab}|${props.data.summary.data()?.hostname ?? "loading"}`;
     },
   });
 }

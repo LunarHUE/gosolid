@@ -77,7 +77,7 @@ export type Params = { id: string };
 
 export type PageProps = {
   params: Params;
-  search: InferSearch<typeof Page>;
+  search: () => InferSearch<typeof Page>;
   data: InferData<typeof Page>;
   context: InferContext<[typeof Layout0, typeof Layout1, typeof Page]>;
 };

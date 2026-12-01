@@ -186,6 +186,20 @@ func TestRenderRequest(t *testing.T) {
 	}
 }
 
+func TestRenderRequestContexts(t *testing.T) {
+	rt := newRuntime(t, quickjs.Config{})
+	r := req("/request")
+	r.Contexts = []map[string]any{{"auth": map[string]any{"viewer": "ada"}}}
+	var b strings.Builder
+	if err := rt.Render(context.Background(), r, noLoader, &b); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"url":"/request","buildId":"","views":[{"name":"page","path":"/request"}],"contexts":[{"auth":{"viewer":"ada"}}]}`
+	if b.String() != want {
+		t.Errorf("__render got %s\nwant %s", b.String(), want)
+	}
+}
+
 func TestConsole(t *testing.T) {
 	var buf bytes.Buffer
 	rt := newRuntime(t, quickjs.Config{Logger: slog.New(slog.NewTextHandler(&buf, nil))})

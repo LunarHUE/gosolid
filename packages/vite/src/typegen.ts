@@ -155,7 +155,7 @@ export function generateRouteTypes(scanned: ScannedRoutes, options: TypegenOptio
       lines.push(
         `\nexport type ${name}Props = {\n` +
           `  params: Params;\n` +
-          `  search: InferSearch<typeof ${module}>;\n` +
+          `  search: () => InferSearch<typeof ${module}>;\n` +
           `  data: InferData<typeof ${module}>;\n` +
           `  context: InferContext<[${[...layoutNames, `typeof ${module}`].join(", ")}]>;\n` +
           `};\n`,
