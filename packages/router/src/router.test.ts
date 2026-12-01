@@ -1,10 +1,23 @@
 // @vitest-environment jsdom
 import { Dynamic, render, type JSX } from "@solidjs/web";
-import { createComponent, createContext, flush, merge, useContext, type Component } from "solid-js";
+import { createComponent, createContext, Errored, flush, merge, useContext, type Component } from "solid-js";
 import * as v from "valibot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cap, clearClientCapabilities, createMemoryHistory, defineClientCapability, defineData, param, type DataRead, type RouterHistory } from "./index.js";
-import { createSharedDataCache, Link, RouterProvider, RouterView, useNavigate, type ClientRoute, type HotEvents, type RouteModule } from "./router.js";
+import {
+  createSharedDataCache,
+  Link,
+  preloadRoutes,
+  RouterProvider,
+  RouterView,
+  useNavigate,
+  useViewStatus,
+  type ClientRoute,
+  type HotEvents,
+  type RouteErrorProps,
+  type RouteModule,
+  type ViewStatusProps,
+} from "./router.js";
 
 const machineData = defineData({ summary: cap("machine.get", { id: param("id") }) });
 
@@ -230,9 +243,20 @@ describe("middleware on navigation", () => {
     view.dispose();
   });
 
-  it("keeps the page it was on when the middleware answers with a status", async () => {
+  it("shows the status inside the shared layouts when the middleware answers with one", async () => {
     const page = createMemoryHistory(["/machines/m1"]);
     const onStatus = vi.fn<(status: number, path: string) => void>();
+    const seen: (number | undefined)[] = [];
+    const Status = (props: ViewStatusProps): JSX.Element => {
+      const status = useViewStatus();
+      return el("p", {
+        class: "status",
+        get children() {
+          seen.push(status());
+          return `${props.status} at ${props.pathname}`;
+        },
+      });
+    };
     const container = document.createElement("div");
     const dispose = render(
       () =>
@@ -240,8 +264,9 @@ describe("middleware on navigation", () => {
           routes,
           cache: createSharedDataCache({ fetch: guardedFetch() }),
           onStatus,
+          history: page,
           get children() {
-            return createComponent(RouterView, { history: page });
+            return createComponent(RouterView, { status: Status });
           },
         }),
       container,
@@ -250,7 +275,37 @@ describe("middleware on navigation", () => {
     await page.push("/machines/denied");
     await settle();
     expect(onStatus).toHaveBeenCalledWith(403, "/machines/denied");
+    // The page is gone, the shared theme layout stays, and the title says why.
+    expect(container.textContent).toBe("403 at /machines/denied");
+    expect(seen.at(-1)).toBe(403);
+    expect(document.title).toBe("403 Forbidden");
+
+    // The next navigation clears it.
+    await page.push("/machines/m1");
+    await settle();
     expect(container.textContent).toBe("no-app|dark|m1|overview|m1.lab");
+    dispose();
+  });
+
+  it("shows a plain alert for a status without a status component", async () => {
+    const page = createMemoryHistory(["/machines/m1"]);
+    const container = document.createElement("div");
+    const dispose = render(
+      () =>
+        createComponent(RouterProvider, {
+          routes,
+          cache: createSharedDataCache({ fetch: guardedFetch() }),
+          history: page,
+          get children() {
+            return createComponent(RouterView, {});
+          },
+        }),
+      container,
+    );
+    await settle();
+    await page.push("/machines/denied");
+    await settle();
+    expect(container.querySelector("p[role=alert]")?.textContent).toBe("The server answered 403.");
     dispose();
   });
 });
@@ -341,5 +396,109 @@ describe("client capabilities in views", () => {
     expect(view.text("page")).toBe("app|dark|m1|overview|live");
     expect(subscribe).toHaveBeenCalledWith({ id: "m1" });
     view.dispose();
+  });
+});
+
+function show(table: readonly ClientRoute[], page: RouterHistory, view: Record<string, unknown> = {}) {
+  const container = document.createElement("div");
+  const dispose = render(
+    () =>
+      createComponent(RouterProvider, {
+        routes: table,
+        history: page,
+        cache: createSharedDataCache({ fetch: guardedFetch() }),
+        get children() {
+          return createComponent(RouterView, view);
+        },
+      }),
+    container,
+  );
+  return { container, dispose };
+}
+
+describe("generated route tables", () => {
+  const missing: RouteModule = { default: (props: { readonly params: object }) => el("p", { class: "missing", children: `missing ${JSON.stringify(props.params)}` }) };
+  const notFound: ClientRoute = { id: "not-found", path: "/_not-found", layouts: [themeLayout], page: () => Promise.resolve(missing) };
+
+  it("shows the not-found route for a path nothing matches, and never matches it by path", async () => {
+    const page = createMemoryHistory(["/nowhere"]);
+    const { container, dispose } = show([homeRoute, notFound], page);
+    await settle();
+    expect(container.textContent).toBe("missing {}");
+    await page.push("/_not-found");
+    await settle();
+    expect(container.textContent).toBe("missing {}");
+    await page.push("/");
+    await settle();
+    expect(container.querySelector("a.to-m3")).not.toBeNull();
+    dispose();
+  });
+
+  it("needs a history from the view or the provider", () => {
+    const container = document.createElement("div");
+    const dispose = render(
+      () =>
+        createComponent(RouterProvider, {
+          routes: [homeRoute],
+          get children() {
+            return createComponent(Errored, {
+              fallback: (error) => String(error()),
+              get children() {
+                return createComponent(RouterView, {});
+              },
+            });
+          },
+        }),
+      container,
+    );
+    expect(container.textContent).toContain("<RouterView> needs a history");
+    dispose();
+  });
+
+  it("lets a notFound prop win over the not-found route", async () => {
+    const { container, dispose } = show([homeRoute, notFound], createMemoryHistory(["/nowhere"]), {
+      notFound: (props: { readonly pathname: string }) => `no page at ${props.pathname}`,
+    });
+    await settle();
+    expect(container.textContent).toBe("no page at /nowhere");
+    dispose();
+  });
+
+  it("renders the nearest error module when the page throws, and reset renders it again", async () => {
+    let fail = true;
+    const broken: RouteModule = {
+      default: () => {
+        if (fail) throw new Error("boom");
+        return "fixed";
+      },
+    };
+    let retry: (() => void) | undefined;
+    const outer: RouteModule = { default: () => "outer" };
+    const inner: RouteModule = {
+      default: (props: RouteErrorProps) => {
+        retry = props.reset;
+        return `caught ${props.error instanceof Error ? props.error.message : "?"}`;
+      },
+    };
+    const route: ClientRoute = { id: "/", path: "/", errors: [outer, inner], page: broken };
+    const { container, dispose } = show([route], createMemoryHistory(["/"]));
+    await settle();
+    expect(container.textContent).toBe("caught boom");
+    fail = false;
+    retry?.();
+    await settle();
+    expect(container.textContent).toBe("fixed");
+    dispose();
+  });
+
+  it("preloadRoutes loads the matched route's modules, or the not-found route's", async () => {
+    const table: readonly ClientRoute[] = [{ ...machineRoute, page: () => Promise.resolve(machinePage), layouts: [() => Promise.resolve(themeLayout)] }, notFound];
+    const loaded = await preloadRoutes(table, "/machines/m1");
+    expect(loaded[0]).toMatchObject({ page: machinePage, layouts: [themeLayout], errors: [] });
+    expect(loaded[1]).toBe(table[1]);
+    const missed = await preloadRoutes(table, "/nowhere");
+    expect(missed[1]?.page).toBe(missing);
+    expect(missed[0]).toBe(table[0]);
+    expect(await preloadRoutes([homeRoute], "/nowhere")).toEqual([homeRoute]);
   });
 });

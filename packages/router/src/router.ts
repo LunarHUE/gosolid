@@ -1,6 +1,7 @@
 // The `@lunarhue/solidgo/router` entry: `<RouterProvider>`, `<RouterView>`,
-// `<Link>`, `useNavigate()`, `usePreload()`, `useSearchParam()` and the hooks that read a
-// view's location, params, navigation and revalidation state.
+// `<Link>`, `useNavigate()`, `usePreload()`, `useSearchParam()`, the hooks that
+// read a view's location, params, navigation, status and revalidation state,
+// and `matchRoutes()` and `preloadRoutes()` for route tables.
 //
 // Written with createComponent instead of JSX, so the published files hold no
 // compiled DOM or SSR templates and work under any Solid JSX setup, on the
@@ -14,6 +15,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  Errored,
   isHydratable,
   merge,
   omit,
@@ -31,8 +33,9 @@ import type { DataLoadResult } from "./data-client.js";
 import type { HistoryLocation, RouterHistory } from "./history.js";
 import { applyHead, headTags, mergeHeads, type HeadDescriptor } from "./head.js";
 import { appendSearch, buildHref, type HrefArgs, type HrefOptions, type RouteId, type UntypedHrefOptions } from "./href.js";
-import type { DataDescriptor, DataRead, JsonValue, ParamRef } from "./index.js";
-import { compareSpecificity, compilePattern, matchPattern } from "./match.js";
+import type { DataDescriptor, DataRead, JsonValue } from "./index.js";
+import { resolveInput } from "./internal.js";
+import { matchRoutes, notFoundRoute } from "./match.js";
 import { formatQuery, parseQuery, resolvePath } from "./query.js";
 
 export {
@@ -43,6 +46,7 @@ export {
   type SharedDataCacheOptions,
 } from "./cache.js";
 export { MANAGED_ATTR, type HeadDescriptor, type HeadLink, type HeadMeta } from "./head.js";
+export { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type MatchableRoute } from "./match.js";
 
 // ---------------------------------------------------------------------------
 // Route definitions.
@@ -75,6 +79,11 @@ export interface ClientRoute {
   readonly page: RouteModuleSource;
   /** The layouts around the page, outermost first. */
   readonly layouts?: readonly RouteModuleSource[];
+  /**
+   * The `error.tsx` modules in scope, outermost first. The nearest one renders
+   * in place of the page when the page throws.
+   */
+  readonly errors?: readonly RouteModuleSource[];
   /** The page's data keys. Defaults to the page module's `data` export. */
   readonly data?: { readonly [key: string]: DataDescriptor };
 }
@@ -89,6 +98,46 @@ export interface HotEvents {
 export interface RouteMatch {
   readonly route: ClientRoute;
   readonly params: { readonly [name: string]: string };
+}
+
+/** Props of the component `error.tsx` exports. */
+export interface RouteErrorProps {
+  readonly error: unknown;
+  /** Renders the page again. */
+  readonly reset: () => void;
+}
+
+/** Props of a `<RouterView status>` component. */
+export interface ViewStatusProps {
+  /** The HTTP status the middleware answered with, such as 403. */
+  readonly status: number;
+  readonly pathname: string;
+}
+
+const loadSource = async (source: RouteModuleSource): Promise<RouteModule> => (typeof source === "function" ? source() : source);
+
+/**
+ * The route table with the modules of the route `pathname` matches already
+ * loaded: its layouts, error modules and page, or the not-found route's when
+ * nothing matches. The server renders that route at once instead of a
+ * loading state, and the client hydrates with the same modules in hand, so
+ * both render the same tree.
+ */
+export async function preloadRoutes(routes: readonly ClientRoute[], pathname: string): Promise<readonly ClientRoute[]> {
+  const target = matchRoutes(routes, pathname)?.route ?? notFoundRoute(routes);
+  if (target === undefined) return routes;
+  const layouts = target.layouts ?? [];
+  const errors = target.errors ?? [];
+  const loaded = await Promise.all([...layouts, ...errors, target.page].map(loadSource));
+  const page = loaded[loaded.length - 1];
+  if (page === undefined) return routes;
+  const ready: ClientRoute = {
+    ...target,
+    page,
+    layouts: loaded.slice(0, layouts.length),
+    errors: loaded.slice(layouts.length, layouts.length + errors.length),
+  };
+  return routes.map((route) => (route === target ? ready : route));
 }
 
 // ---------------------------------------------------------------------------
@@ -111,6 +160,11 @@ export interface ViewHandle {
    * until the view has loaded the path from there. Reactive.
    */
   readonly context: Accessor<{ readonly [name: string]: unknown }>;
+  /**
+   * The HTTP status the middleware turned the shown path away with, such as
+   * 403, or undefined while the view shows a route. Reactive.
+   */
+  readonly status: Accessor<number | undefined>;
 }
 
 /**
@@ -136,6 +190,12 @@ export type Preload = <const Route extends RouteId>(route: Route, ...args: HrefA
 /** What `<RouterProvider>` gives the views and links under it. */
 export interface Router {
   readonly cache: SharedDataCache;
+  /**
+   * The provider's `history`, which a `<RouterView>` without its own
+   * follows. The generated entries pass a memory history at the request URL
+   * on the server and the browser's history on the client.
+   */
+  readonly history: RouterHistory | undefined;
   /**
    * The middleware context the server rendered with. Reactive. Each view
    * moves on to the context `/_data` sends for the paths it navigates to;
@@ -176,7 +236,14 @@ export function useView(): ViewHandle | null {
 
 /** Props of `<RouterProvider>`. */
 export interface RouterProviderProps {
+  /**
+   * Every route, as `virtual:solidgo/routes` exports them. A route with the id
+   * `not-found` is never matched by path; a view shows it when nothing else
+   * matches.
+   */
   readonly routes: readonly ClientRoute[];
+  /** The history a `<RouterView>` without its own follows. See `Router.history`. */
+  readonly history?: RouterHistory | undefined;
   /** Shared by every view under the provider. Defaults to a new cache. */
   readonly cache?: SharedDataCache;
   /**
@@ -207,18 +274,6 @@ const identity = <T>(value: T): T => value;
 
 const isLoader = (source: RouteModuleSource): source is () => Promise<RouteModule> => typeof source === "function";
 
-function isParamRef(value: JsonValue | ParamRef): value is ParamRef {
-  return typeof value === "object" && value !== null && "$param" in value;
-}
-
-function resolveInput(descriptor: DataDescriptor, params: { readonly [name: string]: string }): JsonValue {
-  const input: Record<string, JsonValue> = {};
-  for (const [key, value] of Object.entries(descriptor.input)) {
-    input[key] = isParamRef(value) ? (params[value.$param] ?? "") : value;
-  }
-  return input;
-}
-
 // Hands each value of `entry` for a key whose capability has a hydrate hook
 // to the hook: those in already, then each that arrives until the returned
 // function runs.
@@ -242,8 +297,7 @@ function hydrateEntry(
 /** Provides routes, the shared data cache and navigation to the views and links under it. */
 export function RouterProvider(props: RouterProviderProps): JSX.Element {
   const cache = untrack(() => props.cache) ?? createSharedDataCache();
-  const routes = untrack(() => props.routes).map((route) => ({ route, pattern: compilePattern(route.path) }));
-  routes.sort((a, b) => compareSpecificity(a.pattern, b.pattern));
+  const routes = untrack(() => props.routes);
   const modules = new Map<() => Promise<RouteModule>, Promise<RouteModule>>();
   const views = new Map<string, InternalView>();
 
@@ -272,14 +326,10 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
 
   const router: InternalRouter = {
     cache,
+    history: untrack(() => props.history),
     context: () => props.context ?? hydratedContext ?? {},
-    match(pathname) {
-      for (const { route, pattern } of routes) {
-        const params = matchPattern(pattern, pathname);
-        if (params !== undefined) return { route, params };
-      }
-      return undefined;
-    },
+    match: (pathname) => matchRoutes(routes, pathname),
+    notFound: notFoundRoute(routes),
     preload: (route, ...[options]) => {
       // PreloadOptions & HrefOptions is UntypedHrefOptions with the route's own keys.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion
@@ -346,6 +396,8 @@ interface InternalView extends ViewHandle {
 }
 
 interface InternalRouter extends Router {
+  /** The route `not-found.tsx` makes, if any. */
+  readonly notFound: ClientRoute | undefined;
   /** Preloads a path already built. */
   preloadPath(path: string, mode?: "all" | "chunks"): Promise<void>;
   preloadMode(): PreloadMode;
@@ -363,8 +415,11 @@ interface InternalRouter extends Router {
 export interface RouterViewProps {
   /** How links and `useNavigate({ view })` name this view. Defaults to `page`. */
   readonly name?: string;
-  /** The history the view follows: the browser's, a memory history, or a peek's `?p=` adapter. */
-  readonly history: RouterHistory;
+  /**
+   * The history the view follows: the browser's, a memory history, or a
+   * peek's `?p=` adapter. Defaults to the provider's `history`.
+   */
+  readonly history?: RouterHistory | undefined;
   /** Leave the route's layouts out: all of them for true, or the outermost n for a number. */
   readonly skipLayout?: boolean | number;
   /**
@@ -374,19 +429,39 @@ export interface RouterViewProps {
   readonly head?: boolean;
   /** Shown while the first route's chunks load. */
   readonly fallback?: JSX.Element;
-  /** Shown when no route matches. */
+  /** Shown when no route matches. Defaults to the `not-found` route, when the routes have one. */
   readonly notFound?: Component<{ readonly pathname: string }>;
+  /**
+   * Shown in place of the page when the middleware turns a navigation away
+   * with a status, such as 403, inside the layouts the new route shares with
+   * the one before it. The URL moves to the new path and the title becomes
+   * the status. The next navigation clears it. Defaults to a short
+   * `<p role="alert">`.
+   */
+  readonly status?: Component<ViewStatusProps>;
 }
 
 interface ViewState {
   readonly location: HistoryLocation;
-  readonly status: "loading" | "ready" | "not-found";
+  /** `stopped`: the middleware answered the path with `httpStatus`. */
+  readonly status: "loading" | "ready" | "not-found" | "stopped";
   readonly params: { readonly [name: string]: string };
   readonly layouts: readonly RouteModule[];
+  readonly errors?: readonly RouteModule[];
   readonly page?: RouteModule;
   readonly route?: ClientRoute;
   readonly entry?: DataCacheEntry;
+  readonly httpStatus?: number;
 }
+
+const statusText: { readonly [status: number]: string } = {
+  401: "Unauthorized",
+  403: "Forbidden",
+  404: "Not Found",
+  429: "Too Many Requests",
+  500: "Internal Server Error",
+  503: "Service Unavailable",
+};
 
 function searchObject(search: string): Record<string, string | string[]> {
   const out: Record<string, string | string[]> = {};
@@ -438,11 +513,45 @@ function readKey(entry: DataCacheEntry, key: string): DataRead<unknown> {
   return { ...read, data, status: () => (entry.values.has(key) ? "success" : read.status()) };
 }
 
+// A page wrapped in the boundary of its nearest error module. Kept per pair,
+// so a view that stays on the route keeps its page mounted.
+const boundaries = new WeakMap<object, WeakMap<object, Component<Record<string, unknown>>>>();
+
+function withBoundary(page: unknown, error: unknown): unknown {
+  if (typeof page !== "function" || typeof error !== "function") return page;
+  let byError = boundaries.get(page);
+  if (byError === undefined) {
+    byError = new WeakMap();
+    boundaries.set(page, byError);
+  }
+  let wrapped = byError.get(error);
+  if (wrapped === undefined) {
+    wrapped = (props) =>
+      createComponent(Errored, {
+        fallback: (err, reset) =>
+          renderDynamic({
+            component: error,
+            get error() {
+              return err();
+            },
+            reset,
+          }),
+        get children() {
+          return renderDynamic(merge(props, { component: page }));
+        },
+      });
+    byError.set(error, wrapped);
+  }
+  return wrapped;
+}
+
 /** Renders the route its history points at, inside the route's layouts. */
 export function RouterView(props: RouterViewProps): JSX.Element {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const router = useRouter() as InternalRouter;
-  const history = untrack(() => props.history);
+  const given = untrack(() => props.history) ?? router.history;
+  if (given === undefined) throw new Error("solidgo: <RouterView> needs a history. Pass one to it or to <RouterProvider>.");
+  const history: RouterHistory = given;
   const name = untrack(() => props.name) ?? "page";
   let navId = 0;
   let current: ViewState;
@@ -489,32 +598,59 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     readonly entry?: DataCacheEntry;
   } {
     const found = router.match(location.pathname);
-    if (found === undefined) return { state: { location, status: "not-found", params: {}, layouts: [] } };
-    if (!isServer) {
-      // A path the server rendered comes with its data.
-      const taken = takeHydrationValue<{ readonly [key: string]: JsonValue }>(dataKey(location.pathname));
-      if (taken?.status === "resolved") router.cache.seed(location.pathname, taken.value);
+    // An app's own notFound component wins over the not-found route.
+    const target = found?.route ?? (untrack(() => props.notFound) === undefined ? router.notFound : undefined);
+    if (target === undefined) return { state: { location, status: "not-found", params: {}, layouts: [] } };
+    let entry: DataCacheEntry | undefined;
+    if (found !== undefined) {
+      if (!isServer) {
+        // A path the server rendered comes with its data.
+        const taken = takeHydrationValue<{ readonly [key: string]: JsonValue }>(dataKey(location.pathname));
+        if (taken?.status === "resolved") router.cache.seed(location.pathname, taken.value);
+      }
+      // Data and chunks load side by side.
+      entry = router.cache.acquire(location.pathname, { load: !isServer });
     }
-    // Data and chunks load side by side.
-    const entry = router.cache.acquire(location.pathname, { load: !isServer });
-    const sources = [...(found.route.layouts ?? []), found.route.page];
-    const loaded = sources.map((source) => router.load(source));
+    const layouts = target.layouts ?? [];
+    const errors = target.errors ?? [];
+    const loaded = [...layouts, ...errors, target.page].map((source) => router.load(source));
     const build = (modules: readonly RouteModule[]): ViewState => {
       const page = modules[modules.length - 1];
       return {
         location,
         status: "ready",
-        params: found.params,
-        layouts: modules.slice(0, -1),
-        route: found.route,
-        entry,
+        params: found?.params ?? {},
+        layouts: modules.slice(0, layouts.length),
+        errors: modules.slice(layouts.length, layouts.length + errors.length),
+        route: target,
+        ...(entry === undefined ? {} : { entry }),
         ...(page === undefined ? {} : { page }),
       };
     };
-    if (loaded.every((module): module is RouteModule => !(module instanceof Promise))) {
-      return { state: build(loaded), entry };
+    const ready = (): { readonly state: ViewState | Promise<ViewState>; readonly entry?: DataCacheEntry } =>
+      loaded.every((module): module is RouteModule => !(module instanceof Promise))
+        ? { state: build(loaded) }
+        : { state: Promise.all(loaded.map(async (module) => module)).then(build) };
+    return entry === undefined ? ready() : { ...ready(), entry };
+  }
+
+  // What the view shows when the middleware stops `resolved` with `status`:
+  // the status inside the layouts both routes share, which got their
+  // context from the route before, so they render as they did.
+  function stoppedState(resolved: ViewState, status: number): ViewState {
+    const layouts: RouteModule[] = [];
+    for (const [i, layout] of resolved.layouts.entries()) {
+      if (current.layouts[i] !== layout) break;
+      layouts.push(layout);
     }
-    return { state: Promise.all(loaded.map(async (module) => module)).then(build), entry };
+    return {
+      location: resolved.location,
+      status: "stopped",
+      httpStatus: status,
+      params: resolved.params,
+      layouts,
+      ...(current.entry === undefined ? {} : { entry: current.entry }),
+    };
   }
 
   function commit(next: ViewState, set: (state: ViewState) => void): void {
@@ -524,7 +660,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     stopHydrate = hydrateFrom(next);
     publish(next);
     set(next);
-    if (previous.entry !== undefined) router.cache.release(previous.entry);
+    if (previous.entry !== undefined && previous.entry !== next.entry) router.cache.release(previous.entry);
   }
 
   const initial = resolve(history.location());
@@ -546,9 +682,9 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     const next = started ?? resolve(location);
     if (next.entry !== undefined) watchResult(id, next.entry, next.entry.result);
     let resolved: ViewState;
-    let stopped: boolean;
+    let stopped: DataLoadResult | undefined;
     try {
-      [resolved, stopped] = await Promise.all([next.state, next.entry === undefined ? false : middlewareStopped(next.entry)]);
+      [resolved, stopped] = await Promise.all([next.state, next.entry === undefined ? undefined : middlewareStopped(next.entry)]);
     } catch (error) {
       if (next.entry !== undefined) router.cache.release(next.entry);
       if (id === navId) setPending(undefined);
@@ -556,9 +692,10 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     }
     if (id === navId) setPending(undefined);
     // A route the middleware turned away never renders: watchResult follows
-    // the redirect or reports the status instead.
-    if (id !== navId || stopped) {
+    // a redirect, and a status shows in its place.
+    if (id !== navId || stopped !== undefined) {
       if (resolved.entry !== undefined) router.cache.release(resolved.entry);
+      if (id === navId && stopped?.kind === "status") commit(stoppedState(resolved, stopped.status), setState);
       return;
     }
     commit(resolved, setState);
@@ -577,6 +714,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     params: () => state().params,
     pending,
     context,
+    status: () => state().httpStatus,
     reload: async () => (current.status === "ready" ? navigate(history.location(), undefined, true) : undefined),
   };
   const unregister = router.register(view);
@@ -589,10 +727,12 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     if (current.entry !== undefined) router.cache.release(current.entry);
   });
 
-  const chain = createMemo((): readonly RouteModule[] => {
-    const { layouts, page } = state();
+  // The layouts and page whose components and heads render, outermost first.
+  const modules = createMemo((): readonly RouteModule[] => {
+    const { layouts, page, status } = state();
     const skip = props.skipLayout === true ? layouts.length : props.skipLayout === false ? 0 : (props.skipLayout ?? 0);
-    return page === undefined ? [] : [...layouts.slice(skip), page];
+    if (page === undefined) return status === "stopped" ? layouts.slice(skip) : [];
+    return [...layouts.slice(skip), page];
   });
 
   const search = createMemo(() => parseSearch(state().page?.search, state().location.search));
@@ -627,10 +767,14 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   if (untrack(() => props.head) ?? !untrack(() => props.skipLayout)) {
     // null while the first route loads, so the server's tags stay until it renders.
     const head = createMemo((): HeadDescriptor | undefined | null => {
-      if (state().status === "loading") return null;
+      const now = state();
+      if (now.status === "loading") return null;
       // The props type is the route's own; the router builds them for any route.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-      return mergeHeads(chain().map((module) => module.head?.(pageProps as never)));
+      const heads = modules().map((module) => module.head?.(pageProps as never));
+      const code = now.httpStatus;
+      if (code !== undefined) heads.push({ title: `${code} ${statusText[code] ?? "Error"}` });
+      return mergeHeads(heads);
     });
     if (isServer) useHead(() => headTags(head() ?? undefined));
     createEffect(head, (next) => {
@@ -638,14 +782,45 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     });
   }
 
+  const statusProps: ViewStatusProps = {
+    get status() {
+      return state().httpStatus ?? 0;
+    },
+    get pathname() {
+      return state().location.pathname;
+    },
+  };
+  const StatusLeaf = (): JSX.Element => {
+    const own = untrack(() => props.status);
+    if (own !== undefined) return createComponent(own, statusProps);
+    return renderDynamic({
+      component: "p",
+      role: "alert",
+      get children() {
+        return `The server answered ${statusProps.status}.`;
+      },
+    });
+  };
+
+  // The component at each level: the layouts, then the page in its error
+  // boundary, or the status in its place.
+  const components = createMemo((): readonly unknown[] => {
+    const now = state();
+    const list: unknown[] = modules().map((module) => module.default);
+    if (now.status === "stopped") return [...list, StatusLeaf];
+    const error = now.errors?.at(-1);
+    if (error !== undefined && list.length > 0) list.push(withBoundary(list.pop(), error.default));
+    return list;
+  });
+
   function level(index: number): JSX.Element {
     return renderDynamic(
       merge(pageProps, {
         get component() {
-          return chain()[index]?.default;
+          return components()[index];
         },
         get children() {
-          return index + 1 < chain().length ? level(index + 1) : undefined;
+          return index + 1 < components().length ? level(index + 1) : undefined;
         },
       }),
     );
@@ -656,7 +831,8 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     get children() {
       return createComponent(When, {
         get when() {
-          return state().status === "ready";
+          const { status } = state();
+          return status === "ready" || status === "stopped";
         },
         get fallback() {
           const { status, location } = state();
@@ -676,20 +852,21 @@ export function RouterView(props: RouterViewProps): JSX.Element {
 /**
  * Waits until the server's middleware has answered a load: a data frame
  * means it let the request through, and a load that ends without one may
- * have been a redirect or a status. Resolves to whether it stopped the
- * request. An entry that already has data, or isn't loading, answers at once.
+ * have been a redirect or a status. Resolves to the outcome that stopped the
+ * request, or undefined when it went through. An entry that already has
+ * data, or isn't loading, answers at once.
  */
-function middlewareStopped(entry: DataCacheEntry): Promise<boolean> {
+function middlewareStopped(entry: DataCacheEntry): Promise<DataLoadResult | undefined> {
   const { result } = entry;
-  if (result === undefined || entry.values.size > 0) return Promise.resolve(false);
+  if (result === undefined || entry.values.size > 0) return Promise.resolve(undefined);
   return new Promise((resolve) => {
     const stop = entry.listen(() => {
       stop();
-      resolve(false);
+      resolve(undefined);
     });
     void result.then((outcome) => {
       stop();
-      resolve(outcome.kind === "redirect" || outcome.kind === "status" || outcome.kind === "skew");
+      resolve(outcome.kind === "redirect" || outcome.kind === "status" || outcome.kind === "skew" ? outcome : undefined);
     });
   });
 }
@@ -808,6 +985,16 @@ function useTargetView(): () => ViewHandle {
 export function useLocation(): Accessor<HistoryLocation> {
   const view = useTargetView();
   return () => view().location();
+}
+
+/**
+ * The HTTP status the middleware turned the nearest `<RouterView>`, else
+ * `page`, away with, such as 403, or undefined while it shows a route.
+ * Reactive.
+ */
+export function useViewStatus(): Accessor<number | undefined> {
+  const view = useTargetView();
+  return () => view().status();
 }
 
 /** The params the route of the nearest `<RouterView>`, else `page`, matched. Reactive. */
