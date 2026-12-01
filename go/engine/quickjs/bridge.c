@@ -1,0 +1,230 @@
+#include <stdlib.h>
+#include <string.h>
+
+#include "quickjs.h"
+#include "bridge.h"
+#include "_cgo_export.h"
+
+struct qjs_engine {
+    JSRuntime *rt;
+    JSContext *ctx;
+    uintptr_t handle; // cgo.Handle of the Go *engine
+    int interrupt;    // read by QuickJS, written from any thread
+};
+
+const char *qjs_version(void) {
+    return JS_GetVersion();
+}
+
+static int interrupt_cb(JSContext *ctx, void *opaque) {
+    (void)ctx;
+    qjs_engine *e = opaque;
+    return __atomic_load_n(&e->interrupt, __ATOMIC_RELAXED);
+}
+
+void qjs_set_interrupt(qjs_engine *e, int on) {
+    __atomic_store_n(&e->interrupt, on, __ATOMIC_RELAXED);
+}
+
+// Goroutines move between OS threads between cgo calls, and QuickJS checks
+// stack depth against the stack top of the thread it last saw. Every entry
+// point that runs JS re-reads it, so callers needn't lock the OS thread.
+static void enter(qjs_engine *e) {
+    JS_UpdateStackTop(e->rt);
+}
+
+static char *dup_n(const char *s, size_t n) {
+    char *out = malloc(n + 1);
+    if (!out) return NULL;
+    memcpy(out, s, n);
+    out[n] = '\0';
+    return out;
+}
+
+static char *dup_str(const char *s) {
+    return dup_n(s, strlen(s));
+}
+
+// Formats the pending exception, with its stack when it has one, into a
+// malloc'd string.
+static char *take_exception(JSContext *ctx) {
+    JSValue exc = JS_GetException(ctx);
+    const char *msg = JS_ToCString(ctx, exc);
+    const char *stack = NULL;
+    JSValue st = JS_UNDEFINED;
+    if (JS_IsError(exc)) {
+        st = JS_GetPropertyStr(ctx, exc, "stack");
+        if (JS_IsString(st)) stack = JS_ToCString(ctx, st);
+    }
+    const char *m = msg ? msg : "exception";
+    size_t mn = strlen(m), sn = stack ? strlen(stack) : 0;
+    char *out = malloc(mn + (stack ? sn + 1 : 0) + 1);
+    if (out) {
+        memcpy(out, m, mn);
+        if (stack) {
+            out[mn] = '\n';
+            memcpy(out + mn + 1, stack, sn);
+            out[mn + 1 + sn] = '\0';
+        } else {
+            out[mn] = '\0';
+        }
+    }
+    if (stack) JS_FreeCString(ctx, stack);
+    if (msg) JS_FreeCString(ctx, msg);
+    JS_FreeValue(ctx, st);
+    JS_FreeValue(ctx, exc);
+    return out;
+}
+
+qjs_engine *qjs_new(uintptr_t handle, size_t mem_limit, size_t max_stack) {
+    qjs_engine *e = calloc(1, sizeof(*e));
+    if (!e) return NULL;
+    e->handle = handle;
+    e->rt = JS_NewRuntime();
+    if (!e->rt) {
+        free(e);
+        return NULL;
+    }
+    if (mem_limit) JS_SetMemoryLimit(e->rt, mem_limit);
+    if (max_stack) JS_SetMaxStackSize(e->rt, max_stack);
+    JS_SetInterruptHandler(e->rt, interrupt_cb, e);
+    e->ctx = JS_NewContext(e->rt);
+    if (!e->ctx) {
+        JS_FreeRuntime(e->rt);
+        free(e);
+        return NULL;
+    }
+    JS_SetContextOpaque(e->ctx, e);
+    return e;
+}
+
+void qjs_free(qjs_engine *e) {
+    if (!e) return;
+    JS_FreeContext(e->ctx);
+    JS_FreeRuntime(e->rt);
+    free(e);
+}
+
+// JS_Eval needs src[len] == '\0'. The Go side passes C.CString copies.
+int qjs_eval(qjs_engine *e, const char *src, size_t len, const char *file,
+             char **out, size_t *out_len, char **err) {
+    enter(e);
+    JSValue v = JS_Eval(e->ctx, src, len, file, JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(v)) {
+        *err = take_exception(e->ctx);
+        return -1;
+    }
+    size_t n;
+    const char *s = JS_ToCStringLen(e->ctx, &n, v);
+    JS_FreeValue(e->ctx, v);
+    if (!s) {
+        *err = take_exception(e->ctx);
+        return -1;
+    }
+    *out = dup_n(s, n);
+    *out_len = n;
+    JS_FreeCString(e->ctx, s);
+    if (!*out) {
+        *err = dup_str("out of memory");
+        return -1;
+    }
+    return 0;
+}
+
+uint8_t *qjs_compile(qjs_engine *e, const char *src, size_t len, const char *file,
+                     size_t *out_len, char **err) {
+    enter(e);
+    JSValue fn = JS_Eval(e->ctx, src, len, file,
+                         JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
+    if (JS_IsException(fn)) {
+        *err = take_exception(e->ctx);
+        return NULL;
+    }
+    uint8_t *buf = JS_WriteObject(e->ctx, out_len, fn, JS_WRITE_OBJ_BYTECODE);
+    JS_FreeValue(e->ctx, fn);
+    if (!buf) *err = take_exception(e->ctx);
+    return buf;
+}
+
+void qjs_free_buf(qjs_engine *e, uint8_t *buf) {
+    js_free(e->ctx, buf);
+}
+
+int qjs_eval_bytecode(qjs_engine *e, const uint8_t *buf, size_t len, char **err) {
+    enter(e);
+    JSValue fn = JS_ReadObject(e->ctx, buf, len, JS_READ_OBJ_BYTECODE);
+    if (JS_IsException(fn)) {
+        *err = take_exception(e->ctx);
+        return -1;
+    }
+    // JS_EvalFunction takes ownership of fn.
+    JSValue v = JS_EvalFunction(e->ctx, fn);
+    if (JS_IsException(v)) {
+        *err = take_exception(e->ctx);
+        return -1;
+    }
+    JS_FreeValue(e->ctx, v);
+    return 0;
+}
+
+int qjs_pump(qjs_engine *e, char **err) {
+    enter(e);
+    int ran = 0;
+    for (;;) {
+        JSContext *jctx;
+        int rc = JS_ExecutePendingJob(e->rt, &jctx);
+        if (rc == 0) return ran;
+        if (rc < 0) {
+            *err = take_exception(jctx);
+            return -1;
+        }
+        ran++;
+    }
+}
+
+static JSValue host_call(JSContext *ctx, JSValueConst this_val, int argc,
+                         JSValueConst *argv, int magic) {
+    (void)this_val;
+    qjs_engine *e = JS_GetContextOpaque(ctx);
+    size_t n = 0;
+    const char *arg = "";
+    if (argc > 0 && !JS_IsUndefined(argv[0])) {
+        arg = JS_ToCStringLen(ctx, &n, argv[0]);
+        if (!arg) return JS_EXCEPTION;
+    }
+    char *res = NULL;
+    size_t res_len = 0;
+    int rc = goHostCall(e->handle, magic, (char *)arg, n, &res, &res_len);
+    if (argc > 0 && !JS_IsUndefined(argv[0])) JS_FreeCString(ctx, arg);
+    JSValue v;
+    if (rc != 0) {
+        v = JS_ThrowPlainError(ctx, "%s", res ? res : "host call failed");
+    } else {
+        v = JS_NewStringLen(ctx, res ? res : "", res_len);
+    }
+    free(res);
+    return v;
+}
+
+int qjs_register_host(qjs_engine *e, const char *name, int32_t id, char **err) {
+    JSValue fn = JS_NewCFunctionMagic(e->ctx, host_call, name, 1,
+                                      JS_CFUNC_generic_magic, id);
+    if (JS_IsException(fn)) {
+        *err = take_exception(e->ctx);
+        return -1;
+    }
+    JSValue g = JS_GetGlobalObject(e->ctx);
+    int rc = JS_SetPropertyStr(e->ctx, g, name, fn); // takes fn
+    JS_FreeValue(e->ctx, g);
+    if (rc < 0) {
+        *err = take_exception(e->ctx);
+        return -1;
+    }
+    return 0;
+}
+
+size_t qjs_memory_used(qjs_engine *e) {
+    JSMemoryUsage m;
+    JS_ComputeMemoryUsage(e->rt, &m);
+    return (size_t)m.memory_used_size;
+}

@@ -1,9 +1,11 @@
 // Package quickjs is the default [solidgo.Runtime]: it renders the Solid
 // server bundle (dist/ssr.js) inside pooled quickjs-ng engines.
 //
-// This is a skeleton. [Runtime] has the final shape (constructor, options,
-// Close semantics, context handling) but Render returns [ErrNotImplemented]
-// until the cgo bridge in the clib package lands.
+// [Runtime] has its final shape (constructor, options, Close semantics,
+// context handling), but Render returns [ErrNotImplemented] until the event
+// loop that drives renderToStream lands. The engine underneath is ready:
+// bridge.c wraps quickjs-ng (vendored in the clib package) and engine.go
+// calls it. The package needs cgo; package solidgo does not.
 package quickjs
 
 import (

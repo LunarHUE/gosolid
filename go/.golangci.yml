@@ -58,6 +58,16 @@ linters:
         - name: unused-parameter
         - name: unreachable-code
         - name: redefines-builtin-id
+  exclusions:
+    rules:
+      # gocritic checks the cgo-rewritten source, which adds its own
+      # `_ "unsafe"` import and passes `0 == 0` to _cgoCheckPointer, then
+      # reports both against our lines. staticcheck's SA4000 still catches
+      # real identical-operand bugs in these files.
+      - path: engine/quickjs/
+        linters:
+          - gocritic
+        text: "^(dupImport|dupSubExpr): "
 
 issues:
   max-issues-per-linter: 0

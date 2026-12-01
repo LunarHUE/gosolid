@@ -1,0 +1,56 @@
+// The C surface package quickjs calls. bridge.c is the only C file that
+// touches JSValue: QuickJS value helpers are static inline functions cgo
+// can't call, and keeping refcounting on the C side keeps it out of Go.
+//
+// Functions that return int return 0 (or a count) on success and -1 on
+// failure. On failure *err holds a malloc'd message the caller frees.
+#ifndef SOLIDGO_QJS_BRIDGE_H
+#define SOLIDGO_QJS_BRIDGE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct qjs_engine qjs_engine;
+
+// The quickjs-ng version compiled into the binary, such as "0.18.0".
+const char *qjs_version(void);
+
+// qjs_new creates a runtime and one context. handle is a cgo.Handle passed
+// back to host callbacks. A zero mem_limit or max_stack leaves QuickJS's
+// default. Returns NULL if QuickJS can't allocate the runtime or context.
+qjs_engine *qjs_new(uintptr_t handle, size_t mem_limit, size_t max_stack);
+void qjs_free(qjs_engine *e);
+
+// qjs_set_interrupt sets or clears the interrupt flag. While it is set,
+// running JS throws an uncatchable "interrupted" error at the next check.
+// Safe to call from any thread.
+void qjs_set_interrupt(qjs_engine *e, int on);
+
+// qjs_eval runs src as a global script. On success *out holds the result
+// converted to a string (malloc'd, *out_len bytes, NUL-terminated).
+int qjs_eval(qjs_engine *e, const char *src, size_t len, const char *file,
+             char **out, size_t *out_len, char **err);
+
+// qjs_compile compiles src to .qjsb bytecode without running it. Free the
+// result with qjs_free_buf.
+uint8_t *qjs_compile(qjs_engine *e, const char *src, size_t len, const char *file,
+                     size_t *out_len, char **err);
+void qjs_free_buf(qjs_engine *e, uint8_t *buf);
+
+// qjs_eval_bytecode loads bytecode from qjs_compile and runs it. Only pass
+// bytecode this process compiled: QuickJS doesn't validate it.
+int qjs_eval_bytecode(qjs_engine *e, const uint8_t *buf, size_t len, char **err);
+
+// qjs_pump runs queued promise jobs until the queue is empty and returns
+// how many ran.
+int qjs_pump(qjs_engine *e, char **err);
+
+// qjs_register_host defines a global JS function name(arg) that calls the
+// Go host function with this id. The argument reaches Go as a string; the
+// Go side returns a string or throws an Error with its message.
+int qjs_register_host(qjs_engine *e, const char *name, int32_t id, char **err);
+
+// Bytes QuickJS has allocated for this runtime.
+size_t qjs_memory_used(qjs_engine *e);
+
+#endif
