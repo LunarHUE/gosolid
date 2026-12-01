@@ -287,3 +287,55 @@ describe("hydration fixture", () => {
     await expect(`${generateHydrationScript()}\n<div id="app">${body}</div>\n`).toMatchFileSnapshot("./fixtures/hydration.html");
   });
 });
+
+function Nav() {
+  return (
+    <nav>
+      <Link to="/" id="home" activeClass="on" inactiveClass="off">
+        home
+      </Link>
+      <Link to="/machines/[id]" params={{ id: "m1" }} id="m1" class="nav" activeClass="on">
+        m1
+      </Link>
+    </nav>
+  );
+}
+
+describe("layout heads and active links on the server", () => {
+  const brand = page((props: { readonly children: JSX.Element }) => <main>{props.children}</main>, {
+    head: () => ({ titleTemplate: "%s | Acme", links: [{ rel: "icon", href: "/favicon.svg" }] }),
+  });
+  const navRoutes: readonly ClientRoute[] = [
+    {
+      id: "/machines/[id]",
+      path: "/machines/{id}",
+      layouts: [brand],
+      page: page(Nav, { head: () => ({ title: "m1", links: [{ rel: "canonical", href: "https://acme.test/machines/m1" }] }) }),
+    },
+  ];
+
+  it("renders the templated title, links and the active link's state", () => {
+    const html = renderToString(() => (
+      <html>
+        <head />
+        <body>
+          <RouterProvider routes={navRoutes} cache={createSharedDataCache({ fetch: vi.fn<(url: string) => Promise<Response>>() })}>
+            <RouterView history={createMemoryHistory(["/machines/m1"])} />
+          </RouterProvider>
+        </body>
+      </html>
+    ));
+    const head = html.slice(0, html.indexOf("</head>"));
+    expect(head).toMatch(/<title[^>]*>m1 \| Acme<\/title>/);
+    expect(head).toMatch(/<link[^>]*rel="icon"[^>]*href="\/favicon.svg"[^>]*data-solidgo-head/);
+    expect(head).toMatch(/<link[^>]*rel="canonical"[^>]*href="https:\/\/acme.test\/machines\/m1"[^>]*data-solidgo-head/);
+    const m1 = /<a[^>]*id="m1"[^>]*>/.exec(html)?.[0] ?? "";
+    expect(m1).toContain('aria-current="page"');
+    expect(m1).toContain("data-active");
+    expect(m1).toMatch(/class="nav on"/);
+    const home = /<a[^>]*id="home"[^>]*>/.exec(html)?.[0] ?? "";
+    expect(home).not.toContain("aria-current");
+    expect(home).not.toContain("data-active");
+    expect(home).toMatch(/class="off"/);
+  });
+});
