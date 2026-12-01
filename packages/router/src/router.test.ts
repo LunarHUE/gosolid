@@ -126,10 +126,9 @@ async function settle(): Promise<void> {
   }
 }
 
-const routes: readonly ClientRoute[] = [
-  { id: "/", path: "/{$}", page: { default: Home } },
-  { id: "/machines/[id]", path: "/machines/{id}", layouts: [themeLayout], page: machinePage },
-];
+const homeRoute: ClientRoute = { id: "/", path: "/{$}", page: { default: Home } };
+const machineRoute: ClientRoute = { id: "/machines/[id]", path: "/machines/{id}", layouts: [themeLayout], page: machinePage };
+const routes: readonly ClientRoute[] = [homeRoute, machineRoute];
 
 beforeEach(() => clearClientCapabilities());
 afterEach(() => clearClientCapabilities());
@@ -190,6 +189,69 @@ describe("RouterView", () => {
     expect(view.text("page")).toBe("app|dark|m1|overview|m1.lab");
     view.dispose();
     expect(listeners.size).toBe(0);
+  });
+});
+
+// Answers /machines/m1 with data, /machines/denied with a 403 status frame
+// and /machines/away with a redirect frame to /machines/m1.
+function guardedFetch() {
+  return vi.fn<(url: string) => Promise<Response>>((url) => {
+    const path = new URL(url, "http://x").searchParams.get("path") ?? "";
+    const id = path.split("/").pop() ?? "";
+    if (id !== "denied" && id !== "away") return Promise.resolve(stream(id));
+    const lines = [
+      { type: "match", buildId: "b1", route: "/machines/[id]", params: { id } },
+      id === "denied" ? { type: "status", status: 403 } : { type: "redirect", location: "/machines/m1" },
+    ];
+    return Promise.resolve(
+      new Response(lines.map((line) => `${JSON.stringify(line)}\n`).join(""), { headers: { "content-type": "application/x-ndjson" } }),
+    );
+  });
+}
+
+describe("middleware on navigation", () => {
+  it("never renders a route the middleware redirects away from", async () => {
+    const page = createMemoryHistory(["/"]);
+    const rendered: string[] = [];
+    const spy: RouteModule = {
+      ...machinePage,
+      default: (props: MachineProps) => {
+        rendered.push(props.params.id);
+        return MachinePage(props);
+      },
+    };
+    const view = mount({ routes: [homeRoute, { ...machineRoute, page: spy }], page, fetch: guardedFetch() });
+    await settle();
+    await page.push("/machines/away");
+    await settle();
+    expect(page.location().pathname).toBe("/machines/m1");
+    expect(view.text("page")).toBe("app|dark|m1|overview|m1.lab");
+    expect(rendered).toEqual(["m1"]);
+    view.dispose();
+  });
+
+  it("keeps the page it was on when the middleware answers with a status", async () => {
+    const page = createMemoryHistory(["/machines/m1"]);
+    const onStatus = vi.fn<(status: number, path: string) => void>();
+    const container = document.createElement("div");
+    const dispose = render(
+      () =>
+        createComponent(RouterProvider, {
+          routes,
+          cache: createSharedDataCache({ fetch: guardedFetch() }),
+          onStatus,
+          get children() {
+            return createComponent(RouterView, { history: page });
+          },
+        }),
+      container,
+    );
+    await settle();
+    await page.push("/machines/denied");
+    await settle();
+    expect(onStatus).toHaveBeenCalledWith(403, "/machines/denied");
+    expect(container.textContent).toBe("no-app|dark|m1|overview|m1.lab");
+    dispose();
   });
 });
 

@@ -454,13 +454,16 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     const next = pending ?? resolve(location);
     if (next.entry !== undefined) watchResult(id, next.entry, next.entry.result);
     let resolved: ViewState;
+    let stopped: boolean;
     try {
-      resolved = await next.state;
+      [resolved, stopped] = await Promise.all([next.state, next.entry === undefined ? false : middlewareStopped(next.entry)]);
     } catch (error) {
       if (next.entry !== undefined) router.cache.release(next.entry);
       throw error;
     }
-    if (id !== navId) {
+    // A route the middleware turned away never renders: watchResult follows
+    // the redirect or reports the status instead.
+    if (id !== navId || stopped) {
       if (resolved.entry !== undefined) router.cache.release(resolved.entry);
       return;
     }
@@ -562,6 +565,27 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         },
       });
     },
+  });
+}
+
+/**
+ * Waits until the server's middleware has answered a load: a data frame
+ * means it let the request through, and a load that ends without one may
+ * have been a redirect or a status. Resolves to whether it stopped the
+ * request. An entry that already has data, or isn't loading, answers at once.
+ */
+function middlewareStopped(entry: DataCacheEntry): Promise<boolean> {
+  const { result } = entry;
+  if (result === undefined || entry.values.size > 0) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const stop = entry.listen(() => {
+      stop();
+      resolve(false);
+    });
+    void result.then((outcome) => {
+      stop();
+      resolve(outcome.kind === "redirect" || outcome.kind === "status" || outcome.kind === "skew");
+    });
   });
 }
 
