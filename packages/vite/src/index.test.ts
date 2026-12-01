@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createServer } from "vite";
@@ -22,7 +22,9 @@ describe("solidgo", () => {
   });
 });
 
-async function start(dir: string, plugin: ReturnType<typeof solidgo>): Promise<void> {
+type DevServer = Awaited<ReturnType<typeof createServer>>;
+
+async function start(dir: string, plugin: ReturnType<typeof solidgo>, then?: (server: DevServer) => void): Promise<void> {
   const server = await createServer({
     root: dir,
     configFile: false,
@@ -32,6 +34,7 @@ async function start(dir: string, plugin: ReturnType<typeof solidgo>): Promise<v
   });
   try {
     await server.pluginContainer.buildStart({});
+    then?.(server);
   } finally {
     await server.close();
   }
@@ -64,8 +67,39 @@ describe("solidgo buildStart", () => {
 
   it("does nothing without a routes folder", async () => {
     const plugin = solidgo({ routesDir: "app/routes" });
-    await start(app("src/routes/page.tsx"), plugin);
+    const dir = app("src/routes/page.tsx");
+    await start(dir, plugin);
     expect(plugin.api?.routes()).toBeUndefined();
+    expect(existsSync(join(dir, ".solidgo"))).toBe(false);
+  });
+
+  it("writes route types", async () => {
+    const dir = app("src/routes/page.tsx", "src/routes/(authed)/machines/[id]/page.tsx");
+    await start(dir, solidgo());
+    expect(readFileSync(join(dir, ".solidgo/routes.gen.d.ts"), "utf8")).toContain(`"/machines/[id]": { params: { id: string };`);
+    expect(existsSync(join(dir, ".solidgo/types/(authed)/machines/[id]/$types.d.ts"))).toBe(true);
+  });
+
+  it("writes route types again when a route is added or removed in dev", async () => {
+    const dir = app("src/routes/page.tsx");
+    const plugin = solidgo();
+    await start(dir, plugin, (server) => {
+      const page = join(dir, "src/routes/about/page.tsx");
+      mkdirSync(dirname(page), { recursive: true });
+      writeFileSync(page, "export default () => null;\n");
+      server.watcher.emit("add", page);
+      expect(readFileSync(join(dir, ".solidgo/routes.gen.d.ts"), "utf8")).toContain(`"/about"`);
+      expect(existsSync(join(dir, ".solidgo/types/about/$types.d.ts"))).toBe(true);
+
+      rmSync(dirname(page), { recursive: true });
+      server.watcher.emit("unlinkDir", dirname(page));
+      expect(readFileSync(join(dir, ".solidgo/routes.gen.d.ts"), "utf8")).not.toContain(`"/about"`);
+      expect(existsSync(join(dir, ".solidgo/types/about"))).toBe(false);
+      expect(plugin.api?.routes()?.routes.map((route) => route.id)).toEqual(["/"]);
+
+      // A file outside the routes folder changes nothing.
+      server.watcher.emit("add", join(dir, "src/other.ts"));
+    });
   });
 
   it("fails on a route conflict", async () => {

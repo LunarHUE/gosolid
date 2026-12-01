@@ -1,0 +1,118 @@
+// Writes route types for a small app and runs tsc over pages that import
+// `./$types`, so the generated declarations are checked against the real
+// @lunarhue/solidgo types.
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, expect, it } from "vitest";
+import { scanRoutes } from "./routes.js";
+import { writeRouteTypes } from "./typegen.js";
+
+const packageDir = fileURLToPath(new URL("..", import.meta.url));
+const tsc = join(packageDir, "..", "..", "node_modules", ".bin", "tsc");
+
+const app: Readonly<Record<string, string>> = {
+  "registries.ts": `
+export interface Viewer { readonly email: string }
+declare module "@lunarhue/solidgo" {
+  interface ServerCapabilities {
+    "machine.get": { input: { id: string }; output: { hostname: string } };
+  }
+  interface ServerMiddleware {
+    auth: { rule: { session: "required" | "optional" }; context: { viewer: Viewer } };
+  }
+}
+`,
+  // Stands in for solid-js, which this package doesn't install.
+  "solid-js.d.ts": `export declare namespace JSX { type Element = string | null }\n`,
+  "src/routes/layout.ts": `
+import type { LayoutProps } from "./$types";
+export default (props: LayoutProps) => props.children;
+`,
+  "src/routes/(authed)/layout.ts": `
+import { defineMeta } from "@lunarhue/solidgo";
+import type { LayoutProps } from "./$types";
+export const meta = defineMeta({ auth: { session: "required" } });
+export default (props: LayoutProps) => props.context.auth.viewer.email;
+`,
+  "src/routes/(authed)/machines/[id]/page.ts": `
+import * as v from "valibot";
+import { cap, defineData, param } from "@lunarhue/solidgo";
+import type { PageProps } from "./$types";
+export const data = defineData({ summary: cap("machine.get", { id: param("id") }) });
+export const search = v.object({ tab: v.optional(v.picklist(["overview", "logs"]), "overview") });
+export default (props: PageProps) => {
+  const email: string = props.context.auth.viewer.email;
+  const id: string = props.params.id;
+  const tab: "overview" | "logs" = props.search.tab;
+  const hostname: string | undefined = props.data.summary.data()?.hostname;
+  return [email, id, tab, hostname].join(" ");
+};
+`,
+  "src/routes/(unauthed)/login/page.ts": `
+import type { PageProps } from "./$types";
+export default (props: PageProps) => {
+  // @ts-expect-error no layout above this page names the auth middleware
+  return props.context.auth;
+};
+`,
+  "src/registry.ts": `
+import type { RouteRegistry } from "@lunarhue/solidgo";
+export const id: RouteRegistry["/machines/[id]"]["params"] = { id: "m1" };
+export const tab: RouteRegistry["/machines/[id]"]["search"]["tab"] = "logs";
+export const none: RouteRegistry["/login"]["params"] = {};
+// @ts-expect-error the route needs an id
+export const missing: RouteRegistry["/machines/[id]"]["params"] = {};
+// @ts-expect-error no such route
+export type Nope = RouteRegistry["/nope"];
+`,
+};
+
+// Inside the package, so the app resolves valibot and @lunarhue/solidgo from
+// the package's own node_modules.
+const text = (value: unknown): string => (typeof value === "string" ? value : "");
+
+const root = mkdtempSync(join(packageDir, ".typegen-tsc-"));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+it("generates types that tsc accepts, with context from the layout chain", () => {
+  for (const [file, source] of Object.entries(app)) {
+    mkdirSync(dirname(join(root, file)), { recursive: true });
+    writeFileSync(join(root, file), source);
+  }
+  writeFileSync(
+    join(root, "tsconfig.json"),
+    JSON.stringify({
+      compilerOptions: {
+        target: "es2022",
+        lib: ["es2022", "dom"],
+        module: "preserve",
+        moduleResolution: "bundler",
+        strict: true,
+        exactOptionalPropertyTypes: true,
+        noUncheckedIndexedAccess: true,
+        skipLibCheck: false,
+        noEmit: true,
+        types: [],
+        customConditions: ["@lunarhue/source"],
+        rootDirs: ["src/routes", ".solidgo/types"],
+        paths: { "solid-js": ["./solid-js.d.ts"] },
+      },
+      // tsc skips dot-folders when it expands include, so the registry is named.
+      include: ["registries.ts", "src", ".solidgo/routes.gen.d.ts"],
+    }),
+  );
+  writeRouteTypes(root, scanRoutes("src/routes", { root }), { routesDir: "src/routes", generatedDir: ".solidgo" });
+
+  let output = "";
+  try {
+    execFileSync(tsc, ["-p", "tsconfig.json"], { cwd: root, encoding: "utf8", stdio: "pipe" });
+  } catch (error) {
+    const thrown = typeof error === "object" && error !== null ? error : {};
+    const stdout = "stdout" in thrown ? text(thrown.stdout) : "";
+    const stderr = "stderr" in thrown ? text(thrown.stderr) : "";
+    output = `${stdout}${stderr}`.trim() || String(error);
+  }
+  expect(output).toBe("");
+}, 60_000);
