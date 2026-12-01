@@ -22,6 +22,30 @@ Bun process in production.
 
 [docs/SPEC.md](docs/SPEC.md) is the full V1 design.
 
+## Dev loop
+
+`vite.config.ts` is the only config file and `vite` is the only dev command.
+Give the plugin a `go` option and the Vite dev server runs `solidgo gen`,
+builds your Go package, starts it with `SOLIDGO_DEV` pointing back at Vite,
+and rebuilds it when a `.go` file changes. Open Vite's port: it proxies pages,
+`/_data` and your own routes to Go.
+
+```ts
+// vite.config.ts
+export default defineConfig({
+  plugins: [solidgo({ go: { pkg: "./cmd/web", args: ["--addr", "127.0.0.1:8080"] } })],
+});
+```
+
+To run Go yourself, under Delve or `air`, set `go.external` or
+`SOLIDGO_GO_SERVER=http://127.0.0.1:8080`. Vite then proxies to that server
+and still runs codegen, but doesn't build or start Go.
+
+The Go CLI is one command, `solidgo gen`, which writes
+`src/capabilities.gen.ts` from the package's registrations. It takes `--dir`,
+`--pkg`, `--out` and `--watch`, and reads no config file. Production is
+`solidgo gen && vite build && go build`.
+
 ## Spike numbers
 
 The design comes out of a spike that passed `go test -race` and 36 headless
@@ -56,7 +80,7 @@ containers.
 
 | Package | Path | What it is for |
 | --- | --- | --- |
-| `github.com/lunarhue/solidgo/go` | `go/` | Go server SDK, codegen, CLI and the quickjs-ng engine. Tagged `go/v0.x.y`. |
+| `github.com/lunarhue/solidgo/go` | `go/` | Go server SDK, codegen, the `solidgo gen` CLI and the quickjs-ng engine. Tagged `go/v0.x.y`. |
 | `@lunarhue/solidgo` | `packages/router/` | Solid 2.0 client router and authoring API. ESM only. |
 | `@lunarhue/solidgo-vite` | `packages/vite/` | Vite plugin: route scanning, typegen and the SSR and client builds. ESM only. |
 

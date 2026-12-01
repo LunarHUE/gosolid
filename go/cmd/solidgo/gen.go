@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -17,13 +18,15 @@ import (
 	"github.com/lunarhue/solidgo/go/codegen"
 )
 
-// genOptions is what solidgo gen runs with once flags and solidgo.yaml are
-// merged. Paths are absolute.
+// defaultOut is where capabilities.gen.ts goes, relative to the working
+// directory.
+const defaultOut = "src/capabilities.gen.ts"
+
+// genOptions is what solidgo gen runs with. Paths are absolute.
 type genOptions struct {
 	goDir    string // watched in --watch mode
 	pkgDir   string // analyzed
 	out      string
-	globs    []string // extra watch globs, relative to goDir
 	watch    bool
 	interval time.Duration
 }
@@ -55,21 +58,25 @@ func gen(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// parseGenFlags merges the flags with solidgo.yaml. It returns an exit
-// code of 0 or more when gen should stop, and -1 otherwise.
+// parseGenFlags reads the flags. It returns an exit code of 0 or more
+// when gen should stop, and -1 otherwise.
 func parseGenFlags(args []string, stderr io.Writer) (genOptions, int) {
 	fset := flag.NewFlagSet("solidgo gen", flag.ContinueOnError)
 	fset.SetOutput(stderr)
-	var o configOverrides
-	o.register(fset, true)
+	dir := fset.String("dir", ".", "Go module directory")
+	pkg := fset.String("pkg", ".", "Go package directory, relative to --dir")
+	out := fset.String("out", defaultOut, "output .ts file")
 	watch := fset.Bool("watch", false, "regenerate whenever a .go file changes")
 	interval := fset.Duration("interval", 300*time.Millisecond, "how often --watch polls for changes")
 	fset.Usage = func() {
 		_, _ = fmt.Fprintln(stderr, "Usage: solidgo gen [flags]\n\nWrite capabilities.gen.ts from the Go package's registrations.\n\nFlags:")
 		fset.PrintDefaults()
 	}
-	if code := parseFlags(fset, args); code >= 0 {
-		return genOptions{}, code
+	if err := fset.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return genOptions{}, 0
+		}
+		return genOptions{}, 2
 	}
 	if fset.NArg() > 0 {
 		_, _ = fmt.Fprintf(stderr, "solidgo gen: unexpected argument %q\n", fset.Arg(0))
@@ -80,24 +87,32 @@ func parseGenFlags(args []string, stderr io.Writer) (genOptions, int) {
 		_, _ = fmt.Fprintln(stderr, "solidgo gen: --interval must be positive")
 		return genOptions{}, 2
 	}
-	cfg, code := o.load("solidgo gen", stderr)
-	if code >= 0 {
-		return genOptions{}, code
+	if strings.Contains(*pkg, "...") {
+		_, _ = fmt.Fprintf(stderr, "solidgo gen: package %q must be one directory, not a pattern\n", *pkg)
+		return genOptions{}, 2
 	}
-	opts := genOptionsFor(&cfg)
-	opts.watch = *watch
-	opts.interval = *interval
-	return opts, -1
+	wd, err := os.Getwd()
+	if err != nil {
+		_, _ = fmt.Fprintf(stderr, "solidgo gen: %v\n", err)
+		return genOptions{}, 1
+	}
+	goDir := absAgainst(wd, *dir)
+	return genOptions{
+		goDir:    goDir,
+		pkgDir:   absAgainst(goDir, *pkg),
+		out:      absAgainst(wd, *out),
+		watch:    *watch,
+		interval: *interval,
+	}, -1
 }
 
-// genOptionsFor returns the options for one generation from cfg.
-func genOptionsFor(cfg *Config) genOptions {
-	return genOptions{
-		goDir:  cfg.Go.Dir,
-		pkgDir: cfg.PkgDir(),
-		out:    cfg.Codegen.Out,
-		globs:  cfg.Go.Watch,
+// absAgainst joins p to base unless p is absolute.
+func absAgainst(base, p string) string {
+	p = filepath.FromSlash(p)
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p)
 	}
+	return filepath.Join(base, p)
 }
 
 // genOnce analyzes the package and writes the output file if its content
@@ -119,47 +134,23 @@ func genOnce(ctx context.Context, opts genOptions, stdout io.Writer) error {
 	return nil
 }
 
-// watchGen generates once, then again after every change to the watched
-// files. A failed generation is reported and watching goes on. It returns
-// nil when ctx is done.
+// watchGen generates once, then again after every change to the
+// package's .go files once they have been quiet for one interval. A failed
+// generation is reported and watching goes on. It returns nil when ctx is
+// done.
 func watchGen(ctx context.Context, opts genOptions, stdout, stderr io.Writer) error {
-	w := sourceWatcher{
-		root:     opts.goDir,
-		globs:    opts.globs,
-		skip:     opts.out,
-		interval: opts.interval,
-		prefix:   "solidgo gen",
-		stderr:   stderr,
-	}
-	return w.run(ctx, func() {
-		if err := genOnce(ctx, opts, stdout); err != nil && ctx.Err() == nil {
-			_, _ = fmt.Fprintf(stderr, "solidgo gen: %v\n", err)
-		}
-	})
-}
-
-// sourceWatcher polls the watched files under root: .go files other than
-// tests, plus files matching globs.
-type sourceWatcher struct {
-	root     string
-	globs    []string // relative to root
-	skip     string   // the generated file, whose writes are not changes
-	interval time.Duration
-	prefix   string // starts scan error messages
-	stderr   io.Writer
-}
-
-// run takes a first scan and calls onChange. After that it polls every
-// interval and calls onChange again after a change once the files have
-// been quiet for one interval. It returns nil when ctx is done.
-func (w sourceWatcher) run(ctx context.Context, onChange func()) error {
-	prev, err := scanSources(w.root, w.globs, w.skip)
+	prev, err := scanSources(opts.goDir)
 	if err != nil {
 		return err
 	}
-	onChange()
+	regen := func() {
+		if err := genOnce(ctx, opts, stdout); err != nil && ctx.Err() == nil {
+			_, _ = fmt.Fprintf(stderr, "solidgo gen: %v\n", err)
+		}
+	}
+	regen()
 
-	ticker := time.NewTicker(w.interval)
+	ticker := time.NewTicker(opts.interval)
 	defer ticker.Stop()
 	pending := false
 	lastErr := ""
@@ -169,10 +160,10 @@ func (w sourceWatcher) run(ctx context.Context, onChange func()) error {
 			return nil
 		case <-ticker.C:
 		}
-		cur, err := scanSources(w.root, w.globs, w.skip)
+		cur, err := scanSources(opts.goDir)
 		if err != nil {
 			if msg := err.Error(); msg != lastErr {
-				_, _ = fmt.Fprintf(w.stderr, "%s: %v\n", w.prefix, err)
+				_, _ = fmt.Fprintf(stderr, "solidgo gen: %v\n", err)
 				lastErr = msg
 			}
 			continue
@@ -185,7 +176,7 @@ func (w sourceWatcher) run(ctx context.Context, onChange func()) error {
 		}
 		if pending {
 			pending = false
-			onChange()
+			regen()
 		}
 	}
 }
@@ -199,9 +190,9 @@ type fileStamp struct {
 // skipDirs are directories the watcher never enters.
 var skipDirs = map[string]bool{".git": true, "node_modules": true, ".solidgo": true, "dist": true}
 
-// scanSources stats every watched file under root: .go files other than
-// tests, plus files matching globs. It skips skipDirs and the output file.
-func scanSources(root string, globs []string, out string) (map[string]fileStamp, error) {
+// scanSources stats every .go file under root other than tests. It skips
+// skipDirs.
+func scanSources(root string) (map[string]fileStamp, error) {
 	files := map[string]fileStamp{}
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -216,33 +207,18 @@ func scanSources(root string, globs []string, out string) (map[string]fileStamp,
 			}
 			return nil
 		}
-		if p == out {
-			return nil
-		}
-		rel, _ := filepath.Rel(root, p) // p is under root
-		rel = filepath.ToSlash(rel)
-		if !watched(rel, globs) {
+		name := d.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			return nil
 		}
 		// A file removed since the walk listed it is skipped.
 		if info, err := d.Info(); err == nil {
-			files[rel] = fileStamp{info.Size(), info.ModTime().UnixNano()}
+			rel, _ := filepath.Rel(root, p) // p is under root
+			files[filepath.ToSlash(rel)] = fileStamp{info.Size(), info.ModTime().UnixNano()}
 		}
 		return nil
 	})
 	return files, err
-}
-
-func watched(rel string, globs []string) bool {
-	if strings.HasSuffix(rel, ".go") && !strings.HasSuffix(rel, "_test.go") {
-		return true
-	}
-	for _, g := range globs {
-		if matchGlob(g, rel) {
-			return true
-		}
-	}
-	return false
 }
 
 // display shortens p to a path relative to the working directory when p

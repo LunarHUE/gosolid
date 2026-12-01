@@ -25,7 +25,7 @@ export default defineConfig({
 | `outDir`       | `dist`                 | The build output folder.                         |
 | `ssrEntry`     | `src/entry-server.tsx` | The server entry, bundled into `ssr.js`.         |
 | `clientEntry`  | `src/entry-client.tsx` | The browser entry.                               |
-| `codegen`      | off                    | Runs Go codegen from the dev server. See below.  |
+| `go`           | off                    | Builds, runs and proxies to the Go server in dev. See below. |
 
 ## File routes
 
@@ -112,14 +112,28 @@ Go's dev mode (`SOLIDGO_DEV=http://127.0.0.1:5173`) reads these from the Vite de
 
 Every change to a file Vite watches, apart from `generatedDir` and `outDir`, starts a new revision. Both GET endpoints send it as `X-SolidGo-SSR-Rev` and as the `ETag`, and answer 304 when `If-None-Match` names the current one. The bundle is built on the first request after a change, not on every save.
 
-## Go codegen
+## The Go server in dev
 
-If you run plain `vite` next to your own Go runner instead of `solidgo dev`, the dev server can keep `capabilities.gen.ts` up to date:
+With the `go` option, `vite` runs the whole dev loop:
 
 ```ts
-solidgo({ codegen: { command: "solidgo gen", watch: "../**/*.go" } });
+solidgo({ go: { pkg: "./cmd/web", args: ["--addr", "127.0.0.1:8080"] } });
 ```
 
-It runs `command` from the Vite root once at startup and again after a watched file changes. Changes that land together make one run, and a run never starts while another is going. `watch` takes globs (`**`, `*`, `?`, `{a,b}`) or folders, which stand for every `.go` file under them, relative to the Vite root. Both settings are optional: the defaults are `solidgo gen` and `**/*.go`.
+Once Vite is listening, the dev server runs `solidgo gen` into `src/capabilities.gen.ts`, builds the package to `.solidgo/tmp/server` and starts it with `SOLIDGO_DEV` set to Vite's bound address and `SOLIDGO_LOG_FORMAT=json`. Go's log lines come out through Vite's logger. When a watched file changes it does all three again, sends the old server SIGTERM (SIGKILL after 5 seconds) and starts the new one. A failed build is logged and the old server keeps running. The server stops when Vite closes or gets SIGINT or SIGTERM. Every request Vite doesn't serve itself is proxied to Go, so open Vite's port.
+
+| `go` option | Default          | What it sets                                                                                                   |
+| ----------- | ---------------- | -------------------------------------------------------------------------------------------------------------- |
+| `dir`       | `.`              | The Go module, relative to the Vite root. Commands run here.                                                   |
+| `pkg`       | `.`              | The package to build, relative to `dir`.                                                                       |
+| `addr`      | `127.0.0.1:8080` | Where Go listens, and so where Vite proxies. The plugin doesn't pass it to Go: use `args` if your server takes a flag. |
+| `args`      | none             | Arguments for the Go server.                                                                                   |
+| `watch`     | none             | More globs (`**`, `*`, `?`, `{a,b}`) or folders, relative to `dir`, that rebuild. Every `.go` file under `dir` is watched already, apart from `*_test.go` and anything under `.git`, `node_modules`, `.solidgo` or `dist`. |
+| `gen`       | `true`           | `true` runs `solidgo gen` from the `PATH`, or through `go run` when it isn't there. A string runs that shell command from the Vite root instead. `false` skips codegen. |
+| `external`  | none             | The URL of a Go server you run yourself, under Delve or `air`. Vite proxies to it and runs codegen, but doesn't build or start Go. |
+
+`SOLIDGO_GO_SERVER=http://127.0.0.1:8080 vite` does what `external` does without touching the config, and turns the proxy on even when `go` isn't set. Start that server with `SOLIDGO_DEV` pointing at Vite.
+
+The `go` option needs Vite's own HTTP server, so it does nothing in middleware mode apart from the proxy.
 
 The package ships ESM only.

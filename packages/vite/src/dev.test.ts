@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createServer, type ViteDevServer } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { codegenWatch, createCodegenRunner, globToRegExp, goServerProxy, installCodegen, SERVER_RESTARTED_EVENT, type RunCommand } from "./dev.js";
+import { codegenWatch, createCodegenRunner, globToRegExp, goServerProxy, SERVER_RESTARTED_EVENT, type RunCommand } from "./dev.js";
 import { solidgo, type SolidGoPluginOptions } from "./index.js";
 
 interface Running {
@@ -136,7 +136,7 @@ describe("dev endpoints", () => {
     expect(await (await fetch(app.url("/hello.txt"))).text()).toBe("hi");
   });
 
-  it("proxies everything but Vite's own paths to goServer", async () => {
+  it("proxies everything but Vite's own paths to an external Go server", async () => {
     const seen: string[] = [];
     const go: Server = createHttpServer((req, res) => {
       seen.push(`${req.method ?? ""} ${req.url ?? ""} host=${req.headers.host ?? ""}`);
@@ -147,7 +147,7 @@ describe("dev endpoints", () => {
     cleanup.push(() => new Promise<void>((done) => go.close(() => done())));
     const address = go.address();
     if (address === null || typeof address === "string") throw new Error("the Go stub has no port");
-    const app = await start({ "src/routes/page.ts": page("admin"), "src/entry-client.ts": "export {};\n" }, { goServer: `http://127.0.0.1:${address.port}` });
+    const app = await start({ "src/routes/page.ts": page("admin"), "src/entry-client.ts": "export {};\n" }, { go: { external: `127.0.0.1:${address.port}`, gen: false } });
     const vitePort = new URL(app.url("/")).host;
 
     for (const path of ["/", "/machines/m1?status=up", "/_data/machines"]) {
@@ -174,19 +174,6 @@ describe("dev endpoints", () => {
     const toVite = ["/@vite/client", "/@fs/x.ts", "/@id/__x00__v", "/src/a.tsx", "/node_modules/.vite/deps/x.js", "/_client/client.js", "/__solidgo/ssr.js"];
     expect(toGo.filter((path) => !go.test(path))).toEqual([]);
     expect(toVite.filter((path) => go.test(path))).toEqual([]);
-  });
-
-  it("runs codegen at startup and when a watched Go file changes", async () => {
-    const app = await start({});
-    const run = vi.fn<RunCommand>(() => Promise.resolve(0));
-    const runner = installCodegen(app.server, { command: "make gen", watch: "../api/**/*.go" }, run);
-    await runner.idle();
-    expect(run).toHaveBeenCalledWith("make gen", app.server.config.root);
-
-    app.server.watcher.emit("change", join(app.dir, "src/other.go"));
-    app.server.watcher.emit("change", join(app.dir, "../api/internal/user.go"));
-    await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
-    runner.close();
   });
 });
 
