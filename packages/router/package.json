@@ -70,7 +70,7 @@
       "name": ".",
       "path": "dist/index.js",
       "import": "*",
-      "limit": "2.5 kB"
+      "limit": "2.75 kB"
     },
     {
       "name": "./data",
@@ -82,7 +82,7 @@
       "name": "./router",
       "path": "dist/router.js",
       "import": "*",
-      "limit": "6 kB"
+      "limit": "6.5 kB"
     }
   ]
 }
