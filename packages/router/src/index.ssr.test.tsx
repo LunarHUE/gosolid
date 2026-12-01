@@ -1,7 +1,7 @@
 import { renderToString } from "@solidjs/web";
 import { describe, expect, it } from "vitest";
 import type { Machine } from "./fixtures/app.js";
-import type { DataRead, DataStatus } from "./index.js";
+import { createMemoryHistory, createScrollManager, type DataRead, type DataStatus } from "./index.js";
 
 function read<T>(value: T | undefined, status: DataStatus): DataRead<T> {
   return { data: () => value, status: () => status, error: () => undefined, retry: () => {} };
@@ -20,5 +20,15 @@ describe("server rendering", () => {
   it("renders a pending read without a boundary", () => {
     const html = renderToString(() => <Title detail={read<Machine>(undefined, "pending")} />);
     expect(html).toContain("Loading");
+  });
+});
+
+describe("history on the server", () => {
+  it("imports and runs without a window", async () => {
+    expect(typeof window).toBe("undefined");
+    const history = createMemoryHistory(["/machines/m1"]);
+    createScrollManager({ disabled: true });
+    await history.push("/machines/m2");
+    expect(history.location()).toMatchObject({ pathname: "/machines/m2", idx: 1 });
   });
 });

@@ -11,6 +11,14 @@ export {
   type LeaveGuard,
   type RouterHistory,
 } from "./history.js";
+export {
+  createScrollManager,
+  type OnNavigate,
+  type ScrollManager,
+  type ScrollManagerOptions,
+  type ScrollPosition,
+  type ScrollTarget,
+} from "./scroll.js";
 
 // ---------------------------------------------------------------------------
 // Registries the app fills in through module augmentation.
