@@ -1,5 +1,6 @@
 import { renderToString } from "@solidjs/web";
 import { describe, expect, it } from "vitest";
+import { createDataClient } from "./data.js";
 import type { Machine } from "./fixtures/app.js";
 import { createMemoryHistory, createScrollManager, type DataRead, type DataStatus } from "./index.js";
 
@@ -30,5 +31,13 @@ describe("history on the server", () => {
     createScrollManager({ disabled: true });
     await history.push("/machines/m2");
     expect(history.location()).toMatchObject({ pathname: "/machines/m2", idx: 1 });
+  });
+});
+
+describe("data client on the server", () => {
+  it("imports and creates reads without a window or fetch", () => {
+    const summary = createDataClient().createDataRead<Machine>("summary");
+    expect(summary.status()).toBe("pending");
+    expect(summary.data()).toBeUndefined();
   });
 });

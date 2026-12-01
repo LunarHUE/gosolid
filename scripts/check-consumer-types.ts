@@ -37,6 +37,7 @@ import {
   type InferSearch,
   type RouteManifest,
 } from "@lunarhue/solidgo";
+import { createDataClient, readNDJSON, withChunkSkewFallback } from "@lunarhue/solidgo/data";
 
 export interface Machine {
   readonly id: string;
@@ -64,6 +65,10 @@ export type PageSearch = InferSearch<{ search: typeof search }>;
 export const hostname = (read: DataRead<Machine>) => read.data()?.hostname;
 export const done: DataStreamFrame = { type: "done" };
 export const manifest: RouteManifest = { version: 1, routes: [] };
+export const client = createDataClient({ buildId: "b1", fetch: globalThis.fetch });
+export const summary = client.createDataRead<Machine>("summary");
+export const frames = (body: ReadableStream<Uint8Array>, signal: AbortSignal) => readNDJSON(body, signal);
+export const page = () => withChunkSkewFallback(() => import("./index.js"), "/machines/m1");
 `;
 
 // Shaped like an app's vite.config.ts, which installs vite beside the plugin.
