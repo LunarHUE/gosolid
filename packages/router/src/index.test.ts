@@ -7,6 +7,7 @@ import {
   defineData,
   defineMeta,
   param,
+  search,
   type DataDescriptor,
   type DataErrorCode,
   type DataStreamFrame,
@@ -14,6 +15,7 @@ import {
   type ParamRef,
   type RouteEntry,
   type RouteManifest,
+  type SearchRef,
 } from "./index.js";
 
 const contractDir = new URL("../../../contract/", import.meta.url);
@@ -25,9 +27,16 @@ const json: v.GenericSchema<JsonValue> = v.lazy(() =>
   v.union([v.string(), v.number(), v.boolean(), v.null(), v.array(json), v.record(v.string(), json)]),
 );
 const paramRef: v.GenericSchema<ParamRef> = v.strictObject({ $param: v.string() });
+const searchRef: v.GenericSchema<SearchRef> = v.strictObject({ $search: v.pipe(v.string(), v.nonEmpty()) });
+// A layout's keys are $layout[i].key; other $ keys are reserved.
+const dataKey = v.pipe(
+  v.string(),
+  v.nonEmpty(),
+  v.check((key) => !key.startsWith("$") || /^\$layout\[(?:0|[1-9]\d*)\]\../s.test(key)),
+);
 const descriptor: v.GenericSchema<DataDescriptor> = v.strictObject({
   capability: v.string(),
-  input: v.record(v.string(), v.union([paramRef, json])),
+  input: v.record(v.string(), v.union([paramRef, searchRef, json])),
 });
 const routeEntry: v.GenericSchema<RouteEntry> = v.strictObject({
   id: v.string(),
@@ -36,7 +45,7 @@ const routeEntry: v.GenericSchema<RouteEntry> = v.strictObject({
   module: v.string(),
   layouts: v.array(v.string()),
   meta: v.record(v.string(), json),
-  data: v.record(v.string(), descriptor),
+  data: v.record(dataKey, descriptor),
 });
 const manifest: v.GenericSchema<RouteManifest> = v.strictObject({ version: v.literal(1), routes: v.array(routeEntry) });
 const errorCodes = ["not_found", "loader_failed", "timeout", "forbidden", "bad_path"] as const satisfies readonly DataErrorCode[];
@@ -232,5 +241,15 @@ describe("authoring helpers", () => {
   it("cap and param build the descriptor routes.json holds", () => {
     expect(cap("machine.get", { id: param("id") })).toEqual({ capability: "machine.get", input: { id: { $param: "id" } } });
     expect(cap("machine.get", { id: "m1" })).toEqual({ capability: "machine.get", input: { id: "m1" } });
+  });
+
+  it("search builds a $search ref", () => {
+    expect(cap("machine.search", { q: search("q"), limit: 5 })).toEqual({ capability: "machine.search", input: { q: { $search: "q" }, limit: 5 } });
+  });
+
+  it("reserves $ data keys but layout keys", () => {
+    expect(v.is(dataKey, "$layout[0].orgs")).toBe(true);
+    expect(v.is(dataKey, "$layout[12].a")).toBe(true);
+    for (const key of ["", "$orgs", "$layout[01].a", "$layout[0].", "$layout[x].a"]) expect(v.is(dataKey, key)).toBe(false);
   });
 });

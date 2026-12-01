@@ -138,7 +138,8 @@ export function generateRouteTypes(scanned: ScannedRoutes, options: TypegenOptio
     const path = inGenerated(dir === "" ? `types/${typesFileName}` : `types/${dir}/${typesFileName}`);
     const lines = [header];
     if (layout !== undefined) lines.push(`import type { JSX } from "solid-js";\n`);
-    if (page !== undefined || notFound !== undefined) lines.push(`import type { InferData, InferSearch } from "@lunarhue/solidgo";\n`);
+    const solidgo = [...(page !== undefined || notFound !== undefined || layout !== undefined ? ["InferData"] : []), ...(page !== undefined || notFound !== undefined ? ["InferSearch"] : [])];
+    if (solidgo.length > 0) lines.push(`import type { ${solidgo.join(", ")} } from "@lunarhue/solidgo";\n`);
     lines.push(`import type { InferContext } from ${JSON.stringify(specifier(path, contextPath))};\n`);
     const imports = (name: string, module: string): void => {
       lines.push(`import type * as ${name} from ${JSON.stringify(specifier(path, module))};\n`);
@@ -165,9 +166,12 @@ export function generateRouteTypes(scanned: ScannedRoutes, options: TypegenOptio
     if (page !== undefined) pageType("Page", "Page", clientPage === true);
     if (notFound !== undefined) pageType("NotFound", "NotFound");
     if (layout !== undefined) {
+      // The folder's own layout is the innermost of `layouts`. Its data
+      // export gives it reads of its own keys, apart from the page's.
       lines.push(
         `\nexport type LayoutProps = {\n` +
           `  params: Params;\n` +
+          `  data: InferData<${layoutNames[layoutNames.length - 1] ?? "unknown"}>;\n` +
           `  context: InferContext<[${layoutNames.join(", ")}]>;\n` +
           `  children: JSX.Element;\n` +
           `};\n`,
