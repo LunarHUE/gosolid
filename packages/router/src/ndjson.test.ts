@@ -207,6 +207,10 @@ describe("parseFrame", () => {
     ["an off-origin redirect", '{"type":"redirect","location":"//evil.com"}'],
     ["a backslash redirect", '{"type":"redirect","location":"/\\\\evil.com"}'],
     ["a 3xx status", '{"type":"status","status":302}'],
+    ["a context frame without context", '{"type":"context"}'],
+    ["a context that is an array", '{"type":"context","context":[1]}'],
+    ["a context that is null", '{"type":"context","context":null}'],
+    ["a context frame with a key", '{"type":"context","context":{},"key":"k"}'],
   ])("rejects %s", (_name, line) => {
     expect(() => parseFrame(line)).toThrow(DataStreamError);
   });
@@ -225,5 +229,11 @@ describe("parseFrame", () => {
       ok: false,
       error: { code: "timeout" },
     });
+  });
+
+  it("reads a context frame", () => {
+    expect(
+      parseFrame('{"type":"context","context":{"auth":{"viewer":{"id":"u1"}},"org":"acme"}}'),
+    ).toEqual({ type: "context", context: { auth: { viewer: { id: "u1" } }, org: "acme" } });
   });
 });

@@ -5,7 +5,7 @@
 // Like history.ts, the module type-checks without the DOM lib: a
 // `ReadableStream` fits ByteStream, and AbortSignalLike falls back to the
 // parts of a signal the reader uses.
-import type { DataErrorCode, DataStreamFrame, JsonValue } from "./index.js";
+import type { DataErrorCode, DataStreamFrame, JsonValue, MiddlewareContextValue } from "./index.js";
 
 /** The parts of a `ReadableStream<Uint8Array>` the reader uses. */
 export interface ByteStream {
@@ -80,6 +80,13 @@ function toFrame(value: unknown): DataStreamFrame | string {
       const { buildId, route, params } = value;
       if (typeof buildId !== "string" || typeof route !== "string" || !isStringMap(params)) return "bad match frame";
       return allow("buildId", "route", "params") ?? { type: "match", buildId, route, params };
+    }
+    case "context": {
+      const { context } = value;
+      if (!isFields(context)) return "bad context frame";
+      // JSON.parse produced it, so each value is a JSON value.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+      return allow("context") ?? { type: "context", context: context as MiddlewareContextValue };
     }
     case "data": {
       const { key, ok } = value;

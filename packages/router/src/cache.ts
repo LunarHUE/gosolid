@@ -13,7 +13,7 @@
 // entry is dropped instead, and the navigation that follows asks again.
 import { isServer } from "@solidjs/web";
 import { createDataClient, hardNavigate, type DataClient, type DataClientOptions, type DataLoadResult } from "./data-client.js";
-import type { JsonValue } from "./index.js";
+import type { JsonValue, MiddlewareContextValue } from "./index.js";
 
 /** One pathname's data. */
 export interface DataCacheEntry {
@@ -21,6 +21,13 @@ export interface DataCacheEntry {
   readonly client: DataClient;
   /** The last load, or undefined when the entry was seeded or never loaded. */
   readonly result: Promise<DataLoadResult> | undefined;
+  /**
+   * The middleware context the path's last load got past the middleware
+   * with, or undefined when it was only seeded or hasn't got that far.
+   * Reactive. Each entry has its own, so views on different paths each see
+   * the context of the path they show.
+   */
+  context(): MiddlewareContextValue | undefined;
   /** Every value a data frame or seed delivered, by key. */
   readonly values: ReadonlyMap<string, JsonValue>;
   /**
@@ -33,7 +40,7 @@ export interface DataCacheEntry {
 }
 
 /** Settings for createSharedDataCache. */
-export interface SharedDataCacheOptions extends Omit<DataClientOptions, "onData"> {
+export interface SharedDataCacheOptions extends Omit<DataClientOptions, "onData" | "onContext"> {
   /** How long an entry nobody holds stays fresh, in milliseconds. Defaults to 10 seconds. */
   readonly ttl?: number;
   /** The clock. Defaults to `Date.now`. */
@@ -119,6 +126,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
           if (entry.refs > 0) onVersionSkew(targetPath, buildId);
         },
       }),
+      context: () => entry.client.context(),
       listen(fn) {
         entry.listeners.add(fn);
         return () => {

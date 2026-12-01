@@ -6,10 +6,14 @@
 // the older request, and frames the older one already parsed are dropped by
 // the id check, so a slow response can't overwrite the page the user moved to.
 //
+// The client also keeps the route's middleware context from the last load
+// that got past the middleware: the context frame's value, or an empty one
+// when the stream had data or ended without that frame.
+//
 // Nothing here touches `window` or `fetch` until a load runs, so the module is
 // safe to import during server rendering.
 import { createSignal, type Accessor, type Setter } from "solid-js";
-import type { DataErrorCode, DataRead, DataStatus, JsonValue } from "./index.js";
+import type { DataErrorCode, DataRead, DataStatus, JsonValue, MiddlewareContextValue } from "./index.js";
 import { DataStreamError, readNDJSON, type AbortSignalLike, type ByteStream } from "./ndjson.js";
 
 /** Why a data key failed: a server error code, or a failure on the client's side. */
@@ -68,11 +72,14 @@ export interface DataClientOptions {
   readonly onStatus?: (status: number) => void;
   /** A data frame settled `key` with `value`, from the current load. */
   readonly onData?: (key: string, value: JsonValue) => void;
+  /** The middleware let the current load through and gave this context. Called before any `onData`. */
+  readonly onContext?: (context: MiddlewareContextValue) => void;
 }
 
 /** How a load ended. */
 export type DataLoadResult =
-  | { readonly kind: "done" }
+  /** `context` is the middleware context the stream carried, empty without a context frame. */
+  | { readonly kind: "done"; readonly context: MiddlewareContextValue }
   | { readonly kind: "redirect"; readonly location: string }
   | { readonly kind: "status"; readonly status: number }
   | { readonly kind: "skew"; readonly buildId: string }
@@ -86,6 +93,11 @@ export interface DataClient {
   load(path: string): Promise<DataLoadResult>;
   /** The reactive read for `key`. Reads of one key share their state. */
   createDataRead<T = JsonValue>(key: string): DataRead<T>;
+  /**
+   * The middleware context of the last load the middleware let through, or
+   * undefined before one. Reactive.
+   */
+  context(): MiddlewareContextValue | undefined;
   /** Settles `key` with a value already in hand, such as one the server rendered, without a request. */
   seed(key: string, value: JsonValue): void;
   /** Cancels the running load, if any. */
@@ -106,6 +118,7 @@ interface Slot {
 }
 
 const pending: SlotState = { status: "pending" };
+const emptyContext: MiddlewareContextValue = Object.freeze({});
 
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
@@ -134,6 +147,7 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
   let navId = 0;
   let controller: AbortController | undefined;
   let currentPath: string | undefined;
+  const [context, setContext] = createSignal<MiddlewareContextValue | undefined>(undefined);
 
   function slot(key: string, initial: SlotState = pending): Slot {
     let found = slots.get(key);
@@ -174,6 +188,16 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
     const current = (): boolean => id === navId;
     const superseded: DataLoadResult = { kind: "superseded" };
     for (const target of slots.values()) write(target, pending);
+    let loadContext: MiddlewareContextValue | undefined;
+    // The first frame past match shows the middleware let the load through.
+    // Returns the load's context.
+    const adopt = (next: MiddlewareContextValue): MiddlewareContextValue => {
+      if (loadContext !== undefined) return loadContext;
+      loadContext = next;
+      setContext(() => next);
+      options.onContext?.(next);
+      return next;
+    };
 
     try {
       const response = await fetchData(`${endpoint}?path=${encodeURIComponent(path)}`, {
@@ -199,7 +223,11 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
           case "match":
             if (options.buildId !== undefined && frame.buildId !== options.buildId) return skew(ac, path, frame.buildId);
             break;
+          case "context":
+            adopt(frame.context);
+            break;
           case "data":
+            adopt(emptyContext);
             if (frame.ok) {
               write(slot(frame.key), { status: "success", data: frame.data });
               options.onData?.(frame.key, frame.data);
@@ -215,9 +243,11 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
           case "status":
             options.onStatus?.(frame.status);
             return { kind: "status", status: frame.status };
-          case "done":
+          case "done": {
+            const loaded = adopt(emptyContext);
             failPending(new DataLoadError("key_missing"));
-            return { kind: "done" };
+            return { kind: "done", context: loaded };
+          }
         }
       }
       if (!current()) return superseded;
@@ -236,6 +266,7 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
 
   return {
     load,
+    context,
     createDataRead<T = JsonValue>(key: string): DataRead<T> {
       const { get } = slot(key);
       return {
