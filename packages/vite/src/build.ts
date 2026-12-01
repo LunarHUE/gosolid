@@ -1,4 +1,5 @@
-import { posix, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, posix, resolve } from "node:path";
 import {
   createBuilder,
   createServer,
@@ -37,6 +38,37 @@ export const ROUTES_FILE = "routes.json";
 /** The client build's folder inside `outDir`. */
 export const CLIENT_DIR = "client";
 
+/** The empty file that keeps a build folder in git, so a fresh clone satisfies Go's `//go:embed all:dist`. */
+export const GITKEEP = ".gitkeep";
+
+/**
+ * A plugin that puts back each `.gitkeep` that was in `dirs` (relative to the
+ * Vite root) or in the environment's outDir when the build started. Vite
+ * deletes it when it empties outDir, which leaves `git status` dirty and a
+ * fresh build of the Go app without the folder it embeds.
+ */
+export function keepGitkeep(dirs: readonly string[]): Plugin {
+  let kept = new Map<string, Buffer>();
+  return {
+    name: "lunarhue:solidgo-gitkeep",
+    buildStart() {
+      const { root, build } = this.environment.config;
+      kept = new Map();
+      for (const dir of new Set([...dirs, build.outDir])) {
+        const file = resolve(root, dir, GITKEEP);
+        if (existsSync(file)) kept.set(file, readFileSync(file));
+      }
+    },
+    writeBundle() {
+      for (const [file, content] of kept) {
+        if (existsSync(file)) continue;
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, content);
+      }
+    },
+  };
+}
+
 /** Fills in the defaults for any build option left out. */
 export function resolveBuildOptions(options: BuildOptions = {}): ResolvedBuildOptions {
   return {
@@ -58,7 +90,9 @@ export interface PresentEntries {
  * `ssr` build is one IIFE at `<outDir>/ssr.js` for quickjs-ng: every
  * dependency is bundled, nothing resolves to a Node built-in, packages resolve
  * with the `worker` condition the way Solid's server build expects, and
- * `process.env.NODE_ENV` is replaced since QuickJS has no `process`. An entry
+ * `process.env.NODE_ENV` is replaced since QuickJS has no `process`. The
+ * client build empties its folder but keeps any `.gitkeep` there or in
+ * `<outDir>`. An entry
  * that doesn't exist leaves its environment as Vite would have it, so apps
  * without one build as before.
  */
@@ -69,7 +103,7 @@ export function environmentsConfig(options: ResolvedBuildOptions, entries: Prese
       build: {
         outDir: posix.join(options.outDir, CLIENT_DIR),
         manifest: true,
-        rolldownOptions: { input: options.clientEntry },
+        rolldownOptions: { input: options.clientEntry, plugins: [keepGitkeep([options.outDir])] },
       },
     };
   }
