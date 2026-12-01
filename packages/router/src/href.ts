@@ -1,0 +1,83 @@
+// Typed URLs for the routes in RouteRegistry. A route's id is its URL with
+// `[name]` for a param and `[...name]` for a splat, so `href` fills the id in
+// with the params and appends the search and hash.
+//
+// Pure TypeScript: no Solid, no DOM, safe to run anywhere.
+import type { RouteRegistry } from "./index.js";
+
+/** The id of a route in RouteRegistry, such as `/machines/[id]`. */
+export type RouteId = Extract<keyof RouteRegistry, string>;
+
+/** The params a route takes. */
+export type RouteParams<Route extends RouteId> = RouteRegistry[Route] extends { readonly params: infer Params } ? Params : {};
+
+/** The parsed search a route's `search` schema gives. */
+export type RouteSearch<Route extends RouteId> = RouteRegistry[Route] extends { readonly search: infer Search } ? Search : {};
+
+/** A search value `href` can write. An array repeats the key. */
+export type SearchValue = string | number | boolean | null | undefined | readonly (string | number | boolean)[];
+
+/** The URL parts of a route, past its id. `params` is required when the route has any. */
+export type HrefOptions<Route extends RouteId> = ({} extends RouteParams<Route>
+  ? { readonly params?: RouteParams<Route> }
+  : { readonly params: RouteParams<Route> }) & {
+  /** Written as the query string. Keys left out keep the schema's defaults. */
+  readonly search?: { readonly [Key in keyof RouteSearch<Route>]?: RouteSearch<Route>[Key] };
+  /** With or without the leading `#`. */
+  readonly hash?: string;
+};
+
+/** The rest arguments after a route id: optional when the route has no params. */
+export type HrefArgs<Route extends RouteId, Extra = {}> = {} extends RouteParams<Route>
+  ? [options?: HrefOptions<Route> & Extra]
+  : [options: HrefOptions<Route> & Extra];
+
+/** The parts of HrefOptions `buildHref` reads, without the route typing. */
+export interface UntypedHrefOptions {
+  readonly params?: { readonly [name: string]: unknown };
+  readonly search?: { readonly [name: string]: unknown };
+  readonly hash?: string;
+}
+
+function encodeParam(route: string, name: string, value: unknown, splat: boolean): string {
+  if (typeof value !== "string" && typeof value !== "number") {
+    throw new Error(`solidgo: href("${route}") needs the param ${name}`);
+  }
+  const text = String(value);
+  return splat ? text.split("/").map(encodeURIComponent).join("/") : encodeURIComponent(text);
+}
+
+function appendSearch(query: URLSearchParams, key: string, value: unknown): void {
+  if (value === undefined || value === null) return;
+  if (Array.isArray(value)) {
+    for (const item of value) appendSearch(query, key, item);
+  } else if (typeof value === "object") {
+    query.append(key, JSON.stringify(value));
+  } else if (typeof value === "string" || typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
+    query.append(key, String(value));
+  }
+}
+
+/** Fills in a route id without checking it against RouteRegistry. */
+export function buildHref(route: string, options: UntypedHrefOptions = {}): string {
+  const params = options.params ?? {};
+  const path = route.replace(/\[(\.\.\.)?([^\]]+)\]/g, (_, splat: string | undefined, name: string) =>
+    encodeParam(route, name, params[name], splat !== undefined),
+  );
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(options.search ?? {})) appendSearch(query, key, value);
+  const search = query.toString();
+  const hash = options.hash === undefined || options.hash === "" ? "" : options.hash.startsWith("#") ? options.hash : `#${options.hash}`;
+  return path + (search === "" ? "" : `?${search}`) + hash;
+}
+
+/**
+ * The URL of `route` with its params, search and hash:
+ * `href("/machines/[id]", { params: { id: "m1" }, search: { tab: "logs" } })`
+ * is `/machines/m1?tab=logs`. Params are percent-encoded; a splat keeps its slashes.
+ */
+export function href<const Route extends RouteId>(route: Route, ...[options]: HrefArgs<Route>): string {
+  // HrefOptions is UntypedHrefOptions with the route's own keys.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return buildHref(route, options as UntypedHrefOptions | undefined);
+}

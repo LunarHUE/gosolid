@@ -19,6 +19,25 @@ export {
   type ScrollPosition,
   type ScrollTarget,
 } from "./scroll.js";
+export {
+  buildHref,
+  href,
+  type HrefArgs,
+  type HrefOptions,
+  type RouteId,
+  type RouteParams,
+  type RouteSearch,
+  type SearchValue,
+  type UntypedHrefOptions,
+} from "./href.js";
+export {
+  clearClientCapabilities,
+  defineClientCapability,
+  getClientCapability,
+  type ClientCapabilityHooks,
+  type ClientCapabilityInput,
+  type ClientCapabilityOutput,
+} from "./capabilities.js";
 
 // ---------------------------------------------------------------------------
 // Registries the app fills in through module augmentation.
@@ -226,3 +245,47 @@ export type InferData<Module> = Module extends { readonly data: infer Data }
 export type InferSearch<Module> = Module extends { readonly search: infer Schema extends GenericSchema }
   ? InferOutput<Schema>
   : { readonly [key: string]: never };
+
+// ---------------------------------------------------------------------------
+// Middleware context.
+// ---------------------------------------------------------------------------
+
+type MetaOf<Module> = Module extends { readonly meta: infer Meta } ? Meta : {};
+
+type ChainMiddleware<Chain> = Chain extends readonly [infer Head, ...infer Rest]
+  ? Extract<keyof MetaOf<Head>, keyof ServerMiddleware> | ChainMiddleware<Rest>
+  : never;
+
+/** The rule the innermost module naming `Name` gives it. A page overrides its layouts. */
+type ChainRule<Chain, Name extends PropertyKey> = Chain extends readonly [...infer Rest, infer Last]
+  ? Name extends keyof MetaOf<Last>
+    ? MetaOf<Last>[Name]
+    : ChainRule<Rest, Name>
+  : never;
+
+/** The contexts of the members of a middleware entry whose rule `Rule` satisfies. */
+type ContextFor<Entry, Rule> = Entry extends { readonly rule: infer EntryRule; readonly context: infer Context }
+  ? [Rule] extends [EntryRule]
+    ? Context
+    : never
+  : never;
+
+type AnyContext<Entry> = Entry extends { readonly context: infer Context } ? Context : never;
+
+/**
+ * The context middleware `Name` gives for `Rule`. A middleware whose entry is
+ * a union with one `{ rule; context }` member per rule value gets the member
+ * the rule picks; a rule no member matches gets every member's context.
+ */
+export type MiddlewareContext<Name extends keyof ServerMiddleware, Rule> = [ContextFor<ServerMiddleware[Name], Rule>] extends [never]
+  ? AnyContext<ServerMiddleware[Name]>
+  : ContextFor<ServerMiddleware[Name], Rule>;
+
+/**
+ * The context a chain of route modules gets, outermost first: for each
+ * middleware named in any module's `meta`, the context Go declared for the
+ * rule the innermost of them gives.
+ */
+export type InferContext<Chain extends readonly unknown[]> = {
+  readonly [Name in ChainMiddleware<Chain>]: MiddlewareContext<Name, ChainRule<Chain, Name>>;
+};
