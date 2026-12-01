@@ -1,0 +1,484 @@
+package solidgo_test
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/lunarhue/solidgo/go/solidgo"
+)
+
+const dataRoutes = `{"version":1,"routes":[
+  {"id":"overview","path":"/","params":[],"module":"o","layouts":[],"meta":{},
+   "data":{"fast":{"capability":"fast"},"slow":{"capability":"slow"}}},
+  {"id":"machine","path":"/machines/{id}","params":["id"],"module":"m","layouts":[],
+   "meta":{"auth":{"session":"required"}},
+   "data":{"summary":{"capability":"machine.get","input":{"id":{"$param":"id"}}}}},
+  {"id":"admin","path":"/admin","params":[],"module":"a","layouts":[],
+   "meta":{"auth":{"session":"forbidden"}},"data":{"secret":{"capability":"count"}}},
+  {"id":"failing","path":"/failing","params":[],"module":"f","layouts":[],
+   "meta":{"guard":{"mode":"fail"}},"data":{"secret":{"capability":"count"}}},
+  {"id":"sso","path":"/sso","params":[],"module":"s","layouts":[],
+   "meta":{"guard":{"mode":"external"}},"data":{"secret":{"capability":"count"}}},
+  {"id":"errors","path":"/errors","params":[],"module":"e","layouts":[],"meta":{},
+   "data":{"missing":{"capability":"missing"},"denied":{"capability":"denied"},
+           "boom":{"capability":"boom"},"panics":{"capability":"panics"},
+           "unencodable":{"capability":"unencodable"},"unregistered":{"capability":"nope.secret"}}},
+  {"id":"hang","path":"/hang","params":[],"module":"h","layouts":[],"meta":{},
+   "data":{"ignores":{"capability":"ignores"},"honors":{"capability":"honors"},"quick":{"capability":"quick"}}},
+  {"id":"plain","path":"/plain","params":[],"module":"p","layouts":[],"meta":{},"data":{}}
+]}`
+
+func dataManifest(t *testing.T) *solidgo.RouteManifest {
+	t.Helper()
+	m, err := solidgo.ParseRouteManifest([]byte(dataRoutes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// newDataApp returns an app serving dataRoutes, logging to logs.
+func newDataApp(t *testing.T, logs *bytes.Buffer, opts ...solidgo.Option) *solidgo.App {
+	t.Helper()
+	opts = append([]solidgo.Option{solidgo.WithLogger(slog.New(slog.NewTextHandler(logs, nil)))}, opts...)
+	return solidgo.New(fstest.MapFS{"routes.json": {Data: []byte(dataRoutes)}}, opts...)
+}
+
+func dataGet(t *testing.T, h http.Handler, path string, header http.Header) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_data?path="+url.QueryEscape(path), http.NoBody)
+	for k, v := range header {
+		r.Header[k] = v
+	}
+	h.ServeHTTP(rec, r)
+	return rec
+}
+
+// checkStream parses body as a /_data stream, checks it against the
+// manifest and returns its frames.
+func checkStream(t *testing.T, m *solidgo.RouteManifest, body string) []solidgo.DataStreamFrame {
+	t.Helper()
+	frames, err := solidgo.ParseDataStream(strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("ParseDataStream: %v\n%s", err, body)
+	}
+	if err := m.CheckStream(frames); err != nil {
+		t.Fatalf("CheckStream: %v\n%s", err, body)
+	}
+	return frames
+}
+
+func checkStreamHeaders(t *testing.T, h http.Header) {
+	t.Helper()
+	for name, want := range map[string]string{
+		"Content-Type":           "application/x-ndjson; charset=utf-8",
+		"X-Content-Type-Options": "nosniff",
+		"Cache-Control":          "no-store",
+	} {
+		if got := h.Get(name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func dataByKey(frames []solidgo.DataStreamFrame) map[string]solidgo.DataStreamFrame {
+	out := map[string]solidgo.DataStreamFrame{}
+	for i := range frames {
+		if frames[i].Type == solidgo.FrameData {
+			out[frames[i].Key] = frames[i]
+		}
+	}
+	return out
+}
+
+// TestDataStreamsOverTCP reads /_data from a real server and checks that
+// the match frame and the fast loader's frame arrive while the slow loader
+// is still blocked.
+func TestDataStreamsOverTCP(t *testing.T) {
+	var logs bytes.Buffer
+	app := newDataApp(t, &logs, solidgo.WithBuildID("b42"))
+	release := make(chan struct{})
+	var slowDone atomic.Bool
+	app.Handle("fast", solidgo.NewLoaderNoInput(func(context.Context) (string, error) { return "quick", nil }))
+	app.Handle("slow", solidgo.NewLoaderNoInput(func(ctx context.Context) ([]int, error) {
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		slowDone.Store(true)
+		return []int{1, 2, 3}, nil
+	}))
+	srv := httptest.NewServer(app)
+	t.Cleanup(srv.Close)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/_data?path=/", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	checkStreamHeaders(t, resp.Header)
+	if got := resp.Header.Get(solidgo.HeaderBuildID); got != "b42" {
+		t.Errorf("X-Build-ID = %q", got)
+	}
+
+	br := bufio.NewReader(resp.Body)
+	var body strings.Builder
+	readLine := func() string {
+		t.Helper()
+		line, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read: %v (so far %q)", err, body.String())
+		}
+		body.WriteString(line)
+		return line
+	}
+	if line := readLine(); line != `{"type":"match","buildId":"b42","route":"overview","params":{}}`+"\n" {
+		t.Errorf("first line %q", line)
+	}
+	if line := readLine(); line != `{"type":"data","key":"fast","ok":true,"data":"quick"}`+"\n" {
+		t.Errorf("second line %q", line)
+	}
+	if slowDone.Load() {
+		t.Fatal("slow loader finished before the fast frame was read")
+	}
+	close(release)
+	rest, err := io.ReadAll(br)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body.Write(rest)
+	if want := `{"type":"data","key":"slow","ok":true,"data":[1,2,3]}` + "\n" + `{"type":"done"}` + "\n"; string(rest) != want {
+		t.Errorf("rest %q, want %q", rest, want)
+	}
+	checkStream(t, dataManifest(t), body.String())
+}
+
+// TestDataClientDisconnectCancelsLoaders closes the response after the
+// match frame and checks that the running loader sees its ctx canceled.
+func TestDataClientDisconnectCancelsLoaders(t *testing.T) {
+	var logs bytes.Buffer
+	app := newDataApp(t, &logs)
+	canceled := make(chan error, 2)
+	block := func(ctx context.Context) (string, error) {
+		<-ctx.Done()
+		canceled <- ctx.Err()
+		return "", ctx.Err()
+	}
+	app.Handle("fast", solidgo.NewLoaderNoInput(block))
+	app.Handle("slow", solidgo.NewLoaderNoInput(block))
+	srv := httptest.NewServer(app)
+	t.Cleanup(srv.Close)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/_data?path=/", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bufio.NewReader(resp.Body).ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	if err := resp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		select {
+		case err := <-canceled:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("loader ctx error %v, want context.Canceled", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("loader ctx not canceled after the client went away")
+		}
+	}
+}
+
+// TestDataTimeout checks that keys still running at DataTimeout get a
+// timeout frame, including a loader that ignores its ctx, and that the
+// stream still ends with done.
+func TestDataTimeout(t *testing.T) {
+	var logs bytes.Buffer
+	app := newDataApp(t, &logs, solidgo.WithLimits(solidgo.Limits{DataTimeout: 50 * time.Millisecond}))
+	stuck := make(chan struct{})
+	t.Cleanup(func() { close(stuck) })
+	app.Handle("ignores", solidgo.NewLoaderNoInput(func(context.Context) (string, error) {
+		<-stuck
+		return "late", nil
+	}))
+	app.Handle("honors", solidgo.NewLoaderNoInput(func(ctx context.Context) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}))
+	app.Handle("quick", solidgo.NewLoaderNoInput(func(context.Context) (int, error) { return 7, nil }))
+
+	start := time.Now()
+	rec := dataGet(t, app, "/hang", nil)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("stream took %v, want it to end soon after the 50ms deadline", elapsed)
+	}
+	frames := checkStream(t, dataManifest(t), rec.Body.String())
+	got := dataByKey(frames)
+	for _, key := range []string{"ignores", "honors"} {
+		f := got[key]
+		if f.OK == nil || *f.OK || f.Error == nil || f.Error.Code != solidgo.ErrCodeTimeout || f.Error.Message != "" {
+			t.Errorf("%s frame %+v, want a bare timeout error", key, f)
+		}
+	}
+	if f := got["quick"]; f.OK == nil || !*f.OK || string(f.Data) != "7" {
+		t.Errorf("quick frame %+v", f)
+	}
+	if strings.Contains(rec.Body.String(), "deadline") {
+		t.Errorf("error text leaked: %s", rec.Body.String())
+	}
+}
+
+// TestDataMiddleware checks that a denied request ends with one control
+// frame and runs no loader, and that an allowed one gives loaders the
+// middleware's context.
+func TestDataMiddleware(t *testing.T) {
+	var logs bytes.Buffer
+	app := newDataApp(t, &logs)
+	app.Use("auth", authMW)
+	app.Use("guard", guardMW)
+	var calls atomic.Int32
+	app.Handle("count", solidgo.NewLoaderNoInput(func(context.Context) (int, error) {
+		calls.Add(1)
+		return 1, nil
+	}))
+	app.Handle("machine.get", solidgo.NewLoader(func(ctx context.Context, in machineInput) (map[string]string, error) {
+		calls.Add(1)
+		v, _ := authMW.FromContext(ctx)
+		return map[string]string{"id": in.ID, "viewer": v.Viewer}, nil
+	}))
+	m := dataManifest(t)
+
+	denied := []struct {
+		path string
+		want solidgo.DataStreamFrame
+	}{
+		{"/machines/m1", solidgo.DataStreamFrame{Type: solidgo.FrameRedirect, Location: "/login?next=/machines/m1"}},
+		{"/admin", solidgo.DataStreamFrame{Type: solidgo.FrameStatus, Status: http.StatusForbidden}},
+		{"/failing", solidgo.DataStreamFrame{Type: solidgo.FrameStatus, Status: http.StatusInternalServerError}},
+		{"/sso", solidgo.DataStreamFrame{Type: solidgo.FrameStatus, Status: http.StatusInternalServerError}},
+	}
+	for _, tt := range denied {
+		t.Run(tt.path, func(t *testing.T) {
+			rec := dataGet(t, app, tt.path, nil)
+			checkStreamHeaders(t, rec.Header())
+			frames := checkStream(t, m, rec.Body.String())
+			if len(frames) != 2 || frames[1].Type != tt.want.Type || frames[1].Location != tt.want.Location || frames[1].Status != tt.want.Status {
+				t.Errorf("frames %+v, want match then %+v", frames, tt.want)
+			}
+			if n := calls.Load(); n != 0 {
+				t.Errorf("%d loaders ran for a denied request", n)
+			}
+			for _, secret := range []string{"database down", "id.example.com"} {
+				if strings.Contains(rec.Body.String(), secret) {
+					t.Errorf("body leaks %q: %s", secret, rec.Body.String())
+				}
+			}
+		})
+	}
+	if !strings.Contains(logs.String(), "database down") {
+		t.Errorf("middleware failure not logged: %s", logs.String())
+	}
+
+	rec := dataGet(t, app, "/machines/m1", http.Header{"X-User": {"ada"}})
+	frames := checkStream(t, m, rec.Body.String())
+	if f := dataByKey(frames)["summary"]; string(f.Data) != `{"id":"m1","viewer":"ada"}` {
+		t.Errorf("summary frame %+v", f)
+	}
+	if frames[0].Params["id"] != "m1" {
+		t.Errorf("match frame %+v", frames[0])
+	}
+}
+
+// TestDataErrorsRedacted checks the code each kind of loader failure maps
+// to and that no error text reaches the body.
+func TestDataErrorsRedacted(t *testing.T) {
+	var logs bytes.Buffer
+	app := newDataApp(t, &logs)
+	app.Handle("missing", solidgo.NewLoaderNoInput(func(context.Context) (string, error) {
+		return "", errors.Join(errors.New("row 9 secret-missing"), solidgo.Status(http.StatusNotFound))
+	}))
+	app.Handle("denied", solidgo.NewLoaderNoInput(func(context.Context) (string, error) {
+		return "", solidgo.Status(http.StatusForbidden)
+	}))
+	app.Handle("boom", solidgo.NewLoaderNoInput(func(context.Context) (string, error) {
+		return "", errors.New("dial db: password=hunter2")
+	}))
+	app.Handle("panics", solidgo.NewLoaderNoInput(func(context.Context) (string, error) {
+		panic("secret panic value")
+	}))
+	app.Handle("unencodable", solidgo.NewLoaderNoInput(func(context.Context) (func(), error) {
+		return func() {}, nil
+	}))
+
+	rec := dataGet(t, app, "/errors", nil)
+	body := rec.Body.String()
+	frames := checkStream(t, dataManifest(t), body)
+	want := map[string]solidgo.ErrorCode{
+		"missing":      solidgo.ErrCodeNotFound,
+		"denied":       solidgo.ErrCodeForbidden,
+		"boom":         solidgo.ErrCodeLoaderFailed,
+		"panics":       solidgo.ErrCodeLoaderFailed,
+		"unencodable":  solidgo.ErrCodeLoaderFailed,
+		"unregistered": solidgo.ErrCodeLoaderFailed,
+	}
+	got := dataByKey(frames)
+	for key, code := range want {
+		f := got[key]
+		if f.Error == nil || f.Error.Code != code || f.Error.Message != "" {
+			t.Errorf("%s frame %+v, want code %s and no message", key, f, code)
+		}
+	}
+	for _, secret := range []string{"secret", "hunter2", "nope", "func()"} {
+		if strings.Contains(body, secret) {
+			t.Errorf("body leaks %q: %s", secret, body)
+		}
+	}
+	for _, logged := range []string{"hunter2", "secret panic value", "secret-missing", "nope.secret"} {
+		if !strings.Contains(logs.String(), logged) {
+			t.Errorf("log lacks %q: %s", logged, logs.String())
+		}
+	}
+}
+
+func TestDataBadPath(t *testing.T) {
+	var logs bytes.Buffer
+	app := newDataApp(t, &logs)
+	for _, target := range []string{
+		"/_data",
+		"/_data?path=",
+		"/_data?path=machines/x",
+		"/_data?path=/../etc/passwd",
+		"/_data?path=/machines/%252e%252e",
+		"/_data?path=/a%2500b",
+		"/_data?path=/a%0Ab",
+		"/_data?path=//evil.com",
+		"/_data?path=/a%5Cb",
+		"/_data?path=/&path=/plain",
+		"/_data?path=%zz",
+	} {
+		rec := serve(t, app, http.MethodGet, target)
+		if rec.Code != http.StatusBadRequest || strings.TrimSpace(rec.Body.String()) != `{"error":"bad_path"}` {
+			t.Errorf("%s = %d %q, want 400 bad_path", target, rec.Code, rec.Body.String())
+		}
+		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("%s: X-Content-Type-Options = %q", target, got)
+		}
+	}
+	if rec := serve(t, app, http.MethodPost, "/_data?path=/plain"); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST = %d", rec.Code)
+	}
+}
+
+func TestDataNoRoute(t *testing.T) {
+	var logs bytes.Buffer
+	app := newDataApp(t, &logs)
+	for _, path := range []string{"/nowhere", "/machines/m1/", "/machines"} {
+		rec := dataGet(t, app, path, nil)
+		if rec.Code != http.StatusNotFound || strings.TrimSpace(rec.Body.String()) != `{"error":"no_route"}` {
+			t.Errorf("%s = %d %q, want 404 no_route", path, rec.Code, rec.Body.String())
+		}
+	}
+
+	// With a not-found route, an unmatched path streams that route, still
+	// with status 404, and its middleware runs.
+	routes := `{"version":1,"routes":[
+	  {"id":"not-found","path":"/404","params":[],"module":"nf","layouts":[],"meta":{"auth":{}},
+	   "data":{"hint":{"capability":"hint"}}}]}`
+	nf := solidgo.New(fstest.MapFS{"routes.json": {Data: []byte(routes)}})
+	nf.Use("auth", authMW)
+	nf.Handle("hint", solidgo.NewLoaderNoInput(func(context.Context) (string, error) { return "try /", nil }))
+	rec := dataGet(t, nf, "/nowhere", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("not-found route status %d", rec.Code)
+	}
+	m, err := solidgo.ParseRouteManifest([]byte(routes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	frames := checkStream(t, m, rec.Body.String())
+	if frames[0].Route != solidgo.NotFoundRouteID || string(dataByKey(frames)["hint"].Data) != `"try /"` {
+		t.Errorf("frames %+v", frames)
+	}
+
+	// Without routes.json nothing matches.
+	if rec := serve(t, solidgo.New(nil), http.MethodGet, "/_data?path=/"); rec.Code != http.StatusNotFound {
+		t.Errorf("no routes.json = %d", rec.Code)
+	}
+}
+
+func TestDataBuildID(t *testing.T) {
+	var logs bytes.Buffer
+	m := dataManifest(t)
+	rec := dataGet(t, newDataApp(t, &logs), "/plain", nil)
+	if _, ok := rec.Header()[http.CanonicalHeaderKey(solidgo.HeaderBuildID)]; ok {
+		t.Errorf("X-Build-ID set without a build ID: %q", rec.Header().Get(solidgo.HeaderBuildID))
+	}
+	frames := checkStream(t, m, rec.Body.String())
+	if frames[0].BuildID != solidgo.DevBuildID || len(frames) != 2 || frames[1].Type != solidgo.FrameDone {
+		t.Errorf("frames %+v", frames)
+	}
+	if !strings.Contains(rec.Body.String(), `"params":{}`) {
+		t.Errorf("match frame without params: %s", rec.Body.String())
+	}
+
+	rec = dataGet(t, newDataApp(t, &logs, solidgo.WithBuildID("v7")), "/plain", nil)
+	checkStreamHeaders(t, rec.Header())
+	if got := rec.Header().Get(solidgo.HeaderBuildID); got != "v7" {
+		t.Errorf("X-Build-ID = %q", got)
+	}
+	if frames := checkStream(t, m, rec.Body.String()); frames[0].BuildID != "v7" {
+		t.Errorf("match frame %+v", frames[0])
+	}
+}
+
+// TestDataFramesMatchJSONShapes decodes every line of a full stream as
+// plain JSON too, so the wire form doesn't depend on Go's decoder.
+func TestDataFramesMatchJSONShapes(t *testing.T) {
+	var logs bytes.Buffer
+	app := newDataApp(t, &logs)
+	app.Use("auth", authMW)
+	app.Handle("machine.get", solidgo.NewLoader(func(_ context.Context, in machineInput) (machine, error) {
+		return machine{ID: in.ID, Online: true}, nil
+	}))
+	rec := dataGet(t, app, "/machines/m%2F1", http.Header{"X-User": {"ada"}})
+	lines := strings.Split(strings.TrimSuffix(rec.Body.String(), "\n"), "\n")
+	want := []string{
+		`{"type":"match","buildId":"dev","route":"machine","params":{"id":"m/1"}}`,
+		`{"type":"data","key":"summary","ok":true,"data":{"id":"m/1","online":true}}`,
+		`{"type":"done"}`,
+	}
+	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
+		t.Errorf("stream\n%s\nwant\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+	for _, l := range lines {
+		var v map[string]any
+		if err := json.Unmarshal([]byte(l), &v); err != nil {
+			t.Errorf("line %q: %v", l, err)
+		}
+	}
+}
