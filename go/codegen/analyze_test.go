@@ -1,0 +1,199 @@
+package codegen_test
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/lunarhue/solidgo/go/codegen"
+	"github.com/lunarhue/solidgo/go/solidgo"
+)
+
+func analyze(t *testing.T, name string) (codegen.Schema, error) {
+	t.Helper()
+	return codegen.AnalyzeDir(filepath.Join("testdata", "analyze", name))
+}
+
+// The app fixture registers the same types as testApp, so static analysis
+// and reflection must agree byte for byte.
+func TestAnalyzeMatchesGenerate(t *testing.T) {
+	s, err := analyze(t, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(filepath.Join("testdata", "capabilities.gen.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := codegen.EmitSchema(s); !bytes.Equal(got, want) {
+		t.Errorf("analyzer output differs from the reflection golden:\n%s", got)
+	}
+}
+
+func field(t *testing.T, typ *codegen.Type, name string) codegen.Field {
+	t.Helper()
+	if typ == nil || typ.Kind != codegen.TypeObject {
+		t.Fatalf("want an object with field %s, got %+v", name, typ)
+	}
+	for _, f := range typ.Fields {
+		if f.Name == name {
+			return f
+		}
+	}
+	t.Fatalf("no field %s in %s", name, typ.Name)
+	return codegen.Field{}
+}
+
+func TestAnalyzeSchema(t *testing.T) {
+	s, err := analyze(t, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, c := range s.Capabilities {
+		names = append(names, string(c.Kind)+":"+c.Name)
+	}
+	if got := strings.Join(names, " "); got != "loader:fleet.ids capability:graphql loader:machine.get" {
+		t.Errorf("capabilities = %s", got)
+	}
+	if len(s.Middlewares) != 1 || s.Middlewares[0].Name != "auth" {
+		t.Fatalf("middlewares = %+v", s.Middlewares)
+	}
+
+	fleet, gql, machine := s.Capabilities[0], s.Capabilities[1], s.Capabilities[2]
+	if fleet.Input.Kind != codegen.TypeObject || len(fleet.Input.Fields) != 0 {
+		t.Errorf("NewLoaderNoInput input = %+v, want struct{}", fleet.Input)
+	}
+	if fleet.Output.Kind != codegen.TypeSlice || fleet.Output.Elem.Kind != codegen.TypeString {
+		t.Errorf("fleet.ids output = %+v", fleet.Output)
+	}
+	if !strings.HasSuffix(fleet.Pos.Filename, filepath.Join("app", "main.go")) || fleet.Pos.Line == 0 {
+		t.Errorf("fleet.ids pos = %s", fleet.Pos)
+	}
+	if gql.Output.Kind != codegen.TypeUnknown || gql.Output.Name != "RawMessage" {
+		t.Errorf("capability output = %+v", gql.Output)
+	}
+	if f := field(t, gql.Input, "query"); f.Doc != "Query is the GraphQL document." {
+		t.Errorf("anonymous struct field doc = %q", f.Doc)
+	}
+	if f := field(t, gql.Input, "variables"); !f.Optional || f.Type.Kind != codegen.TypeMap || f.Type.Elem.Kind != codegen.TypeUnknown {
+		t.Errorf("variables = %+v", f)
+	}
+
+	out := machine.Output
+	if out.Name != "Machine" || out.Doc != "Machine is one host in the fleet." || !strings.HasSuffix(out.PkgPath, "testdata/analyze/app") {
+		t.Errorf("machine output = %s %s %q", out.PkgPath, out.Name, out.Doc)
+	}
+	if f := field(t, out, "createdAt"); f.Type.Kind != codegen.TypeString || f.Type.Name != "Time" {
+		t.Errorf("promoted createdAt = %+v", f.Type)
+	}
+	for _, f := range out.Fields {
+		switch f.GoName {
+		case "Hidden", "internal":
+			t.Errorf("field %s should be skipped", f.GoName)
+		}
+	}
+	if f := field(t, out, "id"); f.GoName != "ID" || f.Doc != "ID is the machine's stable identifier." {
+		t.Errorf("id = %+v", f)
+	}
+	if f := field(t, out, "hostname"); f.Doc != "fully qualified" {
+		t.Errorf("line comment doc = %q", f.Doc)
+	}
+	if f := field(t, out, "load"); !f.Optional || f.Type.Kind != codegen.TypeNumber {
+		t.Errorf("load = %+v", f)
+	}
+	if f := field(t, out, "count"); !f.Quoted {
+		t.Errorf("count should be quoted")
+	}
+	if f := field(t, out, "raw"); f.Type.Kind != codegen.TypeUnknown {
+		t.Errorf("raw = %+v", f.Type)
+	}
+	if f := field(t, out, "blob"); f.Type.Kind != codegen.TypeString {
+		t.Errorf("[]byte = %+v", f.Type)
+	}
+	if f := field(t, out, "addr"); f.Type.Kind != codegen.TypeString || f.Type.Name != "IP" {
+		t.Errorf("net.IP = %+v", f.Type)
+	}
+	if f := field(t, out, "children"); f.Type.Kind != codegen.TypeSlice || f.Type.Elem.Kind != codegen.TypeRef || f.Type.Elem.Name != "Machine" {
+		t.Errorf("recursive children = %+v", f.Type)
+	}
+	if f := field(t, out, "grid"); f.Type.Kind != codegen.TypeArray || f.Type.Elem.Kind != codegen.TypeSlice {
+		t.Errorf("grid = %+v", f.Type)
+	}
+	field(t, out, "odd-name")
+	field(t, out, "NoTag")
+
+	owner := field(t, out, "owner").Type
+	if owner.Kind != codegen.TypePointer {
+		t.Fatalf("owner = %+v", owner)
+	}
+	viewer := owner.Elem
+	if viewer.Doc != "Viewer is the signed-in user." {
+		t.Errorf("doc from imported package = %q", viewer.Doc)
+	}
+	if f := field(t, viewer, "email"); f.Doc != "Email is the viewer's login." {
+		t.Errorf("field doc from imported package = %q", f.Doc)
+	}
+
+	mw := s.Middlewares[0]
+	if f := field(t, mw.Rule, "session"); f.Type.Kind != codegen.TypeString {
+		t.Errorf("rule = %+v", mw.Rule)
+	}
+	if mw.Context.Name != "AuthCtx" || field(t, mw.Context, "viewer").Type.Kind != codegen.TypePointer {
+		t.Errorf("context = %+v", mw.Context)
+	}
+}
+
+func TestAnalyzeErrors(t *testing.T) {
+	tests := []struct {
+		pkg  string
+		want []string
+	}{
+		{"dynname", []string{
+			filepath.Join("dynname", "main.go") + ":13:13: capability name must be a constant string",
+		}},
+		{"erased", []string{
+			filepath.Join("erased", "main.go") + `:12:22: capability "count": the argument has static type solidgo.Endpoint`,
+			filepath.Join("erased", "main.go") + `:14:13: capability "count" is already registered at `,
+		}},
+		{"generic", []string{
+			filepath.Join("generic", "main.go") + `:10:22: capability "value" output: type parameter T has no static type`,
+			filepath.Join("generic", "main.go") + `:19:23: capability "events" output: type chan int is not JSON-encodable`,
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.pkg, func(t *testing.T) {
+			_, err := analyze(t, tt.pkg)
+			if err == nil {
+				t.Fatal("want error")
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("error %q\ndoes not contain %q", err, w)
+				}
+			}
+		})
+	}
+}
+
+func TestAnalyzeDirNotAPackage(t *testing.T) {
+	if _, err := codegen.AnalyzeDir(t.TempDir()); err == nil {
+		t.Error("want error for a directory with no Go files")
+	}
+}
+
+func TestSchemaOf(t *testing.T) {
+	s, err := codegen.SchemaOf(testApp())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Capabilities) != 3 || s.Capabilities[2].Kind != solidgo.KindLoader {
+		t.Fatalf("capabilities = %+v", s.Capabilities)
+	}
+	out := s.Capabilities[2].Output
+	if out.Name != "Machine" || field(t, out, "count").Quoted != true {
+		t.Errorf("machine output = %+v", out)
+	}
+}
