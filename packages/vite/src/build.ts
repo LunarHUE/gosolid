@@ -1,0 +1,203 @@
+import { posix, resolve } from "node:path";
+import {
+  createBuilder,
+  createServer,
+  isRunnableDevEnvironment,
+  type EnvironmentOptions,
+  type InlineConfig,
+  type Plugin,
+  type ResolvedConfig,
+  type ViteBuilder,
+  type ViteDevServer,
+} from "vite";
+import { buildRouteManifest, type RouteManifest, type RouteModuleExports } from "./manifest.js";
+import type { ScannedRoutes } from "./routes.js";
+
+/** Where the client and server builds read from and write to, relative to the Vite root. */
+export interface BuildOptions {
+  /** The build output folder. Defaults to `dist`. */
+  readonly outDir?: string;
+  /** The server entry, bundled into `<outDir>/ssr.js`. Defaults to `src/entry-server.tsx`. */
+  readonly ssrEntry?: string;
+  /** The browser entry, built into `<outDir>/client/`. Defaults to `src/entry-client.tsx`. */
+  readonly clientEntry?: string;
+}
+
+/** The build options with every default filled in. */
+export interface ResolvedBuildOptions {
+  readonly outDir: string;
+  readonly ssrEntry: string;
+  readonly clientEntry: string;
+}
+
+/** The server bundle's file name inside `outDir`. */
+export const SSR_FILE = "ssr.js";
+/** The route table's file name inside `outDir`. */
+export const ROUTES_FILE = "routes.json";
+/** The client build's folder inside `outDir`. */
+export const CLIENT_DIR = "client";
+
+/** Fills in the defaults for any build option left out. */
+export function resolveBuildOptions(options: BuildOptions = {}): ResolvedBuildOptions {
+  return {
+    outDir: options.outDir ?? "dist",
+    ssrEntry: options.ssrEntry ?? "src/entry-server.tsx",
+    clientEntry: options.clientEntry ?? "src/entry-client.tsx",
+  };
+}
+
+/** Which of the two entries exist on disk. */
+export interface PresentEntries {
+  readonly client: boolean;
+  readonly ssr: boolean;
+}
+
+/**
+ * The `environments` config for a SolidGo app. The client build is ES modules
+ * in `<outDir>/client/`, split per dynamic import, with a Vite manifest. The
+ * `ssr` build is one IIFE at `<outDir>/ssr.js` for quickjs-ng: every
+ * dependency is bundled, nothing resolves to a Node built-in, packages resolve
+ * with the `worker` condition the way Solid's server build expects, and
+ * `process.env.NODE_ENV` is replaced since QuickJS has no `process`. An entry
+ * that doesn't exist leaves its environment as Vite would have it, so apps
+ * without one build as before.
+ */
+export function environmentsConfig(options: ResolvedBuildOptions, entries: PresentEntries): Record<string, EnvironmentOptions> {
+  const environments: Record<string, EnvironmentOptions> = {};
+  if (entries.client) {
+    environments.client = {
+      build: {
+        outDir: posix.join(options.outDir, CLIENT_DIR),
+        manifest: true,
+        rolldownOptions: { input: options.clientEntry },
+      },
+    };
+  }
+  if (entries.ssr) {
+    environments.ssr = {
+      consumer: "server",
+      keepProcessEnv: false,
+      resolve: {
+        noExternal: true,
+        external: [],
+        builtins: [],
+        conditions: ["worker", "module", "development|production"],
+        externalConditions: [],
+      },
+      build: {
+        ssr: true,
+        outDir: options.outDir,
+        // The client build shares outDir, so emptying it here would delete it.
+        emptyOutDir: false,
+        copyPublicDir: false,
+        emitAssets: false,
+        target: "es2023",
+        rolldownOptions: {
+          input: options.ssrEntry,
+          platform: "neutral",
+          output: { format: "iife", entryFileNames: SSR_FILE, codeSplitting: false },
+        },
+      },
+    };
+  }
+  return environments;
+}
+
+// The plugin adds this marker to the Vite instances it starts for itself, so
+// its own hooks know to skip dev endpoints and routes.json there.
+const internalName = "lunarhue:solidgo-internal";
+const internalMarker: Plugin = { name: internalName };
+
+/** Whether `config` belongs to a Vite instance the plugin started for itself. */
+export const isInternal = (config: ResolvedConfig): boolean => config.plugins.some((plugin) => plugin.name === internalName);
+
+/** The inline config the app was started with, marked internal, with `overrides` on top. */
+function internalConfig(config: ResolvedConfig, overrides: InlineConfig): InlineConfig {
+  const inline = config.inlineConfig;
+  return {
+    ...inline,
+    ...overrides,
+    root: config.root,
+    mode: config.mode,
+    logLevel: overrides.logLevel ?? "warn",
+    plugins: [...(inline.plugins ?? []), internalMarker],
+  };
+}
+
+/** Every page and layout module the scan refers to, each once. */
+const routeModules = (scanned: ScannedRoutes): string[] => [...new Set(scanned.routes.flatMap((route) => [...route.layouts, route.module]))];
+
+const exportsOf = (module: Record<string, unknown>): RouteModuleExports => ({ meta: module.meta, data: module.data });
+
+/**
+ * Builds routes.json, reading each route module's `meta` and `data` through
+ * the server's `ssr` environment, so the modules go through the app's own
+ * plugins.
+ */
+export async function loadRouteManifest(server: ViteDevServer, scanned: ScannedRoutes | undefined): Promise<RouteManifest> {
+  if (scanned === undefined) return { version: 1, routes: [] };
+  const environment = server.environments.ssr;
+  if (environment === undefined || !isRunnableDevEnvironment(environment)) {
+    throw new Error("solidgo: the dev server's ssr environment can't run modules, so routes.json can't read meta and data.");
+  }
+  const loaded = new Map<string, RouteModuleExports>();
+  for (const module of routeModules(scanned)) {
+    loaded.set(module, exportsOf(await environment.runner.import(resolve(server.config.root, module))));
+  }
+  return buildRouteManifest(scanned, (module) => loaded.get(module));
+}
+
+/**
+ * Builds routes.json for a production build. Route modules run in a
+ * short-lived dev server started from the same config, since a build has no
+ * way to run them.
+ */
+export async function buildManifestFor(config: ResolvedConfig, scanned: ScannedRoutes | undefined): Promise<RouteManifest> {
+  if (scanned === undefined) return { version: 1, routes: [] };
+  const server = await createServer(
+    internalConfig(config, {
+      appType: "custom",
+      server: { ...config.inlineConfig.server, middlewareMode: true, ws: false, watch: null },
+    }),
+  );
+  try {
+    return await loadRouteManifest(server, scanned);
+  } finally {
+    await server.close();
+  }
+}
+
+/** Builds the server bundle in memory, for the dev server to hand to Go. */
+export interface SsrBundler {
+  /** Bundles the `ssr` environment again and returns ssr.js. */
+  readonly bundle: () => Promise<string>;
+}
+
+/** An `SsrBundler` for the app `config` belongs to. It sets up its Vite builder once and reuses it. */
+export function createSsrBundler(config: ResolvedConfig): SsrBundler {
+  let builder: Promise<ViteBuilder> | undefined;
+  return {
+    async bundle() {
+      builder ??= createBuilder(internalConfig(config, { build: { ...config.inlineConfig.build, write: false } }), null);
+      let ready: ViteBuilder;
+      try {
+        ready = await builder;
+      } catch (error) {
+        // A config error may be fixed by the next request, so try again then.
+        builder = undefined;
+        throw error;
+      }
+      const environment = ready.environments.ssr;
+      if (environment === undefined) throw new Error("solidgo: the app has no ssr environment to bundle.");
+      const result = await ready.build(environment);
+      const outputs = Array.isArray(result) ? result : [result];
+      for (const output of outputs) {
+        if (!("output" in output)) continue;
+        for (const file of output.output) {
+          if (file.type === "chunk" && file.fileName === SSR_FILE) return file.code;
+        }
+      }
+      throw new Error(`solidgo: the ssr build produced no ${SSR_FILE}.`);
+    },
+  };
+}
