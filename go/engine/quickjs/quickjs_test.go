@@ -1,36 +1,135 @@
 package quickjs_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lunarhue/solidgo/go/engine/quickjs"
 	"github.com/lunarhue/solidgo/go/solidgo"
 )
 
-var page = solidgo.RenderRequest{URL: "/", Views: []solidgo.ViewRequest{{Name: solidgo.DefaultView, Path: "/"}}}
+// testBundle stands in for dist/ssr.js. __render picks a scenario by URL.
+const testBundle = `
+const routes = {
+  "/": async () => {
+    __hostWrite("<html><body><h1>shell</h1>");
+    const slow = __goFetch("slow");
+    const fast = await __goFetch("fast");
+    __hostWrite("<p>fast:" + fast.n + "</p>");
+    const s = await slow;
+    __hostWrite("<p>slow:" + s.n + "</p></body></html>");
+  },
+  "/parallel": async () => {
+    const order = [];
+    const vals = await Promise.all(["a", "b", "c"].map((k) =>
+      __goFetch(k, { k }).then((v) => { order.push(v.k); return v.k; })));
+    __hostWrite("order=" + order.join(",") + " all=" + vals.join(","));
+  },
+  "/timers": () => new Promise((resolve) => {
+    const log = [];
+    setTimeout(() => log.push("t20"), 20);
+    setTimeout((a, b) => log.push("t0:" + a + b), 0, "x", "y");
+    setImmediate(() => log.push("imm"));
+    clearTimeout(setTimeout(() => log.push("cleared"), 5));
+    const imm = setImmediate(() => log.push("cleared-imm"));
+    clearImmediate(imm);
+    Promise.resolve().then(() => log.push("micro"));
+    setTimeout(() => { __hostWrite(log.join(",")); resolve(); }, 40);
+  }),
+  "/xss": async () => {
+    const d = await __goFetch("evil");
+    __hostWrite("<script>self.$R=" + __safeJSON(d) + "</script>");
+    __hostWrite("<p>roundtrip:" + (d.html === "</script><img src=x onerror=alert(1)>" && d.ls === "a\u2028b\u2029c") + "</p>");
+  },
+  "/gate": async () => {
+    const r = await __goFetch("secret").then(() => "resolved", (e) => e instanceof Error && e.code);
+    const ok = await __goFetch("fast");
+    __hostWrite("secret=" + r + " fast=" + ok.n);
+  },
+  "/loader-error": async () => {
+    const r = await __goFetch("fail").then(() => "resolved", (e) => e.message + "/" + e.code);
+    __hostWrite("fail=" + r);
+  },
+  "/count": () => {
+    globalThis.n = (globalThis.n || 0) + 1;
+    __hostWrite("n=" + globalThis.n);
+  },
+  "/request": (req) => { __hostWrite(JSON.stringify(req)); },
+  "/console": () => { console.warn("careful", { a: 1 }); __hostWrite("ok"); },
+  "/throw": () => { throw new Error("sync boom"); },
+  "/done-error": () => { __hostDone("async boom"); },
+  "/stall": () => new Promise(() => {}),
+  "/hang": async () => { __hostWrite("<p>before</p>"); await __goFetch("block"); },
+  "/spin": () => { for (;;) {} },
+};
+globalThis.__render = (req) => {
+  const route = routes[req.url];
+  if (!route) throw new Error("no route " + req.url);
+  Promise.resolve(route(req)).then(() => __hostDone(), (e) => __hostDone(e));
+};
+`
+
+func req(url string) solidgo.RenderRequest {
+	return solidgo.RenderRequest{URL: url, Views: []solidgo.ViewRequest{{Name: solidgo.DefaultView, Path: url}}}
+}
+
+var page = req("/count")
 
 func noLoader(context.Context, string, json.RawMessage) (any, error) { return nil, nil }
 
-func TestNew(t *testing.T) {
-	if _, err := quickjs.New(nil); err == nil {
-		t.Error("empty bundle: want error")
+func quietLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }
+
+func newRuntime(t *testing.T, cfg quickjs.Config) *quickjs.Runtime {
+	t.Helper()
+	if cfg.Bundle == nil && cfg.Bytecode == nil {
+		cfg.Bundle = []byte(testBundle)
 	}
-	rt, err := quickjs.New([]byte("globalThis.x = 1"), quickjs.WithPoolSize(3))
+	if cfg.Logger == nil {
+		cfg.Logger = quietLogger()
+	}
+	rt, err := quickjs.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = rt.Close() })
+	return rt
+}
+
+func render(t *testing.T, rt *quickjs.Runtime, url string, loader solidgo.LoaderFunc) string {
+	t.Helper()
+	var b strings.Builder
+	if err := rt.Render(context.Background(), req(url), loader, &b); err != nil {
+		t.Fatalf("Render %s: %v", url, err)
+	}
+	return b.String()
+}
+
+func TestNew(t *testing.T) {
+	if _, err := quickjs.New(quickjs.Config{}); err == nil {
+		t.Error("empty bundle: want error")
+	}
+	if _, err := quickjs.New(quickjs.Config{Bundle: []byte("let =")}); err == nil {
+		t.Error("syntax error: want error")
+	}
+	if _, err := quickjs.New(quickjs.Config{Bundle: []byte("globalThis.x = 1")}); err == nil || !strings.Contains(err.Error(), "__render") {
+		t.Errorf("bundle without __render: err = %v", err)
+	}
+	if _, err := quickjs.New(quickjs.Config{Bundle: []byte("throw new Error('at load')")}); err == nil || !strings.Contains(err.Error(), "at load") {
+		t.Errorf("bundle that throws: err = %v", err)
+	}
+	rt := newRuntime(t, quickjs.Config{PoolSize: 3})
 	if rt.PoolSize() != 3 {
 		t.Errorf("PoolSize = %d", rt.PoolSize())
 	}
-	rt, err = quickjs.New([]byte("x"), quickjs.WithPoolSize(0))
-	if err != nil {
-		t.Fatal(err)
-	}
+	rt = newRuntime(t, quickjs.Config{})
 	if rt.PoolSize() < 1 {
 		t.Errorf("PoolSize = %d, want the GOMAXPROCS default", rt.PoolSize())
 	}
@@ -39,17 +138,25 @@ func TestNew(t *testing.T) {
 	}
 }
 
-func TestRender(t *testing.T) {
-	rt, err := quickjs.New([]byte("x"))
+func TestBytecode(t *testing.T) {
+	code, err := quickjs.Compile([]byte(testBundle))
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
-	if err := rt.Render(ctx, page, noLoader, io.Discard); !errors.Is(err, quickjs.ErrNotImplemented) {
-		t.Errorf("Render = %v, want ErrNotImplemented", err)
+	rt := newRuntime(t, quickjs.Config{Bytecode: code, Bundle: []byte("ignored when Bytecode is set")})
+	if got := render(t, rt, "/count", noLoader); got != "n=1" {
+		t.Errorf("got %q", got)
 	}
-	if err := rt.Render(ctx, solidgo.RenderRequest{URL: "/"}, noLoader, io.Discard); err == nil || errors.Is(err, quickjs.ErrNotImplemented) {
-		t.Errorf("no views: err = %v", err)
+	if _, err := quickjs.Compile([]byte("let =")); err == nil {
+		t.Error("Compile of a syntax error: want error")
+	}
+}
+
+func TestRenderValidation(t *testing.T) {
+	rt := newRuntime(t, quickjs.Config{})
+	ctx := context.Background()
+	if err := rt.Render(ctx, solidgo.RenderRequest{URL: "/"}, noLoader, io.Discard); err == nil {
+		t.Error("no views: want error")
 	}
 	if err := rt.Render(ctx, page, nil, io.Discard); err == nil {
 		t.Error("nil loader: want error")
@@ -57,7 +164,6 @@ func TestRender(t *testing.T) {
 	if err := rt.Render(ctx, page, noLoader, nil); err == nil {
 		t.Error("nil writer: want error")
 	}
-
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
 	if err := rt.Render(canceled, page, noLoader, io.Discard); !errors.Is(err, context.Canceled) {
@@ -65,8 +171,32 @@ func TestRender(t *testing.T) {
 	}
 }
 
+func TestRenderRequest(t *testing.T) {
+	rt := newRuntime(t, quickjs.Config{})
+	r := req("/request")
+	r.BuildID = "b7"
+	r.Views = append(r.Views, solidgo.ViewRequest{Name: "peek", Path: "/m/1"})
+	var b strings.Builder
+	if err := rt.Render(context.Background(), r, noLoader, &b); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"url":"/request","buildId":"b7","views":[{"name":"page","path":"/request"},{"name":"peek","path":"/m/1"}]}`
+	if b.String() != want {
+		t.Errorf("__render got %s\nwant %s", b.String(), want)
+	}
+}
+
+func TestConsole(t *testing.T) {
+	var buf bytes.Buffer
+	rt := newRuntime(t, quickjs.Config{Logger: slog.New(slog.NewTextHandler(&buf, nil))})
+	render(t, rt, "/console", noLoader)
+	if got := buf.String(); !strings.Contains(got, "level=WARN") || !strings.Contains(got, `message="careful {\"a\":1}"`) {
+		t.Errorf("log = %q", got)
+	}
+}
+
 func TestClose(t *testing.T) {
-	rt, err := quickjs.New([]byte("x"))
+	rt, err := quickjs.New(quickjs.Config{Bundle: []byte(testBundle), PoolSize: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,4 +214,27 @@ func TestClose(t *testing.T) {
 	if err := rt.Render(context.Background(), page, noLoader, io.Discard); !errors.Is(err, quickjs.ErrClosed) {
 		t.Errorf("Render after Close = %v", err)
 	}
+}
+
+// Many renders at once share the pool without mixing state.
+func TestConcurrentRenders(t *testing.T) {
+	rt := newRuntime(t, quickjs.Config{PoolSize: 3})
+	loader := func(_ context.Context, _ string, input json.RawMessage) (any, error) {
+		time.Sleep(time.Millisecond)
+		return input, nil
+	}
+	var wg sync.WaitGroup
+	for range 12 {
+		wg.Go(func() {
+			var b strings.Builder
+			if err := rt.Render(context.Background(), req("/parallel"), loader, &b); err != nil {
+				t.Error(err)
+				return
+			}
+			if !strings.HasSuffix(b.String(), "all=a,b,c") {
+				t.Errorf("got %q", b.String())
+			}
+		})
+	}
+	wg.Wait()
 }
