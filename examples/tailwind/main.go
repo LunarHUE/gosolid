@@ -75,6 +75,8 @@ func run() error {
 		if err := app.NotifyDevServerReady(ctx); err != nil {
 			slog.Warn("telling Vite the server is up", "err", err)
 		}
+	} else {
+		slog.Info("listening", "addr", "http://"+ln.Addr().String(), "build", app.BuildID())
 	}
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
