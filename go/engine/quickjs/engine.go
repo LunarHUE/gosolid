@@ -152,6 +152,24 @@ func (e *engine) pump() (int, error) {
 	return int(n), nil
 }
 
+// call calls the global function fn with args, a JSON array, as its
+// arguments.
+func (e *engine) call(fn string, args []byte) error {
+	if e.c == nil {
+		return errEngineClosed
+	}
+	cfn := C.CString(fn)
+	defer C.free(unsafe.Pointer(cfn))
+	// C.CString adds the NUL terminator JS_ParseJSON needs.
+	cargs := C.CString(string(args))
+	defer C.free(unsafe.Pointer(cargs))
+	var cerr *C.char
+	if C.qjs_call(e.c, cfn, cargs, C.size_t(len(args)), &cerr) != 0 {
+		return takeErr(cerr)
+	}
+	return nil
+}
+
 // register defines a global JS function name(arg) that calls fn.
 func (e *engine) register(name string, fn hostFunc) error {
 	if e.c == nil {

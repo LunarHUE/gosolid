@@ -45,6 +45,11 @@ int qjs_eval_bytecode(qjs_engine *e, const uint8_t *buf, size_t len, char **err)
 // how many ran.
 int qjs_pump(qjs_engine *e, char **err);
 
+// qjs_call calls the global function fn with the elements of args_json, a
+// JSON array, as its arguments. args_json must be NUL-terminated at
+// args_json[len]. The function's return value is discarded.
+int qjs_call(qjs_engine *e, const char *fn, const char *args_json, size_t len, char **err);
+
 // qjs_register_host defines a global JS function name(arg) that calls the
 // Go host function with this id. The argument reaches Go as a string; the
 // Go side returns a string or throws an Error with its message.

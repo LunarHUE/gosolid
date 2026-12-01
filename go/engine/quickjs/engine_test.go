@@ -287,3 +287,30 @@ func TestEnginesInParallel(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestCall(t *testing.T) {
+	e := mustEngine(t, engineConfig{})
+	mustEval(t, e, "globalThis.args = null; globalThis.f = (...a) => { args = a }")
+	if err := e.call("f", []byte(`[1, "x</script>", {"k": [true]}]`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustEval(t, e, "JSON.stringify(args)"); got != `[1,"x</script>",{"k":[true]}]` {
+		t.Errorf("args = %s", got)
+	}
+	for fn, args := range map[string]string{
+		"missing": "[]",
+		"args":    "[]", // not a function
+		"f":       "{}", // not an array
+	} {
+		if err := e.call(fn, []byte(args)); err == nil {
+			t.Errorf("call(%s, %s): want error", fn, args)
+		}
+	}
+	if err := e.call("f", []byte("[1,2,3,4,5,6,7,8,9]")); err == nil {
+		t.Error("too many args: want error")
+	}
+	mustEval(t, e, "globalThis.g = () => { throw new Error('from g') }")
+	if err := e.call("g", []byte("[]")); err == nil || !strings.Contains(err.Error(), "from g") {
+		t.Errorf("throwing function: %v", err)
+	}
+}
