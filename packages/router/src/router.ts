@@ -32,6 +32,7 @@ import { applyHead, headTags, type HeadDescriptor } from "./head.js";
 import { appendSearch, buildHref, type HrefArgs, type HrefOptions, type RouteId, type UntypedHrefOptions } from "./href.js";
 import type { DataDescriptor, DataRead, JsonValue, ParamRef } from "./index.js";
 import { compareSpecificity, compilePattern, matchPattern } from "./match.js";
+import { formatQuery, parseQuery, resolvePath } from "./query.js";
 
 export {
   createSharedDataCache,
@@ -153,6 +154,8 @@ const dataKey = (path: string): string => `solidgo:data:${path}`;
 
 type Context = { readonly [name: string]: unknown };
 
+const identity = <T>(value: T): T => value;
+
 const isLoader = (source: RouteModuleSource): source is () => Promise<RouteModule> => typeof source === "function";
 
 /** Provides routes, the shared data cache and navigation to the views and links under it. */
@@ -197,7 +200,7 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
       return undefined;
     },
     async preload(path) {
-      const { pathname } = new URL(path, "http://solidgo.invalid");
+      const { pathname } = resolvePath(path, "/");
       const found = router.match(pathname);
       if (found === undefined) return;
       cache.prefetch(pathname);
@@ -285,7 +288,7 @@ function resolveInput(descriptor: DataDescriptor, params: { readonly [name: stri
 
 function searchObject(search: string): Record<string, string | string[]> {
   const out: Record<string, string | string[]> = {};
-  for (const [key, value] of new URLSearchParams(search)) {
+  for (const [key, value] of parseQuery(search)) {
     const existing = out[key];
     if (existing === undefined) out[key] = value;
     else if (Array.isArray(existing)) existing.push(value);
@@ -315,6 +318,22 @@ function parseSearch(schema: GenericSchema | undefined, search: string): unknown
     if (typeof key === "string") delete good[key];
   }
   return parseWith(schema, good, {}) ?? raw;
+}
+
+// One key as the page reads it. `data()` goes through a memo on both sides,
+// so the server's and the client's owner trees line up for hydration. On
+// the server, a key `cache.stream` is still loading makes the memo a
+// promise: Solid holds the shell for a read outside `<Loading>`, and
+// streams the fragment of one inside it when the key lands.
+function readKey(entry: DataCacheEntry, key: string): DataRead<unknown> {
+  const read = entry.client.createDataRead(key);
+  const data = createMemo((): unknown => {
+    if (!isServer || entry.values.has(key)) return read.data();
+    const streaming = entry.streaming.get(key);
+    return streaming === undefined ? read.data() : streaming.then(identity, () => undefined);
+  });
+  if (!isServer) return { ...read, data };
+  return { ...read, data, status: () => (entry.values.has(key) ? "success" : read.status()) };
 }
 
 /** Renders the route its history points at, inside the route's layouts. */
@@ -349,11 +368,23 @@ export function RouterView(props: RouterViewProps): JSX.Element {
 
   // Server: sends the client every value of the route's data, once all of
   // them are in, so the client renders from them without asking `/_data`.
+  // A streaming render sends keys still loading as a promise that settles
+  // when the last one lands; a failed key rejects it, and the client loads
+  // the path from `/_data` instead.
   function publish(state: ViewState): void {
     const { entry } = state;
     if (writer === undefined || entry === undefined || state.status !== "ready") return;
-    if (!Object.keys(descriptors(state)).every((key) => entry.values.has(key))) return;
-    writer.write(dataKey(entry.path), Object.fromEntries(entry.values));
+    const missing = Object.keys(descriptors(state)).filter((key) => !entry.values.has(key));
+    if (missing.length === 0) {
+      writer.write(dataKey(entry.path), Object.fromEntries(entry.values));
+      return;
+    }
+    const pending = missing.map((key) => entry.streaming.get(key));
+    if (!writer.async || !pending.every((promise) => promise !== undefined)) return;
+    writer.write(
+      dataKey(entry.path),
+      Promise.all(pending).then(() => Object.fromEntries(entry.values)),
+    );
   }
 
   function watchResult(id: number, entry: DataCacheEntry, result: Promise<DataLoadResult> | undefined): void {
@@ -423,13 +454,16 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     const next = pending ?? resolve(location);
     if (next.entry !== undefined) watchResult(id, next.entry, next.entry.result);
     let resolved: ViewState;
+    let stopped: boolean;
     try {
-      resolved = await next.state;
+      [resolved, stopped] = await Promise.all([next.state, next.entry === undefined ? false : middlewareStopped(next.entry)]);
     } catch (error) {
       if (next.entry !== undefined) router.cache.release(next.entry);
       throw error;
     }
-    if (id !== navId) {
+    // A route the middleware turned away never renders: watchResult follows
+    // the redirect or reports the status instead.
+    if (id !== navId || stopped) {
       if (resolved.entry !== undefined) router.cache.release(resolved.entry);
       return;
     }
@@ -465,7 +499,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     for (const [key, descriptor] of Object.entries(descriptors(now))) {
       const hooks = getClientCapability(descriptor.capability);
       const subscribed = hooks?.subscribe === undefined ? undefined : untrack(() => hooks.subscribe?.(resolveInput(descriptor, now.params)));
-      reads[key] = subscribed ?? entry.client.createDataRead(key);
+      reads[key] = subscribed ?? readKey(entry, key);
     }
     return reads;
   });
@@ -531,6 +565,27 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         },
       });
     },
+  });
+}
+
+/**
+ * Waits until the server's middleware has answered a load: a data frame
+ * means it let the request through, and a load that ends without one may
+ * have been a redirect or a status. Resolves to whether it stopped the
+ * request. An entry that already has data, or isn't loading, answers at once.
+ */
+function middlewareStopped(entry: DataCacheEntry): Promise<boolean> {
+  const { result } = entry;
+  if (result === undefined || entry.values.size > 0) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const stop = entry.listen(() => {
+      stop();
+      resolve(false);
+    });
+    void result.then((outcome) => {
+      stop();
+      resolve(outcome.kind === "redirect" || outcome.kind === "status" || outcome.kind === "skew");
+    });
   });
 }
 
@@ -615,10 +670,9 @@ export function useSearchParam<const Schema extends GenericSchema>(
   const write: SetSearchParam<Schema> = (value, options) => {
     const { history } = view();
     const { pathname, search, hash, state } = history.location();
-    const query = new URLSearchParams(search);
-    query.delete(key);
+    const query = parseQuery(search).filter(([name]) => name !== key);
     appendSearch(query, key, value);
-    const text = query.toString();
+    const text = formatQuery(query);
     const to = pathname + (text === "" ? "" : `?${text}`) + hash;
     return options?.push === true ? history.push(to) : history.replace(to, state);
   };

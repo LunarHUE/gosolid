@@ -119,7 +119,7 @@ func (h *devHarness) wantLog(want ...string) {
 }
 
 const (
-	viteStart  = "start bun run dev -- --host 127.0.0.1 --port 5199 --strictPort"
+	viteStart  = "start bunx vite --host 127.0.0.1 --port 5199 --strictPort"
 	goBuild    = "run go build -o $BIN ./cmd/api"
 	startSrv   = "start $BIN --addr :8080 --verbose"
 	stopServer = "stop $BIN"
@@ -161,7 +161,7 @@ func TestDevLifecycle(t *testing.T) {
 	}
 	h.wantLog(viteStart, "gen", goBuild, startSrv,
 		"gen", goBuild, stopServer, startSrv,
-		stopServer, "stop bun")
+		stopServer, "stop bunx")
 	for _, p := range h.runner.started() {
 		if !p.stopped() {
 			t.Errorf("%s still running after shutdown", p.spec)

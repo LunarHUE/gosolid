@@ -13,7 +13,7 @@ import {
   type BuildOptions,
   type ResolvedBuildOptions,
 } from "./build.js";
-import { installCodegen, installDevEndpoints, type CodegenOptions } from "./dev.js";
+import { goServerProxy, installCodegen, installDevEndpoints, type CodegenOptions } from "./dev.js";
 import { serializeRouteManifest } from "./manifest.js";
 import { scanRoutes, type ScannedRoutes } from "./routes.js";
 import { writeRouteTypes } from "./typegen.js";
@@ -56,9 +56,11 @@ export {
   codegenWatch,
   createCodegenRunner,
   globToRegExp,
+  goServerProxy,
   installCodegen,
   installDevEndpoints,
   SERVER_RESTARTED_EVENT,
+  VITE_PATH_PREFIXES,
   type CodegenOptions,
   type CodegenRunner,
   type CodegenRunnerOptions,
@@ -81,6 +83,14 @@ export interface SolidGoPluginOptions extends BuildOptions {
    * `vite` next to your own Go runner instead of `solidgo dev`.
    */
   readonly codegen?: CodegenOptions;
+  /**
+   * Puts Vite in front of Go in dev: every request Vite doesn't serve itself
+   * (pages, `/_data`, your API) is proxied to the Go server at this URL, for
+   * example `http://127.0.0.1:8080`, and the app is opened on Vite's port.
+   * Unset, Go is in front and proxies Vite's paths instead. Either way, run
+   * Go with `SOLIDGO_DEV` pointing at Vite.
+   */
+  readonly goServer?: string;
 }
 
 /** The options with every default filled in. */
@@ -131,7 +141,7 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
     name: "lunarhue:solidgo",
     enforce: "pre",
     api: { ...resolved, build, routes: () => scanned },
-    config(config) {
+    config(config, env) {
       const base = resolve(config.root ?? ".");
       const entries = { client: existsSync(resolve(base, build.clientEntry)), ssr: existsSync(resolve(base, build.ssrEntry)) };
       quickjs = entries.ssr;
@@ -139,6 +149,7 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
         environments: environmentsConfig(build, entries),
         // Building the app, not one environment, is what makes `vite build` write ssr.js too.
         ...(entries.ssr ? { builder: {} } : {}),
+        ...(options.goServer !== undefined && env.command === "serve" ? { server: { proxy: goServerProxy(options.goServer) } } : {}),
       };
     },
     configResolved(config) {

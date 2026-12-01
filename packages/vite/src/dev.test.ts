@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createServer, type ViteDevServer } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { codegenWatch, createCodegenRunner, globToRegExp, installCodegen, SERVER_RESTARTED_EVENT, type RunCommand } from "./dev.js";
+import { codegenWatch, createCodegenRunner, globToRegExp, goServerProxy, installCodegen, SERVER_RESTARTED_EVENT, type RunCommand } from "./dev.js";
 import { solidgo, type SolidGoPluginOptions } from "./index.js";
 
 interface Running {
@@ -134,6 +134,46 @@ describe("dev endpoints", () => {
   it("passes other paths on to Vite", async () => {
     const app = await start({ "hello.txt": "hi" });
     expect(await (await fetch(app.url("/hello.txt"))).text()).toBe("hi");
+  });
+
+  it("proxies everything but Vite's own paths to goServer", async () => {
+    const seen: string[] = [];
+    const go: Server = createHttpServer((req, res) => {
+      seen.push(`${req.method ?? ""} ${req.url ?? ""} host=${req.headers.host ?? ""}`);
+      res.writeHead(req.url === "/private" ? 302 : 200, { "content-type": "text/plain", location: "/login" });
+      res.end(`go ${req.url ?? ""}`);
+    });
+    await new Promise<void>((done) => go.listen(0, "127.0.0.1", done));
+    cleanup.push(() => new Promise<void>((done) => go.close(() => done())));
+    const address = go.address();
+    if (address === null || typeof address === "string") throw new Error("the Go stub has no port");
+    const app = await start({ "src/routes/page.ts": page("admin"), "src/entry-client.ts": "export {};\n" }, { goServer: `http://127.0.0.1:${address.port}` });
+    const vitePort = new URL(app.url("/")).host;
+
+    for (const path of ["/", "/machines/m1?status=up", "/_data/machines"]) {
+      const res = await fetch(app.url(path));
+      expect(await res.text()).toBe(`go ${path}`);
+    }
+    const posted = await fetch(app.url("/login"), { method: "POST", body: "user=ada" });
+    expect(await posted.text()).toBe("go /login");
+    const redirected = await fetch(app.url("/private"), { redirect: "manual" });
+    expect([redirected.status, redirected.headers.get("location")]).toEqual([302, "/login"]);
+    expect(seen).toContain(`GET / host=${vitePort}`);
+
+    // Vite's own paths never reach Go.
+    seen.length = 0;
+    expect((await fetch(app.url("/__solidgo/routes.json"))).status).toBe(200);
+    expect((await fetch(app.url("/src/entry-client.ts"))).status).toBe(200);
+    expect(seen).toEqual([]);
+  });
+
+  it("matches the Go dev proxy's split of paths", () => {
+    const [pattern] = Object.keys(goServerProxy("http://go"));
+    const go = new RegExp(pattern ?? "");
+    const toGo = ["/", "/login", "/_data/x", "/srcfoo", "/api/v1"];
+    const toVite = ["/@vite/client", "/@fs/x.ts", "/@id/__x00__v", "/src/a.tsx", "/node_modules/.vite/deps/x.js", "/_client/client.js", "/__solidgo/ssr.js"];
+    expect(toGo.filter((path) => !go.test(path))).toEqual([]);
+    expect(toVite.filter((path) => go.test(path))).toEqual([]);
   });
 
   it("runs codegen at startup and when a watched Go file changes", async () => {

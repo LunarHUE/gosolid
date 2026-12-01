@@ -20,7 +20,10 @@ declare module "@lunarhue/solidgo" {
     "machine.get": { input: { id: string }; output: { hostname: string } };
   }
   interface ServerMiddleware {
-    auth: { rule: { session: "required" | "optional" }; context: { viewer: Viewer } };
+    // Shaped like a rule-narrowed entry from solidgo gen.
+    auth:
+      | { rule: { session: "optional" }; context: { viewer: Viewer | null } }
+      | { rule: { session: "required" }; context: { viewer: Viewer } };
   }
 }
 `,
@@ -55,6 +58,28 @@ import type { PageProps } from "./$types";
 export default (props: PageProps) => {
   // @ts-expect-error no layout above this page names the auth middleware
   return props.context.auth;
+};
+`,
+  "src/routes/(public)/layout.ts": `
+import { defineMeta } from "@lunarhue/solidgo";
+import type { Viewer } from "../../../registries";
+import type { LayoutProps } from "./$types";
+export const meta = defineMeta({ auth: { session: "optional" } });
+export default (props: LayoutProps) => {
+  const viewer: Viewer | null = props.context.auth.viewer;
+  // @ts-expect-error the optional rule leaves the viewer nullable
+  const email: string = props.context.auth.viewer.email;
+  return [viewer, email].join(" ");
+};
+`,
+  "src/routes/(public)/account/page.ts": `
+import { defineMeta } from "@lunarhue/solidgo";
+import type { PageProps } from "./$types";
+// The page's rule wins over its layout's.
+export const meta = defineMeta({ auth: { session: "required" } });
+export default (props: PageProps) => {
+  const email: string = props.context.auth.viewer.email;
+  return email;
 };
 `,
   "src/registry.ts": `

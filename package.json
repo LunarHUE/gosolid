@@ -41,6 +41,7 @@
     "check:package": "bun run --filter './packages/*' check:package",
     "check:consumer-types": "bun scripts/check-consumer-types.ts",
     "size": "bun run --filter './packages/*' size",
+    "e2e": "bun run --cwd examples/basic build:app && bun run --cwd e2e test",
     "changeset": "changeset",
     "version": "changeset version && bun install --lockfile-only",
     "release:pack": "bun run build && bun scripts/pack.ts",

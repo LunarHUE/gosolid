@@ -53,6 +53,50 @@ describe("createScrollManager", () => {
     expect(page.at()).toEqual({ x: 10, y: 250 });
   });
 
+  it("keeps restoring on Back until the page is long enough", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "setTimeout", "clearTimeout", "Date"] });
+    try {
+      // A page that can scroll to `max` at most, like a window.
+      let max = 2000;
+      let current: ScrollPosition = { x: 0, y: 0 };
+      const clamp = (position: ScrollPosition): ScrollPosition => ({ x: position.x, y: Math.min(position.y, max) });
+      const target: ScrollTarget = { get: () => current, set: (position) => (current = clamp(position)), scrollToId: () => false };
+      const history = createMemoryHistory(["/"]);
+      createScrollManager({ target }).attach(history);
+
+      current = { x: 0, y: 1500 };
+      await history.push("/short");
+      // The short page is showing when Back starts, and the list renders later.
+      max = 100;
+      history.go(-1);
+      expect(current).toEqual({ x: 0, y: 100 });
+      max = 2000;
+      vi.advanceTimersByTime(20);
+      expect(current).toEqual({ x: 0, y: 1500 });
+
+      // The user scrolling while it waits wins.
+      await history.push("/short");
+      max = 100;
+      history.go(-1);
+      current = { x: 0, y: 40 };
+      max = 2000;
+      vi.advanceTimersByTime(100);
+      expect(current).toEqual({ x: 0, y: 40 });
+
+      // It gives up after a second.
+      current = { x: 0, y: 1500 };
+      await history.push("/short");
+      max = 100;
+      history.go(-1);
+      vi.advanceTimersByTime(1100);
+      max = 2000;
+      vi.advanceTimersByTime(100);
+      expect(current).toEqual({ x: 0, y: 100 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("forgets the positions of entries a push dropped", async () => {
     const page = fakeTarget();
     const history = createMemoryHistory(["/", "/a", "/b"]);

@@ -111,7 +111,7 @@ The server renders them into `<head>` with Solid's `useHead`, so the server entr
 
 ## Hydration
 
-On the server, `<RouterProvider>` sends the `context` it was given, and each `<RouterView>` sends its path's data once every key of the route is in, through Solid's hydration channel (`getHydrationWriter`). The client's router adopts both before its first load, so a cold load makes no `/_data` request. Seed the cache before rendering and pass the view's middleware context:
+On the server, `<RouterProvider>` sends the `context` it was given, and each `<RouterView>` sends its path's data through Solid's hydration channel (`getHydrationWriter`). The client's router adopts both before its first load, so a cold load makes no `/_data` request. Seed the cache before rendering and pass the view's middleware context:
 
 ```tsx
 // ssr.tsx, run by the Go server's QuickJS runtime
@@ -125,6 +125,14 @@ globalThis.__render = async (req) => {
 
 // client.tsx
 hydrate(() => <App cache={createSharedDataCache()} />, document);
+```
+
+To stream, hand the cache the loaders' promises with `cache.stream(path, { key: promise })` and render with `renderToStream`. On the server, a page's `data()` read is then a Solid async read: one outside `<Loading>` holds the shell until its key lands, and one inside a `<Loading>` boundary flushes the fallback with the shell and streams its fragment when the key arrives. The view sends the path's data as a promise that settles with the last key. If a key fails, that read renders as never loaded and the client loads the path from `/_data`.
+
+```tsx
+const cache = createSharedDataCache();
+cache.stream(path, { machine: __goFetch("machine.get", { id }), metrics: __goFetch("machine.metrics", { id }) });
+renderToStream(() => <Document cache={cache} context={req.contexts?.[0]} />).pipe({ write: __hostWrite, end: () => __hostDone() });
 ```
 
 ## History

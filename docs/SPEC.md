@@ -237,13 +237,15 @@ Instead of hardcoding peeks into core:
 
 ## 7. Dev Server, HMR & Attached-Server Topologies
 
-### Core Rule: Go Always Owns the Browser Port
+### Core Rule: Go Owns the Browser Port (by default)
 In both dev and prod, the browser talks to Go's port (e.g. `http://localhost:8080`) so cookies, `SameSite`, `/api/*`, `/graphql`, `/_data`, and Go `Middleware` run on the real origin with zero CORS or proxy-rule duplication.
 
 When `SOLIDGO_DEV=http://127.0.0.1:5173` (or `solidgo.WithDevProxy(...)`) is set:
 - **Client HMR (~30–50 ms, zero Go restart):** `app.Handler()` proxies Vite client modules (`/@vite/client`, `/@fs/*`, `/src/*`, `/node_modules/.vite/*`) and Vite's HMR WebSocket to Vite.
 - **SSR & route hot-reload (~50–100 ms, zero Go restart):** `@lunarhue/solidgo-vite` serves live `/__solidgo/routes.json` and `/__solidgo/ssr.js` (incrementally rebuilt with Rolldown) with an invalidation signal. `solidgo.App` swaps its in-memory `RouteManifest` and recycles its `quickjs-ng` pool (~15 ms), keeping 100% dev/prod QuickJS parity without a Node-side loader RPC bridge.
 - **Go hot-reload (~2 s via isolated `quickjs/clib`):** On startup in dev mode, `solidgo.App` pings `POST <SOLIDGO_DEV>/__solidgo/server-ready` so Vite broadcasts a `solidgo:server-restarted` HMR event to refresh active `/_data` loaders in open tabs — regardless of what restarted the Go binary.
+
+**Opt-in: Vite in front in dev.** `solidgo({ goServer: "http://127.0.0.1:8080" })` flips the dev proxy: the browser opens Vite's port, Vite serves its own paths (`/@vite/`, `/@fs/`, `/@id/`, `/src/`, `/node_modules/`, `/_client/`, `/__solidgo/`) and proxies everything else to Go with the `Host` header kept, so Middleware, cookies and redirects behave as they do on Go's port. The two path sets are disjoint, so requests can't loop. Go still needs `SOLIDGO_DEV` to fetch `ssr.js` and `routes.json`. Production is unchanged: Go owns the port.
 
 ### Configuration (`solidgo.yaml`)
 Frontend/Vite options live in `vite.config.ts` (`solidgo({ ... })`). Go server, dev supervisor, and codegen settings live in an optional `solidgo.yaml`:

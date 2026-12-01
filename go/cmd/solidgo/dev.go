@@ -18,9 +18,10 @@ import (
 	"time"
 )
 
-// defaultViteCmd starts Vite through the web package's dev script. dev
-// appends the host and port flags.
-const defaultViteCmd = "bun run dev --"
+// defaultViteCmd starts the web package's own Vite directly rather than
+// through its dev script, which is often solidgo dev itself. dev appends
+// the host and port flags.
+const defaultViteCmd = "bunx vite"
 
 // stopTimeout is how long a child gets to exit after SIGTERM before it is
 // killed.
@@ -99,7 +100,7 @@ func parseDevFlags(args []string, stderr io.Writer) (devOptions, int) {
 	var o configOverrides
 	o.register(fset, true)
 	vitePort := fset.Int("vite-port", 0, "Vite dev server port (overrides web.vite_port)")
-	viteCmd := fset.String("vite-cmd", defaultViteCmd, "command that starts Vite, run in the web directory;\nsolidgo appends --host 127.0.0.1 --port <port> --strictPort")
+	viteCmd := fset.String("vite-cmd", defaultViteCmd, "command that starts Vite, run in the web directory;\nsolidgo appends --host 127.0.0.1 --port <port> --strictPort.\nDon't point it at a script that runs solidgo dev")
 	frontendOnly := fset.Bool("frontend-only", false, "run Vite only, for a Go server you start yourself")
 	interval := fset.Duration("interval", 300*time.Millisecond, "how often to poll the Go sources for changes")
 	fset.Usage = func() {

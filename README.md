@@ -86,6 +86,8 @@ scripts from the repo root with `bun run <script>`:
 - `check:consumer-types` typechecks the packed packages from a consumer's
   point of view. Needs `build`.
 - `size` checks each entry against its `size-limit`. Needs `build`.
+- `e2e` builds `examples/basic` and runs the Playwright suite against its
+  binary. Needs `build` and `bunx playwright install chromium`.
 - `changeset` adds a changeset. `version`, `release:pack` and `release` are for
   maintainers.
 

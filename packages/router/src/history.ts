@@ -7,6 +7,7 @@
 // is safe to import during server rendering. It also names no DOM types, so a
 // project without the DOM lib, such as the Go server's render bundle, can
 // type-check it.
+import { resolvePath } from "./query.js";
 
 /** One entry of a history. */
 export interface HistoryLocation {
@@ -289,19 +290,18 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
   };
 }
 
+// Not URL: quickjs-ng, which renders pages on the Go server, has none.
+function parse(to: string, from: string, idx: number, state: unknown): HistoryLocation {
+  return { ...resolvePath(to, from), state, idx };
+}
+
 /**
  * A history kept in memory, for server rendering and tests. It starts on the
  * last of `initialEntries`.
  */
 export function createMemoryHistory(initialEntries: readonly string[] = ["/"]): RouterHistory {
   const registry = createRegistry();
-  const base = "http://solidgo.invalid";
   let navigation = 0;
-
-  function parse(to: string, from: string, idx: number, state: unknown): HistoryLocation {
-    const url = new URL(to, base + from);
-    return { pathname: url.pathname, search: url.search, hash: url.hash, state, idx };
-  }
 
   const hrefs = initialEntries.length > 0 ? initialEntries : ["/"];
   const entries: HistoryLocation[] = hrefs.map((entry, idx) => parse(entry, "/", idx, undefined));

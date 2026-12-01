@@ -28,6 +28,21 @@
         "@types/node": "catalog:",
       },
     },
+    "examples/basic": {
+      "name": "@lunarhue/solidgo-example-basic",
+      "version": "0.0.0",
+      "dependencies": {
+        "@lunarhue/solidgo": "workspace:*",
+        "@solidjs/web": "catalog:",
+        "solid-js": "catalog:",
+        "valibot": "catalog:",
+      },
+      "devDependencies": {
+        "@lunarhue/solidgo-vite": "workspace:*",
+        "@solidjs/vite-plugin": "catalog:",
+        "vite": "catalog:",
+      },
+    },
     "packages/router": {
       "name": "@lunarhue/solidgo",
       "version": "0.1.0",
@@ -162,6 +177,8 @@
     "@lunarhue/solidgo": ["@lunarhue/solidgo@workspace:packages/router"],
 
     "@lunarhue/solidgo-e2e": ["@lunarhue/solidgo-e2e@workspace:e2e"],
+
+    "@lunarhue/solidgo-example-basic": ["@lunarhue/solidgo-example-basic@workspace:examples/basic"],
 
     "@lunarhue/solidgo-scripts": ["@lunarhue/solidgo-scripts@workspace:scripts"],
 
