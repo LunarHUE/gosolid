@@ -31,6 +31,11 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./data": {
+      "@lunarhue/source": "./src/data.ts",
+      "types": "./dist/data.d.ts",
+      "default": "./dist/data.js"
+    },
     "./package.json": "./package.json"
   },
   "peerDependencies": {
@@ -61,6 +66,12 @@
       "path": "dist/index.js",
       "import": "*",
       "limit": "2.5 kB"
+    },
+    {
+      "name": "./data",
+      "path": "dist/data.js",
+      "import": "*",
+      "limit": "3 kB"
     }
   ]
 }

@@ -1,0 +1,276 @@
+// The browser side of `/_data`. `load(path)` reads the route's NDJSON stream
+// and settles one reactive slot per data key as its frame arrives, so a page
+// renders each key the moment its loader finishes.
+//
+// Each load gets a navigation id and an AbortController. A newer load aborts
+// the older request, and frames the older one already parsed are dropped by
+// the id check, so a slow response can't overwrite the page the user moved to.
+//
+// Nothing here touches `window` or `fetch` until a load runs, so the module is
+// safe to import during server rendering.
+import { createSignal, type Accessor, type Setter } from "solid-js";
+import type { DataErrorCode, DataRead, DataStatus, JsonValue } from "./index.js";
+import { DataStreamError, readNDJSON, type AbortSignalLike, type ByteStream } from "./ndjson.js";
+
+/** Why a data key failed: a server error code, or a failure on the client's side. */
+export type DataLoadErrorCode =
+  | DataErrorCode
+  /** The stream finished without a frame for the key. */
+  | "key_missing"
+  /** The stream closed before its last frame. */
+  | "stream_truncated"
+  /** The request failed or the server didn't answer with a stream. */
+  | "network_error"
+  /** The server sent a line that isn't a valid frame. */
+  | "bad_frame";
+
+/** The error a DataRead reports. `message` is safe to show. */
+export class DataLoadError extends Error {
+  override readonly name = "DataLoadError";
+  readonly code: DataLoadErrorCode;
+
+  constructor(code: DataLoadErrorCode, message?: string) {
+    super(message ?? code);
+    this.code = code;
+  }
+}
+
+/** The init a DataClient passes to `fetch`. */
+export interface DataFetchInit {
+  readonly signal?: AbortSignalLike | null | undefined;
+  readonly headers?: Readonly<Record<string, string>>;
+}
+
+/** The parts of a `Response` a DataClient reads. */
+export interface DataResponse {
+  readonly ok: boolean;
+  readonly status: number;
+  readonly headers: { get(name: string): string | null };
+  readonly body: ByteStream | null;
+}
+
+/** Called when the server runs another build than the client. */
+export type VersionSkewHandler = (targetPath: string, serverBuildId?: string) => void;
+
+/** Settings for createDataClient. */
+export interface DataClientOptions {
+  /** This client's build ID. A server on another build triggers `onVersionSkew`. Unset skips the check. */
+  readonly buildId?: string;
+  /** Where the stream is served. Defaults to `/_data`. */
+  readonly endpoint?: string;
+  /** The fetch to use. Defaults to the global one. A real `fetch` fits. */
+  fetch?(url: string, init: DataFetchInit): Promise<DataResponse>;
+  /** Defaults to a full page load of `targetPath`, so the new build serves it. */
+  readonly onVersionSkew?: VersionSkewHandler;
+  /** Middleware sent the viewer to `location`, a same-origin path. */
+  readonly onRedirect?: (location: string) => void;
+  /** Middleware stopped the request with `status`, or the server refused the path. */
+  readonly onStatus?: (status: number) => void;
+}
+
+/** How a load ended. */
+export type DataLoadResult =
+  | { readonly kind: "done" }
+  | { readonly kind: "redirect"; readonly location: string }
+  | { readonly kind: "status"; readonly status: number }
+  | { readonly kind: "skew"; readonly buildId: string }
+  /** A newer load started before this one finished. */
+  | { readonly kind: "superseded" }
+  | { readonly kind: "failed"; readonly error: DataLoadError };
+
+/** Loads `/_data` streams into reactive reads. */
+export interface DataClient {
+  /** Loads the data for `path`, cancelling any load still running. */
+  load(path: string): Promise<DataLoadResult>;
+  /** The reactive read for `key`. Reads of one key share their state. */
+  createDataRead<T = JsonValue>(key: string): DataRead<T>;
+  /** Settles `key` with a value already in hand, such as one the server rendered, without a request. */
+  seed(key: string, value: JsonValue): void;
+  /** Cancels the running load, if any. */
+  abort(): void;
+}
+
+interface SlotState {
+  readonly status: DataStatus;
+  readonly data?: JsonValue;
+  readonly error?: DataLoadError;
+}
+
+interface Slot {
+  readonly get: Accessor<SlotState>;
+  readonly set: Setter<SlotState>;
+  /** The last state written. Solid batches writes, so `get()` lags until it flushes. */
+  state: SlotState;
+}
+
+const pending: SlotState = { status: "pending" };
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+
+/** A full page load of `path`, in a browser. Does nothing elsewhere. */
+export function hardNavigate(path: string): void {
+  const location: unknown = Reflect.get(globalThis, "location");
+  if (typeof location !== "object" || location === null || !("assign" in location)) return;
+  const { assign } = location;
+  if (typeof assign === "function") Reflect.apply(assign, location, [path]);
+}
+
+function globalFetch(url: string, init: DataFetchInit): Promise<DataResponse> {
+  const fetch: unknown = Reflect.get(globalThis, "fetch");
+  if (typeof fetch !== "function") return Promise.reject(new Error("solidgo: no global fetch"));
+  return Promise.resolve(Reflect.apply(fetch, globalThis, [url, init]));
+}
+
+/** Creates a client that loads `/_data` streams into reactive reads. */
+export function createDataClient(options: DataClientOptions = {}): DataClient {
+  const endpoint = options.endpoint ?? "/_data";
+  const fetchData = options.fetch?.bind(options) ?? globalFetch;
+  const onVersionSkew = options.onVersionSkew ?? hardNavigate;
+  const slots = new Map<string, Slot>();
+  let navId = 0;
+  let controller: AbortController | undefined;
+  let currentPath: string | undefined;
+
+  function slot(key: string): Slot {
+    let found = slots.get(key);
+    if (found === undefined) {
+      const [get, set] = createSignal<SlotState>(pending);
+      found = { get, set, state: pending };
+      slots.set(key, found);
+    }
+    return found;
+  }
+
+  function write(target: Slot, state: SlotState): void {
+    target.state = state;
+    target.set(state);
+  }
+
+  // Keys this load never settled. After a complete stream the route didn't
+  // declare them; after a failure they won't arrive.
+  function failPending(error: DataLoadError): void {
+    for (const target of slots.values()) {
+      if (target.state.status === "pending") write(target, { status: "error", error });
+    }
+  }
+
+  function skew(ac: AbortController, path: string, buildId: string): DataLoadResult {
+    ac.abort();
+    onVersionSkew(path, buildId);
+    return { kind: "skew", buildId };
+  }
+
+  async function load(path: string): Promise<DataLoadResult> {
+    navId += 1;
+    const id = navId;
+    controller?.abort();
+    const ac = new AbortController();
+    controller = ac;
+    currentPath = path;
+    const current = (): boolean => id === navId;
+    const superseded: DataLoadResult = { kind: "superseded" };
+    for (const target of slots.values()) write(target, pending);
+
+    try {
+      const response = await fetchData(`${endpoint}?path=${encodeURIComponent(path)}`, {
+        signal: ac.signal,
+        headers: { accept: "application/x-ndjson" },
+      });
+      if (!current()) return superseded;
+      const serverBuild = response.headers.get("x-build-id");
+      if (options.buildId !== undefined && serverBuild !== null && serverBuild !== options.buildId) {
+        return skew(ac, path, serverBuild);
+      }
+      // A bad path or one no route matches gets a JSON error body, not a stream.
+      const isStream = response.headers.get("content-type")?.includes("ndjson") ?? false;
+      if (!response.ok && !isStream) {
+        options.onStatus?.(response.status);
+        return { kind: "status", status: response.status };
+      }
+      if (response.body === null) throw new DataLoadError("network_error", `no body (HTTP ${response.status})`);
+
+      for await (const frame of readNDJSON(response.body, ac.signal)) {
+        if (!current()) return superseded;
+        switch (frame.type) {
+          case "match":
+            if (options.buildId !== undefined && frame.buildId !== options.buildId) return skew(ac, path, frame.buildId);
+            break;
+          case "data":
+            write(
+              slot(frame.key),
+              frame.ok
+                ? { status: "success", data: frame.data }
+                : { status: "error", error: new DataLoadError(frame.error.code, frame.error.message) },
+            );
+            break;
+          case "redirect":
+            ac.abort();
+            options.onRedirect?.(frame.location);
+            return { kind: "redirect", location: frame.location };
+          case "status":
+            ac.abort();
+            options.onStatus?.(frame.status);
+            return { kind: "status", status: frame.status };
+          case "done":
+            failPending(new DataLoadError("key_missing"));
+            return { kind: "done" };
+        }
+      }
+      if (!current()) return superseded;
+      throw new DataLoadError("stream_truncated");
+    } catch (thrown) {
+      if (!current() || isAbortError(thrown)) return superseded;
+      let error: DataLoadError;
+      if (thrown instanceof DataLoadError) error = thrown;
+      else error = new DataLoadError(thrown instanceof DataStreamError ? "bad_frame" : "network_error");
+      failPending(error);
+      return { kind: "failed", error };
+    } finally {
+      if (controller === ac) controller = undefined;
+    }
+  }
+
+  return {
+    load,
+    createDataRead<T = JsonValue>(key: string): DataRead<T> {
+      const { get } = slot(key);
+      return {
+        // The route's data types say what the loader for this key returns.
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+        data: () => get().data as T | undefined,
+        status: () => get().status,
+        error: () => get().error,
+        retry: () => {
+          if (currentPath !== undefined) void load(currentPath);
+        },
+      };
+    },
+    seed(key, value) {
+      write(slot(key), { status: "success", data: value });
+    },
+    abort() {
+      navId += 1;
+      controller?.abort();
+    },
+  };
+}
+
+/**
+ * Runs `loader`, a dynamic `import()` of a route chunk. If it fails, the
+ * chunk most likely belongs to a build the server no longer serves, so
+ * `onVersionSkew` loads `targetPath` in full. The error is rethrown.
+ */
+export async function withChunkSkewFallback<T>(
+  loader: () => Promise<T>,
+  targetPath: string,
+  onVersionSkew: VersionSkewHandler = hardNavigate,
+): Promise<T> {
+  try {
+    return await loader();
+  } catch (error) {
+    onVersionSkew(targetPath);
+    throw error;
+  }
+}
