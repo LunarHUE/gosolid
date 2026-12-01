@@ -1,0 +1,52 @@
+import { describe, expectTypeOf, it } from "vitest";
+import type { Machine } from "./fixtures/app.js";
+import { defineClientCapability, href, type HrefOptions, type JsonValue, type RouteId, type RouteParams } from "./index.js";
+
+describe("href", () => {
+  it("takes the ids in RouteRegistry", () => {
+    expectTypeOf<RouteId>().toEqualTypeOf<"/" | "/machines/[id]" | "/docs/[...path]">();
+    expectTypeOf<RouteParams<"/machines/[id]">>().toEqualTypeOf<{ readonly id: string }>();
+    // @ts-expect-error no such route
+    href("/nope");
+  });
+
+  it("requires params when the route has them", () => {
+    expectTypeOf(href("/machines/[id]", { params: { id: "m1" } })).toEqualTypeOf<string>();
+    // @ts-expect-error the route needs its params
+    href("/machines/[id]");
+    // @ts-expect-error params is required
+    href("/machines/[id]", { search: { tab: "logs" } });
+    // @ts-expect-error id is missing
+    href("/machines/[id]", { params: {} });
+  });
+
+  it("makes options optional when the route has no params", () => {
+    expectTypeOf(href("/")).toEqualTypeOf<string>();
+    expectTypeOf(href("/", { hash: "top" })).toEqualTypeOf<string>();
+  });
+
+  it("checks search against the route's schema output", () => {
+    href("/machines/[id]", { params: { id: "m1" }, search: { tab: "overview" } });
+    // @ts-expect-error not a tab
+    href("/machines/[id]", { params: { id: "m1" }, search: { tab: "metrics" } });
+    expectTypeOf<NonNullable<HrefOptions<"/machines/[id]">["search"]>>().toEqualTypeOf<{ readonly tab?: "overview" | "logs" }>();
+  });
+});
+
+describe("defineClientCapability", () => {
+  it("types a registered capability's hooks from ServerCapabilities", () => {
+    const remove = defineClientCapability("machine.get", {
+      hydrate(input, payload) {
+        expectTypeOf(input).toEqualTypeOf<{ readonly id: string }>();
+        expectTypeOf(payload).toEqualTypeOf<Machine>();
+      },
+    });
+    defineClientCapability("graphql", {
+      hydrate(input, payload) {
+        expectTypeOf(input).toEqualTypeOf<{ readonly [key: string]: JsonValue }>();
+        expectTypeOf(payload).toEqualTypeOf<unknown>();
+      },
+    });
+    expectTypeOf(remove).toEqualTypeOf<() => void>();
+  });
+});

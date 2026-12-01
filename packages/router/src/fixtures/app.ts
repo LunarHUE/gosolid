@@ -17,6 +17,16 @@ declare module "../index.js" {
 
   interface ServerMiddleware {
     readonly auth: { readonly rule: { readonly session: "required" | "optional" }; readonly context: { readonly viewer: Viewer } };
+    // Shaped like a rule-narrowed entry from `solidgo gen`: one member per rule value.
+    readonly org:
+      | { readonly rule: { readonly access: "member" }; readonly context: { readonly org: string; readonly member: Viewer } }
+      | { readonly rule: { readonly access: "public" }; readonly context: { readonly org: string } };
+  }
+
+  interface RouteRegistry {
+    readonly "/": { readonly params: Record<string, never>; readonly search: { readonly [key: string]: never } };
+    readonly "/machines/[id]": { readonly params: { readonly id: string }; readonly search: { readonly tab: "overview" | "logs" } };
+    readonly "/docs/[...path]": { readonly params: { readonly path: string }; readonly search: { readonly [key: string]: never } };
   }
 
   interface AppMeta {

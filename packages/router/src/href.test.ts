@@ -1,0 +1,28 @@
+import { describe, expect, it } from "vitest";
+import { buildHref, href } from "./index.js";
+
+describe("href", () => {
+  it("fills in params and percent-encodes them", () => {
+    expect(href("/machines/[id]", { params: { id: "m 1/2" } })).toBe("/machines/m%201%2F2");
+  });
+
+  it("keeps the slashes of a splat", () => {
+    expect(href("/docs/[...path]", { params: { path: "guides/a b" } })).toBe("/docs/guides/a%20b");
+  });
+
+  it("writes search and hash", () => {
+    expect(href("/machines/[id]", { params: { id: "m1" }, search: { tab: "logs" }, hash: "top" })).toBe("/machines/m1?tab=logs#top");
+    expect(href("/", { hash: "#a" })).toBe("/#a");
+    expect(href("/")).toBe("/");
+  });
+
+  it("repeats array values and skips undefined and null", () => {
+    expect(buildHref("/x", { search: { tag: ["a", "b"], page: 2, on: true, none: undefined, empty: null } })).toBe(
+      "/x?tag=a&tag=b&page=2&on=true",
+    );
+  });
+
+  it("throws on a missing param", () => {
+    expect(() => buildHref("/machines/[id]")).toThrow("needs the param id");
+  });
+});
