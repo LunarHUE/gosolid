@@ -37,6 +37,12 @@ A stream takes one of two shapes:
 
 A stream that ends any other way was cut off.
 
+The response is `application/x-ndjson; charset=utf-8` with `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and, when the server has a build ID, `X-Build-ID`. The server flushes after every frame. A server without a build ID sends `buildId: "dev"`.
+
+Some requests get no stream. A missing, repeated or unsafe `path` gets `400` with the JSON body `{"error":"bad_path"}`. A path no route matches gets `404` with `{"error":"no_route"}`, unless the table has a `not-found` route: then the stream is that route's, with status `404`.
+
+Middleware sees the request with the page path as its URL, so a login redirect built from the URL points back at the page, not at `/_data`. An off-origin redirect from middleware can't go in a `redirect` frame; the server logs it and sends `status` `500`.
+
 ### data
 
 `ok: true` carries `data`, which may be any JSON value, `null` included.
