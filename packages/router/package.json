@@ -92,19 +92,19 @@
       "name": "./router",
       "path": "dist/router.js",
       "import": "*",
-      "limit": "8.75 kB"
+      "limit": "9.55 kB"
     },
     {
       "name": "./server",
       "path": "dist/server.js",
       "import": "*",
-      "limit": "8.75 kB"
+      "limit": "9.45 kB"
     },
     {
       "name": "./client",
       "path": "dist/client.js",
       "import": "*",
-      "limit": "9 kB"
+      "limit": "9.7 kB"
     }
   ]
 }

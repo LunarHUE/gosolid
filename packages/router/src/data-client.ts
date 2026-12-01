@@ -89,8 +89,13 @@ export type DataLoadResult =
 
 /** Loads `/_data` streams into reactive reads. */
 export interface DataClient {
-  /** Loads the data for `path`, cancelling any load still running. */
-  load(path: string): Promise<DataLoadResult>;
+  /**
+   * Loads the data for `path`, which may carry the query its loaders read,
+   * cancelling any load still running. `skip` names layout levels whose
+   * keys the client already has: the server doesn't load them, and their
+   * reads keep their values.
+   */
+  load(path: string, skip?: readonly number[]): Promise<DataLoadResult>;
   /** The reactive read for `key`. Reads of one key share their state. */
   createDataRead<T = JsonValue>(key: string): DataRead<T>;
   /**
@@ -178,7 +183,7 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
     return { kind: "skew", buildId };
   }
 
-  async function load(path: string): Promise<DataLoadResult> {
+  async function load(path: string, skip: readonly number[] = []): Promise<DataLoadResult> {
     navId += 1;
     const id = navId;
     controller?.abort();
@@ -187,7 +192,8 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
     currentPath = path;
     const current = (): boolean => id === navId;
     const superseded: DataLoadResult = { kind: "superseded" };
-    for (const target of slots.values()) write(target, pending);
+    const kept = skip.map((level) => `$layout[${level}].`);
+    for (const [key, target] of slots) if (!kept.some((prefix) => key.startsWith(prefix))) write(target, pending);
     let loadContext: MiddlewareContextValue | undefined;
     // The first frame past match shows the middleware let the load through.
     // Returns the load's context.
@@ -200,7 +206,7 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
     };
 
     try {
-      const response = await fetchData(`${endpoint}?path=${encodeURIComponent(path)}`, {
+      const response = await fetchData(`${endpoint}?path=${encodeURIComponent(path)}${skip.length > 0 ? `&skip=${skip.join(",")}` : ""}`, {
         signal: ac.signal,
         headers: { accept: "application/x-ndjson" },
       });

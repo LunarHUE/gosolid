@@ -362,6 +362,24 @@ describe("createDataClient", () => {
     await client({ fetch, endpoint: "/api/_data" }).load("/x?tab=logs");
     expect(urls).toEqual(["/api/_data?path=%2Fx%3Ftab%3Dlogs"]);
   });
+
+  it("asks the server to skip layout levels and keeps their seeded reads", async () => {
+    const { fetch, urls } = fakeFetch(ndjson(match + dataLine("summary", "page") + done), ndjson(match + done));
+    const data = client({ fetch });
+    data.seed("$layout[1].orgs", ["o1"]);
+    data.seed("$layout[0].viewer", "ada");
+    const orgs = data.createDataRead("$layout[1].orgs");
+    const viewer = data.createDataRead("$layout[0].viewer");
+    const result = await data.load("/orgs", [1]);
+    flush();
+    expect(urls).toEqual(["/_data?path=%2Forgs&skip=1"]);
+    expect(result.kind).toBe("done");
+    expect(orgs.data()).toEqual(["o1"]);
+    expect(orgs.status()).toBe("success");
+    // A level the load didn't skip had to come from the stream, and didn't.
+    expect(viewer.status()).toBe("error");
+    expect(viewer.error()).toEqual(new DataLoadError("key_missing"));
+  });
 });
 
 describe("withChunkSkewFallback", () => {

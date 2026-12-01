@@ -7,6 +7,12 @@
 // stays fresh for `ttl` milliseconds after it was loaded or released, which is
 // what preloading and peek promotion live on.
 //
+// Layout data outlives the entry that loaded it. Each layout's values are
+// kept by the capabilities and inputs its keys call, so a route under the same
+// layout with the same inputs starts with them, and its `/_data` load skips
+// that level. They stay while a held entry shows the layout, and for `ttl`
+// after; a revalidation or a refresh drops them.
+//
 // A load nobody holds is a preload, and stays quiet: its redirect, status and
 // version skew skip the client's `onRedirect`, `onStatus` and `onVersionSkew`,
 // so hovering a link the middleware turns away never moves the page. The
@@ -14,6 +20,7 @@
 import { isServer } from "@solidjs/web";
 import { createDataClient, hardNavigate, type DataClient, type DataClientOptions, type DataLoadResult } from "./data-client.js";
 import type { JsonValue, MiddlewareContextValue } from "./index.js";
+import { layoutKey, type LayoutData } from "./internal.js";
 
 /** One pathname's data. */
 export interface DataCacheEntry {
@@ -51,6 +58,12 @@ export interface SharedDataCacheOptions extends Omit<DataClientOptions, "onData"
 export interface AcquireOptions {
   /** Load it from `/_data`. Defaults to true; server rendering passes false and reads seeds only. */
   readonly load?: boolean;
+  /**
+   * The data of each layout of the path's route, by level, or undefined for a
+   * layout without data. A level whose values the cache has is seeded and
+   * not loaded again.
+   */
+  readonly layouts?: readonly (LayoutData | undefined)[] | undefined;
 }
 
 /** Data shared by the views of one router. */
@@ -64,7 +77,7 @@ export interface SharedDataCache {
    * acquires the entry, a redirect, status or version skew calls no handler
    * and drops it.
    */
-  prefetch(path: string): DataCacheEntry;
+  prefetch(path: string, options?: Pick<AcquireOptions, "layouts">): DataCacheEntry;
   /** Fills `path` with values the server already rendered. No request is made. */
   seed(path: string, values: { readonly [key: string]: JsonValue }): void;
   /**
@@ -75,9 +88,12 @@ export interface SharedDataCache {
   stream(path: string, values: { readonly [key: string]: PromiseLike<JsonValue> }): void;
   /** Whether `path` has a fresh entry. */
   has(path: string): boolean;
-  /** Loads every held entry again and drops the rest, as after a server restart. */
+  /** Loads every held entry again and drops the rest, and all layout data, as after a server restart. */
   refresh(): void;
-  /** Drops `path`, or every entry nobody holds. A held `path` is loaded afresh on its next acquire. */
+  /**
+   * Drops `path`, with any query, or every entry nobody holds, and all layout
+   * data. A held `path` is loaded afresh on its next acquire.
+   */
   invalidate(path?: string): void;
 }
 
@@ -91,16 +107,51 @@ interface Entry extends DataCacheEntry {
   expiresAt: number;
   /** False after a load that didn't end in data, so the next visit asks again. */
   reusable: boolean;
+  layouts?: readonly (LayoutData | undefined)[] | undefined;
+}
+
+/** The values of one layout's data, shared by every entry under it. */
+interface LayoutValues {
+  readonly values: Map<string, JsonValue>;
+  expiresAt: number;
 }
 
 /** Creates the cache to pass to `<RouterProvider cache={...}>`. */
 export function createSharedDataCache(options: SharedDataCacheOptions = {}): SharedDataCache {
   const { ttl = 10_000, now = Date.now, onRedirect, onStatus, onVersionSkew = hardNavigate, ...clientOptions } = options;
   const entries = new Map<string, Entry>();
+  const layouts = new Map<string, LayoutValues>();
+
+  // Keeps a value of one of the entry's layout keys for the routes after it.
+  function keep(entry: Entry, key: string, value: JsonValue): void {
+    const match = /^\$layout\[(\d+)\]\.(.+)$/s.exec(key);
+    const layout = match === null ? undefined : entry.layouts?.[Number(match[1])];
+    if (match?.[2] === undefined || layout === undefined) return;
+    let found = layouts.get(layout.id);
+    if (found === undefined) layouts.set(layout.id, (found = { values: new Map(), expiresAt: 0 }));
+    found.values.set(match[2], value);
+    found.expiresAt = now() + ttl;
+  }
 
   function deliver(entry: Entry, key: string, value: JsonValue): void {
     entry.values.set(key, value);
+    keep(entry, key, value);
     for (const listener of entry.listeners) listener(key, value);
+  }
+
+  // The layout data a held entry shows stays fresh.
+  function freshLayout(layout: LayoutData): LayoutValues | undefined {
+    const found = layouts.get(layout.id);
+    if (found === undefined || !layout.keys.every((key) => found.values.has(key))) return undefined;
+    if (now() < found.expiresAt) return found;
+    for (const entry of entries.values()) if (entry.refs > 0 && entry.layouts?.some((held) => held?.id === layout.id)) return found;
+    return undefined;
+  }
+
+  function adopt(entry: Entry, levels: readonly (LayoutData | undefined)[] | undefined): void {
+    if (levels === undefined || entry.layouts !== undefined) return;
+    entry.layouts = levels;
+    for (const [key, value] of entry.values) keep(entry, key, value);
   }
 
   function create(path: string): Entry {
@@ -138,8 +189,8 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     return entry;
   }
 
-  function load(entry: Entry): void {
-    const result = entry.client.load(entry.path);
+  function load(entry: Entry, skip?: readonly number[]): void {
+    const result = entry.client.load(entry.path, skip);
     entry.result = result;
     void result.then((outcome) => {
       if (entry.result !== result || outcome.kind === "done" || outcome.kind === "superseded") return;
@@ -158,13 +209,32 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     if (entries.get(entry.path) === entry) entries.delete(entry.path);
   }
 
-  function get(path: string, shouldLoad: boolean): Entry {
+  function get(path: string, shouldLoad: boolean, levels: readonly (LayoutData | undefined)[] | undefined): Entry {
     const found = entries.get(path);
-    if (fresh(found)) return found;
+    if (fresh(found)) {
+      adopt(found, levels);
+      return found;
+    }
     if (found !== undefined) drop(found);
     const entry = create(path);
-    if (shouldLoad) load(entry);
+    // Layout data in hand seeds the reads, and its levels aren't loaded again.
+    const skip: number[] = [];
+    levels?.forEach((layout, level) => {
+      const values = layout === undefined ? undefined : freshLayout(layout);
+      if (values === undefined) return;
+      for (const [key, value] of values.values) entry.client.seed(layoutKey(level, key), value);
+      skip.push(level);
+    });
+    adopt(entry, levels);
+    if (shouldLoad) load(entry, skip);
     return entry;
+  }
+
+  function release(entry: Entry): void {
+    for (const layout of entry.layouts ?? []) {
+      const found = layout === undefined ? undefined : layouts.get(layout.id);
+      if (found !== undefined) found.expiresAt = now() + ttl;
+    }
   }
 
   function own(entry: DataCacheEntry): Entry | undefined {
@@ -174,7 +244,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
 
   return {
     acquire(path, acquireOptions = {}) {
-      const entry = get(path, acquireOptions.load ?? true);
+      const entry = get(path, acquireOptions.load ?? true, acquireOptions.layouts);
       entry.refs += 1;
       return entry;
     },
@@ -183,10 +253,11 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       if (entry === undefined) return;
       entry.refs = Math.max(0, entry.refs - 1);
       if (entry.refs > 0) return;
+      release(entry);
       if (entry.reusable) entry.expiresAt = now() + ttl;
       else drop(entry);
     },
-    prefetch: (path) => get(path, true),
+    prefetch: (path, prefetchOptions) => get(path, true, prefetchOptions?.layouts),
     seed(path, values) {
       const entry = entries.get(path) ?? create(path);
       entry.reusable = true;
@@ -216,6 +287,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     },
     has: (path) => fresh(entries.get(path)),
     refresh() {
+      layouts.clear();
       for (const entry of entries.values()) {
         if (entry.refs > 0) {
           entry.reusable = true;
@@ -226,8 +298,9 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       }
     },
     invalidate(path) {
+      layouts.clear();
       for (const entry of entries.values()) {
-        if (path !== undefined && entry.path !== path) continue;
+        if (path !== undefined && entry.path !== path && !entry.path.startsWith(`${path}?`)) continue;
         if (entry.refs === 0) drop(entry);
         // A held entry keeps serving its views; the next acquire loads afresh.
         else if (path !== undefined) entry.reusable = false;

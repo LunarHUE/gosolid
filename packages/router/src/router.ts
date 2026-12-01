@@ -34,7 +34,7 @@ import type { HistoryLocation, RouterHistory } from "./history.js";
 import { applyHead, headTags, mergeHeads, type HeadDescriptor } from "./head.js";
 import { appendSearch, buildHref, type HrefArgs, type HrefOptions, type RouteId, type UntypedHrefOptions } from "./href.js";
 import type { DataDescriptor, DataRead, JsonValue } from "./index.js";
-import { resolveInput } from "./internal.js";
+import { dataSearch, layoutData, layoutKey, resolveInput, routeData, type Descriptors, type LayoutData } from "./internal.js";
 import { matchRoutes, notFoundRoute } from "./match.js";
 import { formatQuery, parseQuery, resolvePath } from "./query.js";
 
@@ -56,7 +56,10 @@ export { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type MatchableRoute } f
 export interface RouteModule {
   /** The page or layout component. */
   readonly default: (props: never) => JSX.Element;
-  /** The page's `data` export. */
+  /**
+   * The `data` export. A page gets reads of its keys as `data`, and so does a
+   * layout of its own, apart from the page's.
+   */
   readonly data?: { readonly [key: string]: DataDescriptor };
   /** The page's `search` schema. */
   readonly search?: GenericSchema;
@@ -283,17 +286,43 @@ const identity = <T>(value: T): T => value;
 
 const isLoader = (source: RouteModuleSource): source is () => Promise<RouteModule> => typeof source === "function";
 
+const isModule = (module: RouteModule | Promise<RouteModule>): module is RouteModule => !(module instanceof Promise);
+
+/** Where a route's data is cached and loaded from, and what the cache needs of its layouts. */
+interface DataPlan {
+  /** The pathname, plus the query params the route's data reads. */
+  readonly path: string;
+  readonly layouts?: readonly (LayoutData | undefined)[] | undefined;
+}
+
+// `modules` are the route's layouts and page, as `router.load` gives them.
+// Until every one is in, the route's data is unknown, so the whole query goes
+// with the path and no layout level is skipped.
+function plan(
+  route: ClientRoute,
+  modules: readonly (RouteModule | Promise<RouteModule>)[],
+  params: { readonly [name: string]: string },
+  pathname: string,
+  search: string,
+): DataPlan {
+  if (!modules.every(isModule)) return { path: pathname + search };
+  const layouts = modules.slice(0, -1).map((module) => module.data);
+  const data = routeData(route.data ?? modules.at(-1)?.data, layouts);
+  return { path: pathname + dataSearch(data, search), layouts: layoutData(layouts, params, search) };
+}
+
 // Hands each value of `entry` for a key whose capability has a hydrate hook
 // to the hook: those in already, then each that arrives until the returned
 // function runs.
 function hydrateEntry(
   entry: DataCacheEntry,
-  descriptors: { readonly [key: string]: DataDescriptor },
+  descriptors: Descriptors,
   params: { readonly [name: string]: string },
+  search: string,
 ): (() => void) | undefined {
   const calls = Object.entries(descriptors).flatMap(([key, descriptor]) => {
     const hooks = getClientCapability(descriptor.capability);
-    return hooks?.hydrate === undefined ? [] : [{ key, hooks, input: resolveInput(descriptor, params) }];
+    return hooks?.hydrate === undefined ? [] : [{ key, hooks, input: resolveInput(descriptor, params, search) }];
   });
   if (calls.length === 0) return undefined;
   const deliver = (key: string, value: JsonValue): void => {
@@ -307,7 +336,8 @@ function hydrateEntry(
 export function RouterProvider(props: RouterProviderProps): JSX.Element {
   const cache = untrack(() => props.cache) ?? createSharedDataCache();
   const routes = untrack(() => props.routes);
-  const modules = new Map<() => Promise<RouteModule>, Promise<RouteModule>>();
+  // A module once it's in, so a route whose modules are all in resolves at once.
+  const modules = new Map<() => Promise<RouteModule>, RouteModule | Promise<RouteModule>>();
   const views = new Map<string, InternalView>();
 
   // The server sends the context it rendered with; the client adopts it when
@@ -327,7 +357,10 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
     if (found === undefined) {
       found = source();
       // A failed import is tried again on the next navigation.
-      found.catch(() => modules.delete(source));
+      found.then(
+        (module) => modules.set(source, module),
+        () => modules.delete(source),
+      );
       modules.set(source, found);
     }
     return found;
@@ -347,14 +380,17 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
     },
     async preloadPath(path, mode = "all") {
       if (isServer) return;
-      const { pathname } = resolvePath(path, "/");
+      const { pathname, search } = resolvePath(path, "/");
       const found = router.match(pathname);
       if (found === undefined) return;
-      const entry = mode === "all" ? cache.prefetch(pathname) : undefined;
-      const loaded = await Promise.all([...(found.route.layouts ?? []), found.route.page].map(async (source) => load(source)));
+      const loading = [...(found.route.layouts ?? []), found.route.page].map(load);
+      const planned = plan(found.route, loading, found.params, pathname, search);
+      const entry = mode === "all" ? cache.prefetch(planned.path, planned) : undefined;
+      const loaded = await Promise.all(loading.map(async (module) => module));
       if (entry === undefined) return;
       // Capability caches warm with the preloaded values, as they do for a view.
-      const stop = hydrateEntry(entry, found.route.data ?? loaded[loaded.length - 1]?.data ?? {}, found.params);
+      const data = routeData(found.route.data ?? loaded.at(-1)?.data, loaded.slice(0, -1).map((module) => module.data));
+      const stop = hydrateEntry(entry, data, found.params, search);
       if (stop === undefined) return;
       if (entry.result === undefined) stop();
       else void entry.result.then(stop);
@@ -589,11 +625,12 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   let stopHydrate: (() => void) | undefined;
   const writer = isServer && isHydratable() ? getHydrationWriter() : undefined;
 
-  const descriptors = (state: ViewState): { readonly [key: string]: DataDescriptor } =>
-    state.route?.data ?? state.page?.data ?? {};
+  // Every key of the view's route, its layouts' as `$layout[i].key`.
+  const descriptors = (state: ViewState): Descriptors =>
+    routeData(state.route?.data ?? state.page?.data, state.layouts.map((layout) => layout.data));
 
   const hydrateFrom = (state: ViewState): (() => void) | undefined =>
-    state.entry === undefined ? undefined : hydrateEntry(state.entry, descriptors(state), state.params);
+    state.entry === undefined ? undefined : hydrateEntry(state.entry, descriptors(state), state.params, state.location.search);
 
   // Server: sends the client every value of the route's data, once all of
   // them are in, so the client renders from them without asking `/_data`.
@@ -632,19 +669,20 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     // An app's own notFound component wins over the not-found route.
     const target = found?.route ?? (untrack(() => props.notFound) === undefined ? router.notFound : undefined);
     if (target === undefined) return { state: { location, status: "not-found", params: {}, layouts: [] } };
-    let entry: DataCacheEntry | undefined;
-    if (found !== undefined) {
-      if (!isServer) {
-        // A path the server rendered comes with its data.
-        const taken = takeHydrationValue<{ readonly [key: string]: JsonValue }>(dataKey(location.pathname));
-        if (taken?.status === "resolved") router.cache.seed(location.pathname, taken.value);
-      }
-      // Data and chunks load side by side.
-      entry = router.cache.acquire(location.pathname, { load: !isServer });
-    }
     const layouts = target.layouts ?? [];
     const errors = target.errors ?? [];
     const loaded = [...layouts, ...errors, target.page].map((source) => router.load(source));
+    let entry: DataCacheEntry | undefined;
+    if (found !== undefined) {
+      const { path, layouts: levels } = plan(target, [...loaded.slice(0, layouts.length), ...loaded.slice(-1)], found.params, location.pathname, location.search);
+      if (!isServer) {
+        // A path the server rendered comes with its data.
+        const taken = takeHydrationValue<{ readonly [key: string]: JsonValue }>(dataKey(path));
+        if (taken?.status === "resolved") router.cache.seed(path, taken.value);
+      }
+      // Data and chunks load side by side.
+      entry = router.cache.acquire(path, { load: !isServer, layouts: levels });
+    }
     const build = (modules: readonly RouteModule[]): ViewState => {
       const page = modules[modules.length - 1];
       return {
@@ -776,17 +814,24 @@ export function RouterView(props: RouterViewProps): JSX.Element {
 
   const search = createMemo(() => parseSearch(state().page?.search, state().location.search));
 
+  // The reads of one level's keys: the page's, or the layout's at `level`.
+  const reads = (now: ViewState, data: Descriptors | undefined, at?: number): Record<string, DataRead<unknown>> => {
+    const out: Record<string, DataRead<unknown>> = {};
+    const { entry } = now;
+    if (entry === undefined) return out;
+    for (const [key, descriptor] of Object.entries(data ?? {})) {
+      const hooks = getClientCapability(descriptor.capability);
+      const subscribed =
+        hooks?.subscribe === undefined ? undefined : untrack(() => hooks.subscribe?.(resolveInput(descriptor, now.params, now.location.search)));
+      out[key] = subscribed ?? readKey(entry, at === undefined ? key : layoutKey(at, key));
+    }
+    return out;
+  };
+
+  // One memo for every level, so the owner tree matches between server and client.
   const data = createMemo(() => {
     const now = state();
-    const reads: Record<string, DataRead<unknown>> = {};
-    const { entry } = now;
-    if (entry === undefined) return reads;
-    for (const [key, descriptor] of Object.entries(descriptors(now))) {
-      const hooks = getClientCapability(descriptor.capability);
-      const subscribed = hooks?.subscribe === undefined ? undefined : untrack(() => hooks.subscribe?.(resolveInput(descriptor, now.params)));
-      reads[key] = subscribed ?? readKey(entry, key);
-    }
-    return reads;
+    return { page: reads(now, now.route?.data ?? now.page?.data), layouts: now.layouts.map((layout, at) => reads(now, layout.data, at)) };
   });
 
   // What the page and its `head` get. `search` is an accessor.
@@ -799,7 +844,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     },
     search,
     get data() {
-      return data();
+      return data().page;
     },
   };
 
@@ -862,6 +907,11 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       merge(pageProps, {
         get component() {
           return components()[index];
+        },
+        // A layout reads its own keys; the page, and a status in its place, the page's.
+        get data() {
+          const at = skipped() + index;
+          return at < state().layouts.length ? data().layouts[at] : data().page;
         },
         get children() {
           return index + 1 < components().length ? level(index + 1) : undefined;
