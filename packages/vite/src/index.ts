@@ -1,15 +1,18 @@
 import { existsSync, writeFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
-import { isAbsolute, relative, resolve } from "node:path";
-import { createLogger, normalizePath, type Plugin, type ResolvedConfig } from "vite";
+import { dirname, isAbsolute, posix, relative, resolve } from "node:path";
+import { createLogger, normalizePath, type Plugin, type ResolvedConfig, type ViteBuilder } from "vite";
 import {
   buildManifestFor,
+  CLIENT_DIR,
   createSsrBundler,
   environmentsConfig,
+  isDevBundle,
   isInternal,
   loadRouteManifest,
   resolveBuildOptions,
   ROUTES_FILE,
+  type AppEntries,
   type BuildOptions,
   type ResolvedBuildOptions,
 } from "./build.js";
@@ -19,6 +22,22 @@ import { createSolidGoLogger, formatEvent, resolveLogOptions, type SolidGoLogOpt
 import { serializeRouteManifest } from "./manifest.js";
 import { scanRoutes, type ScannedRoutes } from "./routes.js";
 import { writeRouteTypes } from "./typegen.js";
+import {
+  ASSETS_ID,
+  assetsModule,
+  buildAssets,
+  devAssets,
+  devUrl,
+  ENTRY_CLIENT_ID,
+  ENTRY_SERVER_ID,
+  entryClientModule,
+  entryServerModule,
+  readManifest,
+  ROUTES_ID,
+  routesModule,
+  VIRTUAL_IDS,
+  type AppModules,
+} from "./virtual.js";
 
 export {
   buildRouteManifest,
@@ -49,11 +68,28 @@ export {
   resolveBuildOptions,
   ROUTES_FILE,
   SSR_FILE,
+  isDevBundle,
+  type AppEntries,
   type BuildOptions,
-  type PresentEntries,
   type ResolvedBuildOptions,
   type SsrBundler,
 } from "./build.js";
+export {
+  ASSETS_ID,
+  buildAssets,
+  devAssets,
+  ENTRY_CLIENT_ID,
+  ENTRY_SERVER_ID,
+  entryClientModule,
+  entryServerModule,
+  ROUTES_ID,
+  routesModule,
+  type AppModules,
+  type ClientAssets,
+  type ManifestChunk,
+  type RouteAssets,
+  type ViteManifest,
+} from "./virtual.js";
 export {
   browserLogHandler,
   CLIENT_LOG_EVENT,
@@ -165,6 +201,15 @@ export function resolveOptions(options: SolidGoPluginOptions = {}): ResolvedSoli
   };
 }
 
+// Builds the client, then the server bundle, which reads the client's
+// manifest. Another plugin, such as Solid's, may have built one already.
+async function buildApp(builder: ViteBuilder): Promise<void> {
+  const { client, ssr, ...rest } = builder.environments;
+  for (const environment of [client, ssr, ...Object.values(rest)]) {
+    if (environment !== undefined && !environment.isBuilt) await builder.build(environment);
+  }
+}
+
 /**
  * The SolidGo Vite plugin. On `buildStart` it scans the routes folder, if
  * there is one, fails the build on a route conflict, and writes route types
@@ -172,8 +217,17 @@ export function resolveOptions(options: SolidGoPluginOptions = {}): ResolvedSoli
  * under the routes folder is added or removed. Other plugins read the scan
  * through `api.routes()`.
  *
- * When `ssrEntry` exists, `vite build` builds two environments: the browser
- * build in `<outDir>/client/` and `<outDir>/ssr.js` for quickjs-ng, along with
+ * It serves `virtual:solidgo/routes`, the route table, and
+ * `virtual:solidgo/assets`, the URLs of the client build. While the routes
+ * folder exists, an app without `src/entry-client.tsx` or
+ * `src/entry-server.tsx` gets `virtual:solidgo/entry-client.tsx` and
+ * `virtual:solidgo/entry-server.tsx` instead, which render `src/root.tsx`
+ * and `src/app.tsx` when those exist. `vite build` then builds `/_client/`
+ * as its base unless the config sets one.
+ *
+ * With a server entry, `vite build` builds the browser build in
+ * `<outDir>/client/` first, then `<outDir>/ssr.js` for quickjs-ng, which
+ * links the hashed files the client build wrote, along with
  * `<outDir>/routes.json`. The dev server serves the same two files, live, at
  * `/__solidgo/routes.json` and `/__solidgo/ssr.js`, and takes
  * `POST /__solidgo/server-ready` from Go.
@@ -183,27 +237,43 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
   const build = resolveBuildOptions(options);
   let root = ".";
   let scanned: ScannedRoutes | undefined;
-  // Whether this app has a server entry, and so an ssr build for QuickJS.
-  let quickjs = false;
+  // The module each environment builds from. An ssr entry means a server
+  // bundle for QuickJS.
+  let entries: AppEntries = {};
+  // Whether the build serves the dev server: `vite` itself, or the ssr.js it bundles.
+  let dev = false;
   // The browser console forwarding mode, or false outside `vite` dev.
   let devConsole: true | "errors" | false = false;
   const devConsoleId = `\0${DEV_CONSOLE_ID}`;
   const goEnabled = (): boolean => options.go !== undefined || Boolean(process.env.SOLIDGO_GO_SERVER);
   const scan = (): ScannedRoutes | undefined =>
     existsSync(resolve(root, resolved.routesDir)) ? scanRoutes(resolved.routesDir, { root }) : undefined;
+  // root.tsx and app.tsx sit beside the routes folder: src/ by default.
+  const appFile = (name: string): string => resolve(root, dirname(resolved.routesDir), `${name}.tsx`);
+  const existing = (name: string): string | undefined => (existsSync(appFile(name)) ? normalizePath(appFile(name)) : undefined);
+  const appModules = (): AppModules => ({ root: existing("root"), app: existing("app") });
+  const modulePath = (module: string): string => normalizePath(resolve(root, module));
+  const clientUrl = (): string =>
+    entries.client === ENTRY_CLIENT_ID ? devUrl(ENTRY_CLIENT_ID) : `/${posix.normalize(normalizePath(entries.client ?? build.clientEntry))}`;
   return {
     name: "lunarhue:solidgo",
     enforce: "pre",
     api: { ...resolved, build, routes: () => scanned },
     config(config, env) {
       const base = resolve(config.root ?? ".");
+      const devBundle = isDevBundle(config.plugins);
+      dev = env.command === "serve" || devBundle;
       devConsole = env.command === "serve" ? resolveLogOptions(options.log).browser : false;
-      const entries = { client: existsSync(resolve(base, build.clientEntry)), ssr: existsSync(resolve(base, build.ssrEntry)) };
-      quickjs = entries.ssr;
+      const routes = existsSync(resolve(base, resolved.routesDir));
+      const pick = (file: string, virtual: string): string | undefined => (existsSync(resolve(base, file)) ? file : routes ? virtual : undefined);
+      entries = { client: pick(build.clientEntry, ENTRY_CLIENT_ID), ssr: pick(build.ssrEntry, ENTRY_SERVER_ID) };
+      const app = entries.client !== undefined || entries.ssr !== undefined;
       return {
         environments: environmentsConfig(build, entries),
         // Building the app, not one environment, is what makes `vite build` write ssr.js too.
-        ...(entries.ssr ? { builder: {} } : {}),
+        ...(entries.ssr === undefined ? {} : { builder: { buildApp } }),
+        // Go serves the client build at /_client/.
+        ...(app && config.base === undefined && env.command === "build" && !devBundle ? { base: "/_client/" } : {}),
         // Drops Vite chatter the plugin causes and restyles Vite's lines to match the Go log; an app's own logger stays as it is.
         ...(config.customLogger === undefined
           ? {
@@ -221,10 +291,11 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
     },
     async resolveId(id, importer) {
       if (id === DEV_CONSOLE_ID) return devConsole === false ? undefined : devConsoleId;
+      if (VIRTUAL_IDS.includes(id)) return `\0${id}`;
       // Vite turns Node built-ins into imports the IIFE expects as globals.
       // QuickJS has none of them, so fail the build instead, unless a package
       // of that name is installed.
-      if (!quickjs || this.environment.name !== "ssr" || this.environment.mode !== "build") return undefined;
+      if (entries.ssr === undefined || this.environment.name !== "ssr" || this.environment.mode !== "build") return undefined;
       if (!isBuiltin(id)) return undefined;
       const found = id.startsWith("node:") ? null : await this.resolve(id, importer, { skipSelf: true });
       if (found !== null && !found.external) return found;
@@ -232,11 +303,28 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
       return this.error(`solidgo: the server bundle imports the Node built-in "${id}"${from}, which QuickJS doesn't have.`);
     },
     load(id) {
-      return id === devConsoleId && devConsole !== false ? devConsoleModule(devConsole) : undefined;
+      if (id === devConsoleId) return devConsole === false ? undefined : devConsoleModule(devConsole);
+      const config = this.environment.config;
+      const client = config.consumer === "client";
+      switch (id.slice(1)) {
+        case ROUTES_ID:
+          // Lazy in the browser, one chunk per module; static in the one-file server bundle.
+          return routesModule((scanned ??= scan()) ?? { routes: [] }, modulePath, client);
+        case ASSETS_ID:
+          if (dev) return assetsModule(devAssets(clientUrl()));
+          return assetsModule(buildAssets(readManifest(resolve(root, build.outDir, CLIENT_DIR, ".vite/manifest.json")), config.base, (scanned ??= scan())));
+        case ENTRY_CLIENT_ID:
+          return entryClientModule(appModules(), devConsole !== false && client && !isInternal(config) ? DEV_CONSOLE_ID : undefined);
+        case ENTRY_SERVER_ID:
+          return entryServerModule(appModules());
+        default:
+          return undefined;
+      }
     },
     // The dev console rides on the client entry, so it reaches pages Go
     // renders too. Builds never add it. The import goes on the first line,
-    // without a newline, so the entry's line numbers stay right.
+    // without a newline, so the entry's line numbers stay right. The virtual
+    // entry imports it itself.
     transform(code, id) {
       const config = this.environment.config;
       if (devConsole === false || config.consumer !== "client" || isInternal(config)) return undefined;
@@ -251,20 +339,38 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
     // rather than emitted.
     async writeBundle(output) {
       const config: ResolvedConfig = this.environment.config;
-      if (!quickjs || this.environment.name !== "ssr" || isInternal(config)) return;
+      if (entries.ssr === undefined || this.environment.name !== "ssr" || isInternal(config)) return;
       const manifest = await buildManifestFor(config, scanned);
       writeFileSync(resolve(output.dir ?? config.build.outDir, ROUTES_FILE), serializeRouteManifest(manifest));
     },
     configureServer(server) {
       if (isInternal(server.config)) return;
       const routesDir = resolve(root, resolved.routesDir);
+      const appFiles = [appFile("root"), appFile("app")];
       const logOptions = resolveLogOptions(options.log);
+      // The generated modules read the routes folder, root.tsx and app.tsx.
+      // Once those change, browsers load them again.
+      const regenerate = (): void => {
+        for (const environment of Object.values(server.environments)) {
+          for (const id of VIRTUAL_IDS) {
+            const module = environment.moduleGraph.getModuleById(`\0${id}`);
+            if (module !== undefined) environment.moduleGraph.invalidateModule(module);
+          }
+        }
+        server.ws.send({ type: "full-reload" });
+      };
       const update = (file: string): void => {
+        if (appFiles.includes(file)) {
+          regenerate();
+          return;
+        }
         const rel = relative(routesDir, file);
         if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return;
         try {
+          const before = JSON.stringify(scanned?.routes);
           scanned = scanRoutes(resolved.routesDir, { root });
           writeRouteTypes(root, scanned, resolved);
+          if (JSON.stringify(scanned.routes) !== before) regenerate();
         } catch (error) {
           server.config.logger.error(formatEvent("vite", "✗", error instanceof Error ? error.message : String(error), logOptions));
         }
@@ -272,7 +378,7 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
       server.watcher.on("add", update).on("unlink", update).on("addDir", update).on("unlinkDir", update);
       const bundler = createSsrBundler(server.config);
       installDevEndpoints(server, {
-        ssrEntry: build.ssrEntry,
+        ssrEntry: entries.ssr ?? build.ssrEntry,
         ignore: [resolved.generatedDir, build.outDir],
         // Read the folder again here so a request before buildStart still sees the routes.
         manifest: () => loadRouteManifest(server, (scanned ??= scan())),

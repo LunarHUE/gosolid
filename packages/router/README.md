@@ -2,7 +2,7 @@
 
 The Solid 2 side of SolidGo: route authoring helpers, the types that describe the contract with the Go server, and the client router.
 
-This is a 0.1 release. The root entry has the authoring helpers, contract types, history and `href()`. `@lunarhue/solidgo/data` has the `/_data` client, and `@lunarhue/solidgo/router` has `<RouterProvider>`, `<RouterView>`, `<Link>`, `useSearchParam` and the view state hooks.
+This is a 0.1 release. The root entry has the authoring helpers, contract types, history and `href()`. `@lunarhue/solidgo/data` has the `/_data` client, `@lunarhue/solidgo/router` has `<RouterProvider>`, `<RouterView>`, `<Link>`, `useSearchParam`, the view state hooks, `matchRoutes()` and `preloadRoutes()`, and `@lunarhue/solidgo/server` and `@lunarhue/solidgo/client` have the entries `@lunarhue/solidgo-vite` generates.
 
 ```sh
 bun add @lunarhue/solidgo solid-js @solidjs/web valibot
@@ -29,6 +29,46 @@ declare module "@lunarhue/solidgo" {
 }
 ```
 
+## Entries
+
+`@lunarhue/solidgo-vite` writes both entries for you. Write your own only to change what they do:
+
+```tsx
+// src/entry-server.tsx
+import { createServerEntry } from "@lunarhue/solidgo/server";
+import assets from "virtual:solidgo/assets";
+import { routes } from "virtual:solidgo/routes";
+import App from "./app.tsx";
+import Root from "./root.tsx";
+
+createServerEntry({ routes, assets, root: Root, app: App });
+```
+
+`createServerEntry` installs `__render` for Go's QuickJS runtime. Each render starts every loader of each requested view's route through Go at once, writes `<!DOCTYPE html>`, and streams the document with the app inside `<RouterProvider>`, over a memory history at the request URL and with the middleware context Go passed. `hydrateApp({ routes, app, hot })` from `@lunarhue/solidgo/client` is the other half: it reads the build ID for the `/_data` skew check, follows the browser history with scroll restoration, loads the current route's modules and hydrates `#app`.
+
+A custom document goes in `src/root.tsx`:
+
+```tsx
+import { Head, Outlet, Scripts } from "@lunarhue/solidgo/server";
+
+export default function Root() {
+  return (
+    <html lang="en">
+      <head>
+        <Head />
+        <link rel="icon" href="/favicon.svg" />
+      </head>
+      <body>
+        <Outlet />
+        <Scripts />
+      </body>
+    </html>
+  );
+}
+```
+
+`<Head />` writes the charset and viewport, the build ID, Solid's hydration script, the stylesheets and a `<link rel="modulepreload">` for every chunk the entry and the route need. `<Outlet />` is the `#app` the client hydrates, and `<Scripts />` the module script that loads the entry.
+
 ## Views and links
 
 `<RouterProvider>` holds the routes and a data cache. Each `<RouterView>` follows its own history and renders its route's layouts and page as an ordinary Solid subtree, so `useContext()` works inside it as anywhere else. A background page and a peek are two views over two histories, sharing one cache:
@@ -39,12 +79,22 @@ import { createSharedDataCache, Link, RouterProvider, RouterView } from "@lunarh
 
 const cache = createSharedDataCache();
 
-<RouterProvider routes={routes} cache={cache} hot={import.meta.hot}>
-  <RouterView name="page" history={createBrowserHistory()} />
+<RouterProvider routes={routes} cache={cache} history={createBrowserHistory()} hot={import.meta.hot}>
+  <RouterView name="page" />
   <RouterView name="peek" history={peekHistory} skipLayout />
 </RouterProvider>;
 
 <Link to="/machines/[id]" params={{ id: "m1" }}>m1</Link>;
+```
+
+A view without `history` follows the provider's. The generated entries give the provider a memory history at the request URL on the server and the browser's history on the client.
+
+A view with no route for the path renders the `not-found` route, the one `not-found.tsx` makes, unless it has a `notFound` component of its own. A page that throws renders the nearest `error.tsx` instead, which gets `error` and `reset`.
+
+When middleware turns a navigation away with a status, such as 403, the view moves to the new URL and renders its `status` component in place of the page, inside the layouts the two routes share, and the title becomes the status, such as `403 Forbidden`. `useViewStatus()` reads the status, and the next navigation clears it. The provider's `onStatus` still hears it.
+
+```tsx
+<RouterView status={(props) => <p role="alert">The server answered {props.status}.</p>} />
 ```
 
 The cache keeps one `/_data` load per pathname. When the page moves to the path the peek shows, it renders from the peek's data without a request. An entry nobody shows stays fresh for `ttl` (10 seconds by default), which is what preloading fills. With `hot={import.meta.hot}`, a Go server restart in dev reloads the data on screen.

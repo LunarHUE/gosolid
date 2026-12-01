@@ -50,7 +50,7 @@ flowchart LR
 5. Go acquires a pooled `quickjs-ng` engine, pins the OS thread (`LockOSThread` + `JS_UpdateStackTop`), and calls Solid 2.0 `renderToStream` (`hydratable: true`):
    - **Chunk 0** flushes immediately (`<head>`, `<HydrationScript/>`, layout shell, inline pending states or fast-resolved data).
    - As each Go goroutine resolves, Go settles the corresponding JS Promise → Solid flushes HTML fragments + native `$R[...]` hydration data payloads straight to `http.ResponseWriter` (`Flush()`).
-6. Browser loads `/_client/client.js` (ETag/304 cached), hydrates in place with **zero re-fetch**, and takes over as an SPA.
+6. Browser loads the hashed client entry under `/_client/assets/` (immutable), along with the route's chunks, which `<link rel="modulepreload">` tags in the streamed `<head>` start fetching at once, hydrates in place with **zero re-fetch**, and takes over as an SPA.
 
 ### SPA Navigation
 1. User clicks `<Link>` (or calls `navigate()`).

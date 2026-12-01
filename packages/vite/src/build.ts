@@ -7,6 +7,7 @@ import {
   type EnvironmentOptions,
   type InlineConfig,
   type Plugin,
+  type PluginOption,
   type ResolvedConfig,
   type ViteBuilder,
   type ViteDevServer,
@@ -18,9 +19,17 @@ import type { ScannedRoutes } from "./routes.js";
 export interface BuildOptions {
   /** The build output folder. Defaults to `dist`. */
   readonly outDir?: string;
-  /** The server entry, bundled into `<outDir>/ssr.js`. Defaults to `src/entry-server.tsx`. */
+  /**
+   * The server entry, bundled into `<outDir>/ssr.js`. Defaults to
+   * `src/entry-server.tsx`. While that file doesn't exist and the routes
+   * folder does, the plugin's `virtual:solidgo/entry-server.tsx` is used.
+   */
   readonly ssrEntry?: string;
-  /** The browser entry, built into `<outDir>/client/`. Defaults to `src/entry-client.tsx`. */
+  /**
+   * The browser entry, built into `<outDir>/client/`. Defaults to
+   * `src/entry-client.tsx`. While that file doesn't exist and the routes
+   * folder does, the plugin's `virtual:solidgo/entry-client.tsx` is used.
+   */
   readonly clientEntry?: string;
 }
 
@@ -80,10 +89,10 @@ export function resolveBuildOptions(options: BuildOptions = {}): ResolvedBuildOp
   };
 }
 
-/** Which of the two entries exist on disk. */
-export interface PresentEntries {
-  readonly client: boolean;
-  readonly ssr: boolean;
+/** The module each environment builds from: a file relative to the Vite root, a virtual id, or undefined for none. */
+export interface AppEntries {
+  readonly client?: string | undefined;
+  readonly ssr?: string | undefined;
 }
 
 /**
@@ -95,21 +104,21 @@ export interface PresentEntries {
  * `process.env.NODE_ENV` is replaced since QuickJS has no `process`. The
  * client build empties its folder but keeps any `.gitkeep` there or in
  * `<outDir>`. An entry
- * that doesn't exist leaves its environment as Vite would have it, so apps
+ * left undefined leaves its environment as Vite would have it, so apps
  * without one build as before.
  */
-export function environmentsConfig(options: ResolvedBuildOptions, entries: PresentEntries): Record<string, EnvironmentOptions> {
+export function environmentsConfig(options: ResolvedBuildOptions, entries: AppEntries): Record<string, EnvironmentOptions> {
   const environments: Record<string, EnvironmentOptions> = {};
-  if (entries.client) {
+  if (entries.client !== undefined) {
     environments.client = {
       build: {
         outDir: posix.join(options.outDir, CLIENT_DIR),
         manifest: true,
-        rolldownOptions: { input: options.clientEntry, plugins: [keepGitkeep([options.outDir])] },
+        rolldownOptions: { input: entries.client, plugins: [keepGitkeep([options.outDir])] },
       },
     };
   }
-  if (entries.ssr) {
+  if (entries.ssr !== undefined) {
     environments.ssr = {
       consumer: "server",
       keepProcessEnv: false,
@@ -129,7 +138,7 @@ export function environmentsConfig(options: ResolvedBuildOptions, entries: Prese
         emitAssets: false,
         target: "es2023",
         rolldownOptions: {
-          input: options.ssrEntry,
+          input: entries.ssr,
           platform: "neutral",
           // The entry talks to QuickJS through globals. The name only keeps
           // Rolldown from warning when the entry also has exports.
@@ -149,6 +158,21 @@ const internalMarker: Plugin = { name: internalName };
 /** Whether `config` belongs to a Vite instance the plugin started for itself. */
 export const isInternal = (config: ResolvedConfig): boolean => config.plugins.some((plugin) => plugin.name === internalName);
 
+// The dev server's ssr.js builder carries this marker too, so the plugin
+// knows that build is for dev: it keeps base at "/" and points the page at
+// Vite's modules instead of a client build.
+const devBundleName = "lunarhue:solidgo-dev-bundle";
+const devBundleMarker: Plugin = { name: devBundleName };
+
+/** Whether `plugins`, as a Vite config lists them, include the dev ssr.js builder's marker. */
+export function isDevBundle(plugins: readonly PluginOption[] | undefined): boolean {
+  const found = (option: PluginOption): boolean => {
+    if (Array.isArray(option)) return option.some(found);
+    return typeof option === "object" && option !== null && "name" in option && option.name === devBundleName;
+  };
+  return (plugins ?? []).some(found);
+}
+
 /** The inline config the app was started with, marked internal, with `overrides` on top. */
 function internalConfig(config: ResolvedConfig, overrides: InlineConfig): InlineConfig {
   const inline = config.inlineConfig;
@@ -158,7 +182,7 @@ function internalConfig(config: ResolvedConfig, overrides: InlineConfig): Inline
     root: config.root,
     mode: config.mode,
     logLevel: overrides.logLevel ?? "warn",
-    plugins: [...(inline.plugins ?? []), internalMarker],
+    plugins: [...(overrides.plugins ?? inline.plugins ?? []), internalMarker],
   };
 }
 
@@ -216,7 +240,10 @@ export function createSsrBundler(config: ResolvedConfig): SsrBundler {
   let builder: Promise<ViteBuilder> | undefined;
   return {
     async bundle() {
-      builder ??= createBuilder(internalConfig(config, { build: { ...config.inlineConfig.build, write: false } }), null);
+      builder ??= createBuilder(
+        internalConfig(config, { build: { ...config.inlineConfig.build, write: false }, plugins: [...(config.inlineConfig.plugins ?? []), devBundleMarker] }),
+        null,
+      );
       let ready: ViteBuilder;
       try {
         ready = await builder;

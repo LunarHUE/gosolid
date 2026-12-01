@@ -86,3 +86,51 @@ export function compareSpecificity(a: CompiledPattern, b: CompiledPattern): numb
   }
   return 0;
 }
+
+// ---------------------------------------------------------------------------
+// Route tables.
+// ---------------------------------------------------------------------------
+
+/**
+ * The id of the route `not-found.tsx` makes. It is the fallback for a path no
+ * other route matches, so `matchRoutes` never matches it by path.
+ */
+export const NOT_FOUND_ROUTE_ID = "not-found";
+
+/** What `matchRoutes` needs of a route. */
+export interface MatchableRoute {
+  readonly id: string;
+  readonly path: string;
+}
+
+const tables = new WeakMap<readonly MatchableRoute[], readonly { readonly index: number; readonly pattern: CompiledPattern }[]>();
+
+function tableOf(routes: readonly MatchableRoute[]): readonly { readonly index: number; readonly pattern: CompiledPattern }[] {
+  const cached = tables.get(routes);
+  if (cached !== undefined) return cached;
+  const table = routes.flatMap((route, index) => (route.id === NOT_FOUND_ROUTE_ID ? [] : [{ index, pattern: compilePattern(route.path) }]));
+  table.sort((a, b) => compareSpecificity(a.pattern, b.pattern));
+  tables.set(routes, table);
+  return table;
+}
+
+/**
+ * The route `pathname` matches and its params, as Go's ServeMux picks it: the
+ * most specific pattern wins. The not-found route never matches here.
+ */
+export function matchRoutes<Route extends MatchableRoute>(
+  routes: readonly Route[],
+  pathname: string,
+): { readonly route: Route; readonly params: Record<string, string> } | undefined {
+  for (const { index, pattern } of tableOf(routes)) {
+    const params = matchPattern(pattern, pathname);
+    const route = routes[index];
+    if (params !== undefined && route !== undefined) return { route, params };
+  }
+  return undefined;
+}
+
+/** The route `not-found.tsx` makes, if the table has one. */
+export function notFoundRoute<Route extends MatchableRoute>(routes: readonly Route[]): Route | undefined {
+  return routes.find((route) => route.id === NOT_FOUND_ROUTE_ID);
+}

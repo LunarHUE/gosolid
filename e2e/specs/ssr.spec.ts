@@ -68,3 +68,32 @@ test("the head export sets the title on the server and on navigation", async ({ 
   await expect(page).toHaveTitle("Sign in");
   await expect(page.locator('meta[name="description"]')).toHaveCount(0);
 });
+
+test("pages render in standards mode", async ({ page, request }) => {
+  expect((await (await request.get("/login")).text()).startsWith("<!DOCTYPE html>")).toBe(true);
+  await page.goto("/");
+  expect(await page.evaluate(() => document.compatMode)).toBe("CSS1Compat");
+});
+
+test("a cold load preloads the entry's and the route's chunks", async ({ baseURL, request }) => {
+  const html = await (await request.get(`${baseURL}/machines/m1`, { headers: { cookie: `${SESSION_COOKIE}=ada` } })).text();
+  // Vite serves modules one by one in dev, so only a build has chunks to preload.
+  test.skip(html.includes('name="solidgo-build-id" content="dev"'), "Needs a production build.");
+  const preloads = [...html.matchAll(/<link rel="modulepreload" href="([^"]+)"/g)].map((match) => match[1] ?? "");
+  // The entry, the shared chunks it imports, and the route's layouts and page,
+  // all hashed and under /_client/.
+  expect(preloads.length).toBeGreaterThan(3);
+  for (const href of preloads) expect(href).toMatch(/^\/_client\/assets\/[\w-]+-[\w-]{8}\.js$/);
+  const entry = /<script type="module" src="([^"]+)"/.exec(html)?.[1];
+  expect(preloads).toContain(entry);
+});
+
+test("a path no route matches gets the not-found page with 404", async ({ page }) => {
+  const response = await page.goto("/no/such/page");
+  expect(response?.status()).toBe(404);
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  await expect(page).toHaveTitle("Not found");
+  await hydrated(page);
+  await page.getByRole("link", { name: "Home" }).click();
+  await expect(page.getByRole("heading", { name: "SolidGo basic" })).toBeVisible();
+});

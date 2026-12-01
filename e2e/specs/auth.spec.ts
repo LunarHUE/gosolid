@@ -54,7 +54,15 @@ test("an SPA navigation to a forbidden route gets a 403 status frame", async ({ 
   expect((await data).status()).toBe(200);
   await expect(page.getByRole("alert")).toHaveText("403: you can't open this page.");
   await expect(page).toHaveURL(/\/admin$/);
+  // The status takes the page's place, so URL, title and content agree.
+  await expect(page.getByRole("heading", { name: "Machines" })).toHaveCount(0);
+  await expect(page.locator("main .authed .blocked")).toBeVisible();
+  await expect(page).toHaveTitle("403 Forbidden");
   expect(await hasMark(page)).toBe(true);
+  // The next navigation clears it.
+  await page.getByRole("link", { name: "Machines", exact: true }).click();
+  await expect(page.locator("ul.machines li")).toHaveCount(40);
+  await expect(page.getByRole("alert")).toHaveCount(0);
   expect(await ndjson(page, "/admin")).toEqual([
     expect.objectContaining({ type: "match", route: "/admin" }),
     { type: "status", status: 403 },

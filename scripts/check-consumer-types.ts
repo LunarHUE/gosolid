@@ -42,6 +42,7 @@ import {
   type InferSearch,
   type RouteManifest,
 } from "@lunarhue/solidgo";
+import { hydrateApp } from "@lunarhue/solidgo/client";
 import { createDataClient, readNDJSON, withChunkSkewFallback } from "@lunarhue/solidgo/data";
 import {
   createSharedDataCache,
@@ -55,10 +56,15 @@ import {
   useParams,
   usePreload,
   useRevalidator,
+  useViewStatus,
+  matchRoutes,
+  preloadRoutes,
   type ClientRoute,
   type PreloadMode,
   type HeadDescriptor,
+  type ViewStatusProps,
 } from "@lunarhue/solidgo/router";
+import { createServerEntry, Head, Outlet, Scripts, type ClientAssets, type RenderRequest } from "@lunarhue/solidgo/server";
 
 export interface Machine {
   readonly id: string;
@@ -124,6 +130,15 @@ export const useViewState = () => {
   const { revalidate, state } = useRevalidator();
   return { location, params, navigation, revalidate, state, active: isLinkActive("/machines", location()) };
 };
+export const matched = matchRoutes(routes, "/machines/m1")?.params;
+export const loaded = () => preloadRoutes(routes, "/machines/m1");
+export const assets: ClientAssets = { entry: "/_client/assets/entry.js", scripts: [], css: [], modulepreload: [], routes: {} };
+export const Status = (props: ViewStatusProps): JSX.Element => \`\${props.status} at \${props.pathname}\`;
+export const Root = (): JSX.Element => [Head(), Outlet(), Scripts()];
+export const render = createServerEntry({ routes, assets, root: Root, app: () => RouterView({ status: Status }) });
+export const request: RenderRequest = { url: "/", buildId: "b1", views: [{ name: "page", path: "/" }] };
+export const hydrated = () => hydrateApp({ routes, app: () => RouterView({}) });
+export const useStatus = () => useViewStatus();
 export const head = (): HeadDescriptor => ({ titleTemplate: (title) => \`\${title} | Acme\`, links: [{ rel: "canonical", href: "/machines" }] });
 export const useGo = () => {
   const navigate = useNavigate();
