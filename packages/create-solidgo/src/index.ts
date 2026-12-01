@@ -4,9 +4,25 @@
 // standard library only.
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { goModule, templateFiles, type TemplateOptions } from "./templates.js";
+import { goModule, templateFiles, type AddonName, type PackageManager, type TemplateOptions, type TemplateShape } from "./templates.js";
 
-export { templateFiles, versions, type TemplateOptions } from "./templates.js";
+export {
+  addonNames,
+  addons,
+  layoutFor,
+  packageManagers,
+  tailwind,
+  templateFiles,
+  templateShapes,
+  versions,
+  type Addon,
+  type AddonContext,
+  type AddonName,
+  type PackageManager,
+  type TargetLayout,
+  type TemplateOptions,
+  type TemplateShape,
+} from "./templates.js";
 
 /** What the command line asked for. */
 export interface CreateOptions {
@@ -14,7 +30,13 @@ export interface CreateOptions {
   readonly dir: string;
   /** The Go module path. Defaults to the folder's name. */
   readonly module?: string | undefined;
-  readonly tailwind?: boolean | undefined;
+  /** Defaults to `base`. */
+  readonly template?: TemplateShape | undefined;
+  /** Defaults to the one running the command. */
+  readonly pm?: PackageManager | undefined;
+  /** Keep app.tsx and routes/ in src/. Defaults to true. */
+  readonly srcDir?: boolean | undefined;
+  readonly addons?: readonly AddonName[] | undefined;
   /** Write into a folder that already has files in it. */
   readonly force?: boolean | undefined;
 }
@@ -29,7 +51,7 @@ export const usage = `Usage: create-solidgo <dir> [--module <go-module>] [--tail
 Creates a SolidGo app in <dir>.
 
   --module <path>  Go module path for go.mod (default: the folder's name)
-  --tailwind       add Tailwind CSS and style the starter pages with it
+  --tailwind       add Tailwind CSS
   --force          write into <dir> even if it has files in it
   -h, --help       show this help
 `;
@@ -38,12 +60,12 @@ Creates a SolidGo app in <dir>.
 export function parseArgs(argv: readonly string[]): CreateOptions | undefined {
   let dir: string | undefined;
   let module: string | undefined;
-  let tailwind = false;
+  const addons: AddonName[] = [];
   let force = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i] ?? "";
     if (arg === "-h" || arg === "--help") return undefined;
-    if (arg === "--tailwind") tailwind = true;
+    if (arg === "--tailwind") addons.push("tailwind");
     else if (arg === "--force") force = true;
     else if (arg === "--module" || arg.startsWith("--module=")) {
       const value = arg === "--module" ? argv[++i] : arg.slice("--module=".length);
@@ -54,7 +76,7 @@ export function parseArgs(argv: readonly string[]): CreateOptions | undefined {
     else throw new CreateError(`unexpected argument ${arg}: give one folder`);
   }
   if (dir === undefined) throw new CreateError("give the folder to create the app in");
-  return { dir, module, tailwind, force };
+  return { dir, module, addons, force };
 }
 
 // A name npm accepts for an unscoped package, which also works as a Go
@@ -80,11 +102,27 @@ function checkModule(path: string): string {
   return path;
 }
 
+/**
+ * The package manager running the command, from the user agent it sets:
+ * `bun/1.3.0 ...`, `pnpm/10.0.0 ...` or `npm/11.0.0 ...`. Bun otherwise.
+ */
+export function detectPackageManager(userAgent: string | undefined = process.env["npm_config_user_agent"]): PackageManager {
+  const name = userAgent?.split("/", 1)[0];
+  return name === "pnpm" || name === "npm" ? name : "bun";
+}
+
 /** Writes the app and returns the files it wrote, relative to its folder. */
 export function createApp(options: CreateOptions, cwd: string = process.cwd()): string[] {
   const dir = resolve(cwd, options.dir);
   const name = appNameOf(dir);
-  const settings: TemplateOptions = { name, module: checkModule(options.module ?? name), tailwind: options.tailwind ?? false };
+  const settings: TemplateOptions = {
+    name,
+    module: checkModule(options.module ?? name),
+    template: options.template ?? "base",
+    pm: options.pm ?? detectPackageManager(),
+    srcDir: options.srcDir ?? true,
+    addons: options.addons ?? [],
+  };
   if (existsSync(dir)) {
     if (!statSync(dir).isDirectory()) throw new CreateError(`${options.dir} exists and isn't a folder`);
     if (options.force !== true && readdirSync(dir).length > 0) {
@@ -92,12 +130,12 @@ export function createApp(options: CreateOptions, cwd: string = process.cwd()): 
     }
   }
   const files = templateFiles(settings);
-  for (const [path, content] of Object.entries(files)) {
+  for (const [path, content] of files) {
     const target = join(dir, path);
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content);
   }
-  return Object.keys(files);
+  return [...files.keys()];
 }
 
 /** Where `main` writes. */
@@ -115,8 +153,8 @@ export function main(argv: readonly string[], out: Output = console, cwd: string
       return 0;
     }
     createApp(options, cwd);
-    const runner = process.env["npm_config_user_agent"]?.startsWith("npm") === true ? "npm" : "bun";
-    out.log(`Created ${options.dir}${options.tailwind === true ? " with Tailwind CSS" : ""}. Next:
+    const runner = detectPackageManager();
+    out.log(`Created ${options.dir}${options.addons?.includes("tailwind") === true ? " with Tailwind CSS" : ""}. Next:
 
   cd ${options.dir}
   go get ${goModule}@latest

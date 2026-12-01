@@ -174,7 +174,7 @@ describe("templates", () => {
 
   it("leave no undefined in a template", () => {
     const holes = [false, true].flatMap((tailwind) =>
-      Object.entries(templateFiles({ name: "x", module: "x", tailwind })).flatMap(([path, content]) => (content.includes("undefined") ? [path] : [])),
+      Object.entries(templateFiles({ name: "x", module: "x", template: "base", pm: "bun", srcDir: true, addons: tailwind ? ["tailwind"] : [] })).flatMap(([path, content]) => (content.includes("undefined") ? [path] : [])),
     );
     expect(holes).toEqual([]);
   });
