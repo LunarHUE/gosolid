@@ -13,13 +13,16 @@
 // that level. They stay while a held entry shows the layout, and for `ttl`
 // after; a revalidation or a refresh drops them.
 //
+// Every load of an entry goes through the cache, a DataRead's retry too, so
+// the views that show it learn how each one ended through `watch`.
+//
 // A load nobody holds is a preload, and stays quiet: its redirect, status and
 // version skew skip the client's `onRedirect`, `onStatus` and `onVersionSkew`,
 // so hovering a link the middleware turns away never moves the page. The
 // entry is dropped instead, and the navigation that follows asks again.
 import { isServer } from "@solidjs/web";
 import { createDataClient, hardNavigate, type DataClient, type DataClientOptions, type DataLoadResult } from "./data-client.js";
-import type { JsonValue, MiddlewareContextValue } from "./index.js";
+import type { DataRead, JsonValue, MiddlewareContextValue } from "./index.js";
 import { layoutKey, type LayoutData } from "./internal.js";
 
 /** One pathname's data. */
@@ -44,6 +47,12 @@ export interface DataCacheEntry {
   readonly streaming: ReadonlyMap<string, Promise<JsonValue>>;
   /** Calls `fn` for each value delivered from now on. Returns a function that stops it. */
   listen(fn: (key: string, value: JsonValue) => void): () => void;
+  /**
+   * Calls `fn` with how each load of the entry ends from now on, whether a
+   * navigation, a DataRead's `retry()` or a dev server restart started it.
+   * Returns a function that stops it.
+   */
+  watch(fn: (outcome: DataLoadResult) => void): () => void;
 }
 
 /** Settings for createSharedDataCache. */
@@ -102,6 +111,7 @@ interface Entry extends DataCacheEntry {
   readonly values: Map<string, JsonValue>;
   readonly streaming: Map<string, Promise<JsonValue>>;
   readonly listeners: Set<(key: string, value: JsonValue) => void>;
+  readonly watchers: Set<(outcome: DataLoadResult) => void>;
   refs: number;
   /** When an entry nobody holds goes stale. */
   expiresAt: number;
@@ -114,6 +124,11 @@ interface Entry extends DataCacheEntry {
 interface LayoutValues {
   readonly values: Map<string, JsonValue>;
   expiresAt: number;
+}
+
+function subscribe<T>(set: Set<T>, fn: T): () => void {
+  set.add(fn);
+  return () => set.delete(fn);
 }
 
 /** Creates the cache to pass to `<RouterProvider cache={...}>`. */
@@ -155,35 +170,35 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
   }
 
   function create(path: string): Entry {
+    const client = createDataClient({
+      ...clientOptions,
+      onData: (key, value) => deliver(entry, key, value),
+      onRedirect: (location) => {
+        if (entry.refs > 0) onRedirect?.(location);
+      },
+      onStatus: (status) => {
+        if (entry.refs > 0) onStatus?.(status);
+      },
+      onVersionSkew: (targetPath, buildId) => {
+        if (entry.refs > 0) onVersionSkew(targetPath, buildId);
+      },
+    });
     const entry: Entry = {
       path,
       result: undefined,
       values: new Map(),
       streaming: new Map(),
       listeners: new Set(),
+      watchers: new Set(),
       refs: 0,
       expiresAt: now() + ttl,
       reusable: true,
-      client: createDataClient({
-        ...clientOptions,
-        onData: (key, value) => deliver(entry, key, value),
-        onRedirect: (location) => {
-          if (entry.refs > 0) onRedirect?.(location);
-        },
-        onStatus: (status) => {
-          if (entry.refs > 0) onStatus?.(status);
-        },
-        onVersionSkew: (targetPath, buildId) => {
-          if (entry.refs > 0) onVersionSkew(targetPath, buildId);
-        },
-      }),
-      context: () => entry.client.context(),
-      listen(fn) {
-        entry.listeners.add(fn);
-        return () => {
-          entry.listeners.delete(fn);
-        };
-      },
+      // A retry loads the entry through the cache, so its watchers see a
+      // redirect or status the retry ends in.
+      client: { ...client, createDataRead: <T>(key: string): DataRead<T> => ({ ...client.createDataRead<T>(key), retry: () => load(entry) }) },
+      context: () => client.context(),
+      listen: (fn) => subscribe(entry.listeners, fn),
+      watch: (fn) => subscribe(entry.watchers, fn),
     };
     entries.set(path, entry);
     return entry;
@@ -193,6 +208,8 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     const result = entry.client.load(entry.path, skip);
     entry.result = result;
     void result.then((outcome) => {
+      // A copy: a watcher that re-subscribes would otherwise run forever.
+      for (const fn of Array.from(entry.watchers)) fn(outcome);
       if (entry.result !== result || outcome.kind === "done" || outcome.kind === "superseded") return;
       entry.reusable = false;
       if (entry.refs === 0 && entries.get(entry.path) === entry) entries.delete(entry.path);

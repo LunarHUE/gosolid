@@ -283,8 +283,20 @@ export interface RouterProviderProps {
   readonly context?: { readonly [name: string]: unknown } | undefined;
   /** Pass `import.meta.hot` in dev, so a Go server restart reloads the data on screen. */
   readonly hot?: HotEvents | undefined;
-  /** A data load ended with an HTTP status instead of data. Preloads never call it. */
-  readonly onStatus?: (status: number, path: string) => void;
+  /**
+   * A data load a view holds ended with an HTTP status instead of data, such
+   * as a 401 when the session expired. The view still shows the status in
+   * place of the page. Navigations, revalidations, `retry()` and dev server
+   * restarts all report here; preloads never do.
+   */
+  readonly onStatus?: ((status: number, path: string) => void) | undefined;
+  /**
+   * A data load a view holds ended in a redirect frame, such as an expired
+   * session's `/login?next=...`. Defaults to replacing the view's location
+   * with `location`. Pass one to show a sign-in dialog or save a draft first;
+   * the view then stays where it is. It sees the same loads `onStatus` does.
+   */
+  readonly onRedirect?: ((location: string, path: string) => void) | undefined;
   /** How a `<Link>` without `preload` preloads. Defaults to `intent`. */
   readonly defaultPreload?: PreloadMode | undefined;
   /** How long, in milliseconds, the pointer or focus rests on a link before `intent` preloads. Defaults to 50. */
@@ -430,6 +442,7 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
     },
     load,
     onStatus: (status, path) => props.onStatus?.(status, path),
+    redirect: (location, path, history) => (props.onRedirect ? props.onRedirect(location, path) : void history.replace(location)),
     register(view) {
       views.set(view.name, view);
       return () => {
@@ -467,6 +480,8 @@ interface InternalRouter extends Router {
   preloadDelay(): number;
   load(source: RouteModuleSource): RouteModule | Promise<RouteModule>;
   onStatus(status: number, path: string): void;
+  /** Follows a redirect frame of a load `history`'s view holds. */
+  redirect(location: string, path: string, history: RouterHistory): void;
   register(view: InternalView): () => void;
 }
 
@@ -670,11 +685,24 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     );
   }
 
-  function watchResult(id: number, entry: DataCacheEntry, result: Promise<DataLoadResult> | undefined): void {
-    void result?.then((outcome) => {
-      if (id !== navId) return;
-      if (outcome.kind === "redirect") void history.replace(outcome.location);
-      else if (outcome.kind === "status") router.onStatus(outcome.status, entry.path);
+  // A load of `entry` the middleware stopped: follows the redirect, or shows
+  // the status in place of `resolved`'s page.
+  function halt(outcome: DataLoadResult, entry: DataCacheEntry, resolved: ViewState): void {
+    if (outcome.kind === "redirect") router.redirect(outcome.location, entry.path, history);
+    else if (outcome.kind === "status") {
+      router.onStatus(outcome.status, entry.path);
+      commit(stoppedState(resolved, outcome.status), setState);
+    }
+  }
+
+  // The loads of the entry on screen, such as the first one of a page the
+  // server didn't render, a retry or a dev server restart, end the way a
+  // navigation's would.
+  let stopWatch: (() => void) | undefined;
+  function watchEntry(entry: DataCacheEntry | undefined): void {
+    stopWatch?.();
+    stopWatch = entry?.watch((outcome) => {
+      if (current.entry === entry) halt(outcome, entry, current);
     });
   }
 
@@ -748,6 +776,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     current = next;
     stopHydrate?.();
     stopHydrate = hydrateFrom(next);
+    watchEntry(next.entry);
     publish(next);
     set(next);
     if (previous.entry !== undefined && previous.entry !== next.entry) router.cache.release(previous.entry);
@@ -761,8 +790,8 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   const [state, setState] = createSignal<ViewState>(current, { ownedWrite: true });
   const [pending, setPending] = createSignal<HistoryLocation | undefined>(undefined, { ownedWrite: true });
   stopHydrate = hydrateFrom(current);
+  watchEntry(current.entry);
   publish(current);
-  if (initial.entry !== undefined) watchResult(navId, initial.entry, initial.entry.result);
 
   // `quiet` is a revalidation: it doesn't show as a pending navigation.
   async function navigate(location: HistoryLocation, started?: ReturnType<typeof resolve>, quiet = false): Promise<void> {
@@ -770,7 +799,6 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     const id = navId;
     if (!quiet) setPending(location);
     const next = started ?? resolve(location);
-    if (next.entry !== undefined) watchResult(id, next.entry, next.entry.result);
     let resolved: ViewState;
     let stopped: DataLoadResult | undefined;
     try {
@@ -781,11 +809,11 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       throw error;
     }
     if (id === navId) setPending(undefined);
-    // A route the middleware turned away never renders: watchResult follows
-    // a redirect, and a status shows in its place.
+    // A route the middleware turned away never renders: the view follows a
+    // redirect, and a status shows in its place.
     if (id !== navId || stopped !== undefined) {
       if (resolved.entry !== undefined) router.cache.release(resolved.entry);
-      if (id === navId && stopped?.kind === "status") commit(stoppedState(resolved, stopped.status), setState);
+      if (id === navId && stopped !== undefined && next.entry !== undefined) halt(stopped, next.entry, resolved);
       return;
     }
     commit(resolved, setState);
@@ -814,6 +842,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     unlisten();
     unregister();
     stopHydrate?.();
+    stopWatch?.();
     if (current.entry !== undefined) router.cache.release(current.entry);
   });
 
