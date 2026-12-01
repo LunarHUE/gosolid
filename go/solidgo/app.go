@@ -34,6 +34,9 @@ type App struct {
 	logger  *slog.Logger
 	mux     *http.ServeMux
 	assets  assetCache
+	// rootFiles holds the URL paths of the static files the site root
+	// serves from the client directory. New fills it and nothing changes it.
+	rootFiles map[string]bool
 
 	// routes holds the active *Matcher, nil without a routes.json. The dev
 	// reloader swaps it.
@@ -79,7 +82,8 @@ func WithLogger(l *slog.Logger) Option {
 const RoutesFile = "routes.json"
 
 // New returns an App serving client assets from the "client" directory of
-// webFS. webFS may be nil when a dev proxy serves the assets. When webFS has
+// webFS, under /_client/ and, for files outside assets/ such as a favicon
+// that Vite copied from public/, at the site root. webFS may be nil when a dev proxy serves the assets. When webFS has
 // a routes.json at its root, New compiles it with [NewMatcher] and panics if
 // it can't be read or is invalid, since the app can't route without it.
 func New(webFS fs.FS, opts ...Option) *App {
@@ -100,11 +104,12 @@ func New(webFS fs.FS, opts ...Option) *App {
 			panic(fmt.Sprintf("solidgo: %v", err))
 		}
 		a.routes.Store(m)
+		a.rootFiles = rootFiles(webFS, m)
 	}
 	a.mux = http.NewServeMux()
 	a.mux.HandleFunc(ClientPrefix, a.serveAsset)
 	a.mux.HandleFunc(DataPath, a.serveData)
-	a.mux.HandleFunc("/", a.serveRender)
+	a.mux.HandleFunc("/", a.serveRoot)
 	if a.dev != nil {
 		a.dev.start(a)
 	}
@@ -277,7 +282,12 @@ func (a *App) RunMiddleware(ctx context.Context, name string, r *http.Request, r
 //     server, and the App only fetches them itself.
 //   - with a dev proxy (see [WithDevProxy]): Vite's client modules, HMR
 //     WebSocket and /_client/ assets, forwarded to Vite
-//   - /_client/... from webFS's "client" directory, with a strong ETag
+//   - /_client/... from webFS's "client" directory, with a strong ETag per
+//     encoding: a pre-compressed .br or .gz sibling, or gzip made on the
+//     fly, when Accept-Encoding allows it
+//   - GET or HEAD of a file in the "client" directory outside assets/, such
+//     as /favicon.ico or /robots.txt, the same way. A file never hides a
+//     route without params at the same path.
 //   - /_data?path=...: the route's data as an NDJSON stream (see
 //     [DataStreamFrame]), after the route's middleware chain lets it
 //     through

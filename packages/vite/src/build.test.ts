@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { createBuilder } from "vite";
 import { afterEach, describe, expect, it } from "vitest";
-import { environmentsConfig, resolveBuildOptions } from "./build.js";
+import { environmentsConfig, keepGitkeep, resolveBuildOptions } from "./build.js";
 import { solidgo, type SolidGoPluginOptions } from "./index.js";
 
 describe("resolveBuildOptions", () => {
@@ -116,6 +116,36 @@ describe("vite build", () => {
   it("fails when the server bundle imports a Node built-in", async () => {
     const dir = app({ ...files, "src/entry-server.ts": `import { readFileSync } from "node:fs";\nconsole.log(readFileSync);\n` });
     await expect(build(dir)).rejects.toThrow(`imports the Node built-in "node:fs" from src/entry-server.ts`);
+  });
+
+  it("keeps dist/.gitkeep and dist/client/.gitkeep", async () => {
+    const dir = app({ ...files, "dist/.gitkeep": "", "dist/client/.gitkeep": "keep\n", "dist/client/stale.js": "old" });
+    await build(dir);
+    expect(readFileSync(join(dir, "dist/.gitkeep"), "utf8")).toBe("");
+    expect(readFileSync(join(dir, "dist/client/.gitkeep"), "utf8")).toBe("keep\n");
+    // The client folder was still emptied.
+    expect(existsSync(join(dir, "dist/client/stale.js"))).toBe(false);
+    expect(existsSync(join(dir, "dist/ssr.js"))).toBe(true);
+  });
+
+  it("adds no .gitkeep that wasn't there", async () => {
+    const dir = app(files);
+    await build(dir);
+    expect(existsSync(join(dir, "dist/.gitkeep"))).toBe(false);
+    expect(existsSync(join(dir, "dist/client/.gitkeep"))).toBe(false);
+  });
+
+  it("puts back a .gitkeep that emptying outDir deletes", async () => {
+    const dir = app({ "index.html": `<script type="module" src="/src/main.ts"></script>\n`, "src/main.ts": `console.log("hi");\n`, "dist/.gitkeep": "" });
+    const builder = await createBuilder({
+      root: dir,
+      configFile: false,
+      logLevel: "silent",
+      build: { emptyOutDir: true, rolldownOptions: { plugins: [keepGitkeep([])] } },
+    });
+    await builder.buildApp();
+    expect(existsSync(join(dir, "dist/index.html"))).toBe(true);
+    expect(existsSync(join(dir, "dist/.gitkeep"))).toBe(true);
   });
 
   it("builds as before without a server entry", async () => {
