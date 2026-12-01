@@ -673,8 +673,10 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     const errors = target.errors ?? [];
     const loaded = [...layouts, ...errors, target.page].map((source) => router.load(source));
     let entry: DataCacheEntry | undefined;
-    if (found !== undefined) {
-      const { path, layouts: levels } = plan(target, [...loaded.slice(0, layouts.length), ...loaded.slice(-1)], found.params, location.pathname, location.search);
+    // The not-found route loads its layouts' data too: Go streams it for any path.
+    if (found !== undefined || target === router.notFound) {
+      const params = found?.params ?? {};
+      const { path, layouts: levels } = plan(target, [...loaded.slice(0, layouts.length), ...loaded.slice(-1)], params, location.pathname, location.search);
       if (!isServer) {
         // A path the server rendered comes with its data.
         const taken = takeHydrationValue<{ readonly [key: string]: JsonValue }>(dataKey(path));

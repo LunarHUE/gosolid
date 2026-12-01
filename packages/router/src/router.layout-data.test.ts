@@ -209,6 +209,53 @@ describe("layout data", () => {
   });
 });
 
+describe("not-found", () => {
+  it("gives the layouts around the not-found route their data", async () => {
+    const requests: string[] = [];
+    const fetch = vi.fn<(url: string) => Promise<Response>>((url) => {
+      requests.push(new URL(url, "http://x").searchParams.get("path") ?? "");
+      return Promise.resolve(
+        ndjson([
+          { type: "match", buildId: "dev", route: "not-found", params: {} },
+          { type: "data", key: "$layout[0].site", ok: true, data: "Acme" },
+          { type: "done" },
+        ]),
+      );
+    });
+    const site: RouteModule = {
+      default: (props: { readonly data: { readonly site: DataRead<string> }; readonly children?: JSX.Element }) =>
+        el("div", {
+          get children() {
+            return [el("h1", { get children() { return props.data.site.data() ?? props.data.site.status(); } }), props.children];
+          },
+        }),
+      data: { site: { capability: "site.info", input: {} } },
+    };
+    const table: readonly ClientRoute[] = [
+      { id: "/", path: "/", layouts: [site], page: { default: () => el("p", { children: "home" }) } },
+      { id: "not-found", path: "/_not-found", layouts: [site], page: { default: () => el("p", { children: "missing" }) } },
+    ];
+    const container = document.createElement("div");
+    const dispose = render(
+      () =>
+        createComponent(RouterProvider, {
+          routes: table,
+          cache: createSharedDataCache({ fetch }),
+          history: createMemoryHistory(["/nope"]),
+          get children() {
+            return createComponent(RouterView, {});
+          },
+        }),
+      container,
+    );
+    await settle();
+    expect(container.querySelector("h1")?.textContent).toBe("Acme");
+    expect(container.querySelector("p")?.textContent).toBe("missing");
+    expect(requests).toEqual(["/nope"]);
+    dispose();
+  });
+});
+
 describe("search() params", () => {
   it("loads the data again when a param it reads changes, and only then", async () => {
     const app = mount("/orgs/o1/machines?page=1&status=on");
