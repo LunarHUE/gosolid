@@ -4,15 +4,20 @@ The smallest SolidGo app that uses every V1 piece: one Go binary with its Vite b
 
 ## Run it
 
-From the repo root, after `bun install` and `bun run build`:
+After `bun install` at the repo root:
 
 ```sh
 cd examples/basic
 bun run build:app      # solidgo build: gen, vite build, then go build -o bin/server
-./bin/server           # http://127.0.0.1:8080
+bun run start          # runs bin/server on http://127.0.0.1:8080
+bun run dev            # solidgo dev: the same app on http://127.0.0.1:8080, rebuilt on change
 ```
 
-`bin/server` takes `--addr`, `--build-id` (or `BUILD_ID`; the default is a hash of the embedded build) and `--slow`, how long the metrics loader takes (800ms by default). `bun run dev` runs `solidgo dev` instead, with Vite behind the Go server.
+`build` and `dev` build the workspace packages first, since `vite.config.ts` loads the SolidGo plugin from its `dist/`.
+
+In dev, open the Go server's address (8080), not Vite's (5173). Vite sits behind Go, which proxies its paths, and has no page of its own.
+
+`bin/server` takes `--addr`, `--build-id` (or `BUILD_ID`; the default is a hash of the embedded build) and `--slow`, how long the metrics loader takes (800ms by default). Pass them after `--`: `bun run start -- --addr 127.0.0.1:9000`.
 
 Sign in as `ada`, an admin, or `bob`, who isn't.
 

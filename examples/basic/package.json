@@ -4,9 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build",
+    "build": "bun run --cwd ../.. build && vite build",
     "build:app": "go run github.com/lunarhue/solidgo/go/cmd/solidgo build",
-    "dev": "go run github.com/lunarhue/solidgo/go/cmd/solidgo dev",
+    "dev": "bun run --cwd ../.. build && go run github.com/lunarhue/solidgo/go/cmd/solidgo dev",
+    "start": "./bin/server",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
