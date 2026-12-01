@@ -1,10 +1,11 @@
 // Command solidgo is the SolidGo CLI.
 //
-//	solidgo dev      run the Go server against the Vite dev server
 //	solidgo gen      write capabilities.gen.ts from the app's registrations
-//	solidgo build    build the client, the SSR bundle and the Go binary
 //	solidgo version  print the version
 //	solidgo help     print usage
+//
+// Dev supervision lives in the Vite plugin: solidgo({ go: { ... } }) in
+// vite.config.ts builds, runs and restarts the Go server.
 package main
 
 import (
@@ -26,9 +27,7 @@ type command struct {
 
 func commands() []command {
 	return []command{
-		{"dev", "run the Go server against the Vite dev server", runDev},
 		{"gen", "write capabilities.gen.ts from the app's registrations", runGen},
-		{"build", "build the client, the SSR bundle and the Go binary", runBuild},
 		{"version", "print the version", runVersion},
 		{"help", "print usage, or help for one command", runHelp},
 	}

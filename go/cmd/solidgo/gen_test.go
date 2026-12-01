@@ -62,29 +62,24 @@ func TestGenAnalyzeApp(t *testing.T) {
 	}
 }
 
-func TestGenUsesConfig(t *testing.T) {
-	root, err := filepath.Abs(moduleRoot)
+func TestGenDefaults(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join(moduleRoot, appPkg))
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	config := filepath.Join(dir, "conf", "solidgo.yaml")
-	writeFile(t, config, "go:\n  dir: \""+filepath.ToSlash(root)+"\"\n  pkg: ./"+appPkg+"\nweb:\n  dir: ../web\n")
-
-	var stdout, stderr bytes.Buffer
-	if code := gen(t.Context(), []string{"--config", config}, &stdout, &stderr); code != 0 {
-		t.Fatalf("exit code %d, stderr:\n%s", code, stderr.String())
+	t.Chdir(root)
+	opts, code := parseGenFlags(nil, &bytes.Buffer{})
+	if code != -1 {
+		t.Fatalf("exit code %d", code)
 	}
-	out := filepath.Join(dir, "web", "src", "capabilities.gen.ts")
-	if _, err := os.Stat(out); err != nil {
-		t.Errorf("no output at %s: %v", out, err)
+	want := genOptions{goDir: root, pkgDir: root, out: filepath.Join(root, "src", "capabilities.gen.ts"), interval: 300 * time.Millisecond}
+	if !reflect.DeepEqual(opts, want) {
+		t.Errorf("options = %+v, want %+v", opts, want)
 	}
 }
 
 func TestGenErrors(t *testing.T) {
 	dir := t.TempDir()
-	badConfig := filepath.Join(dir, "bad.yaml")
-	writeFile(t, badConfig, "web:\n  vite_port: x\n")
 	out := filepath.Join(dir, "out.ts")
 	tests := []struct {
 		name   string
@@ -93,10 +88,10 @@ func TestGenErrors(t *testing.T) {
 		stderr string
 	}{
 		{"not a package", []string{"--dir", dir, "--out", out}, 1, "solidgo gen: analyze "},
-		{"missing config", []string{"--config", filepath.Join(dir, "nope.yaml")}, 1, "nope.yaml"},
-		{"bad config", []string{"--config", badConfig}, 1, "bad.yaml:2: web.vite_port"},
 		{"pattern", []string{"--pkg", "./...", "--out", out}, 2, "must be one directory"},
 		{"bad interval", []string{"--interval", "0s"}, 2, "--interval must be positive"},
+		{"extra arg", []string{"x"}, 2, `unexpected argument "x"`},
+		{"bad flag", []string{"--config", "solidgo.yaml"}, 2, "flag provided but not defined"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -129,11 +124,11 @@ func TestScanSources(t *testing.T) {
 	for _, f := range []string{
 		"main.go", "main_test.go", "sub/x.go", "sub/README.md",
 		"node_modules/pkg/y.go", ".git/z.go", ".solidgo/a.go", "dist/b.go",
-		"templates/page.tmpl", "web/src/capabilities.gen.ts",
+		"templates/page.tmpl", "src/capabilities.gen.ts",
 	} {
 		writeFile(t, filepath.Join(root, filepath.FromSlash(f)), "x")
 	}
-	files, err := scanSources(root, []string{"templates/**/*.tmpl", "**/*.ts"}, filepath.Join(root, "web", "src", "capabilities.gen.ts"))
+	files, err := scanSources(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,12 +137,22 @@ func TestScanSources(t *testing.T) {
 		got = append(got, f)
 	}
 	slices.Sort(got)
-	want := []string{"main.go", "sub/x.go", "templates/page.tmpl"}
+	want := []string{"main.go", "sub/x.go"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("scanned %v, want %v", got, want)
 	}
-	if _, err := scanSources(filepath.Join(root, "missing"), nil, ""); err == nil {
+	if _, err := scanSources(filepath.Join(root, "missing")); err == nil {
 		t.Error("no error for a missing root")
+	}
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 

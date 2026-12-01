@@ -17,18 +17,17 @@ func TestRun(t *testing.T) {
 		{"no args", nil, 2, "", "Usage: solidgo"},
 		{"help", []string{"help"}, 0, "Usage: solidgo", ""},
 		{"--help", []string{"--help"}, 0, "Usage: solidgo", ""},
-		{"help dev", []string{"help", "dev"}, 0, "solidgo dev: run the Go server", ""},
+		{"help gen", []string{"help", "gen"}, 0, "solidgo gen: write capabilities.gen.ts", ""},
+		{"help dev is gone", []string{"help", "dev"}, 2, "", `unknown command "dev"`},
 		{"help unknown", []string{"help", "nope"}, 2, "", `unknown command "nope"`},
 		{"help too many", []string{"help", "a", "b"}, 2, "", "usage: solidgo help"},
 		{"version", []string{"version"}, 0, "solidgo ", ""},
 		{"--version", []string{"--version"}, 0, "solidgo ", ""},
 		{"version extra", []string{"version", "x"}, 2, "", "usage: solidgo version"},
-		{"dev extra arg", []string{"dev", "x"}, 2, "", `unexpected argument "x"`},
-		{"dev bad flag", []string{"dev", "--nope"}, 2, "", "flag provided but not defined"},
+		{"dev is gone", []string{"dev"}, 2, "", `unknown command "dev"`},
 		{"gen extra arg", []string{"gen", "x"}, 2, "", `unexpected argument "x"`},
 		{"gen bad flag", []string{"gen", "--nope"}, 2, "", "flag provided but not defined"},
-		{"build extra arg", []string{"build", "x"}, 2, "", `unexpected argument "x"`},
-		{"build bad flag", []string{"build", "--nope"}, 2, "", "flag provided but not defined"},
+		{"build is gone", []string{"build"}, 2, "", `unknown command "build"`},
 		{"unknown", []string{"frob"}, 2, "", `unknown command "frob"`},
 	}
 	for _, tt := range tests {
@@ -55,6 +54,18 @@ func TestUsageListsEveryCommand(t *testing.T) {
 		if !strings.Contains(b.String(), "  "+c.name+" ") {
 			t.Errorf("usage is missing %q:\n%s", c.name, b.String())
 		}
+	}
+}
+
+func TestUsageListsOnlyGen(t *testing.T) {
+	var b bytes.Buffer
+	usage(&b)
+	var names []string
+	for _, c := range commands() {
+		names = append(names, c.name)
+	}
+	if got := strings.Join(names, " "); got != "gen version help" {
+		t.Errorf("commands = %q, want gen, version and help", got)
 	}
 }
 
