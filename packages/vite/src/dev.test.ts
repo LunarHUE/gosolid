@@ -10,15 +10,21 @@ import {
   codegenWatch,
   createCodegenRunner,
   DEV_CONSOLE_ID,
+  DEV_STYLES_ID,
   devConsoleModule,
+  devStylesModule,
   globToRegExp,
   goServerProxy,
   browserLogHandler,
   installDevConsole,
+  installDevStyles,
   SERVER_RESTARTED_EVENT,
   SOURCE_CHANGED_EVENT,
   type DevConsoleEvent,
   type DevConsoleScope,
+  type DevStylesDocument,
+  type DevStylesElement,
+  type DevStylesObserver,
   type RunCommand,
 } from "./dev.js";
 import { solidgo, type SolidGoPluginOptions } from "./index.js";
@@ -556,7 +562,9 @@ describe("dev console injection", () => {
       // The way a browser loads them.
       const get = async (path: string): Promise<string> => (await fetch(`http://127.0.0.1:${address.port}${path}`)).text();
       const entryModule = await get("/src/entry-client.ts");
-      expect(entryModule).toMatch(/^import "\/@id\/__x00__virtual:solidgo\/dev-console";\s*console\.log\("hi"\);/);
+      expect(entryModule).toMatch(
+        /^import "\/@id\/__x00__virtual:solidgo\/dev-styles";\s*import "\/@id\/__x00__virtual:solidgo\/dev-console";\s*console\.log\("hi"\);/,
+      );
       expect(await get("/src/other.ts")).not.toContain(DEV_CONSOLE_ID);
       const virtual = await get(`/@id/__x00__${DEV_CONSOLE_ID}`);
       expect(virtual).toContain('"errors"');
@@ -574,6 +582,7 @@ describe("dev console injection", () => {
     try {
       const entryModule = await server.environments.client.transformRequest("/src/entry-client.ts");
       expect(entryModule?.code).not.toContain(DEV_CONSOLE_ID);
+      expect(entryModule?.code).toContain(DEV_STYLES_ID);
     } finally {
       await server.close();
     }
@@ -595,6 +604,99 @@ describe("dev console injection", () => {
       const code = readFileSync(join(out, file), "utf8");
       expect(code).not.toContain("solidgo.devConsole");
       expect(code).not.toContain(CLIENT_LOG_EVENT);
+      expect(code).not.toContain("data-vite-dev-id");
     }
+  });
+});
+
+// A <head> with links and Vite's injected styles, for installDevStyles.
+function fakeHead(links: readonly string[], styles: readonly string[] = []) {
+  const head: { tag: string; attrs: Record<string, string> }[] = [
+    ...links.map((href) => ({ tag: "link", attrs: { rel: "stylesheet", href } })),
+    ...styles.map((id) => ({ tag: "style", attrs: { "data-vite-dev-id": id } })),
+  ];
+  const element = (node: { tag: string; attrs: Record<string, string> }): DevStylesElement => ({
+    getAttribute: (name) => node.attrs[name] ?? null,
+    remove: () => {
+      head.splice(head.indexOf(node), 1);
+    },
+  });
+  const doc: DevStylesDocument = {
+    head: "head",
+    querySelectorAll(selector) {
+      if (selector === "style[data-vite-dev-id]") return head.filter((node) => node.tag === "style").map(element);
+      if (selector === 'link[rel="stylesheet"][href$="?direct"]') {
+        return head.filter((node) => node.tag === "link" && node.attrs.rel === "stylesheet" && (node.attrs.href ?? "").endsWith("?direct")).map(element);
+      }
+      throw new Error(`unexpected selector ${selector}`);
+    },
+  };
+  const observers: { callback: () => void; target: unknown; connected: boolean }[] = [];
+  const Observer: DevStylesObserver = class {
+    readonly entry: { callback: () => void; target: unknown; connected: boolean };
+    constructor(callback: () => void) {
+      this.entry = { callback, target: undefined, connected: false };
+      observers.push(this.entry);
+    }
+    observe = (target: unknown): void => {
+      this.entry.target = target;
+      this.entry.connected = true;
+    };
+    disconnect = (): void => {
+      this.entry.connected = false;
+    };
+  };
+  return {
+    doc,
+    Observer,
+    observers,
+    hrefs: () => head.filter((node) => node.tag === "link").map((node) => node.attrs.href),
+    inject(id: string) {
+      head.push({ tag: "style", attrs: { "data-vite-dev-id": id } });
+      for (const observer of observers) if (observer.connected) observer.callback();
+    },
+  };
+}
+
+describe("dev styles", () => {
+  it("removes a ?direct link once Vite injects the same stylesheet", () => {
+    const head = fakeHead(["/src/app.css?direct", "/src/routes/home.css?direct", "/brand.css", "/@fs/repo/ui/ui.css?direct"]);
+    installDevStyles("/app", head.doc, head.Observer);
+    expect(head.observers.map((observer) => [observer.target, observer.connected])).toEqual([["head", true]]);
+
+    head.inject("/app/src/app.css");
+    expect(head.hrefs()).toEqual(["/src/routes/home.css?direct", "/brand.css", "/@fs/repo/ui/ui.css?direct"]);
+    head.inject("/app/src/other.css");
+    head.inject("/repo/ui/ui.css");
+    head.inject("/app/src/routes/home.css");
+    // Links without ?direct aren't the dev server's.
+    expect(head.hrefs()).toEqual(["/brand.css"]);
+    expect(head.observers[0]?.connected).toBe(false);
+  });
+
+  it("removes what is already injected and watches nothing when no link is left", () => {
+    const head = fakeHead(["/src/app.css?direct", "https://cdn.example/x.css?direct"], ["/app/src/app.css"]);
+    installDevStyles("/app", head.doc, head.Observer);
+    expect(head.hrefs()).toEqual(["https://cdn.example/x.css?direct"]);
+    expect(head.observers).toEqual([]);
+  });
+
+  it("maps a Windows /@fs/ path to Vite's id", () => {
+    const head = fakeHead(["/@fs/C:/repo/ui.css?direct"], ["C:/repo/ui.css"]);
+    installDevStyles("C:/app", head.doc, head.Observer);
+    expect(head.hrefs()).toEqual([]);
+  });
+
+  it("does nothing without a document", () => {
+    expect(() => installDevStyles("/app", undefined, undefined)).not.toThrow();
+  });
+
+  it("ships as source that runs on its own", () => {
+    const head = fakeHead(["/src/app.css?direct"], ["/app/src/app.css"]);
+    const source = devStylesModule("/app");
+    expect(source).toContain(JSON.stringify("/app"));
+    // oxlint-disable-next-line typescript/no-implied-eval
+    new Function("globalThis", source)({ document: head.doc, MutationObserver: head.Observer });
+    expect(head.hrefs()).toEqual([]);
   });
 });

@@ -63,9 +63,10 @@ describe("routesModule with page.client", () => {
 });
 
 describe("entry modules", () => {
-  it("hydrates with the routes and app.tsx, and the dev console in dev", () => {
-    expect(entryClientModule({ app: "/app/src/app.tsx" }, "virtual:solidgo/dev-console")).toBe(
+  it("hydrates with the routes and app.tsx, and the dev modules in dev", () => {
+    expect(entryClientModule({ app: "/app/src/app.tsx" }, ["virtual:solidgo/dev-styles", "virtual:solidgo/dev-console"])).toBe(
       [
+        `import "virtual:solidgo/dev-styles";`,
         `import "virtual:solidgo/dev-console";`,
         `import { hydrateApp } from "@lunarhue/solidgo/client";`,
         `import { routes } from "virtual:solidgo/routes";`,
@@ -74,7 +75,7 @@ describe("entry modules", () => {
         "",
       ].join("\n"),
     );
-    expect(entryClientModule({}, undefined)).toContain(`hydrateApp({ routes, hot: import.meta.hot });`);
+    expect(entryClientModule({})).toContain(`hydrateApp({ routes, hot: import.meta.hot });`);
   });
 
   it("renders root.tsx and app.tsx when they exist", () => {

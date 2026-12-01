@@ -108,10 +108,10 @@ export interface AppModules {
   readonly app?: string | undefined;
 }
 
-/** The source of `virtual:solidgo/entry-client.tsx`. `devConsole` adds the dev console import. */
-export function entryClientModule(modules: AppModules, devConsole: string | undefined): string {
+/** The source of `virtual:solidgo/entry-client.tsx`. `devImports` are the dev-only modules it imports first. */
+export function entryClientModule(modules: AppModules, devImports: readonly string[] = []): string {
   return [
-    ...(devConsole === undefined ? [] : [`import ${JSON.stringify(devConsole)};`]),
+    ...devImports.map((module) => `import ${JSON.stringify(module)};`),
     `import { hydrateApp } from "@lunarhue/solidgo/client";`,
     `import { routes } from ${JSON.stringify(ROUTES_ID)};`,
     ...(modules.app === undefined ? [] : [`import App from ${JSON.stringify(modules.app)};`]),

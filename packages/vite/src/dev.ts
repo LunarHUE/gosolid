@@ -291,6 +291,72 @@ export function devConsoleModule(mode: true | "errors"): string {
   return `(${installDevConsole.toString()})(import.meta.hot, ${JSON.stringify(mode)}, globalThis);\n`;
 }
 
+/** The id the client entry imports the dev stylesheet handoff module by. */
+export const DEV_STYLES_ID = "virtual:solidgo/dev-styles";
+
+/** An element `installDevStyles` reads or removes. */
+export interface DevStylesElement {
+  readonly getAttribute: (name: string) => string | null;
+  readonly remove: () => void;
+}
+
+/** What `installDevStyles` reads and changes: `document` in the browser. */
+export interface DevStylesDocument {
+  readonly head: unknown;
+  readonly querySelectorAll: (selector: string) => Iterable<DevStylesElement>;
+}
+
+/** `MutationObserver`, as far as `installDevStyles` uses it. */
+export type DevStylesObserver = new (callback: () => void) => {
+  readonly observe: (target: unknown, options: { childList: boolean }) => void;
+  readonly disconnect: () => void;
+};
+
+/**
+ * Runs in the browser. The server render links each stylesheet as
+ * `<url>?direct` so the first paint is styled; once Vite's own
+ * `<style data-vite-dev-id>` for the same file is in `<head>`, this removes
+ * the link, so CSS hot updates aren't fighting a stale copy. Links without
+ * `?direct`, or whose file Vite never injects, stay. It watches `<head>` until
+ * no `?direct` link is left. `root` is the Vite root, which Vite's ids start
+ * with. It is sent to the browser as source text, so it must not reference
+ * anything outside itself.
+ */
+export function installDevStyles(root: string, doc: DevStylesDocument | undefined, Observer: DevStylesObserver | undefined): void {
+  if (doc === undefined) return;
+  const idOf = (href: string): string | undefined => {
+    if (!href.startsWith("/") || !href.endsWith("?direct")) return undefined;
+    const path = href.slice(0, -"?direct".length);
+    if (!path.startsWith("/@fs/")) return root + path;
+    const file = path.slice("/@fs".length);
+    // /@fs/C:/app/x.css names C:/app/x.css.
+    return /^\/[A-Za-z]:\//.test(file) ? file.slice(1) : file;
+  };
+  // Removes the links Vite has taken over and counts the rest.
+  const sweep = (): number => {
+    const injected = new Set<string | null>();
+    for (const style of doc.querySelectorAll("style[data-vite-dev-id]")) injected.add(style.getAttribute("data-vite-dev-id"));
+    let left = 0;
+    for (const link of doc.querySelectorAll('link[rel="stylesheet"][href$="?direct"]')) {
+      const id = idOf(link.getAttribute("href") ?? "");
+      if (id === undefined) continue;
+      if (injected.has(id)) link.remove();
+      else left += 1;
+    }
+    return left;
+  };
+  if (sweep() === 0 || Observer === undefined) return;
+  const observer = new Observer(() => {
+    if (sweep() === 0) observer.disconnect();
+  });
+  observer.observe(doc.head, { childList: true });
+}
+
+/** The source of `virtual:solidgo/dev-styles` for the Vite root `root`. */
+export function devStylesModule(root: string): string {
+  return `(${installDevStyles.toString()})(${JSON.stringify(root)}, globalThis.document, globalThis.MutationObserver);\n`;
+}
+
 /**
  * A handler for `solidgo:client-log` that prints each message, formatted
  * with `formatBrowserLog`, through `logger`. Malformed messages are dropped.
