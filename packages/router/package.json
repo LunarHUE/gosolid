@@ -42,6 +42,7 @@
     "@solidjs/vite-plugin": "catalog:",
     "@solidjs/web": "catalog:",
     "@types/node": "catalog:",
+    "jsdom": "catalog:",
     "solid-js": "catalog:",
     "valibot": "catalog:"
   },
@@ -59,7 +60,7 @@
       "name": ".",
       "path": "dist/index.js",
       "import": "*",
-      "limit": "1 kB"
+      "limit": "2.5 kB"
     }
   ]
 }
