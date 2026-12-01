@@ -77,10 +77,19 @@ type Runtime interface {
 
 ### Registering Capabilities & Middlewares
 ```go
-app := solidgo.New(webFS,
-    solidgo.WithBuildID(buildID),
+//go:embed all:dist
+var dist embed.FS
+
+app, err := solidgo.New(
+    solidgo.WithDist(dist),                         // routes.json, ssr.js, client/
     solidgo.WithDevProxy(os.Getenv("SOLIDGO_DEV")), // e.g. http://localhost:5173
+    solidgo.WithRuntimeFactory(quickjs.Factory(quickjs.Config{})),
+    solidgo.WithLogger(solidgo.LoggerConfig{SetDefault: true}),
 )
+if err != nil {
+    log.Fatal(err)
+}
+defer app.Close()
 
 // 1. Middleware (deterministic Go auth/RBAC/tenant, runs on SSR + /_data).
 //    Routes opt in by name through `meta`: `meta: { auth: { session: "required" } }`
@@ -125,7 +134,8 @@ mux.Handle("/", app)
 
 - **Registration:** `Handle` and `Use` panic on an invalid or duplicate name, like `http.ServeMux.Handle`. `Endpoint` (`*Loader`, `*Capability`) and `Interceptor` (`*Middleware`) are sealed interfaces, so only the `New*` constructors produce them.
 - **Stopping a request:** a middleware returns `(c, nil)` to continue, or an error. `solidgo.Redirect(path)` (same-origin path only), `solidgo.ExternalRedirect(url)` (absolute `http`/`https`, no userinfo) and `solidgo.Status(code)` (4xx/5xx) return `*RedirectError` / `*StatusError`; an unsafe target or code yields an error wrapping `ErrBadRedirect` / `ErrBadStatus` instead, which fails the request. The framework re-checks hand-built `RedirectError`/`StatusError` values too. Any other error is a failure the client sees only as a safe error code.
-- **Options:** `WithBuildID`, `WithDevProxy`, `WithRuntime`, `WithLimits`, and `WithLogger` (defaults to `slog.Default()`; logs errors the client never sees, such as a failed render).
+- **Startup:** `New` returns `(*App, error)`. A bad option, an invalid `routes.json` or a runtime factory that fails makes it return an error, so a misconfigured server stops at startup instead of failing its first request. `app.Close()` closes the runtime the factory built.
+- **Options:** `WithDist` (the `vite build` output, at the FS root or under `dist/`; ignored in dev), `WithDevProxy`, `WithRuntimeFactory` (called once with `ssr.js` in production, and with each new dev bundle in dev; never at startup in dev), `WithRuntime` (an engine the app doesn't own), `WithBuildID` (default: `"dev"` in dev, otherwise the first 12 hex digits of a SHA-256 over every file in the build), `WithLimits`, `WithRequestObserver`, `WithRequestLog`, and `WithLogger(LoggerConfig{Handler, SetDefault, DisableRequestLogs})`. In dev the logger writes through `NewDevHandler` on stderr, fanned out to `Handler` when set; in production it uses `Handler`, or `slog.Default()`'s handler. It logs errors the client never sees, such as a failed render, and the request log, which `WithLogger` turns on. `app.Logger()` returns it.
 
 ---
 
