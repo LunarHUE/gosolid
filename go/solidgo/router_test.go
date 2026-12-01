@@ -387,7 +387,7 @@ func TestViewsLimit(t *testing.T) {
 	}
 
 	rt := &countingRuntime{}
-	app := solidgo.New(nil, solidgo.WithRuntime(rt))
+	app := mustNew(t, solidgo.WithRuntime(rt))
 	app.ResolveViews(func(*http.Request) []solidgo.ViewRequest { return many })
 	if rec := serve(t, app, http.MethodGet, "/"); rec.Code != http.StatusBadRequest {
 		t.Errorf("100 views = %d", rec.Code)
@@ -401,7 +401,7 @@ func TestDefaultViewKeepsEscaping(t *testing.T) {
 	// The default view must carry the escaped path so a literal %25 is not
 	// unescaped twice on its way to the matcher.
 	rt := &fakeRuntime{}
-	app := solidgo.New(nil, solidgo.WithRuntime(rt))
+	app := mustNew(t, solidgo.WithRuntime(rt))
 	if rec := serve(t, app, http.MethodGet, "/machines/100%25"); rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
 	}
@@ -419,11 +419,11 @@ func TestNewLoadsRoutesFromWebFS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if solidgo.New(fstest.MapFS{"routes.json": {Data: b}}) == nil {
+	if mustNew(t, solidgo.WithDist(fstest.MapFS{"routes.json": {Data: b}})) == nil {
 		t.Fatal("New returned nil")
 	}
 	// No routes.json is fine: the app just has no routes.
-	if solidgo.New(fstest.MapFS{"client/x.js": {Data: []byte("x")}}) == nil {
+	if mustNew(t, solidgo.WithDist(fstest.MapFS{"client/x.js": {Data: []byte("x")}})) == nil {
 		t.Fatal("New returned nil")
 	}
 
@@ -433,13 +433,8 @@ func TestNewLoadsRoutesFromWebFS(t *testing.T) {
 		"conflict":      `{"version":1,"routes":[{"id":"a","path":"/x","params":[],"module":"a","layouts":[],"meta":{},"data":{}},{"id":"b","path":"/x","params":[],"module":"b","layouts":[],"meta":{},"data":{}}]}`,
 		"unknown field": `{"version":1,"routes":[],"extra":1}`,
 	} {
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("%s: New did not panic", name)
-				}
-			}()
-			solidgo.New(fstest.MapFS{"routes.json": {Data: []byte(data)}})
-		}()
+		if _, err := solidgo.New(solidgo.WithDist(fstest.MapFS{"routes.json": {Data: []byte(data)}})); err == nil {
+			t.Errorf("%s: New returned no error", name)
+		}
 	}
 }

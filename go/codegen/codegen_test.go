@@ -71,7 +71,10 @@ type TenantCtx struct {
 }
 
 func testApp() *solidgo.App {
-	app := solidgo.New(nil)
+	app, err := solidgo.New()
+	if err != nil {
+		panic(err)
+	}
 	app.Handle("machine.get", solidgo.NewLoader(func(context.Context, MachineInput) (Machine, error) {
 		return Machine{internal: "x"}, nil
 	}))
@@ -132,7 +135,11 @@ func TestGenerateStable(t *testing.T) {
 }
 
 func TestGenerateEmpty(t *testing.T) {
-	got, err := codegen.Generate(solidgo.New(nil))
+	app, err := solidgo.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := codegen.Generate(app)
 	if err != nil {
 		t.Fatal(err)
 	}

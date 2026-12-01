@@ -41,7 +41,7 @@ func TestMiddlewareChainOrderAndContext(t *testing.T) {
 		return prev + "|page:" + r.PathValue("org") + "/" + r.PathValue("id"), nil
 	})
 
-	app := solidgo.New(nil)
+	app := mustNew(t)
 	app.Use("zouter", outer) // sorts last alphabetically but runs first
 	app.Use("group", group)
 	app.Use("apage", page)
@@ -90,7 +90,7 @@ func TestMiddlewareChainOrderAndContext(t *testing.T) {
 }
 
 func TestMiddlewareChainEmptyMeta(t *testing.T) {
-	app := solidgo.New(nil)
+	app := mustNew(t)
 	match, _, err := mustMatcher(t, manifest(route("index", "/"))).Match("/")
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +164,7 @@ func TestMiddlewareChainShortCircuits(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			afterRan := false
-			app := solidgo.New(nil)
+			app := mustNew(t)
 			app.Use("guard", guardMW)
 			app.Use("after", solidgo.NewMiddleware(func(context.Context, *http.Request, struct{}) (string, error) {
 				afterRan = true
@@ -223,7 +223,7 @@ func TestAllowClientMeta(t *testing.T) {
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/machines/m1", http.NoBody)
 	r.Header.Set("X-User", "ann")
 
-	app := solidgo.New(nil)
+	app := mustNew(t)
 	app.Use("auth", authMW)
 	if _, err := app.RunMiddlewareChain(t.Context(), r, match("/machines/m1")); !isUnknown(err) {
 		t.Errorf("peek before AllowClientMeta: %v", err)
@@ -292,10 +292,7 @@ const chainRoutes = `{"version":1,"routes":[
 func TestColdLoadMiddleware(t *testing.T) {
 	var logs bytes.Buffer
 	rt := &chainRuntime{}
-	app := solidgo.New(fstest.MapFS{"routes.json": {Data: []byte(chainRoutes)}},
-		solidgo.WithRuntime(rt),
-		solidgo.WithLogger(slog.New(slog.NewTextHandler(&logs, nil))),
-	)
+	app := mustNew(t, solidgo.WithDist(fstest.MapFS{"routes.json": {Data: []byte(chainRoutes)}}), solidgo.WithRuntime(rt), solidgo.WithLogger(solidgo.LoggerConfig{Handler: slog.NewTextHandler(&logs, nil)}))
 	app.Use("auth", authMW)
 	app.Use("guard", guardMW)
 	app.AllowClientMeta("peek")
@@ -372,7 +369,7 @@ func TestColdLoadMiddleware(t *testing.T) {
 
 func TestColdLoadMiddlewarePerView(t *testing.T) {
 	rt := &chainRuntime{}
-	app := solidgo.New(fstest.MapFS{"routes.json": {Data: []byte(chainRoutes)}}, solidgo.WithRuntime(rt))
+	app := mustNew(t, solidgo.WithDist(fstest.MapFS{"routes.json": {Data: []byte(chainRoutes)}}), solidgo.WithRuntime(rt))
 	app.Use("auth", authMW)
 	app.Use("guard", guardMW)
 	app.AllowClientMeta("peek")

@@ -78,10 +78,10 @@ func newTelemetryApp(t *testing.T, opts ...solidgo.Option) *solidgo.App {
 		"client/client.js": {Data: []byte("console.log(1)")},
 	}
 	opts = append([]solidgo.Option{
-		solidgo.WithLogger(slog.New(slog.DiscardHandler)),
+		solidgo.WithLogger(solidgo.LoggerConfig{Handler: slog.DiscardHandler}),
 		solidgo.WithRuntime(streamRuntime{wait: 5 * time.Millisecond}),
 	}, opts...)
-	app := solidgo.New(webFS, opts...)
+	app := mustNew(t, append([]solidgo.Option{solidgo.WithDist(webFS)}, opts...)...)
 	app.Use("auth", authMW)
 	app.Handle("machine.get", solidgo.NewLoader(func(_ context.Context, in machineInput) (machine, error) {
 		time.Sleep(time.Millisecond)
@@ -240,7 +240,7 @@ func TestLogMiddleware(t *testing.T) {
 
 func TestRequestLogJSON(t *testing.T) {
 	var buf bytes.Buffer
-	app := newTelemetryApp(t, solidgo.WithLogger(slog.New(slog.NewJSONHandler(&buf, nil))), solidgo.WithRequestLog(true))
+	app := newTelemetryApp(t, solidgo.WithLogger(solidgo.LoggerConfig{Handler: slog.NewJSONHandler(&buf, nil)}), solidgo.WithRequestLog(true))
 	tget(t, app, "/_data?path=/admin", "")
 	line := buf.String()
 	if strings.Count(line, "\n") != 1 || strings.Contains(line, "\x1b") {
@@ -260,12 +260,51 @@ func TestRequestLogJSON(t *testing.T) {
 	}
 }
 
-func TestRequestLogOffByDefault(t *testing.T) {
+func TestRequestLogWithLogger(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts func(h slog.Handler) []solidgo.Option
+		want bool
+	}{
+		{"on by default", func(h slog.Handler) []solidgo.Option {
+			return []solidgo.Option{solidgo.WithLogger(solidgo.LoggerConfig{Handler: h})}
+		}, true},
+		{"DisableRequestLogs", func(h slog.Handler) []solidgo.Option {
+			return []solidgo.Option{solidgo.WithLogger(solidgo.LoggerConfig{Handler: h, DisableRequestLogs: true})}
+		}, false},
+		{"WithRequestLog wins", func(h slog.Handler) []solidgo.Option {
+			return []solidgo.Option{solidgo.WithRequestLog(false), solidgo.WithLogger(solidgo.LoggerConfig{Handler: h})}
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			var rec recorder
+			opts := append(tc.opts(slog.NewTextHandler(&buf, nil)), solidgo.WithRequestObserver(rec.observe))
+			app := newTelemetryApp(t, opts...)
+			tget(t, app, "/machines/m1", "ada")
+			if got := strings.Contains(buf.String(), "msg=request"); got != tc.want {
+				t.Errorf("request logged = %v, want %v: %q", got, tc.want, buf.String())
+			}
+			// The request log runs next to observers, not instead of them.
+			if ev := rec.only(t); ev.Path != "/machines/m1" {
+				t.Errorf("observer got %+v", ev)
+			}
+		})
+	}
+}
+
+func TestLogger(t *testing.T) {
+	if mustNew(t).Logger() != slog.Default() {
+		t.Error("Logger() without WithLogger is not slog.Default()")
+	}
 	var buf bytes.Buffer
-	app := newTelemetryApp(t, solidgo.WithLogger(slog.New(slog.NewTextHandler(&buf, nil))))
-	tget(t, app, "/machines/m1", "ada")
-	if buf.Len() != 0 {
-		t.Errorf("logged %q", buf.String())
+	app := mustNew(t, solidgo.WithLogger(solidgo.LoggerConfig{Handler: slog.NewTextHandler(&buf, nil)}))
+	app.Logger().Info("hello")
+	if !strings.Contains(buf.String(), "msg=hello") {
+		t.Errorf("Logger() wrote %q", buf.String())
+	}
+	if (*solidgo.App)(nil).Logger() != slog.Default() {
+		t.Error("nil App's Logger() is not slog.Default()")
 	}
 }
 
@@ -274,7 +313,7 @@ func TestRequestLogOffByDefault(t *testing.T) {
 func devLog(t *testing.T, opts solidgo.DevLogOptions, target, user string) string {
 	t.Helper()
 	var buf bytes.Buffer
-	app := newTelemetryApp(t, solidgo.WithLogger(slog.New(solidgo.NewDevHandler(&buf, opts))), solidgo.WithRequestLog(true))
+	app := newTelemetryApp(t, solidgo.WithLogger(solidgo.LoggerConfig{Handler: solidgo.NewDevHandler(&buf, opts)}), solidgo.WithRequestLog(true))
 	tget(t, app, target, user)
 	return buf.String()
 }

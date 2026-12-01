@@ -73,11 +73,10 @@ type DevLogOptions struct {
 // records instead, which is what the Vite plugin expects from a Go server
 // it runs.
 //
-// In dev mode, an App with no [WithLogger] logs through NewDevHandler on
-// os.Stderr when stderr is a terminal or SOLIDGO_LOG_FORMAT is json. To
-// send the app's own slog calls the same way, use
-//
-//	slog.SetDefault(slog.New(solidgo.NewDevHandler(os.Stderr, solidgo.DevLogOptions{})))
+// In dev mode, an App with [WithLogger] logs through NewDevHandler on
+// os.Stderr, and one without does too when stderr is a terminal or
+// SOLIDGO_LOG_FORMAT is json. To send the app's own slog calls the same
+// way, set [LoggerConfig.SetDefault].
 func NewDevHandler(w io.Writer, opts DevLogOptions) slog.Handler {
 	if os.Getenv("SOLIDGO_LOG_FORMAT") == "json" {
 		opts.JSON = true

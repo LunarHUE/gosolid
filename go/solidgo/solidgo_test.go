@@ -53,9 +53,19 @@ var authMW = solidgo.NewMiddleware(func(_ context.Context, r *http.Request, rule
 	}
 })
 
+// mustNew returns solidgo.New(opts...) and fails t on an error.
+func mustNew(t testing.TB, opts ...solidgo.Option) *solidgo.App {
+	t.Helper()
+	app, err := solidgo.New(opts...)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return app
+}
+
 func newTestApp(t *testing.T, opts ...solidgo.Option) *solidgo.App {
 	t.Helper()
-	app := solidgo.New(nil, opts...)
+	app := mustNew(t, opts...)
 	app.Handle("machine.get", solidgo.NewLoader(func(_ context.Context, in machineInput) (machine, error) {
 		if in.ID == "missing" {
 			return machine{}, errors.New("no such machine")
@@ -220,7 +230,7 @@ func TestMiddlewareErrors(t *testing.T) {
 		"wrapped-good-status":  fmt.Errorf("x: %w", solidgo.Status(http.StatusTeapot)),
 		"wrapped-external-idp": fmt.Errorf("x: %w", solidgo.ExternalRedirect("https://idp.example.com/auth")),
 	}
-	app := solidgo.New(nil)
+	app := mustNew(t)
 	for name, err := range mws {
 		app.Use(name, solidgo.NewMiddleware(func(context.Context, *http.Request, struct{}) (int, error) { return 0, err }))
 	}
@@ -310,7 +320,6 @@ func TestRegistrationPanics(t *testing.T) {
 		"nil no-input func":       func() { solidgo.NewLoaderNoInput[int](nil) },
 		"nil capability func":     func() { solidgo.NewCapability[struct{}](nil) },
 		"nil middleware func":     func() { solidgo.NewMiddleware[struct{}, int](nil) },
-		"bad dev proxy":           func() { solidgo.New(nil, solidgo.WithDevProxy("localhost:5173")) },
 	}
 	for name, fn := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -343,7 +352,7 @@ func TestIntrospection(t *testing.T) {
 }
 
 func TestViews(t *testing.T) {
-	app := solidgo.New(nil)
+	app := mustNew(t)
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/machines/m1?p=/peek/x", http.NoBody)
 	if got := app.Views(r); len(got) != 1 || got[0] != (solidgo.ViewRequest{Name: "page", Path: "/machines/m1"}) {
 		t.Errorf("default Views = %+v", got)
@@ -420,7 +429,7 @@ func TestHandlerRender(t *testing.T) {
 
 func TestHandlerRenderError(t *testing.T) {
 	// Nothing written yet: the error becomes a 500.
-	app := solidgo.New(nil, solidgo.WithRuntime(&fakeRuntime{err: errors.New("boom")}))
+	app := mustNew(t, solidgo.WithRuntime(&fakeRuntime{err: errors.New("boom")}))
 	if rec := serve(t, app, http.MethodGet, "/"); rec.Code != http.StatusInternalServerError {
 		t.Errorf("code = %d", rec.Code)
 	}
@@ -434,8 +443,7 @@ func TestHandlerRenderError(t *testing.T) {
 
 func TestRenderErrorLogged(t *testing.T) {
 	var buf bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&buf, nil))
-	app := solidgo.New(nil, solidgo.WithLogger(logger), solidgo.WithRuntime(&fakeRuntime{err: errors.New("engine exploded")}))
+	app := mustNew(t, solidgo.WithLogger(solidgo.LoggerConfig{Handler: slog.NewTextHandler(&buf, nil)}), solidgo.WithRuntime(&fakeRuntime{err: errors.New("engine exploded")}))
 	if rec := serve(t, app, http.MethodGet, "/x"); rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "exploded") {
 		t.Errorf("response = %d %q", rec.Code, rec.Body.String())
 	}
@@ -459,7 +467,7 @@ func TestMountOnMux(t *testing.T) {
 }
 
 func TestHandlerWithoutRuntime(t *testing.T) {
-	h := solidgo.New(nil)
+	h := mustNew(t)
 	if rec := serve(t, h, http.MethodGet, "/"); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("page = %d", rec.Code)
 	}
@@ -474,7 +482,7 @@ func TestHandlerWithoutRuntime(t *testing.T) {
 
 func TestHandlerClientAssets(t *testing.T) {
 	webFS := fstest.MapFS{"client/client.js": {Data: []byte("console.log(1)")}}
-	h := solidgo.New(webFS)
+	h := mustNew(t, solidgo.WithDist(webFS))
 	rec := serve(t, h, http.MethodGet, "/_client/client.js")
 	if rec.Code != http.StatusOK || rec.Body.String() != "console.log(1)" {
 		t.Errorf("asset = %d %q", rec.Code, rec.Body.String())
@@ -490,7 +498,7 @@ func TestHandlerDevProxy(t *testing.T) {
 	}))
 	defer vite.Close()
 
-	srv := httptest.NewServer(solidgo.New(nil, solidgo.WithDevProxy(vite.URL)))
+	srv := httptest.NewServer(mustNew(t, solidgo.WithDevProxy(vite.URL)))
 	defer srv.Close()
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/_client/src/app.tsx", http.NoBody)

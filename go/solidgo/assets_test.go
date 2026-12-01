@@ -83,7 +83,7 @@ func TestRootStaticFiles(t *testing.T) {
 		"client/assets/main-Ab3x.js":  {Data: []byte("hashed")},
 	}
 	rt := &pageRuntime{}
-	h := solidgo.New(webFS, solidgo.WithRuntime(rt))
+	h := mustNew(t, solidgo.WithDist(webFS), solidgo.WithRuntime(rt))
 
 	rec := getWith(t, h, "/favicon.ico")
 	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), icon) {
@@ -145,11 +145,11 @@ func TestRootStaticFiles(t *testing.T) {
 
 func TestRootStaticFilesWithoutRoutes(t *testing.T) {
 	webFS := fstest.MapFS{"client/robots.txt": {Data: []byte("User-agent: *")}}
-	h := solidgo.New(webFS)
+	h := mustNew(t, solidgo.WithDist(webFS))
 	if rec := getWith(t, h, "/robots.txt"); rec.Code != http.StatusOK || rec.Body.String() != "User-agent: *" {
 		t.Errorf("/robots.txt = %d %q", rec.Code, rec.Body.String())
 	}
-	if rec := getWith(t, solidgo.New(nil), "/robots.txt"); rec.Code == http.StatusOK {
+	if rec := getWith(t, mustNew(t), "/robots.txt"); rec.Code == http.StatusOK {
 		t.Errorf("nil webFS served /robots.txt")
 	}
 }
@@ -163,7 +163,7 @@ func TestPrecompressedAssets(t *testing.T) {
 		"client/robots.txt":       {Data: []byte("User-agent: *")},
 		"client/robots.txt.gz":    {Data: []byte("gz-robots")},
 	}
-	h := solidgo.New(webFS)
+	h := mustNew(t, solidgo.WithDist(webFS))
 
 	cases := []struct {
 		accept, body, encoding, etag string
@@ -236,7 +236,7 @@ func TestGzipOnTheFly(t *testing.T) {
 		"client/assets/small.js": {Data: small},
 		"client/assets/logo.png": {Data: png},
 	}
-	h := solidgo.New(webFS)
+	h := mustNew(t, solidgo.WithDist(webFS))
 
 	for name, want := range map[string][]byte{"app.js": js, "app.css": css} {
 		for range 2 { // the second request comes from the cache
@@ -283,7 +283,7 @@ func TestGzipOnTheFly(t *testing.T) {
 
 func TestGzipRange(t *testing.T) {
 	js := []byte(strings.Repeat("a", 4096))
-	h := solidgo.New(fstest.MapFS{"client/app.js": {Data: js}})
+	h := mustNew(t, solidgo.WithDist(fstest.MapFS{"client/app.js": {Data: js}}))
 	full := getWith(t, h, "/_client/app.js", "Accept-Encoding", "gzip").Body.Bytes()
 	rec := getWith(t, h, "/_client/app.js", "Accept-Encoding", "gzip", "Range", "bytes=0-3")
 	if rec.Code != http.StatusPartialContent || !bytes.Equal(rec.Body.Bytes(), full[:4]) {
