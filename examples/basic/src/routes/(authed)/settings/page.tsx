@@ -9,9 +9,10 @@ export default function SettingsPage() {
   const dirty = () => draft() !== saved();
 
   // Leaving with unsaved changes asks first. A refused Back is undone.
+  // `when` keeps the browser from asking on tab close while nothing changed.
   const view = useView();
   if (view !== null) {
-    onCleanup(view.history.guardLeave(() => !dirty() || confirm("Discard your unsaved changes?")));
+    onCleanup(view.history.guardLeave(() => !dirty() || confirm("Discard your unsaved changes?"), { when: dirty }));
   }
 
   return (
