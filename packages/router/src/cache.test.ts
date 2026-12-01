@@ -6,6 +6,15 @@ function respond(): Response {
   return new Response(lines.map((line) => `${JSON.stringify(line)}\n`).join(""), { headers: { "content-type": "application/x-ndjson" } });
 }
 
+/** A promise and the function that resolves it. */
+function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void } {
+  const box: { resolve?: (value: T) => void } = {};
+  const promise = new Promise<T>((done) => {
+    box.resolve = done;
+  });
+  return { promise, resolve: (value) => box.resolve?.(value) };
+}
+
 function setup() {
   let time = 0;
   const fetch = vi.fn<(url: string) => Promise<Response>>(() => Promise.resolve(respond()));
@@ -48,6 +57,24 @@ describe("createSharedDataCache", () => {
     const entry = cache.acquire("/m1");
     expect(entry.values.get("summary")).toEqual({ hostname: "m1" });
     cache.acquire("/m2", { load: false });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("streams values in as their promises resolve, without a request", async () => {
+    const { cache, fetch } = setup();
+    const { promise: slow, resolve: finish } = deferred<number>();
+    cache.stream("/m1", { fast: Promise.resolve("ok"), slow, broken: Promise.reject(new Error("loader_failed")) });
+    const entry = cache.acquire("/m1", { load: false });
+    expect(entry.values.size).toBe(0);
+    expect(await entry.streaming.get("fast")).toBe("ok");
+    expect(entry.values.get("fast")).toBe("ok");
+    expect(entry.client.createDataRead("fast").data()).toBe("ok");
+    finish(2);
+    expect(await entry.streaming.get("slow")).toBe(2);
+    await expect(entry.streaming.get("broken")).rejects.toThrow("loader_failed");
+    expect(entry.values.has("broken")).toBe(false);
+    // Keys that landed leave `streaming`; a failed one stays.
+    expect([...entry.streaming.keys()]).toEqual(["broken"]);
     expect(fetch).not.toHaveBeenCalled();
   });
 

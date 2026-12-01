@@ -154,6 +154,8 @@ const dataKey = (path: string): string => `solidgo:data:${path}`;
 
 type Context = { readonly [name: string]: unknown };
 
+const identity = <T>(value: T): T => value;
+
 const isLoader = (source: RouteModuleSource): source is () => Promise<RouteModule> => typeof source === "function";
 
 /** Provides routes, the shared data cache and navigation to the views and links under it. */
@@ -318,6 +320,22 @@ function parseSearch(schema: GenericSchema | undefined, search: string): unknown
   return parseWith(schema, good, {}) ?? raw;
 }
 
+// One key as the page reads it. `data()` goes through a memo on both sides,
+// so the server's and the client's owner trees line up for hydration. On
+// the server, a key `cache.stream` is still loading makes the memo a
+// promise: Solid holds the shell for a read outside `<Loading>`, and
+// streams the fragment of one inside it when the key lands.
+function readKey(entry: DataCacheEntry, key: string): DataRead<unknown> {
+  const read = entry.client.createDataRead(key);
+  const data = createMemo((): unknown => {
+    if (!isServer || entry.values.has(key)) return read.data();
+    const streaming = entry.streaming.get(key);
+    return streaming === undefined ? read.data() : streaming.then(identity, () => undefined);
+  });
+  if (!isServer) return { ...read, data };
+  return { ...read, data, status: () => (entry.values.has(key) ? "success" : read.status()) };
+}
+
 /** Renders the route its history points at, inside the route's layouts. */
 export function RouterView(props: RouterViewProps): JSX.Element {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
@@ -350,11 +368,23 @@ export function RouterView(props: RouterViewProps): JSX.Element {
 
   // Server: sends the client every value of the route's data, once all of
   // them are in, so the client renders from them without asking `/_data`.
+  // A streaming render sends keys still loading as a promise that settles
+  // when the last one lands; a failed key rejects it, and the client loads
+  // the path from `/_data` instead.
   function publish(state: ViewState): void {
     const { entry } = state;
     if (writer === undefined || entry === undefined || state.status !== "ready") return;
-    if (!Object.keys(descriptors(state)).every((key) => entry.values.has(key))) return;
-    writer.write(dataKey(entry.path), Object.fromEntries(entry.values));
+    const missing = Object.keys(descriptors(state)).filter((key) => !entry.values.has(key));
+    if (missing.length === 0) {
+      writer.write(dataKey(entry.path), Object.fromEntries(entry.values));
+      return;
+    }
+    const pending = missing.map((key) => entry.streaming.get(key));
+    if (!writer.async || !pending.every((promise) => promise !== undefined)) return;
+    writer.write(
+      dataKey(entry.path),
+      Promise.all(pending).then(() => Object.fromEntries(entry.values)),
+    );
   }
 
   function watchResult(id: number, entry: DataCacheEntry, result: Promise<DataLoadResult> | undefined): void {
@@ -466,7 +496,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     for (const [key, descriptor] of Object.entries(descriptors(now))) {
       const hooks = getClientCapability(descriptor.capability);
       const subscribed = hooks?.subscribe === undefined ? undefined : untrack(() => hooks.subscribe?.(resolveInput(descriptor, now.params)));
-      reads[key] = subscribed ?? entry.client.createDataRead(key);
+      reads[key] = subscribed ?? readKey(entry, key);
     }
     return reads;
   });

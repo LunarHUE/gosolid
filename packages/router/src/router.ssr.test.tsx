@@ -1,5 +1,5 @@
-import { generateHydrationScript, renderToString, type JSX } from "@solidjs/web";
-import { createComponent, createContext, useContext } from "solid-js";
+import { generateHydrationScript, renderToStream, renderToString, type JSX } from "@solidjs/web";
+import { createComponent, createContext, Loading, Show, useContext } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { cap, createMemoryHistory, defineData, param, type DataRead } from "./index.js";
 import { HydrationApp } from "./fixtures/hydration-app.js";
@@ -189,6 +189,93 @@ describe("rendering in QuickJS", () => {
       globalThis.URL = url;
       globalThis.URLSearchParams = params;
     }
+  });
+});
+
+/** A promise and the function that resolves it. */
+function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void } {
+  const box: { resolve?: (value: T) => void } = {};
+  const promise = new Promise<T>((done) => {
+    box.resolve = done;
+  });
+  return { promise, resolve: (value) => box.resolve?.(value) };
+}
+
+// The HTML without Solid's marker comments.
+const text = (html: string): string => html.replaceAll(/<!--.*?-->/g, "");
+
+describe("streaming data on the server", () => {
+  interface StreamProps {
+    readonly data: {
+      readonly summary: DataRead<{ readonly hostname: string }>;
+      readonly metrics: DataRead<{ readonly cpu: number }>;
+    };
+  }
+
+  function StreamPage(props: StreamProps) {
+    return (
+      <section>
+        <h1>{props.data.summary.data()?.hostname}</h1>
+        <Loading fallback={<p>metrics loading</p>}>
+          <Show when={props.data.metrics.data()} fallback={<p>no metrics</p>}>
+            {(m) => <p>cpu {m().cpu}</p>}
+          </Show>
+        </Loading>
+      </section>
+    );
+  }
+
+  const streamRoutes: readonly ClientRoute[] = [
+    {
+      id: "/machines/[id]",
+      path: "/machines/{id}",
+      page: page(StreamPage, {
+        data: defineData({ summary: cap("machine.get", { id: param("id") }), metrics: cap("machine.get", { id: param("id") }) }),
+      }),
+    },
+  ];
+
+  function streamApp(cache: ReturnType<typeof createSharedDataCache>) {
+    const chunks: string[] = [];
+    const done = new Promise<string>((resolve) => {
+      renderToStream(() => (
+        <RouterProvider routes={streamRoutes} cache={cache}>
+          <RouterView history={createMemoryHistory(["/machines/m1"])} />
+        </RouterProvider>
+      )).pipe({ write: (chunk) => chunks.push(chunk), end: () => resolve(chunks.join("")) });
+    });
+    return { chunks, done };
+  }
+
+  it("holds the shell for a read outside <Loading> and streams the one inside it", async () => {
+    const fetch = vi.fn<(url: string) => Promise<Response>>();
+    const cache = createSharedDataCache({ fetch });
+    const { promise: metrics, resolve: finish } = deferred<{ cpu: number }>();
+    cache.stream("/machines/m1", { summary: Promise.resolve({ id: "m1", hostname: "m1.lab" }), metrics });
+    const { chunks, done } = streamApp(cache);
+    await vi.waitFor(() => expect(chunks.join("")).toContain("metrics loading"));
+    const shell = chunks.join("");
+    expect(shell).toContain("m1.lab");
+    expect(text(shell)).not.toContain("cpu 42");
+    finish({ cpu: 42 });
+    const html = await done;
+    expect(text(html)).toContain("cpu 42");
+    // The handoff went out as a promise and settled with every key.
+    expect(html).toContain("solidgo:data:/machines/m1");
+    expect(html).toMatch(/summary:\$R\[\d+\],metrics:\$R\[\d+\]=\{cpu:42\}/);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("renders a failed key as never loaded and rejects the handoff", async () => {
+    const cache = createSharedDataCache({ fetch: vi.fn<(url: string) => Promise<Response>>() });
+    cache.stream("/machines/m1", {
+      summary: Promise.resolve({ id: "m1", hostname: "m1.lab" }),
+      metrics: Promise.reject(new Error("loader_failed")),
+    });
+    const html = await streamApp(cache).done;
+    expect(html).toContain("m1.lab");
+    expect(text(html)).toContain("no metrics");
+    expect(html).toContain("solidgo:data:/machines/m1");
   });
 });
 

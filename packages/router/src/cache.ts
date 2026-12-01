@@ -6,6 +6,7 @@
 // A view holds the entry for its path while it shows it. An entry nobody holds
 // stays fresh for `ttl` milliseconds after it was loaded or released, which is
 // what intent preloading and peek promotion live on.
+import { isServer } from "@solidjs/web";
 import { createDataClient, type DataClient, type DataClientOptions, type DataLoadResult } from "./data-client.js";
 import type { JsonValue } from "./index.js";
 
@@ -17,6 +18,11 @@ export interface DataCacheEntry {
   readonly result: Promise<DataLoadResult> | undefined;
   /** Every value a data frame or seed delivered, by key. */
   readonly values: ReadonlyMap<string, JsonValue>;
+  /**
+   * The keys `stream` is still waiting on, by key. Each promise settles
+   * after its value is in `values`, or rejects if the loader failed.
+   */
+  readonly streaming: ReadonlyMap<string, Promise<JsonValue>>;
   /** Calls `fn` for each value delivered from now on. Returns a function that stops it. */
   listen(fn: (key: string, value: JsonValue) => void): () => void;
 }
@@ -45,6 +51,12 @@ export interface SharedDataCache {
   prefetch(path: string): DataCacheEntry;
   /** Fills `path` with values the server already rendered. No request is made. */
   seed(path: string, values: { readonly [key: string]: JsonValue }): void;
+  /**
+   * Fills `path` with values still on their way, as a server render does
+   * with the loaders it started: each key is seeded when its promise
+   * resolves. A rejected key stays pending. No request is made.
+   */
+  stream(path: string, values: { readonly [key: string]: PromiseLike<JsonValue> }): void;
   /** Whether `path` has a fresh entry. */
   has(path: string): boolean;
   /** Loads every held entry again and drops the rest, as after a server restart. */
@@ -56,6 +68,7 @@ export interface SharedDataCache {
 interface Entry extends DataCacheEntry {
   result: Promise<DataLoadResult> | undefined;
   readonly values: Map<string, JsonValue>;
+  readonly streaming: Map<string, Promise<JsonValue>>;
   readonly listeners: Set<(key: string, value: JsonValue) => void>;
   refs: number;
   /** When an entry nobody holds goes stale. */
@@ -79,6 +92,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       path,
       result: undefined,
       values: new Map(),
+      streaming: new Map(),
       listeners: new Set(),
       refs: 0,
       expiresAt: now() + ttl,
@@ -151,6 +165,24 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       for (const [key, value] of Object.entries(values)) {
         entry.client.seed(key, value);
         deliver(entry, key, value);
+      }
+    },
+    stream(path, values) {
+      const entry = entries.get(path) ?? create(path);
+      entry.reusable = true;
+      entry.expiresAt = now() + ttl;
+      for (const [key, value] of Object.entries(values)) {
+        const settled = Promise.resolve(value).then((data) => {
+          if (entry.streaming.get(key) === settled) entry.streaming.delete(key);
+          // A server render reads streamed keys from `values`, and writing a
+          // signal there is an error in the making.
+          if (!isServer) entry.client.seed(key, data);
+          deliver(entry, key, data);
+          return data;
+        });
+        // A failed key is the page's to show, not an unhandled rejection.
+        settled.catch(() => undefined);
+        entry.streaming.set(key, settled);
       }
     },
     has: (path) => fresh(entries.get(path)),
