@@ -54,11 +54,20 @@ type Viewer struct {
 }
 
 type AuthRule struct {
-	Session string `json:"session"`
+	Session string `json:"session" solidgo:"enum=required|optional|admin"`
 }
 
 type AuthCtx struct {
-	Viewer *Viewer `json:"viewer"`
+	Viewer *Viewer  `json:"viewer" solidgo:"nonnull=session:required|admin"`
+	Roles  []string `json:"roles,omitempty" solidgo:"nonnull=session:admin"`
+}
+
+type TenantRule struct {
+	Required bool `json:"required"`
+}
+
+type TenantCtx struct {
+	Slug string `json:"slug"`
 }
 
 func testApp() *solidgo.App {
@@ -76,6 +85,9 @@ func testApp() *solidgo.App {
 	app.Use("auth", solidgo.NewMiddleware(func(context.Context, *http.Request, AuthRule) (AuthCtx, error) {
 		return AuthCtx{}, nil
 	}))
+	app.Use("tenant", solidgo.NewMiddleware(func(context.Context, *http.Request, TenantRule) (TenantCtx, error) {
+		return TenantCtx{}, nil
+	}))
 	return app
 }
 
@@ -84,9 +96,15 @@ func TestGenerateGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	golden := filepath.Join("testdata", "capabilities.gen.ts")
+	checkGolden(t, filepath.Join("testdata", "capabilities.gen.ts"), got)
+}
+
+// checkGolden compares got with the golden file, or rewrites the file
+// under -update.
+func checkGolden(t *testing.T, golden string, got []byte) {
+	t.Helper()
 	if *update {
-		if err := os.WriteFile(golden, got, 0o644); err != nil {
+		if _, err := codegen.WriteFileIfChanged(golden, got); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -118,9 +136,16 @@ func TestGenerateEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := codegen.Header + "\nexport interface ServerCapabilities {\n}\n\nexport interface ServerMiddleware {\n}\n"
+	lint := "// oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type\n"
+	want := codegen.Header + "\n" +
+		lint + "export interface SolidgoCapabilities {\n}\n\n" +
+		lint + "export interface SolidgoMiddleware {\n}\n\n" +
+		"declare module \"@lunarhue/solidgo\" {\n" +
+		"  " + lint + "  interface ServerCapabilities extends SolidgoCapabilities {}\n" +
+		"  " + lint + "  interface ServerMiddleware extends SolidgoMiddleware {}\n" +
+		"}\n"
 	if string(got) != want {
-		t.Errorf("got %q", got)
+		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
 

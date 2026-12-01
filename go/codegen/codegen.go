@@ -11,8 +11,29 @@
 // become object types keyed by their JSON names, slices become arrays,
 // []byte becomes string, pointers become T | null, and maps with string
 // keys become Record<string, T>. Nil slices and maps encode as null, so
-// their types include null. A struct that contains itself becomes unknown
-// at the point of recursion.
+// their types include null. Exported structs become named interfaces, so a
+// struct that contains itself refers to its own interface.
+//
+// A solidgo struct tag adds what Go's types can't say. enum lists the
+// values a string field takes, and its type becomes a union of literals.
+// nonnull marks a field of a middleware context that the middleware always
+// sets for some values of a rule field:
+//
+//	type AuthRule struct {
+//		Session string `json:"session" solidgo:"enum=required|optional"`
+//	}
+//
+//	type AuthCtx struct {
+//		Viewer *Viewer `json:"viewer" solidgo:"nonnull=session:required"`
+//	}
+//
+// The auth entry of ServerMiddleware then has one member per session
+// value, and only the required one types context.viewer as Viewer instead
+// of Viewer | null. The rule field must have an enum and no omitempty, and
+// every nonnull field of one context must name the same rule field.
+//
+// [WriteFileIfChanged] writes the output only when it differs from what
+// is on disk, so file watchers don't fire on edits that change nothing.
 package codegen
 
 import (
@@ -68,6 +89,9 @@ func SchemaOf(reg Registry) (Schema, error) {
 			return Schema{}, fmt.Errorf("middleware %q context: %w", m.Name, err)
 		}
 		s.Middlewares = append(s.Middlewares, MiddlewareSchema{Name: m.Name, Rule: rule, Context: ctx})
+	}
+	if err := validate(s); err != nil {
+		return Schema{}, err
 	}
 	return s, nil
 }
@@ -205,6 +229,9 @@ func (r *reflector) fields(t reflect.Type) ([]Field, error) {
 				return fmt.Errorf("field %s: %w", f.Name, err)
 			}
 			f.Type = typ
+			if err := applySolidgoTag(&f, sf.Tag.Get("solidgo")); err != nil {
+				return fmt.Errorf("field %s: %w", f.Name, err)
+			}
 			list.add(f, depth)
 		}
 		return nil

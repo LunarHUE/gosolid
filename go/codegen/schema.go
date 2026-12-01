@@ -1,10 +1,7 @@
 package codegen
 
 import (
-	"bytes"
-	"fmt"
 	"go/token"
-	"strconv"
 	"strings"
 
 	"github.com/lunarhue/solidgo/go/solidgo"
@@ -99,80 +96,23 @@ type Field struct {
 	Quoted bool
 	Type   *Type
 	Doc    string
+	// Enum lists the only values a string field takes, from a
+	// solidgo:"enum=a|b" tag. The field's TypeScript type is the union of
+	// those string literals.
+	Enum []string
+	// NonNullWhen is set by a solidgo:"nonnull=field:a|b" tag on a top-level
+	// field of a middleware context. It says the field is present and not
+	// null whenever the route's rule sets field to one of the values.
+	NonNullWhen *Narrowing
 }
 
-// EmitSchema renders s as capabilities.gen.ts. The output is stable: the
-// same schema always produces the same bytes.
-func EmitSchema(s Schema) []byte {
-	var b bytes.Buffer
-	b.WriteString(Header)
-	b.WriteString("\nexport interface ServerCapabilities {\n")
-	for _, c := range s.Capabilities {
-		fmt.Fprintf(&b, "  %s: {\n    kind: %q;\n    input: %s;\n    output: %s;\n  };\n",
-			strconv.Quote(c.Name), string(c.Kind), tsType(c.Input, 4), tsType(c.Output, 4))
-	}
-	b.WriteString("}\n\nexport interface ServerMiddleware {\n")
-	for _, m := range s.Middlewares {
-		fmt.Fprintf(&b, "  %s: {\n    rule: %s;\n    context: %s;\n  };\n",
-			strconv.Quote(m.Name), tsType(m.Rule, 4), tsType(m.Context, 4))
-	}
-	b.WriteString("}\n")
-	return b.Bytes()
-}
-
-// tsType renders t as a TypeScript type. indent is the number of spaces
-// before the line the type starts on; object members go two deeper.
-func tsType(t *Type, indent int) string {
-	if t == nil {
-		return "unknown"
-	}
-	switch t.Kind {
-	case TypeBoolean:
-		return "boolean"
-	case TypeNumber:
-		return "number"
-	case TypeString:
-		return "string"
-	case TypePointer:
-		return tsType(t.Elem, indent) + " | null"
-	case TypeSlice, TypeArray:
-		inner := tsType(t.Elem, indent)
-		if strings.Contains(inner, " ") {
-			inner = "(" + inner + ")"
-		}
-		if t.Kind == TypeSlice {
-			return inner + "[] | null"
-		}
-		return inner + "[]"
-	case TypeMap:
-		return "Record<string, " + tsType(t.Elem, indent) + "> | null"
-	case TypeObject:
-		return tsObject(t.Fields, indent)
-	default:
-		return "unknown"
-	}
-}
-
-func tsObject(fields []Field, indent int) string {
-	if len(fields) == 0 {
-		return "Record<string, never>"
-	}
-	pad := strings.Repeat(" ", indent+2)
-	var b strings.Builder
-	b.WriteString("{\n")
-	for _, f := range fields {
-		ft := "string"
-		if !f.Quoted {
-			ft = tsType(f.Type, indent+2)
-		}
-		opt := ""
-		if f.Optional {
-			opt = "?"
-		}
-		fmt.Fprintf(&b, "%s%s%s: %s;\n", pad, propName(f.Name), opt, ft)
-	}
-	b.WriteString(strings.Repeat(" ", indent) + "}")
-	return b.String()
+// Narrowing ties a context field to values of one rule field.
+type Narrowing struct {
+	// RuleField is the JSON name of a top-level field of the rule. It
+	// must have an Enum.
+	RuleField string
+	// Values are the rule values that guarantee the context field.
+	Values []string
 }
 
 // jsonTag holds the parts of a json struct tag that change the encoding.
@@ -225,18 +165,4 @@ func (l *fieldList) add(f Field, depth int) {
 	}
 	l.index[f.Name] = len(l.fields)
 	l.fields = append(l.fields, f)
-}
-
-// propName quotes a property name unless it is a plain identifier.
-func propName(s string) string {
-	for i, r := range s {
-		ok := r == '_' || r == '$' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (i > 0 && r >= '0' && r <= '9')
-		if !ok {
-			return strconv.Quote(s)
-		}
-	}
-	if s == "" {
-		return `""`
-	}
-	return s
 }
