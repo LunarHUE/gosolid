@@ -1,0 +1,130 @@
+:root {
+  color-scheme: light dark;
+  --bg: #fbfbfa;
+  --fg: #1d1d1b;
+  --muted: #6b6b66;
+  --line: #e2e1dc;
+  --panel: #ffffff;
+  --accent: #2b5fd9;
+  --critical: #c2361d;
+  --warning: #a86b00;
+  font: 15px/1.5 system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161615;
+    --fg: #ecebe6;
+    --muted: #9a9993;
+    --line: #2e2d2a;
+    --panel: #1f1f1d;
+    --accent: #7ea2ff;
+    --critical: #ff7a5c;
+    --warning: #e0a63a;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+a {
+  color: var(--accent);
+}
+
+header.top {
+  border-bottom: 1px solid var(--line);
+  padding: 12px 24px;
+}
+
+header.top a {
+  margin-right: 16px;
+}
+
+header.top a[aria-current="page"] {
+  font-weight: 600;
+  text-decoration: none;
+}
+
+main {
+  padding: 8px 24px 48px;
+  max-width: 760px;
+}
+
+table.machines {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+table.machines th,
+table.machines td {
+  border-bottom: 1px solid var(--line);
+  padding: 6px 8px;
+  text-align: left;
+}
+
+td.cpu,
+span.cpu {
+  font-variant-numeric: tabular-nums;
+}
+
+ul.alerts {
+  padding-left: 20px;
+}
+
+.severity-critical {
+  color: var(--critical);
+}
+
+.severity-warning {
+  color: var(--warning);
+}
+
+aside.peek {
+  --width: 480px;
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  /* Each stacked peek sits a little further left than the one under it. */
+  right: calc(var(--depth) * 24px);
+  width: min(var(--width), calc(100vw - 16px - var(--depth) * 24px));
+  box-sizing: border-box;
+  overflow-y: auto;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+  box-shadow: -8px 0 24px rgb(0 0 0 / 12%);
+  padding: 0 20px 24px;
+}
+
+aside.peek[data-width="sm"] {
+  --width: 380px;
+}
+
+aside.peek[data-width="lg"] {
+  --width: 640px;
+}
+
+.peek-bar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 -20px;
+  padding: 10px 20px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.peek-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.peek-bar button {
+  font: inherit;
+  padding: 2px 10px;
+}

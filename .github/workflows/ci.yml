@@ -124,6 +124,13 @@ jobs:
       - if: steps.setup.outputs.docs-only != 'true'
         working-directory: examples/tailwind
         run: go vet ./... && go test ./...
+      # examples/peek-graphql has its own suite, against its own binary.
+      - if: steps.setup.outputs.docs-only != 'true'
+        working-directory: examples/peek-graphql
+        run: bun run build:app && bun run e2e && bun run typecheck
+      - if: steps.setup.outputs.docs-only != 'true'
+        working-directory: examples/peek-graphql
+        run: go vet ./... && go test -race ./...
       - if: failure() && steps.setup.outputs.docs-only != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -131,4 +138,6 @@ jobs:
           path: |
             e2e/playwright-report
             e2e/test-results
+            examples/peek-graphql/e2e/playwright-report
+            examples/peek-graphql/e2e/test-results
           retention-days: 7

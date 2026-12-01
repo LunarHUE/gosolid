@@ -13,6 +13,9 @@ examples/tailwind/dist/*
 !examples/tailwind/dist/client/
 examples/tailwind/dist/client/*
 !examples/tailwind/dist/client/.gitkeep
+!examples/peek-graphql/dist/
+examples/peek-graphql/dist/*
+!examples/peek-graphql/dist/.gitkeep
 coverage
 *.tsbuildinfo
 .worktrees

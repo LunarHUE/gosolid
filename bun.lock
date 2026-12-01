@@ -43,6 +43,22 @@
         "vite": "catalog:",
       },
     },
+    "examples/peek-graphql": {
+      "name": "@lunarhue/solidgo-example-peek-graphql",
+      "version": "0.0.0",
+      "dependencies": {
+        "@lunarhue/solidgo": "workspace:*",
+        "@solidjs/web": "catalog:",
+        "solid-js": "catalog:",
+      },
+      "devDependencies": {
+        "@lunarhue/solidgo-vite": "workspace:*",
+        "@playwright/test": "catalog:",
+        "@solidjs/vite-plugin": "catalog:",
+        "@types/node": "catalog:",
+        "vite": "catalog:",
+      },
+    },
     "examples/tailwind": {
       "name": "@lunarhue/solidgo-example-tailwind",
       "version": "0.0.0",
@@ -202,6 +218,8 @@
     "@lunarhue/solidgo-e2e": ["@lunarhue/solidgo-e2e@workspace:e2e"],
 
     "@lunarhue/solidgo-example-basic": ["@lunarhue/solidgo-example-basic@workspace:examples/basic"],
+
+    "@lunarhue/solidgo-example-peek-graphql": ["@lunarhue/solidgo-example-peek-graphql@workspace:examples/peek-graphql"],
 
     "@lunarhue/solidgo-example-tailwind": ["@lunarhue/solidgo-example-tailwind@workspace:examples/tailwind"],
 
