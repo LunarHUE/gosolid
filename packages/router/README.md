@@ -1,8 +1,8 @@
 # @lunarhue/solidgo
 
-The Solid 2 side of SolidGo: route authoring helpers, the types that describe the contract with the Go server, and (soon) the client router.
+The Solid 2 side of SolidGo: route authoring helpers, the types that describe the contract with the Go server, and the client router.
 
-This is a 0.1 skeleton. The authoring helpers, contract types and history are in place. The router itself, `<Link>`, `<RouterView>` and the `/_data` client are not written yet.
+This is a 0.1 release. The root entry has the authoring helpers, contract types, history and `href()`. `@lunarhue/solidgo/data` has the `/_data` client, and `@lunarhue/solidgo/router` has `<RouterProvider>`, `<RouterView>` and `<Link>`.
 
 ```sh
 bun add @lunarhue/solidgo solid-js @solidjs/web valibot
@@ -27,6 +27,45 @@ declare module "@lunarhue/solidgo" {
     peek?: { surface: "peek" | "page" };
   }
 }
+```
+
+## Views and links
+
+`<RouterProvider>` holds the routes and a data cache. Each `<RouterView>` follows its own history and renders its route's layouts and page as an ordinary Solid subtree, so `useContext()` works inside it as anywhere else. A background page and a peek are two views over two histories, sharing one cache:
+
+```tsx
+import { createBrowserHistory } from "@lunarhue/solidgo";
+import { createSharedDataCache, Link, RouterProvider, RouterView } from "@lunarhue/solidgo/router";
+
+const cache = createSharedDataCache();
+
+<RouterProvider routes={routes} cache={cache} hot={import.meta.hot}>
+  <RouterView name="page" history={createBrowserHistory()} />
+  <RouterView name="peek" history={peekHistory} skipLayout />
+</RouterProvider>;
+
+<Link to="/machines/[id]" params={{ id: "m1" }} preload="intent">m1</Link>;
+```
+
+The cache keeps one `/_data` load per pathname. When the page moves to the path the peek shows, it renders from the peek's data without a request. An entry nobody shows stays fresh for `ttl` (10 seconds by default), which is also what `preload="intent"` fills on pointer enter or focus. With `hot={import.meta.hot}`, a Go server restart in dev reloads the data on screen.
+
+`href()`, `<Link>` and `useNavigate()` take a route id from `RouteRegistry`, which the Vite plugin generates. A route with params won't compile without them:
+
+```ts
+import { href } from "@lunarhue/solidgo";
+
+href("/machines/[id]", { params: { id: "m1" }, search: { tab: "logs" } }); // "/machines/m1?tab=logs"
+```
+
+`defineClientCapability` hooks a client cache into a capability. `hydrate` gets each value the server sent, and `subscribe` takes the key over on the client:
+
+```ts
+import { defineClientCapability } from "@lunarhue/solidgo";
+
+defineClientCapability("graphql", {
+  hydrate(input, payload) { graphcache.seed(input, payload); },
+  subscribe(input) { return api.createQuery(input); },
+});
 ```
 
 ## History

@@ -1,0 +1,176 @@
+// The data cache every `<RouterView>` under one `<RouterProvider>` shares.
+// It keeps one DataClient per pathname, so two views on the same path read the
+// same slots, and a peek promoted to the page renders from what the peek
+// already loaded instead of asking `/_data` again.
+//
+// A view holds the entry for its path while it shows it. An entry nobody holds
+// stays fresh for `ttl` milliseconds after it was loaded or released, which is
+// what intent preloading and peek promotion live on.
+import { createDataClient, type DataClient, type DataClientOptions, type DataLoadResult } from "./data-client.js";
+import type { JsonValue } from "./index.js";
+
+/** One pathname's data. */
+export interface DataCacheEntry {
+  readonly path: string;
+  readonly client: DataClient;
+  /** The last load, or undefined when the entry was seeded or never loaded. */
+  readonly result: Promise<DataLoadResult> | undefined;
+  /** Every value a data frame or seed delivered, by key. */
+  readonly values: ReadonlyMap<string, JsonValue>;
+  /** Calls `fn` for each value delivered from now on. Returns a function that stops it. */
+  listen(fn: (key: string, value: JsonValue) => void): () => void;
+}
+
+/** Settings for createSharedDataCache. */
+export interface SharedDataCacheOptions extends Omit<DataClientOptions, "onData"> {
+  /** How long an entry nobody holds stays fresh, in milliseconds. Defaults to 10 seconds. */
+  readonly ttl?: number;
+  /** The clock. Defaults to `Date.now`. */
+  readonly now?: () => number;
+}
+
+/** How `acquire` and `prefetch` treat a path the cache doesn't have fresh. */
+export interface AcquireOptions {
+  /** Load it from `/_data`. Defaults to true; server rendering passes false and reads seeds only. */
+  readonly load?: boolean;
+}
+
+/** Data shared by the views of one router. */
+export interface SharedDataCache {
+  /** The entry for `path`, loading it unless a fresh one is cached. Hold it until `release`. */
+  acquire(path: string, options?: AcquireOptions): DataCacheEntry;
+  /** Lets go of an entry from `acquire`. It stays fresh for `ttl`. */
+  release(entry: DataCacheEntry): void;
+  /** Loads `path` unless a fresh entry has it, without holding it. */
+  prefetch(path: string): DataCacheEntry;
+  /** Fills `path` with values the server already rendered. No request is made. */
+  seed(path: string, values: { readonly [key: string]: JsonValue }): void;
+  /** Whether `path` has a fresh entry. */
+  has(path: string): boolean;
+  /** Loads every held entry again and drops the rest, as after a server restart. */
+  refresh(): void;
+  /** Drops `path`, or every entry nobody holds. A held `path` is loaded afresh on its next acquire. */
+  invalidate(path?: string): void;
+}
+
+interface Entry extends DataCacheEntry {
+  result: Promise<DataLoadResult> | undefined;
+  readonly values: Map<string, JsonValue>;
+  readonly listeners: Set<(key: string, value: JsonValue) => void>;
+  refs: number;
+  /** When an entry nobody holds goes stale. */
+  expiresAt: number;
+  /** False after a load that didn't end in data, so the next visit asks again. */
+  reusable: boolean;
+}
+
+/** Creates the cache to pass to `<RouterProvider cache={...}>`. */
+export function createSharedDataCache(options: SharedDataCacheOptions = {}): SharedDataCache {
+  const { ttl = 10_000, now = Date.now, ...clientOptions } = options;
+  const entries = new Map<string, Entry>();
+
+  function deliver(entry: Entry, key: string, value: JsonValue): void {
+    entry.values.set(key, value);
+    for (const listener of entry.listeners) listener(key, value);
+  }
+
+  function create(path: string): Entry {
+    const entry: Entry = {
+      path,
+      result: undefined,
+      values: new Map(),
+      listeners: new Set(),
+      refs: 0,
+      expiresAt: now() + ttl,
+      reusable: true,
+      client: createDataClient({ ...clientOptions, onData: (key, value) => deliver(entry, key, value) }),
+      listen(fn) {
+        entry.listeners.add(fn);
+        return () => {
+          entry.listeners.delete(fn);
+        };
+      },
+    };
+    entries.set(path, entry);
+    return entry;
+  }
+
+  function load(entry: Entry): void {
+    const result = entry.client.load(entry.path);
+    entry.result = result;
+    void result.then((outcome) => {
+      if (entry.result !== result || outcome.kind === "done" || outcome.kind === "superseded") return;
+      entry.reusable = false;
+      if (entry.refs === 0 && entries.get(entry.path) === entry) entries.delete(entry.path);
+    });
+  }
+
+  function fresh(entry: Entry | undefined): entry is Entry {
+    return entry !== undefined && entry.reusable && (entry.refs > 0 || now() < entry.expiresAt);
+  }
+
+  function drop(entry: Entry): void {
+    entry.client.abort();
+    entry.listeners.clear();
+    if (entries.get(entry.path) === entry) entries.delete(entry.path);
+  }
+
+  function get(path: string, shouldLoad: boolean): Entry {
+    const found = entries.get(path);
+    if (fresh(found)) return found;
+    if (found !== undefined) drop(found);
+    const entry = create(path);
+    if (shouldLoad) load(entry);
+    return entry;
+  }
+
+  function own(entry: DataCacheEntry): Entry | undefined {
+    const found = entries.get(entry.path);
+    return found === entry ? found : undefined;
+  }
+
+  return {
+    acquire(path, acquireOptions = {}) {
+      const entry = get(path, acquireOptions.load ?? true);
+      entry.refs += 1;
+      return entry;
+    },
+    release(released) {
+      const entry = own(released);
+      if (entry === undefined) return;
+      entry.refs = Math.max(0, entry.refs - 1);
+      if (entry.refs > 0) return;
+      if (entry.reusable) entry.expiresAt = now() + ttl;
+      else drop(entry);
+    },
+    prefetch: (path) => get(path, true),
+    seed(path, values) {
+      const entry = entries.get(path) ?? create(path);
+      entry.reusable = true;
+      entry.expiresAt = now() + ttl;
+      for (const [key, value] of Object.entries(values)) {
+        entry.client.seed(key, value);
+        deliver(entry, key, value);
+      }
+    },
+    has: (path) => fresh(entries.get(path)),
+    refresh() {
+      for (const entry of entries.values()) {
+        if (entry.refs > 0) {
+          entry.reusable = true;
+          load(entry);
+        } else {
+          drop(entry);
+        }
+      }
+    },
+    invalidate(path) {
+      for (const entry of entries.values()) {
+        if (path !== undefined && entry.path !== path) continue;
+        if (entry.refs === 0) drop(entry);
+        // A held entry keeps serving its views; the next acquire loads afresh.
+        else if (path !== undefined) entry.reusable = false;
+      }
+    },
+  };
+}

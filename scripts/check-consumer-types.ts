@@ -25,19 +25,25 @@ interface Consumer {
 }
 
 const routerConsumer = `
+import type { JSX } from "@solidjs/web";
 import * as v from "valibot";
 import {
   cap,
+  createMemoryHistory,
+  defineClientCapability,
   defineData,
   defineMeta,
+  href,
   param,
   type DataRead,
   type DataStreamFrame,
+  type InferContext,
   type InferData,
   type InferSearch,
   type RouteManifest,
 } from "@lunarhue/solidgo";
 import { createDataClient, readNDJSON, withChunkSkewFallback } from "@lunarhue/solidgo/data";
+import { createSharedDataCache, Link, RouterProvider, RouterView, useNavigate, type ClientRoute } from "@lunarhue/solidgo/router";
 
 export interface Machine {
   readonly id: string;
@@ -54,6 +60,9 @@ declare module "@lunarhue/solidgo" {
   interface AppMeta {
     peek?: { surface: "peek" | "page" };
   }
+  interface RouteRegistry {
+    "/machines/[id]": { params: { id: string }; search: { tab: "overview" | "logs" } };
+  }
 }
 
 export const meta = defineMeta({ auth: { session: "required" }, peek: { surface: "peek" } });
@@ -69,6 +78,17 @@ export const client = createDataClient({ buildId: "b1", fetch: globalThis.fetch 
 export const summary = client.createDataRead<Machine>("summary");
 export const frames = (body: ReadableStream<Uint8Array>, signal: AbortSignal) => readNDJSON(body, signal);
 export const page = () => withChunkSkewFallback(() => import("./index.js"), "/machines/m1");
+export type PageContext = InferContext<[{ meta: typeof meta }]>;
+export const url = href("/machines/[id]", { params: { id: "m1" }, search: { tab: "logs" } });
+export const removeHooks = defineClientCapability("machine.get", { hydrate: (input, machine) => void [input.id, machine.hostname] });
+export const routes: ClientRoute[] = [{ id: "/machines/[id]", path: "/machines/{id}", page: () => Promise.resolve({ default: () => null }) }];
+export const cache = createSharedDataCache({ ttl: 5_000 });
+export const app = (): JSX.Element =>
+  RouterProvider({ routes, cache, children: [RouterView({ history: createMemoryHistory(["/machines/m1"]) }), Link({ to: "/machines/[id]", params: { id: "m1" }, preload: "intent" })] });
+export const useGo = () => {
+  const navigate = useNavigate();
+  return () => navigate("/machines/[id]", { params: { id: "m2" }, replace: true });
+};
 `;
 
 // Shaped like an app's vite.config.ts, which installs vite beside the plugin.

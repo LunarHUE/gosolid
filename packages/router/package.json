@@ -36,6 +36,11 @@
       "types": "./dist/data.d.ts",
       "default": "./dist/data.js"
     },
+    "./router": {
+      "@lunarhue/source": "./src/router.ts",
+      "types": "./dist/router.d.ts",
+      "default": "./dist/router.js"
+    },
     "./package.json": "./package.json"
   },
   "peerDependencies": {
@@ -72,6 +77,12 @@
       "path": "dist/data.js",
       "import": "*",
       "limit": "3 kB"
+    },
+    {
+      "name": "./router",
+      "path": "dist/router.js",
+      "import": "*",
+      "limit": "6 kB"
     }
   ]
 }
