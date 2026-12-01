@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/lunarhue/solidgo/go/engine/quickjs/clib"
 	"github.com/lunarhue/solidgo/go/solidgo"
@@ -59,6 +60,14 @@ type Config struct {
 	// Logger receives console output from JS and loader errors that the
 	// page sees only as a safe code. Defaults to slog.Default().
 	Logger *slog.Logger
+	// Limits are the memory, stack, time, output, timer and pool ceilings.
+	// Zero fields take their values from [DefaultLimits].
+	Limits Limits
+	// FreshContextPerRequest gives every render a new engine, loaded from
+	// the bundle's bytecode, and destroys it afterward, so no JS state
+	// survives from one request to the next. It costs an engine boot per
+	// render. PoolSize still caps how many run at once.
+	FreshContextPerRequest bool
 }
 
 // Runtime renders pages with a pool of quickjs-ng engines. It is safe for
@@ -67,6 +76,8 @@ type Runtime struct {
 	code    []byte
 	allowed map[string]bool // nil: any name
 	log     *slog.Logger
+	limits  Limits
+	fresh   bool
 
 	idle chan *worker
 	slot chan struct{} // one token per engine that may still be created
@@ -99,10 +110,12 @@ func New(cfg Config) (*Runtime, error) {
 		cfg.Logger = slog.Default()
 	}
 	r := &Runtime{
-		code: code,
-		log:  cfg.Logger,
-		idle: make(chan *worker, cfg.PoolSize),
-		slot: make(chan struct{}, cfg.PoolSize),
+		code:   code,
+		log:    cfg.Logger,
+		limits: cfg.Limits.withDefaults(),
+		fresh:  cfg.FreshContextPerRequest,
+		idle:   make(chan *worker, cfg.PoolSize),
+		slot:   make(chan struct{}, cfg.PoolSize),
 	}
 	if cfg.AllowedCapabilities != nil {
 		r.allowed = make(map[string]bool, len(cfg.AllowedCapabilities))
@@ -114,9 +127,14 @@ func New(cfg Config) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.idle <- w
 	for range cfg.PoolSize - 1 {
 		r.slot <- struct{}{}
+	}
+	if r.fresh {
+		// The boot only proved the bundle loads.
+		r.discard(w)
+	} else {
+		r.idle <- w
 	}
 	return r, nil
 }
@@ -170,9 +188,14 @@ func (r *Runtime) gate(ctx context.Context) func(string) bool {
 // thread for the whole render, since QuickJS checks stack depth against
 // the thread's stack.
 //
-// An engine goes back to the pool only after a render that succeeded and
-// a clean __hostReset. Any error, including ctx ending, destroys it, and
-// the pool makes a new one on demand.
+// Render waits at most [Limits.PoolAcquireTimeout] for an engine, then
+// returns [ErrPoolBusy]. The render itself, loaders included, gets
+// [Limits.RenderTimeout].
+//
+// An engine goes back to the pool only after a render that succeeded, a
+// clean __hostReset, and a heap under [Limits.HeapRecycleWatermarkBytes].
+// Any error, including ctx ending or a limit, destroys it, and the pool
+// makes a new one on demand.
 func (r *Runtime) Render(ctx context.Context, req solidgo.RenderRequest, loader solidgo.LoaderFunc, out io.Writer) error {
 	if r.isClosed() {
 		return ErrClosed
@@ -198,34 +221,65 @@ func (r *Runtime) Render(ctx context.Context, req solidgo.RenderRequest, loader 
 	if err != nil {
 		return err
 	}
+	rctx, cancel := context.WithTimeoutCause(ctx, r.limits.RenderTimeout, ErrRenderTimeout)
+	defer cancel()
 	fired := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() {
+	stop := context.AfterFunc(rctx, func() {
 		w.e.interrupt()
 		close(fired)
 	})
-	err = w.render(ctx, arg, newRenderState(ctx, r.gate(ctx), loader, out, r.log))
+	st := newRenderState(rctx, r.gate(ctx), loader, out, r.log, r.limits)
+	err = w.render(rctx, arg, st)
 	if !stop() {
 		// The interrupt ran or is running; wait so it can't touch a freed
 		// engine.
 		<-fired
 		if err == nil {
-			err = ctx.Err()
+			err = context.Cause(rctx)
 		}
 	}
 	if err == nil {
-		err = w.e.call("__hostReset", []byte("[]"))
-		if err != nil {
+		reuse, err := r.recycle(w)
+		if reuse {
+			r.release(w)
+		} else {
 			r.discard(w)
-			return fmt.Errorf("quickjs: reset engine: %w", err)
 		}
-		r.release(w)
-		return nil
+		return err
 	}
 	r.discard(w)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return ctxErr
+	switch {
+	case st.limitErr != nil:
+		return st.limitErr
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case rctx.Err() != nil:
+		return context.Cause(rctx)
 	}
 	return err
+}
+
+// recycle readies a pooled engine for the next render and reports whether
+// it may be reused. It may not when it is a fresh-per-request engine, when
+// the reset fails (the error is returned), or when the heap it keeps is
+// over the watermark even after a garbage collection.
+func (r *Runtime) recycle(w *worker) (bool, error) {
+	if r.fresh {
+		return false, nil
+	}
+	if err := w.e.call("__hostReset", []byte("[]")); err != nil {
+		return false, fmt.Errorf("quickjs: reset engine: %w", err)
+	}
+	if w.e.heapSize() <= r.limits.HeapRecycleWatermarkBytes {
+		return true, nil
+	}
+	w.e.collect()
+	if used := w.e.heapSize(); used > r.limits.HeapRecycleWatermarkBytes {
+		r.log.Debug("quickjs: replacing engine over the heap watermark",
+			"heap_bytes", used, "watermark_bytes", r.limits.HeapRecycleWatermarkBytes)
+		return false, nil
+	}
+	return true, nil
 }
 
 // renderArg is the request object passed to globalThis.__render.
@@ -248,6 +302,8 @@ func (r *Runtime) acquire(ctx context.Context) (*worker, error) {
 		return w, nil
 	default:
 	}
+	wait := time.NewTimer(r.limits.PoolAcquireTimeout)
+	defer wait.Stop()
 	select {
 	case w := <-r.idle:
 		return w, nil
@@ -258,6 +314,8 @@ func (r *Runtime) acquire(ctx context.Context) (*worker, error) {
 			return nil, err
 		}
 		return w, nil
+	case <-wait.C:
+		return nil, ErrPoolBusy
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}

@@ -18,17 +18,11 @@ import (
 	_ "github.com/lunarhue/solidgo/go/engine/quickjs/clib"
 )
 
-// Engine defaults from docs/SPEC.md section 8.3.
-const (
-	defaultMemoryLimit  = 32 << 20
-	defaultMaxStackSize = 512 << 10
-)
-
-// engineConfig holds the per-engine C-level ceilings. Zero fields take the
-// defaults above.
+// engineConfig holds the per-engine C-level ceilings. Zero fields take
+// their values from [DefaultLimits].
 type engineConfig struct {
-	memoryLimit  int
-	maxStackSize int
+	memoryLimit  uint64
+	maxStackSize uint64
 }
 
 // hostFunc handles a call from JS to a function registered with
@@ -55,15 +49,10 @@ type jsError struct{ msg string }
 func (e *jsError) Error() string { return "quickjs: " + e.msg }
 
 func newEngine(cfg engineConfig) (*engine, error) {
-	if cfg.memoryLimit <= 0 {
-		cfg.memoryLimit = defaultMemoryLimit
-	}
-	if cfg.maxStackSize <= 0 {
-		cfg.maxStackSize = defaultMaxStackSize
-	}
+	l := Limits{MemoryLimitBytes: cfg.memoryLimit, MaxStackSizeBytes: cfg.maxStackSize}.withDefaults()
 	e := &engine{}
 	e.handle = cgo.NewHandle(e)
-	e.c = C.qjs_new(C.uintptr_t(e.handle), C.size_t(cfg.memoryLimit), C.size_t(cfg.maxStackSize))
+	e.c = C.qjs_new(C.uintptr_t(e.handle), C.size_t(l.MemoryLimitBytes), C.size_t(l.MaxStackSizeBytes))
 	if e.c == nil {
 		e.handle.Delete()
 		return nil, errors.New("quickjs: cannot allocate runtime")
@@ -193,6 +182,22 @@ func (e *engine) memoryUsed() int {
 		return 0
 	}
 	return int(C.qjs_memory_used(e.c))
+}
+
+// heapSize reports the bytes the runtime's allocator holds, the figure
+// the memory limit counts against.
+func (e *engine) heapSize() uint64 {
+	if e.c == nil {
+		return 0
+	}
+	return uint64(C.qjs_heap_size(e.c))
+}
+
+// collect runs QuickJS's cycle collector.
+func (e *engine) collect() {
+	if e.c != nil {
+		C.qjs_run_gc(e.c)
+	}
 }
 
 // takeErr turns a bridge error message into a Go error and frees it.

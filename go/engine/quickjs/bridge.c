@@ -274,3 +274,13 @@ size_t qjs_memory_used(qjs_engine *e) {
     JS_ComputeMemoryUsage(e->rt, &m);
     return (size_t)m.memory_used_size;
 }
+
+size_t qjs_heap_size(qjs_engine *e) {
+    JSMemoryUsage m;
+    JS_ComputeMemoryUsage(e->rt, &m);
+    return (size_t)m.malloc_size;
+}
+
+void qjs_run_gc(qjs_engine *e) {
+    JS_RunGC(e->rt);
+}

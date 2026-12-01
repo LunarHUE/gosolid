@@ -1,0 +1,316 @@
+package quickjs_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lunarhue/solidgo/go/engine/quickjs"
+)
+
+// hostileBundle is a server bundle whose routes attack the sandbox.
+const hostileBundle = `
+const routes = {
+  "/count": () => {
+    globalThis.n = (globalThis.n || 0) + 1;
+    __hostWrite("n=" + globalThis.n);
+  },
+  "/spin": () => { while (true) {} },
+  "/oom": () => { new Array(1e8).fill("x"); },
+  "/recurse": () => { const f = () => f() + 1; f(); },
+  "/flood": () => { for (;;) __hostWrite("x".repeat(1024)); },
+  "/flood-catch": () => { for (;;) { try { __hostWrite("x".repeat(1024)); } catch {} } },
+  "/timers": () => { for (;;) setTimeout(() => {}, 1000); },
+  "/timers-catch": () => { for (;;) { try { setTimeout(() => {}, 1000); } catch {} } },
+  "/slow": async () => { await __goFetch("block"); __hostWrite("slow"); },
+  "/pollute-strict": () => { "use strict"; Object.prototype.pwned = true; },
+  "/pollute-sloppy": function () {
+    Object.prototype.pwned = true;
+    Array.prototype.push = () => 0;
+    __hostWrite("done");
+  },
+  "/replace-method": () => { "use strict"; Array.prototype.push = () => 0; },
+  "/proto": () => {
+    const a = [];
+    a.push(1);
+    __hostWrite("pwned=" + ({}).pwned + " push=" + a.length + " frozen=" + Object.isFrozen(Object.prototype));
+  },
+  "/shadow": () => {
+    "use strict";
+    class NotFound extends Error {
+      constructor() { super("gone"); this.name = "NotFound"; }
+    }
+    const counts = {};
+    counts["constructor"] = 1;
+    counts.toString = () => "counts";
+    __hostWrite(new NotFound().name + " " + counts.constructor + " " + String(counts) + " " + new Error("e").name);
+  },
+  "/retain": () => { globalThis.big = "x".repeat(8 << 20); __hostWrite("kept"); },
+  "/leak": () => { globalThis.__leak = "secret"; __hostWrite("set"); },
+  "/peek": () => { __hostWrite(globalThis.__leak === undefined ? "clean" : globalThis.__leak); },
+};
+globalThis.__render = (req) => {
+  const route = routes[req.url];
+  if (!route) throw new Error("no route " + req.url);
+  Promise.resolve(route(req)).then(() => __hostDone(), (e) => __hostDone(e));
+};
+`
+
+func hostileRuntime(t *testing.T, cfg quickjs.Config) *quickjs.Runtime {
+	t.Helper()
+	cfg.Bundle = []byte(hostileBundle)
+	if cfg.PoolSize == 0 {
+		cfg.PoolSize = 1
+	}
+	return newRuntime(t, cfg)
+}
+
+// warm renders /count twice, which shows the pool reuses its engine, so a
+// later n=1 proves the engine was replaced.
+func warm(t *testing.T, rt *quickjs.Runtime) {
+	t.Helper()
+	count(t, rt)
+	if got := count(t, rt); got != "n=2" {
+		t.Fatalf("healthy engine wasn't reused: %q", got)
+	}
+}
+
+func wantReplaced(t *testing.T, rt *quickjs.Runtime) {
+	t.Helper()
+	if got := count(t, rt); got != "n=1" {
+		t.Errorf("next render ran on the old engine: %q", got)
+	}
+}
+
+func TestDefaultLimits(t *testing.T) {
+	want := quickjs.Limits{
+		MemoryLimitBytes:          32 << 20,
+		MaxStackSizeBytes:         512 << 10,
+		RenderTimeout:             5 * time.Second,
+		MaxOutputBytes:            4 << 20,
+		MaxTimersPerRender:        256,
+		PoolAcquireTimeout:        time.Second,
+		HeapRecycleWatermarkBytes: 16 << 20,
+	}
+	if got := quickjs.DefaultLimits(); got != want {
+		t.Errorf("DefaultLimits() = %+v\nwant %+v", got, want)
+	}
+}
+
+func TestInfiniteLoopTimesOut(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{RenderTimeout: 100 * time.Millisecond}})
+	warm(t, rt)
+	start := time.Now()
+	err := rt.Render(context.Background(), req("/spin"), noLoader, io.Discard)
+	if !errors.Is(err, quickjs.ErrRenderTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want ErrRenderTimeout", err)
+	}
+	if el := time.Since(start); el > 2*time.Second {
+		t.Errorf("loop ran %v past a 100ms timeout", el)
+	}
+	wantReplaced(t, rt)
+}
+
+// The render timeout also bounds loaders, through their context.
+func TestRenderTimeoutCancelsLoaders(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{RenderTimeout: 50 * time.Millisecond}})
+	loader := func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	err := rt.Render(context.Background(), req("/slow"), loader, io.Discard)
+	if !errors.Is(err, quickjs.ErrRenderTimeout) {
+		t.Fatalf("err = %v, want ErrRenderTimeout", err)
+	}
+}
+
+func TestMemoryBomb(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{})
+	warm(t, rt)
+	err := rt.Render(context.Background(), req("/oom"), noLoader, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "out of memory") {
+		t.Fatalf("err = %v, want out of memory", err)
+	}
+	wantReplaced(t, rt)
+}
+
+func TestStackOverflow(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{})
+	warm(t, rt)
+	err := rt.Render(context.Background(), req("/recurse"), noLoader, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "stack") {
+		t.Fatalf("err = %v, want a stack overflow", err)
+	}
+	wantReplaced(t, rt)
+}
+
+// countWriter counts bytes and drops them.
+type countWriter struct{ n int64 }
+
+func (w *countWriter) Write(p []byte) (int, error) {
+	w.n += int64(len(p))
+	return len(p), nil
+}
+
+// The bundle can't write past the cap, and catching the error doesn't let
+// it keep looping.
+func TestOutputLimit(t *testing.T) {
+	const limit = 64 << 10
+	for _, url := range []string{"/flood", "/flood-catch"} {
+		t.Run(url, func(t *testing.T) {
+			rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{MaxOutputBytes: limit}})
+			warm(t, rt)
+			var out countWriter
+			err := rt.Render(context.Background(), req(url), noLoader, &out)
+			if !errors.Is(err, quickjs.ErrOutputLimit) {
+				t.Fatalf("err = %v, want ErrOutputLimit", err)
+			}
+			if out.n > limit {
+				t.Errorf("wrote %d bytes, over the %d byte limit", out.n, limit)
+			}
+			wantReplaced(t, rt)
+		})
+	}
+}
+
+func TestTimerLimit(t *testing.T) {
+	for _, url := range []string{"/timers", "/timers-catch"} {
+		t.Run(url, func(t *testing.T) {
+			rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{MaxTimersPerRender: 16}})
+			warm(t, rt)
+			err := rt.Render(context.Background(), req(url), noLoader, io.Discard)
+			if !errors.Is(err, quickjs.ErrTimerLimit) {
+				t.Fatalf("err = %v, want ErrTimerLimit", err)
+			}
+			wantReplaced(t, rt)
+		})
+	}
+}
+
+func TestPoolBusy(t *testing.T) {
+	const wait = 50 * time.Millisecond
+	rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{PoolAcquireTimeout: wait}})
+	started, unblock := make(chan struct{}), make(chan struct{})
+	loader := func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
+		close(started)
+		select {
+		case <-unblock:
+			return true, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	first := make(chan error, 1)
+	go func() {
+		var b strings.Builder
+		first <- rt.Render(context.Background(), req("/slow"), loader, &b)
+	}()
+	<-started
+
+	start := time.Now()
+	err := rt.Render(context.Background(), req("/count"), noLoader, io.Discard)
+	el := time.Since(start)
+	if !errors.Is(err, quickjs.ErrPoolBusy) {
+		t.Fatalf("err = %v, want ErrPoolBusy", err)
+	}
+	if el < wait || el > time.Second {
+		t.Errorf("ErrPoolBusy after %v, want about %v", el, wait)
+	}
+
+	close(unblock)
+	if err := <-first; err != nil {
+		t.Fatalf("slow render: %v", err)
+	}
+	if got := count(t, rt); got != "n=1" {
+		t.Errorf("after the slow render: %q", got)
+	}
+}
+
+func TestFrozenIntrinsics(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{})
+	for _, url := range []string{"/pollute-strict", "/replace-method"} {
+		err := rt.Render(context.Background(), req(url), noLoader, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "TypeError") {
+			t.Errorf("%s: err = %v, want a TypeError", url, err)
+		}
+	}
+	// Sloppy-mode writes fail silently and change nothing.
+	if got := render(t, rt, "/pollute-sloppy", noLoader); got != "done" {
+		t.Errorf("/pollute-sloppy: %q", got)
+	}
+	if got, want := render(t, rt, "/proto", noLoader), "pwned=undefined push=1 frozen=true"; got != want {
+		t.Errorf("/proto = %q, want %q", got, want)
+	}
+}
+
+// Freezing must not break code that shadows an inherited property on its
+// own objects.
+func TestFrozenIntrinsicsAllowShadowing(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{})
+	if got, want := render(t, rt, "/shadow", noLoader), "NotFound 1 counts Error"; got != want {
+		t.Errorf("/shadow = %q, want %q", got, want)
+	}
+}
+
+func TestHeapWatermarkReplacesEngine(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{
+		MemoryLimitBytes:          64 << 20,
+		HeapRecycleWatermarkBytes: 4 << 20,
+	}})
+	warm(t, rt)
+	if got := render(t, rt, "/retain", noLoader); got != "kept" {
+		t.Fatalf("/retain = %q", got)
+	}
+	wantReplaced(t, rt)
+}
+
+func TestFreshContextPerRequest(t *testing.T) {
+	// A pooled engine keeps globals, which is what the option is for.
+	pooled := hostileRuntime(t, quickjs.Config{})
+	render(t, pooled, "/leak", noLoader)
+	if got := render(t, pooled, "/peek", noLoader); got != "secret" {
+		t.Fatalf("pooled /peek = %q; expected the pooled engine to keep globals", got)
+	}
+
+	rt := hostileRuntime(t, quickjs.Config{FreshContextPerRequest: true, PoolSize: 2})
+	if got := render(t, rt, "/leak", noLoader); got != "set" {
+		t.Fatalf("/leak = %q", got)
+	}
+	if got := render(t, rt, "/peek", noLoader); got != "clean" {
+		t.Errorf("/peek = %q, want clean", got)
+	}
+	for range 3 {
+		if got := count(t, rt); got != "n=1" {
+			t.Errorf("/count = %q, want n=1 on every fresh engine", got)
+		}
+	}
+}
+
+// Fresh engines still respect the pool size and the acquire timeout.
+func TestFreshContextPoolBusy(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{
+		FreshContextPerRequest: true,
+		Limits:                 quickjs.Limits{PoolAcquireTimeout: 30 * time.Millisecond},
+	})
+	started, unblock := make(chan struct{}), make(chan struct{})
+	loader := func(context.Context, string, json.RawMessage) (any, error) {
+		close(started)
+		<-unblock
+		return true, nil
+	}
+	first := make(chan error, 1)
+	go func() { first <- rt.Render(context.Background(), req("/slow"), loader, io.Discard) }()
+	<-started
+	err := rt.Render(context.Background(), req("/count"), noLoader, io.Discard)
+	close(unblock)
+	if !errors.Is(err, quickjs.ErrPoolBusy) {
+		t.Errorf("err = %v, want ErrPoolBusy", err)
+	}
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+}

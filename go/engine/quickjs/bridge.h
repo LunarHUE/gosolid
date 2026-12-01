@@ -58,4 +58,11 @@ int qjs_register_host(qjs_engine *e, const char *name, int32_t id, char **err);
 // Bytes QuickJS has allocated for this runtime.
 size_t qjs_memory_used(qjs_engine *e);
 
+// Bytes the runtime's allocator holds, the figure JS_SetMemoryLimit caps.
+// It walks the heap, so it costs time in proportion to the object count.
+size_t qjs_heap_size(qjs_engine *e);
+
+// qjs_run_gc frees unreachable cycles that refcounting alone can't.
+void qjs_run_gc(qjs_engine *e);
+
 #endif
