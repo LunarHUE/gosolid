@@ -5,7 +5,7 @@ The Solid 2 side of SolidGo: route authoring helpers, the types that describe th
 This is a 0.1 release. The root entry has the authoring helpers, contract types, history and `href()`. `@lunarhue/solidgo/data` has the `/_data` client, `@lunarhue/solidgo/router` has `<RouterProvider>`, `<RouterView>`, `<Link>`, `useSearchParam`, the view state hooks, `matchRoutes()` and `preloadRoutes()`, and `@lunarhue/solidgo/server` and `@lunarhue/solidgo/client` have the entries `@lunarhue/solidgo-vite` generates.
 
 ```sh
-bun add @lunarhue/solidgo solid-js @solidjs/web valibot
+bun add @lunarhue/solidgo solid-js @solidjs/web
 ```
 
 ```tsx
@@ -163,7 +163,7 @@ defineClientCapability("graphql", {
 
 ## Search params
 
-A page's `search` export is a Valibot schema for its query string. The page reads it with `props.search()`, which updates in place when the query changes. A param the schema rejects falls back to its default, and the others keep their values:
+A page's `search` export is a schema for its query string. Any [Standard Schema v1](https://standardschema.dev) library works, such as Valibot, Zod or ArkType, as long as it validates synchronously; the router calls `~standard.validate` and depends on none of them. The page reads it with `props.search()`, which updates in place when the query changes. A param the schema rejects falls back to its default, and the others keep their values:
 
 ```tsx
 export const search = v.object({

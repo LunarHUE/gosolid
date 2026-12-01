@@ -2,6 +2,7 @@ import type { Accessor } from "solid-js";
 import * as v from "valibot";
 import { describe, expectTypeOf, it } from "vitest";
 import type { HistoryLocation } from "./history.js";
+import type { StandardSchemaV1 } from "./index.js";
 import {
   Link,
   useLocation,
@@ -58,6 +59,8 @@ describe("typed search", () => {
   });
 });
 
+declare const sortSchema: StandardSchemaV1<"asc" | "desc" | undefined, "asc" | "desc">;
+
 describe("useSearchParam", () => {
   it("reads the schema's output and writes it", () => {
     const [tab, setTab] = useSearchParam("tab", v.optional(v.picklist(["overview", "logs"]), "overview"));
@@ -71,6 +74,12 @@ describe("useSearchParam", () => {
   it("may read undefined when the schema needs a value", () => {
     const [page] = useSearchParam("page", v.pipe(v.string(), v.transform(Number)));
     expectTypeOf(page).toEqualTypeOf<Accessor<number | undefined>>();
+  });
+
+  it("takes a Standard Schema from any library", () => {
+    const [read, write] = useSearchParam("sort", sortSchema);
+    expectTypeOf(read).toEqualTypeOf<Accessor<"asc" | "desc">>();
+    expectTypeOf(write).parameter(0).toEqualTypeOf<"asc" | "desc" | undefined>();
   });
 });
 

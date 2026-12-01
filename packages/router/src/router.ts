@@ -26,14 +26,13 @@ import {
   type Accessor,
   type Component,
 } from "solid-js";
-import { safeParse, type GenericSchema, type InferInput, type InferOutput } from "valibot";
 import { createSharedDataCache, type DataCacheEntry, type SharedDataCache } from "./cache.js";
 import { getClientCapability } from "./capabilities.js";
 import type { DataLoadResult } from "./data-client.js";
 import type { HistoryLocation, RouterHistory } from "./history.js";
 import { applyHead, headTags, mergeHeads, type HeadDescriptor } from "./head.js";
 import { appendSearch, buildHref, type HrefArgs, type HrefOptions, type RouteId, type UntypedHrefOptions } from "./href.js";
-import type { DataDescriptor, DataRead, JsonValue } from "./index.js";
+import type { DataDescriptor, DataRead, JsonValue, StandardSchemaV1 } from "./index.js";
 import { dataSearch, layoutData, layoutKey, resolveInput, routeData, type Descriptors, type LayoutData } from "./internal.js";
 import { matchRoutes, notFoundRoute } from "./match.js";
 import { formatQuery, parseQuery, resolvePath } from "./query.js";
@@ -62,7 +61,7 @@ export interface RouteModule {
    */
   readonly data?: { readonly [key: string]: DataDescriptor };
   /** The page's `search` schema. */
-  readonly search?: GenericSchema;
+  readonly search?: StandardSchemaV1;
   /**
    * The `head` export: title, `titleTemplate`, `<meta>` and `<link>` tags, from
    * the same props as the page. Layouts and page merge, outermost first.
@@ -520,24 +519,32 @@ function searchObject(search: string): Record<string, string | string[]> {
   return out;
 }
 
-// Parses `raw` with `schema`. A value the schema rejects falls back to what it
-// gives for `empty`, which is its defaults.
-function parseWith(schema: GenericSchema, raw: unknown, empty: unknown): unknown {
-  const parsed = safeParse(schema, raw);
-  if (parsed.success) return parsed.output;
-  const defaults = safeParse(schema, empty);
-  return defaults.success ? defaults.output : undefined;
+// Runs a Standard Schema synchronously.
+function validate(schema: StandardSchemaV1, value: unknown): StandardSchemaV1.Result<unknown> {
+  const result = schema["~standard"].validate(value);
+  if (result instanceof Promise) throw new TypeError("solidgo: search schemas must validate synchronously");
+  return result;
 }
 
-function parseSearch(schema: GenericSchema | undefined, search: string): unknown {
+// Parses `raw` with `schema`. A value the schema rejects falls back to what it
+// gives for `empty`, which is its defaults.
+function parseWith(schema: StandardSchemaV1, raw: unknown, empty: unknown): unknown {
+  const parsed = validate(schema, raw);
+  if (parsed.issues === undefined) return parsed.value;
+  const defaults = validate(schema, empty);
+  return defaults.issues === undefined ? defaults.value : undefined;
+}
+
+function parseSearch(schema: StandardSchemaV1 | undefined, search: string): unknown {
   const raw = searchObject(search);
   if (schema === undefined) return raw;
   // A bad key keeps the schema's default, and the good ones keep their values.
-  const parsed = safeParse(schema, raw);
-  if (parsed.success) return parsed.output;
+  const parsed = validate(schema, raw);
+  if (parsed.issues === undefined) return parsed.value;
   const good = { ...raw };
-  for (const issue of parsed.issues) {
-    const key = issue.path?.[0]?.key;
+  for (const { path } of parsed.issues) {
+    const first = path?.[0];
+    const key = typeof first === "object" ? first.key : first;
     if (typeof key === "string") delete good[key];
   }
   return parseWith(schema, good, {}) ?? raw;
@@ -1025,9 +1032,9 @@ export function usePreload(): Preload {
 }
 
 /** What `useSearchParam` reads. Undefined only when the schema rejects a missing param. */
-export type SearchParamValue<Schema extends GenericSchema> = undefined extends InferInput<Schema>
-  ? InferOutput<Schema>
-  : InferOutput<Schema> | undefined;
+export type SearchParamValue<Schema extends StandardSchemaV1> = undefined extends StandardSchemaV1.InferInput<Schema>
+  ? StandardSchemaV1.InferOutput<Schema>
+  : StandardSchemaV1.InferOutput<Schema> | undefined;
 
 /** How a `useSearchParam` setter moves. */
 export interface SearchParamOptions {
@@ -1036,7 +1043,7 @@ export interface SearchParamOptions {
 }
 
 /** Writes one search param. Undefined removes it. Resolves to false if a guard blocked it. */
-export type SetSearchParam<Schema extends GenericSchema> = (value: InferOutput<Schema> | undefined, options?: SearchParamOptions) => Promise<boolean>;
+export type SetSearchParam<Schema extends StandardSchemaV1> = (value: StandardSchemaV1.InferOutput<Schema> | undefined, options?: SearchParamOptions) => Promise<boolean>;
 
 /**
  * Reads and writes the query param `key` of the nearest view (else `page`),
@@ -1044,7 +1051,7 @@ export type SetSearchParam<Schema extends GenericSchema> = (value: InferOutput<S
  * write replaces the history entry, through the view's guards, and every
  * reader of the view's URL updates.
  */
-export function useSearchParam<const Schema extends GenericSchema>(
+export function useSearchParam<const Schema extends StandardSchemaV1>(
   key: string,
   schema: Schema,
 ): [read: Accessor<SearchParamValue<Schema>>, write: SetSearchParam<Schema>] {

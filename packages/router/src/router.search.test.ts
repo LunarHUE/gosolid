@@ -4,7 +4,7 @@ import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, flush, merge, type Component } from "solid-js";
 import * as v from "valibot";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMemoryHistory, type RouterHistory } from "./index.js";
+import { createMemoryHistory, type RouterHistory, type StandardSchemaV1 } from "./index.js";
 import { createSharedDataCache, RouterProvider, RouterView, useSearchParam, type ClientRoute, type RouteModule } from "./router.js";
 
 function el(tag: string, props: Record<string, unknown>): JSX.Element {
@@ -70,6 +70,42 @@ const listPage: RouteModule = {
   }),
 };
 
+interface PagerSearch {
+  readonly page: number;
+  readonly sort: "asc" | "desc";
+}
+
+// A Standard Schema written by hand, with no library behind it. Issues name
+// their key both ways the spec allows: a path segment object and a bare key.
+const pagerSchema: StandardSchemaV1<unknown, PagerSearch> = {
+  "~standard": {
+    version: 1,
+    vendor: "test",
+    validate(value) {
+      const fields = typeof value === "object" && value !== null ? value : {};
+      const rawPage = "page" in fields ? fields.page : undefined;
+      const rawSort = "sort" in fields ? fields.sort : undefined;
+      const page = rawPage === undefined ? 1 : Number(rawPage);
+      const sort = rawSort ?? "asc";
+      const issues: StandardSchemaV1.Issue[] = [];
+      if (!Number.isInteger(page) || page < 1) issues.push({ message: "bad page", path: [{ key: "page" }] });
+      if (sort !== "asc" && sort !== "desc") return { issues: [...issues, { message: "bad sort", path: ["sort"] }] };
+      return issues.length > 0 ? { issues } : { value: { page, sort } };
+    },
+  },
+};
+
+const pagerPage: RouteModule = {
+  default: (props: { readonly search: () => PagerSearch }) =>
+    el("p", {
+      class: "pager",
+      get children() {
+        return `${props.search().page}|${props.search().sort}`;
+      },
+    }),
+  search: pagerSchema,
+};
+
 const brandLayout: RouteModule = {
   default: (props: { readonly children: JSX.Element }) => props.children,
   head: () => ({
@@ -90,6 +126,7 @@ const docsPage = (name: string): RouteModule => ({
 
 const routes: readonly ClientRoute[] = [
   { id: "/list", path: "/list", page: listPage },
+  { id: "/pager", path: "/pager", page: pagerPage },
   { id: "/docs/a", path: "/docs/a", layouts: [brandLayout], page: docsPage("a") },
   { id: "/docs/b", path: "/docs/b", layouts: [brandLayout], page: docsPage("b") },
   { id: "/plain", path: "/plain", page: { default: () => el("p", { class: "plain", children: "plain" }) } },
@@ -178,6 +215,23 @@ describe("route search", () => {
     await settle();
     expect(view.text("p.search")).toBe("a|disk");
     view.dispose();
+  });
+
+  it("parses with a plain Standard Schema, no Valibot", async () => {
+    const view = mount({ page: createMemoryHistory(["/pager?page=3&sort=desc"]) });
+    await settle();
+    expect(view.text("p.pager")).toBe("3|desc");
+    view.dispose();
+
+    const bad = mount({ page: createMemoryHistory(["/pager?page=zero&sort=desc"]) });
+    await settle();
+    expect(bad.text("p.pager")).toBe("1|desc");
+    bad.dispose();
+
+    const both = mount({ page: createMemoryHistory(["/pager?page=2&sort=sideways"]) });
+    await settle();
+    expect(both.text("p.pager")).toBe("2|asc");
+    both.dispose();
   });
 
   it("updates props.search() in place when the query changes", async () => {

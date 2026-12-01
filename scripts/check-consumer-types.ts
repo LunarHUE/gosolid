@@ -22,6 +22,8 @@ interface Consumer {
   readonly source: string;
   /** Our packages the consumer depends on. Their peers are installed with them. */
   readonly installs: readonly Package[];
+  /** Other packages the app installs itself, found where the workspace installed them for `installs[0]`. */
+  readonly deps?: readonly string[];
 }
 
 const routerConsumer = `
@@ -162,13 +164,15 @@ export default defineConfig({ plugins: [plugin] });
 `;
 
 const consumers: readonly Consumer[] = [
-  { name: "router", source: routerConsumer, installs: ["router"] },
+  // valibot is the app's own dependency, not a peer: the router reads search
+  // schemas through Standard Schema, so its declarations must not need it.
+  { name: "router", source: routerConsumer, installs: ["router"], deps: ["valibot"] },
   { name: "vite", source: viteConsumer, installs: ["vite"] },
 ];
 
 const packageName: Readonly<Record<Package, string>> = { router: "@lunarhue/solidgo", vite: "@lunarhue/solidgo-vite" };
 const peers: Readonly<Record<Package, readonly string[]>> = {
-  router: ["solid-js", "@solidjs/web", "valibot"],
+  router: ["solid-js", "@solidjs/web"],
   vite: ["vite"],
 };
 
@@ -200,7 +204,7 @@ function peerPath(pkg: Package, peer: string): string {
 // Lays out node_modules/.pnpm/<pkg>/node_modules with a copy of the package
 // beside links to its peers, then links the installed packages and their
 // peers into the consumer's node_modules.
-function install(dir: string, installs: readonly Package[]): void {
+function install(dir: string, installs: readonly Package[], deps: readonly string[]): void {
   const nodeModules = join(dir, "node_modules");
   const store = (pkg: Package) => join(nodeModules, ".pnpm", pkg, "node_modules");
   for (const pkg of installs) {
@@ -212,6 +216,8 @@ function install(dir: string, installs: readonly Package[]): void {
     link(nodeModules, packageName[pkg], join(store(pkg), packageName[pkg]));
     for (const peer of peers[pkg]) link(nodeModules, peer, peerPath(pkg, peer));
   }
+  const [first] = installs;
+  if (first !== undefined) for (const dep of deps) link(nodeModules, dep, peerPath(first, dep));
 }
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
@@ -229,10 +235,10 @@ function run(cwd: string, project: string): string | undefined {
 }
 
 let failed = false;
-for (const { name, source, installs } of consumers) {
+for (const { name, source, installs, deps = [] } of consumers) {
   const dir = mkdtempSync(join(tmpdir(), "solidgo-consumer-"));
   try {
-    install(dir, installs);
+    install(dir, installs, deps);
     writeFileSync(join(dir, "package.json"), JSON.stringify({ type: "module" }));
     writeFileSync(join(dir, "index.ts"), source);
     writeFileSync(

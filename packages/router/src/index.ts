@@ -1,5 +1,3 @@
-import type { GenericSchema, InferOutput } from "valibot";
-
 export {
   createBrowserHistory,
   createMemoryHistory,
@@ -276,9 +274,63 @@ export type InferData<Module> = Module extends { readonly data: infer Data }
   : { readonly [key: string]: never };
 
 /** The parsed search params of a route module's `search` schema. */
-export type InferSearch<Module> = Module extends { readonly search: infer Schema extends GenericSchema }
-  ? InferOutput<Schema>
+export type InferSearch<Module> = Module extends { readonly search: infer Schema extends StandardSchemaV1 }
+  ? StandardSchemaV1.InferOutput<Schema>
   : { readonly [key: string]: never };
+
+// ---------------------------------------------------------------------------
+// Standard Schema v1 (https://standardschema.dev). Search schemas may come from
+// any library that implements it, such as Valibot, Zod or ArkType. The router
+// only calls `~standard.validate`, and it must answer synchronously.
+// ---------------------------------------------------------------------------
+
+/** A schema that implements Standard Schema v1. */
+export interface StandardSchemaV1<Input = unknown, Output = Input> {
+  readonly "~standard": StandardSchemaV1.Props<Input, Output>;
+}
+
+// oxlint-disable-next-line typescript/no-namespace
+export declare namespace StandardSchemaV1 {
+  /** The `~standard` property. */
+  export interface Props<Input = unknown, Output = Input> {
+    readonly version: 1;
+    readonly vendor: string;
+    readonly validate: (value: unknown) => Result<Output> | Promise<Result<Output>>;
+    readonly types?: Types<Input, Output> | undefined;
+  }
+
+  /** What `validate` returns. */
+  export type Result<Output> = SuccessResult<Output> | FailureResult;
+
+  export interface SuccessResult<Output> {
+    readonly value: Output;
+    readonly issues?: undefined;
+  }
+
+  export interface FailureResult {
+    readonly issues: readonly Issue[];
+  }
+
+  /** One validation problem. */
+  export interface Issue {
+    readonly message: string;
+    readonly path?: readonly (PropertyKey | PathSegment)[] | undefined;
+  }
+
+  export interface PathSegment {
+    readonly key: PropertyKey;
+  }
+
+  /** The schema's input and output types. */
+  export interface Types<Input = unknown, Output = Input> {
+    readonly input: Input;
+    readonly output: Output;
+  }
+
+  export type InferInput<Schema extends StandardSchemaV1> = NonNullable<Schema["~standard"]["types"]>["input"];
+
+  export type InferOutput<Schema extends StandardSchemaV1> = NonNullable<Schema["~standard"]["types"]>["output"];
+}
 
 // ---------------------------------------------------------------------------
 // Middleware context.

@@ -18,6 +18,7 @@ import {
   type JsonValue,
   type ParamRef,
   type SearchRef,
+  type StandardSchemaV1,
 } from "./index.js";
 
 describe("cap", () => {
@@ -72,6 +73,14 @@ describe("InferData and InferSearch", () => {
 
   it("types search as the schema's output", () => {
     expectTypeOf<InferSearch<typeof page>>().toEqualTypeOf<{ tab: "overview" | "logs" }>();
+  });
+
+  it("takes any Standard Schema, not only Valibot", () => {
+    interface Pager {
+      readonly page: number;
+    }
+    expectTypeOf<InferSearch<{ search: StandardSchemaV1<{ page?: string }, Pager> }>>().toEqualTypeOf<Pager>();
+    expectTypeOf<InferSearch<{ search: { parse: () => Pager } }>>().toEqualTypeOf<{ readonly [key: string]: never }>();
   });
 });
 
