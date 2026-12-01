@@ -8,6 +8,9 @@ import { expect, type BrowserContext, type Page } from "@playwright/test";
 /** The binary `solidgo build` writes for examples/basic. */
 export const BASIC_BINARY = join(import.meta.dirname, "..", "examples", "basic", "bin", process.platform === "win32" ? "server.exe" : "server");
 
+/** The binary `bun run build:app` writes for examples/tailwind. */
+export const TAILWIND_BINARY = join(import.meta.dirname, "..", "examples", "tailwind", "bin", process.platform === "win32" ? "server.exe" : "server");
+
 /** The session cookie examples/basic reads. */
 export const SESSION_COOKIE = "basic_session";
 
@@ -71,15 +74,23 @@ export function freePort(): Promise<number> {
   });
 }
 
-/** One examples/basic server started by a spec, for tests that restart it. */
-export interface BasicServer {
+/** A server binary started by a spec. */
+export interface StartedServer {
   readonly url: string;
   stop(): Promise<void>;
 }
 
+/** One examples/basic server started by a spec, for tests that restart it. */
+export type BasicServer = StartedServer;
+
 /** Starts examples/basic on `port` and waits until it answers. */
-export async function startBasic(port: number, env: Readonly<Record<string, string>> = {}): Promise<BasicServer> {
-  const child: ChildProcess = spawn(BASIC_BINARY, ["--addr", `127.0.0.1:${port}`], {
+export function startBasic(port: number, env: Readonly<Record<string, string>> = {}): Promise<BasicServer> {
+  return startBinary(BASIC_BINARY, port, "/login", env);
+}
+
+/** Starts `binary` with `--addr` on `port` and waits until `ready` answers 2xx. */
+export async function startBinary(binary: string, port: number, ready: string, env: Readonly<Record<string, string>> = {}): Promise<StartedServer> {
+  const child: ChildProcess = spawn(binary, ["--addr", `127.0.0.1:${port}`], {
     env: { ...process.env, ...env },
     stdio: "ignore",
   });
@@ -87,16 +98,16 @@ export async function startBasic(port: number, env: Readonly<Record<string, stri
   const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
   const deadline = Date.now() + 10_000;
   for (;;) {
-    if (child.exitCode !== null) throw new Error(`${BASIC_BINARY} exited with ${child.exitCode}`);
+    if (child.exitCode !== null) throw new Error(`${binary} exited with ${child.exitCode}`);
     try {
-      const response = await fetch(`${url}/login`);
+      const response = await fetch(`${url}${ready}`);
       if (response.ok) break;
     } catch {
       // Not listening yet.
     }
     if (Date.now() > deadline) {
       child.kill();
-      throw new Error(`${BASIC_BINARY} didn't answer on ${url}`);
+      throw new Error(`${binary} didn't answer on ${url}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
