@@ -127,11 +127,22 @@ export function parseFrame(line: string): DataStreamFrame {
   return frame;
 }
 
+// Frames the server sends last. After one, only EOF should follow.
+function isLast(frame: DataStreamFrame): boolean {
+  return frame.type === "done" || frame.type === "redirect" || frame.type === "status";
+}
+
 /**
  * Yields each frame of an NDJSON byte stream as soon as its line is complete.
  * Accepts `\n` and `\r\n`, skips blank lines and parses a last line that has no
  * newline. A malformed line throws DataStreamError. Aborting `signal` cancels
  * the stream and throws the signal's reason.
+ *
+ * A caller that stops right after a `done`, `redirect` or `status` frame
+ * leaves the stream to finish on its own: the reader reads on to EOF in the
+ * background instead of cancelling it, because Chromium reports a cancelled
+ * fetch body as `net::ERR_ABORTED` even when the server had already finished.
+ * Aborting `signal` still cancels it. Stopping anywhere else cancels at once.
  */
 export async function* readNDJSON(stream: ByteStream, signal?: AbortSignalLike): AsyncGenerator<DataStreamFrame> {
   const reader = stream.getReader();
@@ -139,11 +150,18 @@ export async function* readNDJSON(stream: ByteStream, signal?: AbortSignalLike):
     reader.cancel(signal?.reason).catch(() => {});
   };
   signal?.addEventListener("abort", cancel);
+  const detach = (): void => {
+    signal?.removeEventListener("abort", cancel);
+  };
   const decoder = new TextDecoder();
   let buffer = "";
+  let eof = false;
+  // True while suspended at the yield of a last frame.
+  let atLast = false;
   try {
     while (true) {
       const { done, value } = await reader.read();
+      eof = done;
       buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
       buffer = done ? "" : (lines.pop() ?? "");
@@ -152,13 +170,35 @@ export async function* readNDJSON(stream: ByteStream, signal?: AbortSignalLike):
         // Checked per line: the consumer may abort while this generator waits at a yield.
         if (signal?.aborted) throw signal.reason;
         const text = line.endsWith("\r") ? line.slice(0, -1) : line;
-        if (text.trim() !== "") yield parseFrame(text);
+        if (text.trim() === "") continue;
+        const frame = parseFrame(text);
+        atLast = isLast(frame);
+        yield frame;
+        atLast = false;
       }
       if (done) return;
     }
   } finally {
-    signal?.removeEventListener("abort", cancel);
-    // Stops the body when the caller breaks out early. A finished stream ignores it.
-    cancel();
+    if (eof) {
+      detach();
+    } else if (atLast && signal?.aborted !== true) {
+      void drain(reader).finally(detach);
+    } else {
+      detach();
+      // Stops the body when the caller breaks out early or a line fails.
+      cancel();
+    }
+  }
+}
+
+// Reads to EOF and drops the bytes. A read that fails, such as after a
+// cancel, ends it.
+async function drain(reader: ByteStreamReader): Promise<void> {
+  try {
+    while (!(await reader.read()).done) {
+      // Nothing to keep: the caller already has its last frame.
+    }
+  } catch {
+    // The stream errored or was cancelled. Either way it's over.
   }
 }

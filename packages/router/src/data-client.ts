@@ -207,12 +207,12 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
               write(slot(frame.key), { status: "error", error: new DataLoadError(frame.error.code, frame.error.message) });
             }
             break;
+          // No abort on the last frames: readNDJSON reads the body to EOF so
+          // the browser doesn't log the finished request as aborted.
           case "redirect":
-            ac.abort();
             options.onRedirect?.(frame.location);
             return { kind: "redirect", location: frame.location };
           case "status":
-            ac.abort();
             options.onStatus?.(frame.status);
             return { kind: "status", status: frame.status };
           case "done":

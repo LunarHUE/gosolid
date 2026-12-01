@@ -89,6 +89,78 @@ describe("readNDJSON", () => {
   });
 });
 
+describe("readNDJSON after the last frame", () => {
+  /** A stream with `text` that records whether it was read to EOF or cancelled. */
+  function tracked(text: string) {
+    const state = { cancelled: false, pulledEnd: false };
+    let sent = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent) {
+          state.pulledEnd = true;
+          controller.close();
+          return;
+        }
+        sent = true;
+        controller.enqueue(encoder.encode(text));
+      },
+      cancel() {
+        state.cancelled = true;
+      },
+    });
+    return { stream, state };
+  }
+
+  const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+  const match = '{"type":"match","buildId":"b1","route":"r","params":{}}\n';
+
+  for (const last of ['{"type":"done"}', '{"type":"redirect","location":"/login"}', '{"type":"status","status":403}']) {
+    it(`reads to EOF instead of cancelling when the caller stops at ${last}`, async () => {
+      const { stream, state } = tracked(`${match}${last}\n`);
+      for await (const frame of readNDJSON(stream)) {
+        if (frame.type !== "match") break;
+      }
+      await tick();
+      expect(state.cancelled).toBe(false);
+      expect(state.pulledEnd).toBe(true);
+    });
+  }
+
+  it("does not cancel a stream read to EOF", async () => {
+    const { stream, state } = tracked(`${match}{"type":"done"}\n`);
+    expect(await collect(stream)).toHaveLength(2);
+    expect(state.cancelled).toBe(false);
+  });
+
+  it("cancels when the caller stops at a frame that isn't last", async () => {
+    const { stream, state } = tracked(`${match}{"type":"done"}\n`);
+    for await (const frame of readNDJSON(stream)) {
+      if (frame.type === "match") break;
+    }
+    expect(state.cancelled).toBe(true);
+  });
+
+  it("cancels the drain when the signal aborts", async () => {
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('{"type":"done"}\n'));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const controller = new AbortController();
+    for await (const frame of readNDJSON(stream, controller.signal)) {
+      if (frame.type === "done") break;
+    }
+    await tick();
+    expect(cancelled).toBe(false);
+    controller.abort();
+    expect(cancelled).toBe(true);
+  });
+});
+
 describe("parseFrame", () => {
   it.each([
     ["an array", "[]"],
