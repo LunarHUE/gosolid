@@ -20,7 +20,10 @@ function byteChunks(text: string): Uint8Array[] {
   return Array.from(encoder.encode(text), (byte) => Uint8Array.of(byte));
 }
 
-async function collect(stream: ReadableStream<Uint8Array>, signal?: AbortSignal): Promise<DataStreamFrame[]> {
+async function collect(
+  stream: ReadableStream<Uint8Array>,
+  signal?: AbortSignal,
+): Promise<DataStreamFrame[]> {
   const frames: DataStreamFrame[] = [];
   for await (const frame of readNDJSON(stream, signal)) frames.push(frame);
   return frames;
@@ -28,7 +31,9 @@ async function collect(stream: ReadableStream<Uint8Array>, signal?: AbortSignal)
 
 describe("readNDJSON", () => {
   it("reads every contract fixture split into single bytes", async () => {
-    const fixtures = readdirSync(contractDir).filter((file) => file.endsWith(".ndjson"));
+    const fixtures = readdirSync(contractDir).filter((file) =>
+      file.endsWith(".ndjson"),
+    );
     expect(fixtures.length).toBeGreaterThan(0);
     for (const file of fixtures) {
       const text = readFileSync(new URL(file, contractDir), "utf8");
@@ -43,11 +48,14 @@ describe("readNDJSON", () => {
   it("decodes multi-byte characters split across chunks", async () => {
     const line = `${JSON.stringify({ type: "data", key: "k", ok: true, data: "Zürich ✓ 🚀" })}\n`;
     const frames = await collect(streamOf(byteChunks(line)));
-    expect(frames).toEqual([{ type: "data", key: "k", ok: true, data: "Zürich ✓ 🚀" }]);
+    expect(frames).toEqual([
+      { type: "data", key: "k", ok: true, data: "Zürich ✓ 🚀" },
+    ]);
   });
 
   it("accepts CRLF, skips blank lines and reads a last line without a newline", async () => {
-    const text = '\r\n{"type":"match","buildId":"b1","route":"r","params":{}}\r\n\n   \n{"type":"done"}';
+    const text =
+      '\r\n{"type":"match","buildId":"b1","route":"r","params":{}}\r\n\n   \n{"type":"done"}';
     expect(await collect(streamOf([encoder.encode(text)]))).toEqual([
       { type: "match", buildId: "b1", route: "r", params: {} },
       { type: "done" },
@@ -89,12 +97,16 @@ describe("readNDJSON", () => {
   });
 });
 
-describe("readNDJSON after the last frame", () => {
-  /** A stream with `text` that records whether it was read to EOF or cancelled. */
-  function tracked(text: string) {
-    const state = { cancelled: false, pulledEnd: false };
-    let sent = false;
-    const stream = new ReadableStream<Uint8Array>({
+/**
+ * A stream with `text` that records whether it was read to EOF or cancelled.
+ * With no queue it closes only when a reader asks past `text`, so a reader
+ * that stops early sees it still open.
+ */
+function tracked(text: string) {
+  const state = { cancelled: false, pulledEnd: false };
+  let sent = false;
+  const stream = new ReadableStream<Uint8Array>(
+    {
       pull(controller) {
         if (sent) {
           state.pulledEnd = true;
@@ -107,16 +119,24 @@ describe("readNDJSON after the last frame", () => {
       cancel() {
         state.cancelled = true;
       },
-    });
-    return { stream, state };
-  }
+    },
+    { highWaterMark: 0 },
+  );
+  return { stream, state };
+}
 
-  const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
-  const match = '{"type":"match","buildId":"b1","route":"r","params":{}}\n';
+const tick = (): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, 0));
+const matchLine = '{"type":"match","buildId":"b1","route":"r","params":{}}\n';
 
-  for (const last of ['{"type":"done"}', '{"type":"redirect","location":"/login"}', '{"type":"status","status":403}']) {
+describe("readNDJSON after the last frame", () => {
+  for (const last of [
+    '{"type":"done"}',
+    '{"type":"redirect","location":"/login"}',
+    '{"type":"status","status":403}',
+  ]) {
     it(`reads to EOF instead of cancelling when the caller stops at ${last}`, async () => {
-      const { stream, state } = tracked(`${match}${last}\n`);
+      const { stream, state } = tracked(`${matchLine}${last}\n`);
       for await (const frame of readNDJSON(stream)) {
         if (frame.type !== "match") break;
       }
@@ -127,17 +147,25 @@ describe("readNDJSON after the last frame", () => {
   }
 
   it("does not cancel a stream read to EOF", async () => {
-    const { stream, state } = tracked(`${match}{"type":"done"}\n`);
+    const { stream, state } = tracked(`${matchLine}{"type":"done"}\n`);
     expect(await collect(stream)).toHaveLength(2);
     expect(state.cancelled).toBe(false);
   });
 
   it("cancels when the caller stops at a frame that isn't last", async () => {
-    const { stream, state } = tracked(`${match}{"type":"done"}\n`);
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(matchLine));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
     for await (const frame of readNDJSON(stream)) {
       if (frame.type === "match") break;
     }
-    expect(state.cancelled).toBe(true);
+    expect(cancelled).toBe(true);
   });
 
   it("cancels the drain when the signal aborts", async () => {
@@ -168,8 +196,14 @@ describe("parseFrame", () => {
     ["an unknown field", '{"type":"done","extra":1}'],
     ["a match without params", '{"type":"match","buildId":"b","route":"r"}'],
     ["a data frame without data", '{"type":"data","key":"k","ok":true}'],
-    ["an unknown error code", '{"type":"data","key":"k","ok":false,"error":{"code":"boom"}}'],
-    ["an error with a stack", '{"type":"data","key":"k","ok":false,"error":{"code":"timeout","stack":"x"}}'],
+    [
+      "an unknown error code",
+      '{"type":"data","key":"k","ok":false,"error":{"code":"boom"}}',
+    ],
+    [
+      "an error with a stack",
+      '{"type":"data","key":"k","ok":false,"error":{"code":"timeout","stack":"x"}}',
+    ],
     ["an off-origin redirect", '{"type":"redirect","location":"//evil.com"}'],
     ["a backslash redirect", '{"type":"redirect","location":"/\\\\evil.com"}'],
     ["a 3xx status", '{"type":"status","status":302}'],
@@ -178,8 +212,14 @@ describe("parseFrame", () => {
   });
 
   it("keeps a null data value and an error without a message", () => {
-    expect(parseFrame('{"type":"data","key":"k","ok":true,"data":null}')).toEqual({ type: "data", key: "k", ok: true, data: null });
-    expect(parseFrame('{"type":"data","key":"k","ok":false,"error":{"code":"timeout"}}')).toEqual({
+    expect(
+      parseFrame('{"type":"data","key":"k","ok":true,"data":null}'),
+    ).toEqual({ type: "data", key: "k", ok: true, data: null });
+    expect(
+      parseFrame(
+        '{"type":"data","key":"k","ok":false,"error":{"code":"timeout"}}',
+      ),
+    ).toEqual({
       type: "data",
       key: "k",
       ok: false,
