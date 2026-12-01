@@ -66,6 +66,8 @@ export interface DataClientOptions {
   readonly onRedirect?: (location: string) => void;
   /** Middleware stopped the request with `status`, or the server refused the path. */
   readonly onStatus?: (status: number) => void;
+  /** A data frame settled `key` with `value`, from the current load. */
+  readonly onData?: (key: string, value: JsonValue) => void;
 }
 
 /** How a load ended. */
@@ -133,11 +135,11 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
   let controller: AbortController | undefined;
   let currentPath: string | undefined;
 
-  function slot(key: string): Slot {
+  function slot(key: string, initial: SlotState = pending): Slot {
     let found = slots.get(key);
     if (found === undefined) {
-      const [get, set] = createSignal<SlotState>(pending);
-      found = { get, set, state: pending };
+      const [get, set] = createSignal<SlotState>(initial);
+      found = { get, set, state: initial };
       slots.set(key, found);
     }
     return found;
@@ -198,12 +200,12 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
             if (options.buildId !== undefined && frame.buildId !== options.buildId) return skew(ac, path, frame.buildId);
             break;
           case "data":
-            write(
-              slot(frame.key),
-              frame.ok
-                ? { status: "success", data: frame.data }
-                : { status: "error", error: new DataLoadError(frame.error.code, frame.error.message) },
-            );
+            if (frame.ok) {
+              write(slot(frame.key), { status: "success", data: frame.data });
+              options.onData?.(frame.key, frame.data);
+            } else {
+              write(slot(frame.key), { status: "error", error: new DataLoadError(frame.error.code, frame.error.message) });
+            }
             break;
           case "redirect":
             ac.abort();
@@ -248,7 +250,10 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
       };
     },
     seed(key, value) {
-      write(slot(key), { status: "success", data: value });
+      const state: SlotState = { status: "success", data: value };
+      // A new slot starts with the value, so server rendering never writes a signal.
+      const target = slot(key, state);
+      if (target.state !== state) write(target, state);
     },
     abort() {
       navId += 1;
