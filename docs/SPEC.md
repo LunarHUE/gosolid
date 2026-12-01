@@ -82,33 +82,50 @@ app := solidgo.New(webFS,
     solidgo.WithDevProxy(os.Getenv("SOLIDGO_DEV")), // e.g. http://localhost:5173
 )
 
-// 1. Middleware capability (deterministic Go auth/RBAC/tenant, runs on SSR + /_data)
-//    Returns typed context that flows BOTH to downstream Go loaders AND down the
-//    matched route group as guaranteed, synchronous `props.context.<name>` (no double-fetch).
-solidgo.Middleware(app, "auth", func(
-    ctx context.Context,
-    req solidgo.MiddlewareReq[AuthRule],
-) (solidgo.Decision[AuthCtx], error) {
-    // inspect req.HTTP (cookies, Bearer token, mTLS), req.Params, req.Rule
-    // return solidgo.Allow(AuthCtx{Viewer: user}), solidgo.Redirect(url), or solidgo.Status(403)
+// 1. Middleware (deterministic Go auth/RBAC/tenant, runs on SSR + /_data).
+//    Routes opt in by name through `meta`: `meta: { auth: { session: "required" } }`
+//    runs "auth" with that rule for the route and, on a layout, its whole group.
+//    The returned context flows BOTH to downstream Go loaders (auth.FromContext)
+//    AND down the matched route group as synchronous `props.context.<name>`.
+var auth = solidgo.NewMiddleware(func(ctx context.Context, r *http.Request, rule AuthRule) (AuthCtx, error) {
+    // inspect r (cookies, Bearer token, mTLS, r.PathValue) and rule
+    viewer, err := sessions.Viewer(r)
+    switch {
+    case err == nil:
+        return AuthCtx{Viewer: viewer}, nil // let the request through
+    case rule.Session == "required":
+        // Wrapping is fine: the framework finds it with errors.As.
+        return AuthCtx{}, fmt.Errorf("session expired: %w", solidgo.Redirect("/login?next="+r.URL.Path))
+    default:
+        return AuthCtx{}, solidgo.Status(http.StatusForbidden)
+    }
 })
+app.Use("auth", auth)
 
 // 2. Typed Go loader (Go reflects In/Out structs -> full TS types)
-solidgo.Loader(app, "machine.get", func(ctx context.Context, in MachineInput) (Machine, error) {
-    return store.GetMachine(ctx, in.ID)
-})
+app.Handle("machine.get", solidgo.NewLoader(func(ctx context.Context, in MachineInput) (Machine, error) {
+    viewer, _ := auth.FromContext(ctx) // set when the route's meta ran "auth"
+    return store.GetMachine(ctx, viewer, in.ID)
+}))
+app.Handle("fleet.summary", solidgo.NewLoaderNoInput(func(ctx context.Context) (FleetSummary, error) {
+    return store.FleetSummary(ctx)
+}))
 
 // 3. Generic protocol capability (wire-typed; TS layers richer types like GraphQL)
-solidgo.Capability(app, "graphql", func(ctx context.Context, in GQLInput) (json.RawMessage, error) {
+app.Handle("graphql", solidgo.NewCapability(func(ctx context.Context, in GQLInput) (json.RawMessage, error) {
     return gqlExec.Execute(ctx, in.Query, in.Variables)
-})
+}))
 
 // 4. Optional multi-view resolver (for app-level peek routers)
 app.ResolveViews(func(r *http.Request) []solidgo.ViewRequest { ... })
 
-// Mount onto any standard Go server / mux
-mux.Handle("/", app.Handler())
+// *App is an http.Handler: mount it on any standard Go server / mux
+mux.Handle("/", app)
 ```
+
+- **Registration:** `Handle` and `Use` panic on an invalid or duplicate name, like `http.ServeMux.Handle`. `Endpoint` (`*Loader`, `*Capability`) and `Interceptor` (`*Middleware`) are sealed interfaces, so only the `New*` constructors produce them.
+- **Stopping a request:** a middleware returns `(c, nil)` to continue, or an error. `solidgo.Redirect(path)` (same-origin path only), `solidgo.ExternalRedirect(url)` (absolute `http`/`https`, no userinfo) and `solidgo.Status(code)` (4xx/5xx) return `*RedirectError` / `*StatusError`; an unsafe target or code yields an error wrapping `ErrBadRedirect` / `ErrBadStatus` instead, which fails the request. The framework re-checks hand-built `RedirectError`/`StatusError` values too. Any other error is a failure the client sees only as a safe error code.
+- **Options:** `WithBuildID`, `WithDevProxy`, `WithRuntime`, `WithLimits`, and `WithLogger` (defaults to `slog.Default()`; logs errors the client never sees, such as a failed render).
 
 ---
 
@@ -116,7 +133,7 @@ mux.Handle("/", app.Handler())
 
 ### Go → TypeScript (`solidgo gen`)
 Generates **`capabilities.gen.ts`** from Go source without executing user code or requiring a running database/secrets — so fresh clones and CI can run `solidgo gen` before `oxlint` and `tsc`:
-- **Static analysis (`go/types`):** `solidgo gen` inspects `solidgo.Loader[In, Out]`, `solidgo.Capability[In]`, and `solidgo.Middleware[Rule, Ctx]` registrations directly in the configured Go package (`solidgo.yaml` or `--pkg`/`--out` flags), preserving `json` tags and doc comments. Only rewrites the output file when content changes.
+- **Static analysis (`go/types`):** `solidgo gen` inspects `solidgo.NewLoader[In, Out]`, `solidgo.NewCapability[In]`, and `solidgo.NewMiddleware[Rule, Ctx]` registrations directly in the configured Go package (`solidgo.yaml` or `--pkg`/`--out` flags), preserving `json` tags and doc comments. Only rewrites the output file when content changes.
 - **Ways to run:** standalone (`solidgo gen`), watch-only (`solidgo gen --watch`), automatically inside `solidgo dev` on `*.go` edits, as a pre-build hook in an existing Go watcher (`air`, `Makefile`, etc.), or via an optional hook in `@lunarhue/solidgo-vite`. The reflection-based `go/codegen.Generate` API also remains available programmatically.
 - **`ServerCapabilities`:** maps each loader/capability name to `{ input, output }`.
 - **`ServerMiddleware`:** maps each middleware name (`auth`, `tenant`, `flags`, etc.) to its `rule` type and its **rule-narrowed `context` type** — e.g. `{ session: "required" }` narrows `props.context.auth.viewer` to non-null `Viewer` (guaranteed present on frame 0, never `Viewer | null | undefined`), while `{ session: "optional" }` types it as `Viewer | null`.
