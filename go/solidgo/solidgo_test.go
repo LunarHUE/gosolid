@@ -1,10 +1,13 @@
 package solidgo_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -34,31 +37,35 @@ type authCtx struct {
 	Viewer string `json:"viewer"`
 }
 
+// authMW is the test app's "auth" middleware. Tests read its context with
+// authMW.FromContext.
+var authMW = solidgo.NewMiddleware(func(_ context.Context, r *http.Request, rule authRule) (authCtx, error) {
+	user := r.Header.Get("X-User")
+	switch {
+	case user != "":
+		return authCtx{Viewer: user}, nil
+	case rule.Session == "required":
+		return authCtx{}, fmt.Errorf("no session: %w", solidgo.Redirect("/login?next="+r.URL.Path))
+	case rule.Session == "forbidden":
+		return authCtx{}, solidgo.Status(http.StatusForbidden)
+	default:
+		return authCtx{}, nil
+	}
+})
+
 func newTestApp(t *testing.T, opts ...solidgo.Option) *solidgo.App {
 	t.Helper()
 	app := solidgo.New(nil, opts...)
-	solidgo.Loader(app, "machine.get", func(_ context.Context, in machineInput) (machine, error) {
+	app.Handle("machine.get", solidgo.NewLoader(func(_ context.Context, in machineInput) (machine, error) {
 		if in.ID == "missing" {
 			return machine{}, errors.New("no such machine")
 		}
 		return machine{ID: in.ID, Online: true}, nil
-	})
-	solidgo.Capability(app, "graphql", func(_ context.Context, in struct{ Query string }) (json.RawMessage, error) {
+	}))
+	app.Handle("graphql", solidgo.NewCapability(func(_ context.Context, in struct{ Query string }) (json.RawMessage, error) {
 		return json.RawMessage(`{"q":` + string(mustJSON(t, in.Query)) + `}`), nil
-	})
-	solidgo.Middleware(app, "auth", func(_ context.Context, req solidgo.MiddlewareReq[authRule]) (solidgo.Decision[authCtx], error) {
-		user := req.HTTP.Header.Get("X-User")
-		switch {
-		case user != "":
-			return solidgo.Allow(authCtx{Viewer: user}), nil
-		case req.Rule.Session == "required":
-			return solidgo.Redirect[authCtx]("/login?next=" + req.HTTP.URL.Path), nil
-		case req.Rule.Session == "forbidden":
-			return solidgo.Status[authCtx](http.StatusForbidden), nil
-		default:
-			return solidgo.Allow(authCtx{}), nil
-		}
-	})
+	}))
+	app.Use("auth", authMW)
 	return app
 }
 
@@ -107,104 +114,203 @@ func TestCall(t *testing.T) {
 
 func TestRunMiddleware(t *testing.T) {
 	app := newTestApp(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	req := func(user string) *http.Request {
-		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/machines/m1", http.NoBody)
+		r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/machines/m1", http.NoBody)
 		if user != "" {
 			r.Header.Set("X-User", user)
 		}
 		return r
 	}
 
-	tests := []struct {
-		name string
-		user string
-		rule string
-		want solidgo.Outcome
+	for _, tt := range []struct {
+		name, user, rule string
+		want             authCtx
 	}{
-		{"allow", "ana", `{"session":"required"}`, solidgo.Outcome{Kind: solidgo.DecisionAllow, Context: authCtx{Viewer: "ana"}}},
-		{"redirect", "", `{"session":"required"}`, solidgo.Outcome{Kind: solidgo.DecisionRedirect, Location: "/login?next=/machines/m1", Status: http.StatusFound}},
-		{"status", "", `{"session":"forbidden"}`, solidgo.Outcome{Kind: solidgo.DecisionStatus, Status: http.StatusForbidden}},
-		{"no rule", "", ``, solidgo.Outcome{Kind: solidgo.DecisionAllow, Context: authCtx{}}},
-	}
-	for _, tt := range tests {
+		{"allow", "ana", `{"session":"required"}`, authCtx{Viewer: "ana"}},
+		{"no rule", "", ``, authCtx{}},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := app.RunMiddleware(ctx, "auth", req(tt.user), nil, json.RawMessage(tt.rule))
+			got, err := app.RunMiddleware(ctx, "auth", req(tt.user), json.RawMessage(tt.rule))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got != tt.want {
-				t.Errorf("got %+v, want %+v", got, tt.want)
+			c, ok := authMW.FromContext(got)
+			if !ok || c != tt.want {
+				t.Errorf("FromContext = %+v, %v; want %+v", c, ok, tt.want)
 			}
 		})
 	}
 
-	if _, err := app.RunMiddleware(ctx, "nope", req(""), nil, nil); !errors.Is(err, solidgo.ErrUnknownMiddleware) {
+	t.Run("redirect", func(t *testing.T) {
+		_, err := app.RunMiddleware(ctx, "auth", req(""), json.RawMessage(`{"session":"required"}`))
+		var re *solidgo.RedirectError
+		if !errors.As(err, &re) || re.Location != "/login?next=/machines/m1" || re.External {
+			t.Errorf("err = %v, redirect %+v", err, re)
+		}
+		if !strings.Contains(err.Error(), "no session") {
+			t.Errorf("err = %v, want the middleware's wrapping kept", err)
+		}
+	})
+	t.Run("status", func(t *testing.T) {
+		_, err := app.RunMiddleware(ctx, "auth", req(""), json.RawMessage(`{"session":"forbidden"}`))
+		var se *solidgo.StatusError
+		if !errors.As(err, &se) || se.Code != http.StatusForbidden {
+			t.Errorf("err = %v", err)
+		}
+	})
+
+	if _, err := app.RunMiddleware(ctx, "nope", req(""), nil); !errors.Is(err, solidgo.ErrUnknownMiddleware) {
 		t.Errorf("unknown middleware: err = %v", err)
 	}
-	if _, err := app.RunMiddleware(ctx, "auth", req(""), nil, json.RawMessage(`{"bogus":1}`)); !errors.Is(err, solidgo.ErrBadInput) {
+	if _, err := app.RunMiddleware(ctx, "auth", req(""), json.RawMessage(`{"bogus":1}`)); !errors.Is(err, solidgo.ErrBadInput) {
 		t.Errorf("bad rule: err = %v", err)
 	}
 }
 
-func TestMiddlewareRejectsBadDecisions(t *testing.T) {
-	app := solidgo.New(nil)
-	solidgo.Middleware(app, "bad-redirect", func(context.Context, solidgo.MiddlewareReq[struct{}]) (solidgo.Decision[struct{}], error) {
-		return solidgo.Redirect[struct{}](""), nil
-	})
-	solidgo.Middleware(app, "bad-status", func(context.Context, solidgo.MiddlewareReq[struct{}]) (solidgo.Decision[struct{}], error) {
-		return solidgo.Status[struct{}](http.StatusOK), nil
-	})
-	wantErr := errors.New("boom")
-	solidgo.Middleware(app, "fails", func(context.Context, solidgo.MiddlewareReq[struct{}]) (solidgo.Decision[struct{}], error) {
-		return solidgo.Decision[struct{}]{}, wantErr
-	})
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", http.NoBody)
-	for _, name := range []string{"bad-redirect", "bad-status"} {
-		if _, err := app.RunMiddleware(context.Background(), name, r, nil, nil); err == nil {
-			t.Errorf("%s: want error", name)
+func TestFromContext(t *testing.T) {
+	app := newTestApp(t)
+	app.Handle("whoami", solidgo.NewLoaderNoInput(func(ctx context.Context) (string, error) {
+		c, ok := authMW.FromContext(ctx)
+		if !ok {
+			return "", errors.New("auth did not run")
+		}
+		return c.Viewer, nil
+	}))
+	ctx := t.Context()
+	if _, ok := authMW.FromContext(ctx); ok {
+		t.Error("FromContext found a value before the middleware ran")
+	}
+	if _, err := app.Call(ctx, "whoami", nil); err == nil {
+		t.Error("whoami without auth: want error")
+	}
+
+	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", http.NoBody)
+	r.Header.Set("X-User", "ana")
+	ctx, err := app.RunMiddleware(ctx, "auth", r, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range []string{``, `{}`} {
+		got, err := app.Call(ctx, "whoami", json.RawMessage(in))
+		if err != nil || got != "ana" {
+			t.Errorf("whoami(%q) = %v, %v", in, got, err)
 		}
 	}
-	if _, err := app.RunMiddleware(context.Background(), "fails", r, nil, nil); !errors.Is(err, wantErr) {
-		t.Errorf("fails: err = %v", err)
+	if _, err := app.Call(ctx, "whoami", json.RawMessage(`{"x":1}`)); !errors.Is(err, solidgo.ErrBadInput) {
+		t.Errorf("whoami with input: err = %v", err)
+	}
+
+	// Each *Middleware is its own key, even with the same types.
+	other := solidgo.NewMiddleware(func(context.Context, *http.Request, authRule) (authCtx, error) { return authCtx{}, nil })
+	if _, ok := other.FromContext(ctx); ok {
+		t.Error("another middleware's FromContext saw auth's value")
 	}
 }
 
-func TestDecision(t *testing.T) {
-	d := solidgo.Redirect[int]("/x")
-	if d.Kind() != solidgo.DecisionRedirect || d.Location() != "/x" || d.StatusCode() != http.StatusFound {
-		t.Errorf("Redirect = %v %q %d", d.Kind(), d.Location(), d.StatusCode())
+func TestMiddlewareErrors(t *testing.T) {
+	wantErr := errors.New("boom")
+	mws := map[string]error{
+		"bad-redirect":         solidgo.Redirect(""),
+		"bad-status":           solidgo.Status(http.StatusOK),
+		"fails":                wantErr,
+		"hand-built-redirect":  &solidgo.RedirectError{Location: "//evil.com"},
+		"hand-built-external":  fmt.Errorf("x: %w", &solidgo.RedirectError{Location: "javascript:alert(1)", External: true}),
+		"hand-built-status":    &solidgo.StatusError{Code: http.StatusFound},
+		"wrapped-good-status":  fmt.Errorf("x: %w", solidgo.Status(http.StatusTeapot)),
+		"wrapped-external-idp": fmt.Errorf("x: %w", solidgo.ExternalRedirect("https://idp.example.com/auth")),
 	}
-	if a := solidgo.Allow(7); a.Kind() != solidgo.DecisionAllow || a.Context() != 7 {
-		t.Errorf("Allow = %v %v", a.Kind(), a.Context())
+	app := solidgo.New(nil)
+	for name, err := range mws {
+		app.Use(name, solidgo.NewMiddleware(func(context.Context, *http.Request, struct{}) (int, error) { return 0, err }))
 	}
-	for k, want := range map[solidgo.DecisionKind]string{
-		solidgo.DecisionAllow: "allow", solidgo.DecisionRedirect: "redirect", solidgo.DecisionStatus: "status", 9: "DecisionKind(9)",
-	} {
-		if k.String() != want {
-			t.Errorf("%d.String() = %q, want %q", int(k), k.String(), want)
+	ctx := t.Context()
+	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", http.NoBody)
+	run := func(name string) error {
+		_, err := app.RunMiddleware(ctx, name, r, nil)
+		return err
+	}
+	if err := run("bad-redirect"); !errors.Is(err, solidgo.ErrBadRedirect) {
+		t.Errorf("bad-redirect: err = %v", err)
+	}
+	for _, name := range []string{"bad-status", "hand-built-status"} {
+		if err := run(name); !errors.Is(err, solidgo.ErrBadStatus) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	if err := run("fails"); !errors.Is(err, wantErr) {
+		t.Errorf("fails: err = %v", err)
+	}
+	for _, name := range []string{"hand-built-redirect", "hand-built-external"} {
+		var re *solidgo.RedirectError
+		if err := run(name); !errors.Is(err, solidgo.ErrBadRedirect) || errors.As(err, &re) {
+			t.Errorf("%s: err = %v, want ErrBadRedirect and no RedirectError", name, err)
+		}
+	}
+	var se *solidgo.StatusError
+	if err := run("wrapped-good-status"); !errors.As(err, &se) || se.Code != http.StatusTeapot {
+		t.Errorf("wrapped-good-status: err = %v", err)
+	}
+	var re *solidgo.RedirectError
+	if err := run("wrapped-external-idp"); !errors.As(err, &re) || !re.External || re.Location != "https://idp.example.com/auth" {
+		t.Errorf("wrapped-external-idp: err = %v", err)
+	}
+}
+
+func TestControlErrors(t *testing.T) {
+	var re *solidgo.RedirectError
+	err := fmt.Errorf("session expired: %w", solidgo.Redirect("/login"))
+	if !errors.As(err, &re) || re.Location != "/login" || re.External {
+		t.Errorf("wrapped Redirect: %v, %+v", err, re)
+	}
+	if got := re.Error(); got != "solidgo: redirect to /login" {
+		t.Errorf("RedirectError.Error = %q", got)
+	}
+	err = fmt.Errorf("sign in: %w", solidgo.ExternalRedirect("https://idp.example.com/auth"))
+	if !errors.As(err, &re) || re.Location != "https://idp.example.com/auth" || !re.External {
+		t.Errorf("wrapped ExternalRedirect: %v, %+v", err, re)
+	}
+	var se *solidgo.StatusError
+	err = fmt.Errorf("not yours: %w", solidgo.Status(http.StatusForbidden))
+	if !errors.As(err, &se) || se.Code != http.StatusForbidden {
+		t.Errorf("wrapped Status: %v, %+v", err, se)
+	}
+	if got := se.Error(); got != "solidgo: status 403" {
+		t.Errorf("StatusError.Error = %q", got)
+	}
+	for _, code := range []int{0, 200, 302, 399, 600} {
+		if err := solidgo.Status(code); !errors.Is(err, solidgo.ErrBadStatus) || errors.As(err, &se) {
+			t.Errorf("Status(%d) = %v, want ErrBadStatus", code, err)
+		}
+	}
+	for _, code := range []int{400, 404, 503, 599} {
+		if err := solidgo.Status(code); !errors.As(err, &se) || se.Code != code {
+			t.Errorf("Status(%d) = %v", code, err)
 		}
 	}
 }
 
 func TestRegistrationPanics(t *testing.T) {
 	app := newTestApp(t)
+	intLoader := solidgo.NewLoader(func(context.Context, struct{}) (int, error) { return 0, nil })
 	cases := map[string]func(){
-		"duplicate loader": func() {
-			solidgo.Loader(app, "machine.get", func(context.Context, struct{}) (int, error) { return 0, nil })
-		},
+		"duplicate loader": func() { app.Handle("machine.get", intLoader) },
 		"duplicate middleware": func() {
-			solidgo.Middleware(app, "auth", func(context.Context, solidgo.MiddlewareReq[struct{}]) (solidgo.Decision[struct{}], error) {
-				return solidgo.Allow(struct{}{}), nil
-			})
+			app.Use("auth", solidgo.NewMiddleware(func(context.Context, *http.Request, struct{}) (struct{}, error) {
+				return struct{}{}, nil
+			}))
 		},
-		"invalid name": func() {
-			solidgo.Loader(app, "has space", func(context.Context, struct{}) (int, error) { return 0, nil })
-		},
-		"nil func": func() {
-			solidgo.Loader[struct{}, int](app, "nil.func", nil)
-		},
-		"bad dev proxy": func() { solidgo.New(nil, solidgo.WithDevProxy("localhost:5173")) },
+		"invalid name":            func() { app.Handle("has space", intLoader) },
+		"invalid middleware name": func() { app.Use("a b", authMW) },
+		"nil endpoint":            func() { app.Handle("nil.endpoint", nil) },
+		"nil interceptor":         func() { app.Use("nil.mw", nil) },
+		"typed nil loader":        func() { app.Handle("nil.loader", (*solidgo.Loader[struct{}, int])(nil)) },
+		"typed nil middleware":    func() { app.Use("nil.typed", (*solidgo.Middleware[struct{}, int])(nil)) },
+		"nil loader func":         func() { solidgo.NewLoader[struct{}, int](nil) },
+		"nil no-input func":       func() { solidgo.NewLoaderNoInput[int](nil) },
+		"nil capability func":     func() { solidgo.NewCapability[struct{}](nil) },
+		"nil middleware func":     func() { solidgo.NewMiddleware[struct{}, int](nil) },
+		"bad dev proxy":           func() { solidgo.New(nil, solidgo.WithDevProxy("localhost:5173")) },
 	}
 	for name, fn := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -292,9 +398,7 @@ func serve(t *testing.T, h http.Handler, method, target string) *httptest.Respon
 func TestHandlerRender(t *testing.T) {
 	rt := &fakeRuntime{body: "<p>"}
 	app := newTestApp(t, solidgo.WithRuntime(rt), solidgo.WithBuildID("b1"))
-	h := app.Handler()
-
-	rec := serve(t, h, http.MethodGet, "/machines/m1?tab=logs")
+	rec := serve(t, app, http.MethodGet, "/machines/m1?tab=logs")
 	if rec.Code != http.StatusOK || rec.Body.String() != `<p>{"id":"m1","online":true}` {
 		t.Fatalf("GET = %d %q", rec.Code, rec.Body.String())
 	}
@@ -309,7 +413,7 @@ func TestHandlerRender(t *testing.T) {
 		t.Errorf("RenderRequest = %+v", rt.got)
 	}
 
-	if rec := serve(t, h, http.MethodPost, "/"); rec.Code != http.StatusMethodNotAllowed {
+	if rec := serve(t, app, http.MethodPost, "/"); rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST = %d", rec.Code)
 	}
 }
@@ -317,19 +421,45 @@ func TestHandlerRender(t *testing.T) {
 func TestHandlerRenderError(t *testing.T) {
 	// Nothing written yet: the error becomes a 500.
 	app := solidgo.New(nil, solidgo.WithRuntime(&fakeRuntime{err: errors.New("boom")}))
-	if rec := serve(t, app.Handler(), http.MethodGet, "/"); rec.Code != http.StatusInternalServerError {
+	if rec := serve(t, app, http.MethodGet, "/"); rec.Code != http.StatusInternalServerError {
 		t.Errorf("code = %d", rec.Code)
 	}
 	// Body already streaming: the status stays 200 and the body is kept.
 	app = newTestApp(t, solidgo.WithRuntime(&fakeRuntime{body: "<p>", err: errors.New("late")}))
-	rec := serve(t, app.Handler(), http.MethodGet, "/")
+	rec := serve(t, app, http.MethodGet, "/")
 	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), "<p>") {
 		t.Errorf("late error = %d %q", rec.Code, rec.Body.String())
 	}
 }
 
+func TestRenderErrorLogged(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	app := solidgo.New(nil, solidgo.WithLogger(logger), solidgo.WithRuntime(&fakeRuntime{err: errors.New("engine exploded")}))
+	if rec := serve(t, app, http.MethodGet, "/x"); rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "exploded") {
+		t.Errorf("response = %d %q", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(buf.String(), "engine exploded") || !strings.Contains(buf.String(), "url=/x") {
+		t.Errorf("log = %q", buf.String())
+	}
+}
+
+func TestMountOnMux(t *testing.T) {
+	app := newTestApp(t, solidgo.WithRuntime(&fakeRuntime{body: "<p>"}), solidgo.WithBuildID("b1"))
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
+	mux.Handle("/", app)
+	if rec := serve(t, mux, http.MethodGet, "/healthz"); rec.Body.String() != "ok" {
+		t.Errorf("healthz = %d %q", rec.Code, rec.Body.String())
+	}
+	rec := serve(t, mux, http.MethodGet, "/machines/m1")
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), "<p>") || rec.Header().Get(solidgo.HeaderBuildID) != "b1" {
+		t.Errorf("page via mux = %d %q", rec.Code, rec.Body.String())
+	}
+}
+
 func TestHandlerWithoutRuntime(t *testing.T) {
-	h := solidgo.New(nil).Handler()
+	h := solidgo.New(nil)
 	if rec := serve(t, h, http.MethodGet, "/"); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("page = %d", rec.Code)
 	}
@@ -344,7 +474,7 @@ func TestHandlerWithoutRuntime(t *testing.T) {
 
 func TestHandlerClientAssets(t *testing.T) {
 	webFS := fstest.MapFS{"client/client.js": {Data: []byte("console.log(1)")}}
-	h := solidgo.New(webFS).Handler()
+	h := solidgo.New(webFS)
 	rec := serve(t, h, http.MethodGet, "/_client/client.js")
 	if rec.Code != http.StatusOK || rec.Body.String() != "console.log(1)" {
 		t.Errorf("asset = %d %q", rec.Code, rec.Body.String())
@@ -360,7 +490,7 @@ func TestHandlerDevProxy(t *testing.T) {
 	}))
 	defer vite.Close()
 
-	srv := httptest.NewServer(solidgo.New(nil, solidgo.WithDevProxy(vite.URL)).Handler())
+	srv := httptest.NewServer(solidgo.New(nil, solidgo.WithDevProxy(vite.URL)))
 	defer srv.Close()
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/_client/src/app.tsx", http.NoBody)

@@ -2,8 +2,9 @@
 //
 // Go owns HTTP, routing, auth and data. A [Runtime] (QuickJS by default, see
 // the engine/quickjs package) only turns a route plus its data into HTML.
-// Apps register typed [Loader], [Capability] and [Middleware] functions on an
-// [App] and mount [App.Handler] on any net/http server.
+// Apps register typed loaders and capabilities with [App.Handle] and
+// middlewares with [App.Use], then mount the [App] itself on any net/http
+// server, since *App is an [http.Handler].
 //
 // The package has no cgo and no dependencies outside the standard library.
 package solidgo

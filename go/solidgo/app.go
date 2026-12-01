@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -22,15 +23,18 @@ const (
 // HeaderBuildID carries the build ID so the client can detect version skew.
 const HeaderBuildID = "X-Build-ID"
 
-// App holds an app's registered capabilities and middlewares and serves
-// them over HTTP. Create one with [New]. Register everything before calling
-// [App.Handler]; registration after that is safe but racy in meaning.
+// App holds an app's registered loaders, capabilities and middlewares and
+// serves them over HTTP. Create one with [New]. *App is an [http.Handler],
+// so mount it with mux.Handle("/", app). Register everything before serving;
+// registration after that is safe but racy in meaning.
 type App struct {
 	webFS    fs.FS
 	buildID  string
 	devProxy *url.URL
 	runtime  Runtime
 	limits   Limits
+	logger   *slog.Logger
+	mux      *http.ServeMux
 
 	mu          sync.RWMutex
 	caps        map[string]capEntry
@@ -70,18 +74,35 @@ func WithRuntime(rt Runtime) Option {
 	return func(a *App) { a.runtime = rt }
 }
 
+// WithLogger sets the logger for errors the client never sees, such as a
+// failed render. The default is [slog.Default]. A nil logger keeps it.
+func WithLogger(l *slog.Logger) Option {
+	return func(a *App) {
+		if l != nil {
+			a.logger = l
+		}
+	}
+}
+
 // New returns an App serving client assets from the "client" directory of
 // webFS. webFS may be nil when a dev proxy serves the assets.
 func New(webFS fs.FS, opts ...Option) *App {
 	a := &App{
 		webFS:       webFS,
 		limits:      DefaultLimits(),
+		logger:      slog.Default(),
 		caps:        map[string]capEntry{},
 		middlewares: map[string]mwEntry{},
 	}
 	for _, opt := range opts {
 		opt(a)
 	}
+	a.mux = http.NewServeMux()
+	a.mux.Handle(ClientPrefix, a.clientHandler())
+	a.mux.HandleFunc(DataPath, func(w http.ResponseWriter, _ *http.Request) {
+		writeJSONError(w, http.StatusNotImplemented, CodeNotImplemented)
+	})
+	a.mux.HandleFunc("/", a.serveRender)
 	return a
 }
 
@@ -110,30 +131,47 @@ func (a *App) Views(r *http.Request) []ViewRequest {
 	return []ViewRequest{{Name: DefaultView, Path: r.URL.Path}}
 }
 
-func (a *App) addCap(e capEntry) {
-	name := e.info.Name
+// Handle registers a loader or capability under name, which routes use in
+// cap("name", ...). Handle panics if name is invalid or already registered,
+// the same way [http.ServeMux.Handle] does.
+func (a *App) Handle(name string, e Endpoint) {
+	if e == nil {
+		panic(fmt.Sprintf("solidgo: nil endpoint for %q", name))
+	}
 	if !validName(name) {
 		panic(fmt.Sprintf("solidgo: invalid capability name %q", name))
 	}
+	entry := e.endpoint()
+	entry.info.Name = name
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if _, dup := a.caps[name]; dup {
 		panic(fmt.Sprintf("solidgo: capability %q registered twice", name))
 	}
-	a.caps[name] = e
+	a.caps[name] = entry
 }
 
-func (a *App) addMiddleware(e mwEntry) {
-	name := e.info.Name
+// Use registers a middleware under name. A middleware runs only for routes
+// whose meta has a name key, e.g. meta: {auth: {session: "required"}}, and
+// gets that key's value as its rule. Putting the key on a route group's
+// layout applies the middleware to the whole group.
+//
+// Use panics if name is invalid or already registered.
+func (a *App) Use(name string, m Interceptor) {
+	if m == nil {
+		panic(fmt.Sprintf("solidgo: nil middleware for %q", name))
+	}
 	if !validName(name) {
 		panic(fmt.Sprintf("solidgo: invalid middleware name %q", name))
 	}
+	entry := m.interceptor()
+	entry.info.Name = name
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if _, dup := a.middlewares[name]; dup {
 		panic(fmt.Sprintf("solidgo: middleware %q registered twice", name))
 	}
-	a.middlewares[name] = e
+	a.middlewares[name] = entry
 }
 
 // Capabilities lists registered loaders and capabilities sorted by name.
@@ -168,43 +206,40 @@ func (a *App) Call(ctx context.Context, name string, input json.RawMessage) (any
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrUnknownCapability, name)
 	}
-	return e.call(ctx, input)
+	return e.call(ctx, name, input, a.limits)
 }
 
 // RunMiddleware runs the middleware called name with a JSON-encoded rule.
-func (a *App) RunMiddleware(ctx context.Context, name string, r *http.Request, params map[string]string, rule json.RawMessage) (Outcome, error) {
+// If the middleware lets the request through, RunMiddleware returns ctx
+// with the middleware's context value attached, for [Middleware.FromContext]
+// to read. Otherwise the error says why: use errors.As with
+// [*RedirectError] or [*StatusError] to tell a redirect or status stop from
+// a failure.
+func (a *App) RunMiddleware(ctx context.Context, name string, r *http.Request, rule json.RawMessage) (context.Context, error) {
 	a.mu.RLock()
 	e, ok := a.middlewares[name]
 	a.mu.RUnlock()
 	if !ok {
-		return Outcome{}, fmt.Errorf("%w: %q", ErrUnknownMiddleware, name)
+		return nil, fmt.Errorf("%w: %q", ErrUnknownMiddleware, name)
 	}
-	return e.run(ctx, r, params, rule)
+	return e.run(ctx, name, r, rule, a.limits)
 }
 
-// Handler serves the app. Before routing, it rejects URLs longer than
+// ServeHTTP serves the app. Before routing, it rejects URLs longer than
 // Limits.MaxURLLength (414) and queries with more than
 // Limits.MaxQueryParams parameters (400). Then it serves:
 //
 //   - /_client/... from webFS's "client" directory, or the dev proxy
 //   - /_data: not implemented yet (501)
 //   - every other GET or HEAD: rendered by the Runtime
-func (a *App) Handler() http.Handler {
-	mux := http.NewServeMux()
-	mux.Handle(ClientPrefix, a.clientHandler())
-	mux.HandleFunc(DataPath, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSONError(w, http.StatusNotImplemented, "not_implemented")
-	})
-	mux.HandleFunc("/", a.serveRender)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !a.guardIngress(w, r) {
-			return
-		}
-		if a.buildID != "" {
-			w.Header().Set(HeaderBuildID, a.buildID)
-		}
-		mux.ServeHTTP(w, r)
-	})
+func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !a.guardIngress(w, r) {
+		return
+	}
+	if a.buildID != "" {
+		w.Header().Set(HeaderBuildID, a.buildID)
+	}
+	a.mux.ServeHTTP(w, r)
 }
 
 func (a *App) clientHandler() http.Handler {
@@ -240,9 +275,16 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	tw := &trackingWriter{ResponseWriter: w}
 	req := RenderRequest{URL: r.URL.RequestURI(), BuildID: a.buildID, Views: views}
-	if err := a.runtime.Render(r.Context(), req, a.Call, tw); err != nil && !tw.wrote {
-		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+	err := a.runtime.Render(r.Context(), req, a.Call, tw)
+	if err == nil {
+		return
 	}
+	a.logger.ErrorContext(r.Context(), "solidgo: render failed", "url", req.URL, "err", err)
+	if tw.wrote {
+		// Headers and part of the body are out; the status can't change.
+		return
+	}
+	http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 }
 
 // trackingWriter records whether any body bytes went out, so a render error
