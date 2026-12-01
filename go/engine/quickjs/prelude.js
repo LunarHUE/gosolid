@@ -13,6 +13,9 @@
 //
 // The Go event loop calls back through __hostSettle, __hostFire and
 // __hostReset.
+//
+// Last, it freezes the core prototypes, so a render can't change them for
+// the renders that reuse this engine.
 (() => {
   "use strict";
   const g = globalThis;
@@ -96,10 +99,11 @@
   const schedule = (fn, ms, args) => {
     if (typeof fn !== "function") throw new TypeError("timer callback must be a function");
     const id = ++seq;
-    timers.set(id, [fn, args]);
     // NaN, negatives and non-numbers fire as soon as possible.
     const delay = +ms > 0 ? Math.min(+ms, maxDelay) : 0;
+    // Go throws here once the render hits its timer limit.
     raw.Timer(JSON.stringify({ id, ms: delay }));
+    timers.set(id, [fn, args]);
     return id;
   };
   g.setTimeout = (fn, ms, ...args) => schedule(fn, ms, args);
@@ -128,5 +132,50 @@
 
   if (typeof g.queueMicrotask !== "function") {
     g.queueMicrotask = (fn) => void Promise.resolve().then(fn);
+  }
+
+  // A frozen prototype makes its data properties read-only for every
+  // object that inherits them, so `this.name = "NotFound"` in an Error
+  // subclass, or `counts["constructor"] = 1` on a plain object, would
+  // throw. For the properties code commonly shadows, swap the value for an
+  // accessor: reads return the original, and a write through an
+  // inheriting object defines an own property on that object instead. A
+  // write to the prototype itself still throws. Hot methods such as push
+  // and call stay plain values, since every read of an accessor is a call.
+  const tame = (proto, keys) => {
+    for (const k of keys === "*" ? Reflect.ownKeys(proto) : keys) {
+      const d = Object.getOwnPropertyDescriptor(proto, k);
+      if (!d || !("value" in d) || !d.writable || !d.configurable) continue;
+      const value = d.value;
+      Object.defineProperty(proto, k, {
+        get() {
+          return value;
+        },
+        set(v) {
+          if (this === proto) {
+            throw new TypeError(`Cannot assign to read only property '${String(k)}' of a frozen prototype`);
+          }
+          Object.defineProperty(this, k, { value: v, writable: true, enumerable: true, configurable: true });
+        },
+        enumerable: d.enumerable,
+        configurable: false,
+      });
+    }
+  };
+  const common = ["constructor", "toString", "valueOf"];
+  const intrinsics = [
+    [Object.prototype, "*"],
+    [Array.prototype, ["constructor", "toString"]],
+    [Function.prototype, ["constructor", "toString", "bind"]],
+    [Error.prototype, ["constructor", "toString", "message", "name"]],
+    [Promise.prototype, ["constructor"]],
+    [String.prototype, common],
+    [Number.prototype, common],
+    [Boolean.prototype, common],
+    [RegExp.prototype, common],
+  ];
+  for (const [proto, keys] of intrinsics) {
+    tame(proto, keys);
+    Object.freeze(proto);
   }
 })();
