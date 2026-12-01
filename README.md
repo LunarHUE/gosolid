@@ -32,8 +32,19 @@ binaries and containers.
 
 ## Quickstart
 
-Until the first release, the fastest start is copying
-[examples/basic](examples/basic) out of a checkout. The pieces an app needs:
+`create-solidgo` writes a runnable app with one Go loader and three routes.
+`--tailwind` adds Tailwind CSS 4.
+
+```sh
+bun create @lunarhue/solidgo my-app   # or: npx @lunarhue/create-solidgo my-app
+cd my-app
+go get github.com/lunarhue/solidgo/go@latest
+bun install
+bun run dev
+```
+
+Until the first release, copy [examples/basic](examples/basic) out of a
+checkout instead. The pieces an app needs:
 
 ```sh
 go get github.com/lunarhue/solidgo/go
@@ -150,6 +161,7 @@ reads no config file.
 | `github.com/lunarhue/solidgo/go` | `go/` | Go server SDK, codegen, the `solidgo gen` CLI and the quickjs-ng engine. Tagged `go/v0.x.y`. |
 | `@lunarhue/solidgo` | `packages/router/` | Solid 2.0 client router and authoring API. ESM only. |
 | `@lunarhue/solidgo-vite` | `packages/vite/` | Vite plugin: route scanning, typegen and the SSR and client builds. ESM only. |
+| `@lunarhue/create-solidgo` | `packages/create-solidgo/` | `bun create @lunarhue/solidgo`: scaffolds a new app. No dependencies. |
 
 ## Repo layout
 
