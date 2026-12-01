@@ -3,7 +3,7 @@ import { createComponent, createContext, Loading, Show, useContext } from "solid
 import { describe, expect, it, vi } from "vitest";
 import { cap, createMemoryHistory, defineData, param, type DataRead } from "./index.js";
 import { HydrationApp } from "./fixtures/hydration-app.js";
-import { createSharedDataCache, Link, RouterProvider, RouterView, type ClientRoute, type RouteModule } from "./router.js";
+import { createSharedDataCache, Link, RouterProvider, RouterView, usePreload, type ClientRoute, type RouteModule } from "./router.js";
 
 const Theme = createContext("light");
 
@@ -68,6 +68,37 @@ describe("router on the server", () => {
     ));
     expect(html).toContain("loading");
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("renders preloading links without loading anything", async () => {
+    const fetch = vi.fn<(url: string) => Promise<Response>>();
+    const chunk = vi.fn<() => Promise<RouteModule>>(() => Promise.resolve(page(MachinePage)));
+    const lazy: readonly ClientRoute[] = [{ id: "/", path: "/{$}", page: page(Home) }, { id: "/machines/[id]", path: "/machines/{id}", page: chunk }];
+    let preloaded: Promise<void> | undefined;
+    function Preloads() {
+      const preload = usePreload();
+      preloaded = preload("/machines/[id]", { params: { id: "m2" } });
+      return (
+        <>
+          <Link to="/machines/[id]" params={{ id: "m1" }} preload="viewport" class="seen">
+            seen
+          </Link>
+          <Link to="/machines/[id]" params={{ id: "m3" }} preload="chunks" preloadDelay={0}>
+            chunks
+          </Link>
+        </>
+      );
+    }
+    const html = renderToString(() => (
+      <RouterProvider routes={lazy} cache={createSharedDataCache({ fetch })} defaultPreload="intent">
+        <Preloads />
+      </RouterProvider>
+    ));
+    expect(html).toMatch(/<a[^>]*href="\/machines\/m1"[^>]*>seen<\/a>/);
+    expect(html).toMatch(/<a[^>]*href="\/machines\/m3"[^>]*>chunks<\/a>/);
+    await preloaded;
+    expect(fetch).not.toHaveBeenCalled();
+    expect(chunk).not.toHaveBeenCalled();
   });
 
   it("renders links as anchors with their href", () => {

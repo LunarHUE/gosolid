@@ -53,8 +53,10 @@ import {
   useNavigate,
   useNavigation,
   useParams,
+  usePreload,
   useRevalidator,
   type ClientRoute,
+  type PreloadMode,
   type HeadDescriptor,
 } from "@lunarhue/solidgo/router";
 
@@ -97,7 +99,22 @@ export const removeHooks = defineClientCapability("machine.get", { hydrate: (inp
 export const routes: ClientRoute[] = [{ id: "/machines/[id]", path: "/machines/{id}", page: () => Promise.resolve({ default: () => null }) }];
 export const cache = createSharedDataCache({ ttl: 5_000 });
 export const app = (): JSX.Element =>
-  RouterProvider({ routes, cache, children: [RouterView({ history: createMemoryHistory(["/machines/m1"]) }), Link({ to: "/machines/[id]", params: { id: "m1" }, preload: "intent" })] });
+  RouterProvider({
+    routes,
+    cache,
+    defaultPreload: "intent",
+    defaultPreloadDelay: 80,
+    children: [
+      RouterView({ history: createMemoryHistory(["/machines/m1"]) }),
+      Link({ to: "/machines/[id]", params: { id: "m1" }, preload: "intent" }),
+      Link({ to: "/machines/[id]", params: { id: "m2" }, preload: "viewport", preloadDelay: 0 }),
+    ],
+  });
+export const chunksOnly: PreloadMode = "chunks";
+export const useWarm = () => {
+  const preload = usePreload();
+  return () => preload("/machines/[id]", { params: { id: "m2" }, mode: chunksOnly === "chunks" ? "chunks" : "all" });
+};
 export const nav = () =>
   Link({ to: "/machines/[id]", params: { id: "m1" }, activeClass: "on", inactiveClass: "off", activeOptions: { exact: true, includeSearch: true } });
 export const useViewState = () => {

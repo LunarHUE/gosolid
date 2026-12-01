@@ -44,10 +44,31 @@ const cache = createSharedDataCache();
   <RouterView name="peek" history={peekHistory} skipLayout />
 </RouterProvider>;
 
-<Link to="/machines/[id]" params={{ id: "m1" }} preload="intent">m1</Link>;
+<Link to="/machines/[id]" params={{ id: "m1" }}>m1</Link>;
 ```
 
-The cache keeps one `/_data` load per pathname. When the page moves to the path the peek shows, it renders from the peek's data without a request. An entry nobody shows stays fresh for `ttl` (10 seconds by default), which is also what `preload="intent"` fills on pointer enter or focus. With `hot={import.meta.hot}`, a Go server restart in dev reloads the data on screen.
+The cache keeps one `/_data` load per pathname. When the page moves to the path the peek shows, it renders from the peek's data without a request. An entry nobody shows stays fresh for `ttl` (10 seconds by default), which is what preloading fills. With `hot={import.meta.hot}`, a Go server restart in dev reloads the data on screen.
+
+### Preloading
+
+Every `<Link>` preloads its route's chunks and data once the pointer rests on it, or it holds focus, for 50 ms. Leaving or blurring before then cancels it, so sweeping across a navbar sends no requests. `preload` picks another mode per link, and `defaultPreload` and `defaultPreloadDelay` on `<RouterProvider>` change the defaults:
+
+| `preload` | Loads | When |
+| --- | --- | --- |
+| `"intent"` (default) | chunks and `/_data` | after `preloadDelay` ms of hover or focus |
+| `"viewport"` | chunks and `/_data` | once the link scrolls into view, through `IntersectionObserver` |
+| `"chunks"` | chunks only | after `preloadDelay` ms of hover or focus |
+| `false` | nothing | never |
+
+`usePreload()` does the same from code, typed like `href()`. It fills the cache every view reads and hands the values to capability `hydrate` hooks:
+
+```ts
+const preload = usePreload();
+void preload("/machines/[id]", { params: { id: m.id } });
+void preload("/machines/[id]", { params: { id: m.id }, mode: "chunks" });
+```
+
+A preload the middleware answers with a redirect or a status does nothing you can see: no redirect, no `onStatus`, and no `onRedirect`, `onStatus` or `onVersionSkew` from the cache. The cache drops that answer, so a navigation after signing in asks the server again.
 
 A `<Link>` whose view shows its route gets `aria-current="page"` and `data-active`, plus `activeClass` (else `inactiveClass`) on top of `class`. `/` matches only itself. Other links also match the paths under them on a segment boundary, so `/machines` is active on `/machines/m1` but not on `/machinesx`. `activeOptions={{ exact: true }}` turns that off, and `includeSearch: true` also needs the link's query params in the URL:
 

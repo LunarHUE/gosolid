@@ -267,6 +267,8 @@ describe("Link and useNavigate", () => {
 
     anchor.dispatchEvent(new Event("pointerenter"));
     anchor.dispatchEvent(new FocusEvent("focus"));
+    // Past the default 50ms intent delay.
+    await new Promise((resolve) => setTimeout(resolve, 80));
     await settle();
     expect(paths).toEqual(["/", "/machines/m3"]);
 
