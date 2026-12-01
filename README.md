@@ -33,7 +33,8 @@ binaries and containers.
 ## Quickstart
 
 `create-solidgo` writes a runnable app with one Go loader and three routes.
-`--tailwind` adds Tailwind CSS 4.
+Run it without a folder to pick the package manager, a single app or a
+monorepo, and add-ons such as Tailwind CSS 4.
 
 ```sh
 bun create @lunarhue/solidgo my-app   # or: npx @lunarhue/create-solidgo my-app
@@ -161,7 +162,7 @@ reads no config file.
 | `github.com/lunarhue/solidgo/go` | `go/` | Go server SDK, codegen, the `solidgo gen` CLI and the quickjs-ng engine. Tagged `go/v0.x.y`. |
 | `@lunarhue/solidgo` | `packages/router/` | Solid 2.0 client router and authoring API. ESM only. |
 | `@lunarhue/solidgo-vite` | `packages/vite/` | Vite plugin: route scanning, typegen and the SSR and client builds. ESM only. |
-| `@lunarhue/create-solidgo` | `packages/create-solidgo/` | `bun create @lunarhue/solidgo`: scaffolds a new app. No dependencies. |
+| `@lunarhue/create-solidgo` | `packages/create-solidgo/` | `bun create @lunarhue/solidgo`: scaffolds a new app or monorepo. |
 
 ## Repo layout
 

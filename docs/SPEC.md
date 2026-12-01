@@ -364,7 +364,7 @@ solidgo/
 ├── packages/
 │   ├── router/                # @lunarhue/solidgo (ESM-only Solid 2.0 router)
 │   ├── vite/                  # @lunarhue/solidgo-vite (Vite 8 plugin + route/typegen)
-│   └── create-solidgo/        # @lunarhue/create-solidgo (zero-dep app scaffolder)
+│   └── create-solidgo/        # @lunarhue/create-solidgo (app scaffolder)
 │
 ├── contract/                  # Shared routes.json + /_data NDJSON fixtures tested by BOTH `go test` and `vitest`
 ├── examples/                  # Separate go.mod per example (basic, tailwind, peek-graphql)
