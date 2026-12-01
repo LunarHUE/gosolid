@@ -87,6 +87,7 @@ type assetEntry struct {
 
 // serveAsset serves /_client/<name> from webFS's client directory.
 func (a *App) serveAsset(w http.ResponseWriter, r *http.Request) {
+	traceFrom(r.Context()).claim(KindAsset, "")
 	if !allowGetHead(w, r) {
 		return
 	}
@@ -107,6 +108,7 @@ func (a *App) serveAsset(w http.ResponseWriter, r *http.Request) {
 // The check is a map lookup, so page requests touch no file.
 func (a *App) serveRoot(w http.ResponseWriter, r *http.Request) {
 	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && a.rootFiles[r.URL.Path] {
+		traceFrom(r.Context()).claim(KindAsset, "")
 		a.serveFile(w, r, ClientDir+r.URL.Path, cacheRevalidate)
 		return
 	}
