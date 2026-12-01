@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 // @lunarhue/solidgo-vite (a "fixed" group in .changeset/config.json), so its
 // own version is theirs too. package.json is one folder up from both src/
 // and dist/.
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion
 const own = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
 
 /** What a new app is made from. */
