@@ -182,6 +182,52 @@ int qjs_pump(qjs_engine *e, char **err) {
     }
 }
 
+// Calls with more arguments than this are rejected. The event loop passes
+// at most three.
+#define QJS_MAX_CALL_ARGS 8
+
+int qjs_call(qjs_engine *e, const char *fn, const char *args_json, size_t len, char **err) {
+    enter(e);
+    JSContext *ctx = e->ctx;
+    JSValue g = JS_GetGlobalObject(ctx);
+    JSValue f = JS_GetPropertyStr(ctx, g, fn);
+    JS_FreeValue(ctx, g);
+    if (JS_IsException(f)) {
+        *err = take_exception(ctx);
+        return -1;
+    }
+    if (!JS_IsFunction(ctx, f)) {
+        JS_FreeValue(ctx, f);
+        *err = dup_str("not a function");
+        return -1;
+    }
+    JSValue arr = JS_ParseJSON(ctx, args_json, len, "<args>");
+    if (JS_IsException(arr)) {
+        JS_FreeValue(ctx, f);
+        *err = take_exception(ctx);
+        return -1;
+    }
+    int64_t n = 0;
+    if (!JS_IsArray(arr) || JS_GetLength(ctx, arr, &n) < 0 || n > QJS_MAX_CALL_ARGS) {
+        JS_FreeValue(ctx, arr);
+        JS_FreeValue(ctx, f);
+        *err = dup_str("arguments must be a JSON array of at most 8 values");
+        return -1;
+    }
+    JSValue argv[QJS_MAX_CALL_ARGS];
+    for (int64_t i = 0; i < n; i++) argv[i] = JS_GetPropertyUint32(ctx, arr, (uint32_t)i);
+    JSValue r = JS_Call(ctx, f, JS_UNDEFINED, (int)n, argv);
+    for (int64_t i = 0; i < n; i++) JS_FreeValue(ctx, argv[i]);
+    JS_FreeValue(ctx, arr);
+    JS_FreeValue(ctx, f);
+    if (JS_IsException(r)) {
+        *err = take_exception(ctx);
+        return -1;
+    }
+    JS_FreeValue(ctx, r);
+    return 0;
+}
+
 static JSValue host_call(JSContext *ctx, JSValueConst this_val, int argc,
                          JSValueConst *argv, int magic) {
     (void)this_val;
