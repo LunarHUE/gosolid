@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import type { Plugin } from "vite";
 import { scanRoutes, type ScannedRoutes } from "./routes.js";
+import { writeRouteTypes } from "./typegen.js";
 
 export {
   buildRouteManifest,
@@ -23,6 +24,7 @@ export {
   type ScannedRoute,
   type ScannedRoutes,
 } from "./routes.js";
+export { generateRouteTypes, writeRouteTypes, type GeneratedFile, type TypegenOptions, type WriteRouteTypesResult } from "./typegen.js";
 
 /** Settings for the SolidGo Vite plugin. */
 export interface SolidGoPluginOptions {
@@ -54,9 +56,10 @@ export function resolveOptions(options: SolidGoPluginOptions = {}): ResolvedSoli
 
 /**
  * The SolidGo Vite plugin. On `buildStart` it scans the routes folder, if
- * there is one, and fails the build on a route conflict. Other plugins read
- * the result through `api.routes()`. Writing routes.json and route types
- * comes next.
+ * there is one, fails the build on a route conflict, and writes route types
+ * to `generatedDir`. The dev server writes them again when a file or folder
+ * under the routes folder is added or removed. Other plugins read the scan
+ * through `api.routes()`. Writing routes.json comes next.
  */
 export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPluginApi> {
   const resolved = resolveOptions(options);
@@ -71,6 +74,21 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
     },
     buildStart() {
       scanned = existsSync(resolve(root, resolved.routesDir)) ? scanRoutes(resolved.routesDir, { root }) : undefined;
+      if (scanned !== undefined) writeRouteTypes(root, scanned, resolved);
+    },
+    configureServer(server) {
+      const routesDir = resolve(root, resolved.routesDir);
+      const update = (file: string): void => {
+        const rel = relative(routesDir, file);
+        if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return;
+        try {
+          scanned = scanRoutes(resolved.routesDir, { root });
+          writeRouteTypes(root, scanned, resolved);
+        } catch (error) {
+          server.config.logger.error(error instanceof Error ? error.message : String(error));
+        }
+      };
+      server.watcher.on("add", update).on("unlink", update).on("addDir", update).on("unlinkDir", update);
     },
   };
 }
