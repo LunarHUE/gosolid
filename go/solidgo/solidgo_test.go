@@ -467,7 +467,7 @@ func TestHandlerWithoutRuntime(t *testing.T) {
 		t.Errorf("client without webFS = %d", rec.Code)
 	}
 	rec := serve(t, h, http.MethodGet, "/_data?path=/")
-	if rec.Code != http.StatusNotImplemented || !strings.Contains(rec.Body.String(), solidgo.CodeNotImplemented) {
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), solidgo.CodeNoRoute) {
 		t.Errorf("/_data = %d %q", rec.Code, rec.Body.String())
 	}
 }

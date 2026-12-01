@@ -115,9 +115,7 @@ func New(webFS fs.FS, opts ...Option) *App {
 	}
 	a.mux = http.NewServeMux()
 	a.mux.Handle(ClientPrefix, a.clientHandler())
-	a.mux.HandleFunc(DataPath, func(w http.ResponseWriter, _ *http.Request) {
-		writeJSONError(w, http.StatusNotImplemented, CodeNotImplemented)
-	})
+	a.mux.HandleFunc(DataPath, a.serveData)
 	a.mux.HandleFunc("/", a.serveRender)
 	return a
 }
@@ -281,7 +279,9 @@ func (a *App) RunMiddleware(ctx context.Context, name string, r *http.Request, r
 // Limits.MaxQueryParams parameters (400). Then it serves:
 //
 //   - /_client/... from webFS's "client" directory, or the dev proxy
-//   - /_data: not implemented yet (501)
+//   - /_data?path=...: the route's data as an NDJSON stream (see
+//     [DataStreamFrame]), after the route's middleware chain lets it
+//     through
 //   - every other GET or HEAD: rendered by the Runtime, after each view's
 //     middleware chain (see [App.RunMiddlewareChain]) lets it through. A
 //     redirect stop answers 302, a status stop its code, and any other
