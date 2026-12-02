@@ -214,17 +214,24 @@ func (h *devHandler) Handle(_ context.Context, r slog.Record) error {
 		line = h.request(req)
 	case r.Message == SSRReadyMessage && h.group == "":
 		var routes int64
+		var route string
 		var took float64
 		r.Attrs(func(a slog.Attr) bool {
 			switch a.Key {
 			case "routes":
 				routes = a.Value.Int64()
+			case "route":
+				route = a.Value.String()
 			case "ms":
 				took = a.Value.Float64()
 			}
 			return true
 		})
-		line = fmt.Sprintf("%s%s ready %d routes in %s", h.badge("ssr", ansiMagenta), h.paint(ansiGreen, "✓"), routes, formatMs(took))
+		what := fmt.Sprintf("%d routes", routes)
+		if route != "" {
+			what = route
+		}
+		line = fmt.Sprintf("%s%s ready %s in %s", h.badge("ssr", ansiMagenta), h.paint(ansiGreen, "✓"), what, formatMs(took))
 	default:
 		line = h.plain(r)
 	}
