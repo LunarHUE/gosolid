@@ -48,11 +48,13 @@ describe("platformPackage", () => {
   });
 
   it("matches the optional dependencies, at the package's own version", () => {
+    // A package.json is JSON of this shape, or a superset of it.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     const manifest = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")) as {
       version: string;
       optionalDependencies: Record<string, string>;
     };
-    const expected = Object.fromEntries(Object.values(PLATFORM_PACKAGES).map((name) => [name, manifest.version]));
+    const expected = Object.fromEntries([...PLATFORM_PACKAGES.values()].map((name) => [name, manifest.version]));
     expect(manifest.optionalDependencies).toEqual(expected);
   });
 
@@ -144,21 +146,22 @@ describe("resolveBinary", () => {
   });
 });
 
-describe("main", () => {
-  function runtime(overrides: Partial<Runtime> = {}): Runtime & { log: string[]; killed: string[] } {
-    const log: string[] = [];
-    const killed: string[] = [];
-    return {
-      ...host({ env: { [BINARY_PATH_ENV]: "/bin/gosolid" }, isExecutable: () => true }),
-      spawn: () => ({ status: 0, signal: null }),
-      kill: (signal) => killed.push(signal),
-      stderr: (text) => log.push(text),
-      ...overrides,
-      log,
-      killed,
-    };
-  }
+/** A runtime whose GOSOLID_BINARY_PATH binary exits 0, recording stderr and kills. */
+function runtime(overrides: Partial<Runtime> = {}): Runtime & { log: string[]; killed: string[] } {
+  const log: string[] = [];
+  const killed: string[] = [];
+  return {
+    ...host({ env: { [BINARY_PATH_ENV]: "/bin/gosolid" }, isExecutable: () => true }),
+    spawn: () => ({ status: 0, signal: null }),
+    kill: (signal) => killed.push(signal),
+    stderr: (text) => log.push(text),
+    ...overrides,
+    log,
+    killed,
+  };
+}
 
+describe("main", () => {
   it("passes the arguments and returns the exit code", () => {
     const calls: unknown[] = [];
     const rt = runtime({

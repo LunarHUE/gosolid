@@ -14,15 +14,18 @@ export const BINARY_PATH_ENV = "GOSOLID_BINARY_PATH";
 // global install shim, say), the inner run sees it and stops instead of looping.
 const WRAPPED_ENV = "GOSOLID_NPM_WRAPPER";
 
-/** `${process.platform}-${process.arch}` to the package that ships its binary. */
-export const PLATFORM_PACKAGES = Object.freeze({
-  "darwin-arm64": "@lunarhue/gosolid-cli-darwin-arm64",
-  "darwin-x64": "@lunarhue/gosolid-cli-darwin-x64",
-  "linux-arm64": "@lunarhue/gosolid-cli-linux-arm64",
-  "linux-x64": "@lunarhue/gosolid-cli-linux-x64",
-  "win32-arm64": "@lunarhue/gosolid-cli-win32-arm64",
-  "win32-x64": "@lunarhue/gosolid-cli-win32-x64",
-});
+/**
+ * `${process.platform}-${process.arch}` to the package that ships its binary.
+ * @type {ReadonlyMap<string, string>}
+ */
+export const PLATFORM_PACKAGES = new Map([
+  ["darwin-arm64", "@lunarhue/gosolid-cli-darwin-arm64"],
+  ["darwin-x64", "@lunarhue/gosolid-cli-darwin-x64"],
+  ["linux-arm64", "@lunarhue/gosolid-cli-linux-arm64"],
+  ["linux-x64", "@lunarhue/gosolid-cli-linux-x64"],
+  ["win32-arm64", "@lunarhue/gosolid-cli-win32-arm64"],
+  ["win32-x64", "@lunarhue/gosolid-cli-win32-x64"],
+]);
 
 /**
  * The package with the binary for a platform and CPU, or undefined when there
@@ -32,8 +35,7 @@ export const PLATFORM_PACKAGES = Object.freeze({
  * @returns {string | undefined}
  */
 export function platformPackage(platform, arch) {
-  const key = `${platform}-${arch}`;
-  return Object.hasOwn(PLATFORM_PACKAGES, key) ? PLATFORM_PACKAGES[/** @type {keyof typeof PLATFORM_PACKAGES} */ (key)] : undefined;
+  return PLATFORM_PACKAGES.get(`${platform}-${arch}`);
 }
 
 /**
@@ -117,7 +119,7 @@ export function missingBinaryMessage(platform, arch) {
   const pkg = platformPackage(platform, arch);
   const why =
     pkg === undefined
-      ? `@lunarhue/gosolid-cli has no binary for ${platform}-${arch}. It ships ${Object.keys(PLATFORM_PACKAGES).join(", ")}.`
+      ? `@lunarhue/gosolid-cli has no binary for ${platform}-${arch}. It ships ${[...PLATFORM_PACKAGES.keys()].join(", ")}.`
       : `${pkg} isn't installed. It is an optional dependency of @lunarhue/gosolid-cli, so it goes missing when ` +
         "optional dependencies are skipped (npm --omit=optional, or a lockfile written on another platform). " +
         "Reinstall with them.";
