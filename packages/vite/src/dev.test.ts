@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer as createHttpServer, type Server } from "node:http";
+import { Agent, createServer as createHttpServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runInNewContext } from "node:vm";
@@ -14,6 +14,7 @@ import {
   devConsoleModule,
   devStylesModule,
   globToRegExp,
+  GO_PROXY_TIMEOUT,
   goServerProxy,
   installDevEndpoints,
   keepsRevision,
@@ -488,6 +489,13 @@ describe("dev endpoints", () => {
     const toVite = ["/@vite/client", "/@fs/x.ts", "/@id/__x00__v", "/src/a.tsx", "/node_modules/.vite/deps/x.js", "/_client/client.js", "/__gosolid/ssr.js"];
     expect(toGo.filter((path) => !go.test(path))).toEqual([]);
     expect(toVite.filter((path) => go.test(path))).toEqual([]);
+  });
+
+  it("opens a new connection to Go for each request and times out a hung one", () => {
+    const [options] = Object.values(goServerProxy("http://go"));
+    expect(options?.agent).toBeInstanceOf(Agent);
+    expect(options?.agent).toMatchObject({ keepAlive: false });
+    expect(options?.proxyTimeout).toBe(GO_PROXY_TIMEOUT);
   });
 });
 

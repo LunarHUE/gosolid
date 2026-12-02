@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import { Agent, type IncomingMessage, type ServerResponse } from "node:http";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Logger, ProxyOptions, ViteDevServer } from "vite";
 import { formatBrowserLog, type ResolvedLogOptions } from "./logger.js";
@@ -24,16 +24,26 @@ export const SOURCE_CHANGED_EVENT = "gosolid:source-changed";
  */
 export const VITE_PATH_PREFIXES: readonly string[] = ["/@vite/", "/@fs/", "/@id/", "/src/", "/node_modules/", "/_client/", "/__gosolid/"];
 
+/** How long the proxy waits for the Go server to answer, in milliseconds, before it answers 504. */
+export const GO_PROXY_TIMEOUT = 30_000;
+
 /**
  * A `server.proxy` table that sends every path outside
  * {@link VITE_PATH_PREFIXES} to the Go server at `target`, so the app is
  * opened on Vite's port. The two path sets don't overlap, so a request can't
  * bounce between the servers. The Host header is kept, so Go sees the
  * address the browser used.
+ *
+ * Each request gets a new connection. The Go server restarts on every
+ * change, and a kept-alive socket to the old process can look open until
+ * the next write fails, more so through a forwarded port such as VS Code's
+ * over SSH, so reusing one turns a restart into a failed request.
  */
 export function goServerProxy(target: string): Record<string, ProxyOptions> {
   const vite = VITE_PATH_PREFIXES.map((prefix) => prefix.slice(1).replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
-  return { [`^/(?!${vite})`]: { target, changeOrigin: false, xfwd: true } };
+  return {
+    [`^/(?!${vite})`]: { target, changeOrigin: false, xfwd: true, agent: new Agent({ keepAlive: false }), proxyTimeout: GO_PROXY_TIMEOUT },
+  };
 }
 
 /** Settings for the dev endpoints under `/__gosolid/`. */
