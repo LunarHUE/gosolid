@@ -41,7 +41,7 @@ WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/root/.bun/install/cache \
     bun install --frozen-lockfile
-COPY --from=go /src/examples/basic/src/capabilities.gen.ts examples/basic/src/
+COPY --from=go /src/examples/basic/.gosolid/capabilities.gen.d.ts examples/basic/.gosolid/
 RUN bun run --filter @lunarhue/gosolid --filter @lunarhue/gosolid-vite build
 WORKDIR /src/examples/basic
 RUN bun x vite build

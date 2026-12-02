@@ -1,6 +1,6 @@
 ---
 name: gosolid
-description: Build, debug and change GoSolid apps, where Solid 2.0 pages render in a Go server through QuickJS. Use when code imports @lunarhue/gosolid, @lunarhue/gosolid/router, @lunarhue/gosolid-vite or github.com/lunarhue/gosolid/go/gosolid; when editing file-system routes (page.tsx, page.client.tsx, layout.tsx, error.tsx, not-found.tsx, [param], [...splat], (group)), export const route = defineRoute({ meta, search, data, head }), cap(), param(), query(), capabilities.gen.ts or .gosolid/ types; when wiring app.Handle, app.Use, NewLoader or NewMiddleware in Go; or when a build, dev server, test or log shows an error starting with gosolid[GSnnn], such as gosolid[GS101] or gosolid[GS901].
+description: Build, debug and change GoSolid apps, where Solid 2.0 pages render in a Go server through QuickJS. Use when code imports @lunarhue/gosolid, @lunarhue/gosolid/router, @lunarhue/gosolid-vite or github.com/lunarhue/gosolid/go/gosolid; when editing file-system routes (page.tsx, page.client.tsx, layout.tsx, error.tsx, not-found.tsx, [param], [...splat], (group)), export const route = defineRoute({ meta, search, data, head }), cap(), param(), query(), .gosolid/capabilities.gen.d.ts or other .gosolid/ types; when wiring app.Handle, app.Use, NewLoader or NewMiddleware in Go; or when a build, dev server, test or log shows an error starting with gosolid[GSnnn], such as gosolid[GS101] or gosolid[GS901].
 ---
 
 # GoSolid
@@ -12,7 +12,7 @@ This file says how the pieces fit and where to look. It does not list the API. R
 1. Routes are files under `src/routes/`. A folder is a URL segment: `[id]` is a param, `[...rest]` a splat, `(group)` adds no segment. Each folder can hold `page.tsx` (or `page.client.tsx`), `layout.tsx`, `error.tsx`, and at the top `not-found.tsx`.
 2. A route module exports its component plus one `route` object from `defineRoute({ meta, search, data, head })`: `meta` (middleware rules), `search` (a schema), `data` (`cap()` calls naming Go capabilities) and `head` (typed `<head>` tags). Every key is optional. A module that still exports `meta` or `data` on its own fails the build (GS311).
 3. `@lunarhue/gosolid-vite` scans the routes, writes `.gosolid/` route types, and on `vite build` writes `dist/routes.json`, the client assets and `ssr.js`.
-4. `gosolid gen` reads the Go `app.Handle` / `app.Use` calls and writes `src/capabilities.gen.ts`, so `cap("name", input)` is typed from the Go structs.
+4. `gosolid gen` reads the Go `app.Handle` / `app.Use` calls and writes `.gosolid/capabilities.gen.d.ts`, so `cap("name", input)` is typed from the Go structs.
 5. The Go binary embeds `dist/`. On a page request it runs the route's middleware, runs the loaders the route declares, and renders `ssr.js` in QuickJS, streaming slow loaders in later.
 6. Solid hydrates `#app` in the browser. Client navigations fetch `/_data?path=...`, an NDJSON stream of `match`, `context`, `data`, then `done`, `redirect` or `status` frames.
 7. In dev, Vite serves the browser and `/__gosolid/*`, and the Go server (`WithDevProxy`) reloads `routes.json` and `ssr.js` from it.
@@ -53,7 +53,7 @@ Each pair is the wrong way, then the right way.
 - Right: a sync Valibot, Zod or ArkType schema as `route.search`, read with `props.search()` or `useSearchParam`.
 
 **Generated files are outputs.**
-- Wrong: editing `capabilities.gen.ts`, `.gosolid/**` or `dist/routes.json`.
+- Wrong: editing `.gosolid/**` (including `capabilities.gen.d.ts`) or `dist/routes.json`.
 - Right: change the Go registrations or route files and rebuild. `import type { PageProps } from "./$types"` resolves through `rootDirs` in `tsconfig.json`.
 
 **Solid 2.0 is not Solid 1.x.** Don't restate or guess its rules. Read `node_modules/solid-js/skills/solid-2.0/SKILL.md` (and `solid-2.0-cheatsheet/`, `reactivity-diagnostics/` next to it) before writing components.
@@ -73,7 +73,7 @@ TypeScript API, with doc comments:
 Generated for this app:
 - `.gosolid/types/<folder>/$types.d.ts`: `PageProps`, `LayoutProps`, `ErrorProps`, `NotFoundProps` per folder.
 - `.gosolid/routes.gen.d.ts`: the route registry that types `href()` and `<Link>`.
-- `src/capabilities.gen.ts`: capability names, inputs and outputs from Go.
+- `.gosolid/capabilities.gen.d.ts`: capability names, inputs and outputs from Go.
 - `dist/routes.json`: what Go loads, after `vite build`.
 
 Go:
@@ -82,7 +82,7 @@ Go:
 
 Commands (the scaffold's `package.json` has them as `dev` and `build`):
 - `vite`: dev server; with the plugin's `go` option it also builds and restarts the Go server.
-- `go run github.com/lunarhue/gosolid/go/cmd/gosolid gen`: rewrites `capabilities.gen.ts` from Go.
+- `go run github.com/lunarhue/gosolid/go/cmd/gosolid gen`: rewrites `.gosolid/capabilities.gen.d.ts` from Go.
 - `vite build && go build`: `dist/` first, because the Go binary embeds it.
 
 Errors:

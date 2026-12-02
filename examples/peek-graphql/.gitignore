@@ -1,4 +1,2 @@
-# Written by gosolid gen, from the Go registrations in webui/.
-src/capabilities.gen.ts
 e2e/playwright-report
 e2e/test-results

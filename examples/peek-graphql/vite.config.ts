@@ -12,7 +12,7 @@ const addr = "127.0.0.1:8080";
 export default defineConfig({
   plugins: [
     gosolid({
-      go: { addr, args: ["--addr", addr], gen: "go run github.com/lunarhue/gosolid/go/cmd/gosolid gen --pkg ./webui" },
+      go: { addr, args: ["--addr", addr], gen: { pkg: "./webui" } },
     }),
     solid({ ssr: true }),
   ],

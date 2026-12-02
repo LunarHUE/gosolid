@@ -189,8 +189,8 @@ export function templateFiles(o: TemplateOptions): Map<string, string> {
 
 /**
  * Moves app.tsx and routes/ from src/ into the app's folder. The Vite plugin
- * finds app.tsx beside the routes folder and writes capabilities.gen.ts there
- * too, so routesDir is the only setting it needs.
+ * finds app.tsx beside the routes folder, so routesDir is the only setting it
+ * needs. Generated types live in .gosolid/ either way.
  */
 function dropSrc(files: Map<string, string>, layout: TargetLayout): void {
   const prefix = layout.appDir === "." ? "" : `${layout.appDir}/`;
@@ -203,13 +203,12 @@ function dropSrc(files: Map<string, string>, layout: TargetLayout): void {
     files.set(moved, content);
   }
   for (const [path, content] of files) {
-    files.set(path, content.replaceAll("src/capabilities.gen.ts", "capabilities.gen.ts").replaceAll("src/routes", "routes"));
+    files.set(path, content.replaceAll("src/routes", "routes"));
   }
   replaceIn(files, layout.viteConfig, "gosolid({ ", 'gosolid({ routesDir: "routes", ');
-  replaceIn(files, layout.appPackageJson, "gosolid gen &&", "gosolid gen --out capabilities.gen.ts &&");
   // The template's include, which names src/.
-  const include = ["*.ts", "*.tsx", "routes", ...(layout.appDir === "." ? [layout.uiDir] : []), ".gosolid/routes.gen.d.ts"];
-  replaceIn(files, `${prefix}tsconfig.json`, '"include": ["src", "vite.config.ts", ".gosolid/routes.gen.d.ts"]', `"include": ${JSON.stringify(include).replaceAll(",", ", ")}`);
+  const include = ["*.ts", "*.tsx", "routes", ...(layout.appDir === "." ? [layout.uiDir] : []), ".gosolid/*.d.ts"];
+  replaceIn(files, `${prefix}tsconfig.json`, '"include": ["src", "vite.config.ts", ".gosolid/*.d.ts"]', `"include": ${JSON.stringify(include).replaceAll(",", ", ")}`);
 }
 
 /** The command that runs a package.json script. */

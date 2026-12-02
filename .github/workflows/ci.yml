@@ -141,7 +141,7 @@ jobs:
         working-directory: examples/peek-graphql
         run: go vet ./... && go test -race ./...
       # The create-gosolid templates, built and type-checked where they are.
-      # tsc needs the route types and capabilities.gen.ts the build writes.
+      # tsc needs the route types and capabilities.gen.d.ts the build writes.
       - if: steps.setup.outputs.docs-only != 'true'
         working-directory: packages/create-gosolid/templates/base
         run: bun run build && bun run typecheck

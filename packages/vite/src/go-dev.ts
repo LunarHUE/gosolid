@@ -35,10 +35,20 @@ export interface GoGoSolidOptions {
   readonly external?: string;
   /**
    * Codegen before each build. `true`, the default, runs `gosolid gen` in
-   * `dir`, through `go run` when `gosolid` isn't on the `PATH`. A string is a
-   * shell command run from the Vite root instead. `false` turns it off.
+   * `dir` on `pkg`, through `go run` when `gosolid` isn't on the `PATH`, and
+   * writes `.gosolid/capabilities.gen.d.ts`. An object runs the same command
+   * on another package or into another file. A string is a shell command run
+   * from the Vite root instead. `false` turns it off.
    */
-  readonly gen?: boolean | string;
+  readonly gen?: boolean | string | GoGenOptions;
+}
+
+/** Where the dev server's `gosolid gen` reads and writes. */
+export interface GoGenOptions {
+  /** The package `gosolid gen` analyzes, relative to `dir`. Defaults to the `go` option's `pkg`. */
+  readonly pkg?: string;
+  /** The file it writes, relative to the Vite root. Defaults to `.gosolid/capabilities.gen.d.ts`. */
+  readonly out?: string;
 }
 
 /** A command for `GoDevDeps`. */
@@ -90,7 +100,7 @@ export interface ResolvedGoOptions {
   readonly args: readonly string[];
   readonly watch: readonly string[];
   readonly external: string | undefined;
-  readonly gen: boolean | string;
+  readonly gen: boolean | string | GoGenOptions;
 }
 
 /** Fills in the `go` defaults against the Vite root. `GOSOLID_GO_SERVER` in `env` overrides `external`. */
@@ -121,6 +131,9 @@ export function devUrlFor(address: AddressInfo): string {
   return `http://${host}:${address.port}`;
 }
 
+/** The file `gosolid gen` writes in the generated folder. */
+export const CAPABILITIES_FILE = "capabilities.gen.d.ts";
+
 /** The binary the supervisor builds, relative to `dir`. */
 export const SERVER_BINARY = join(".gosolid", "tmp", process.platform === "win32" ? "server.exe" : "server");
 
@@ -143,7 +156,7 @@ export interface GoDevOptions {
   readonly go: ResolvedGoOptions;
   /** Where the Go server reaches Vite. */
   readonly devUrl: string;
-  /** Where `gosolid gen` writes, absolute. */
+  /** Where `gosolid gen` writes, absolute, unless `go.gen` names another file. */
   readonly genOut: string;
   /** How long to wait for more changes before rebuilding, in milliseconds. Defaults to 100. */
   readonly delay?: number;
@@ -176,9 +189,12 @@ export interface GoDev {
 export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
   const { go, root } = options;
   const watch = codegenWatch(go.dir, ["**/*.go", ...go.watch]);
+  // The built-in gosolid gen: true, or an object naming the package or file.
+  const builtin = typeof go.gen === "object" || go.gen === true ? (typeof go.gen === "object" ? go.gen : {}) : undefined;
+  const genOut = builtin?.out === undefined ? options.genOut : resolve(root, builtin.out);
   const matches = (file: string): boolean => {
     const rel = relative(go.dir, file);
-    if (file === options.genOut || file.endsWith("_test.go")) return false;
+    if (file === genOut || file.endsWith("_test.go")) return false;
     if (rel.split(sep).some((part) => ignoredDirs.has(part))) return false;
     return watch.matches(file);
   };
@@ -194,9 +210,9 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
   const binary = join(go.dir, SERVER_BINARY);
 
   const genCommand = (): GoCommand | undefined => {
-    if (go.gen === false) return undefined;
     if (typeof go.gen === "string") return { command: go.gen, args: [], cwd: root, shell: true };
-    const flags = ["gen", "--pkg", go.pkg, "--out", options.genOut];
+    if (builtin === undefined) return undefined;
+    const flags = ["gen", "--pkg", builtin.pkg ?? go.pkg, "--out", genOut];
     return deps.hasGosolid()
       ? { command: "gosolid", args: flags, cwd: go.dir }
       : { command: "go", args: ["run", "github.com/lunarhue/gosolid/go/cmd/gosolid", ...flags], cwd: go.dir };
@@ -219,17 +235,17 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
     const cmd = genCommand();
     if (cmd === undefined) return;
     const started = performance.now();
-    const result = await step(go.gen === true ? "gen" : "codegen", cmd);
+    const result = await step(builtin === undefined ? "codegen" : "gen", cmd);
     if (result === undefined) return;
     const ms = performance.now() - started;
-    if (go.gen !== true) {
+    if (builtin === undefined) {
       const output = result.output.trimEnd();
       deps.info(formatDone("go", "codegen", ms, log) + (output === "" ? "" : `\n${output}`));
       return;
     }
     // gosolid gen prints "unchanged <file>" or "wrote <file>".
     const unchanged = /^unchanged /m.test(result.output);
-    deps.info(formatDone("go", unchanged ? "gen unchanged" : `gen ${relative(root, options.genOut)}`, ms, log));
+    deps.info(formatDone("go", unchanged ? "gen unchanged" : `gen ${relative(root, genOut)}`, ms, log));
   };
 
   const stopServer = async (): Promise<void> => {
@@ -404,16 +420,16 @@ export function nodeGoDeps(log: Pick<GoDevDeps, Level>, render?: (line: string) 
  * listening, rebuilds on watched changes, and stops the Go server when Vite
  * closes or the process gets SIGINT or SIGTERM. The Go server's JSON log
  * and the supervisor's own lines print through Vite's logger, without its
- * timestamp, formatted with `log`. `gosolid gen` writes capabilities.gen.ts
- * into `appDir`, the folder that holds the routes folder: src/ by default, or
- * the Vite root with `routesDir: "routes"`.
+ * timestamp, formatted with `log`. `gosolid gen` writes
+ * capabilities.gen.d.ts into `generatedDir`, beside routes.gen.d.ts, so it
+ * lands in the same place with or without a src/ folder.
  */
 export function installGoDev(
   server: ViteDevServer,
   go: ResolvedGoOptions,
   deps?: GoDevDeps,
   log: ResolvedLogOptions = resolveLogOptions(),
-  appDir = "src",
+  generatedDir = ".gosolid",
 ): void {
   const root = server.config.root;
   const logger = server.config.logger;
@@ -447,7 +463,7 @@ export function installGoDev(
     const address = http.address();
     if (address === null || typeof address === "string") return;
     const devUrl = devUrlFor(address);
-    dev = createGoDev({ root, go, devUrl, genOut: resolve(root, appDir, "capabilities.gen.ts"), log }, used);
+    dev = createGoDev({ root, go, devUrl, genOut: resolve(root, generatedDir, CAPABILITIES_FILE), log }, used);
     server.watcher.add([...dev.dirs]);
     const changed = (file: string): void => {
       const path = resolve(root, file);

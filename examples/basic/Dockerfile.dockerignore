@@ -5,7 +5,7 @@
 .release
 .release-cli
 .direnv
-.gosolid
+**/.gosolid
 **/node_modules
 **/dist
 examples/*/bin
