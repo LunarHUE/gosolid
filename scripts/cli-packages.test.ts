@@ -56,13 +56,17 @@ describe("syncOptionalDependencies", () => {
   });
 
   it("pins every platform package to a bumped version and changes nothing else", () => {
-    const bumped = cliManifest.replace('"version": "0.1.0"', '"version": "0.2.0"');
+    // A package.json.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    const current = (JSON.parse(cliManifest) as { version: string }).version;
+    const next = "9.9.9";
+    const bumped = cliManifest.replace(`"version": "${current}"`, `"version": "${next}"`);
     const synced = syncOptionalDependencies(bumped);
     // A package.json.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     const parsed = JSON.parse(synced) as { optionalDependencies: Record<string, string> };
-    expect(parsed.optionalDependencies).toEqual(optionalDependencies("0.2.0"));
-    expect(synced.replaceAll('": "0.2.0"', '": "0.1.0"')).toBe(cliManifest);
+    expect(parsed.optionalDependencies).toEqual(optionalDependencies(next));
+    expect(synced.replaceAll(`": "${next}"`, `": "${current}"`)).toBe(cliManifest);
   });
 
   it("rejects a manifest without the block", () => {
