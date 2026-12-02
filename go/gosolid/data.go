@@ -27,10 +27,11 @@ const DevBuildID = "dev"
 // A missing, repeated or unsafe path or skip gets 400 {"error":"bad_path"}, and a
 // path no route matches gets 404 {"error":"no_route"}, unless the manifest
 // has a not-found route: then the stream is that route's, sent with status
-// 404. A matched path streams a match frame, then runs the route's
-// middleware chain. A redirect or status stop sends one control frame and
-// ends the stream. Otherwise a context frame carries the values the
-// middlewares returned, when there are any, and the route's data descriptors run at once, under
+// 404. The route's middleware chain runs first. A redirect or status stop
+// sends one control frame and nothing else, so a denied request never
+// sees the route's ID or params. Otherwise the stream starts with a match
+// frame, then a context frame carries the values the middlewares returned,
+// when there are any, and the route's data descriptors run at once, under
 // Limits.DataTimeout, and each result is written and flushed as it settles,
 // followed by done. Only the capabilities the route declares ever run.
 func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
@@ -84,8 +85,50 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 	}
 	t.route(match)
 
+	// Middleware decides before any loader starts, and before the stream
+	// says which route matched: a denied request learns nothing about the
+	// route, not even its ID or params.
+	mwStart := time.Now()
+	res, err := a.RunMiddlewareChain(r.Context(), pageRequest(r, target), match)
+	mwDur := time.Since(mwStart)
+	t.update(func(ev *RequestEvent) { ev.Middleware = mwDur })
 	s := newDataStream(w, ndjsonCodec{})
 	h.Set("Content-Type", s.codec.contentType())
+	if err != nil {
+		t.stop(err)
+		if r.Context().Err() != nil {
+			return
+		}
+		f := a.chainErrorFrame(r, target, err)
+		t.update(func(ev *RequestEvent) {
+			ev.Status = f.Status
+			if f.Type == FrameRedirect {
+				ev.Status = http.StatusFound
+			}
+			if ev.Status == http.StatusInternalServerError {
+				ev.Err = err
+			}
+		})
+		w.WriteHeader(status)
+		_ = s.send(f)
+		return
+	}
+
+	var ctxJSON []byte
+	if len(res.Context) > 0 {
+		if ctxJSON, err = json.Marshal(res.Context); err != nil {
+			err = fmt.Errorf("encode middleware context: %w", err)
+			a.logger.ErrorContext(r.Context(), "gosolid: /_data middleware context failed", "path", target, "err", err)
+			t.update(func(ev *RequestEvent) {
+				ev.Status = http.StatusInternalServerError
+				ev.Err = err
+			})
+			w.WriteHeader(status)
+			_ = s.send(DataStreamFrame{Type: FrameStatus, Status: http.StatusInternalServerError})
+			return
+		}
+	}
+
 	w.WriteHeader(status)
 	buildID := a.buildID
 	if buildID == "" {
@@ -94,42 +137,8 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 	if s.send(DataStreamFrame{Type: FrameMatch, BuildID: buildID, Route: match.Route.ID, Params: match.Params}) != nil {
 		return
 	}
-
-	// Middleware decides before any loader starts.
-	mwStart := time.Now()
-	res, err := a.RunMiddlewareChain(r.Context(), pageRequest(r, target), match)
-	mwDur := time.Since(mwStart)
-	t.update(func(ev *RequestEvent) { ev.Middleware = mwDur })
-	if err != nil {
-		t.stop(err)
-		if r.Context().Err() == nil {
-			f := a.chainErrorFrame(r, target, err)
-			t.update(func(ev *RequestEvent) {
-				ev.Status = f.Status
-				if f.Type == FrameRedirect {
-					ev.Status = http.StatusFound
-				}
-				if ev.Status == http.StatusInternalServerError {
-					ev.Err = err
-				}
-			})
-			_ = s.send(f)
-		}
-		return
-	}
-	if len(res.Context) > 0 {
-		b, err := json.Marshal(res.Context)
-		if err != nil {
-			err = fmt.Errorf("encode middleware context: %w", err)
-			a.logger.ErrorContext(r.Context(), "gosolid: /_data middleware context failed", "path", target, "err", err)
-			t.update(func(ev *RequestEvent) {
-				ev.Status = http.StatusInternalServerError
-				ev.Err = err
-			})
-			_ = s.send(DataStreamFrame{Type: FrameStatus, Status: http.StatusInternalServerError})
-			return
-		}
-		if s.send(DataStreamFrame{Type: FrameContext, Context: b}) != nil {
+	if ctxJSON != nil {
+		if s.send(DataStreamFrame{Type: FrameContext, Context: ctxJSON}) != nil {
 			return
 		}
 	}

@@ -610,9 +610,9 @@ func TestParseDataStreamShapes(t *testing.T) {
 		"failed loader":  match + `{"type":"data","key":"a","ok":false,"error":{"code":"loader_failed"}}` + "\n" + done,
 		"error message":  match + `{"type":"data","key":"a","ok":false,"error":{"code":"timeout","message":"Timed out"}}` + "\n" + done,
 		"two data lines": match + `{"type":"data","key":"a","ok":true,"data":1}` + "\n" + `{"type":"data","key":"b","ok":true,"data":2}` + "\n" + done,
-		"redirect":       match + `{"type":"redirect","location":"/auth/login?next=/a"}`,
-		"status":         match + `{"type":"status","status":403}` + "\n",
-		"status 503":     match + `{"type":"status","status":503}`,
+		"redirect":       `{"type":"redirect","location":"/auth/login?next=/a"}`,
+		"status":         `{"type":"status","status":403}` + "\n",
+		"status 503":     `{"type":"status","status":503}`,
 		"context":        match + `{"type":"context","context":{"auth":{"viewer":"ada"}}}` + "\n" + `{"type":"data","key":"a","ok":true,"data":1}` + "\n" + done,
 		"context only":   match + `{"type":"context","context":{}}` + "\n" + done,
 	}
@@ -637,6 +637,9 @@ func TestParseDataStreamShapes(t *testing.T) {
 		"starts with data":    `{"type":"data","key":"a","ok":true,"data":1}` + "\n" + done,
 		"no done":             match + `{"type":"data","key":"a","ok":true,"data":1}`,
 		"only match":          match,
+		"match then redirect": match + `{"type":"redirect","location":"/login"}`,
+		"match then status":   match + `{"type":"status","status":403}`,
+		"status then done":    `{"type":"status","status":403}` + "\n" + done,
 		"two matches":         match + match + done,
 		"repeated key":        match + `{"type":"data","key":"a","ok":true,"data":1}` + "\n" + `{"type":"data","key":"a","ok":true,"data":1}` + "\n" + done,
 		"ok without data":     match + `{"type":"data","key":"a","ok":true}` + "\n" + done,
@@ -713,9 +716,8 @@ func TestCheckStream(t *testing.T) {
 		"unknown route": {`{"type":"match","buildId":"b","route":"nope"}` + "\n" + done, false},
 		"missing param": {`{"type":"match","buildId":"b","route":"machines-detail"}` + "\n" + sum + det + done, false},
 		"extra param":   {`{"type":"match","buildId":"b","route":"machines-detail","params":{"id":"m1","x":"y"}}` + "\n" + sum + det + done, false},
-		"redirect":      {match + `{"type":"redirect","location":"/login"}`, true},
-		"status":        {match + `{"type":"status","status":403}`, true},
-		"denied nope":   {`{"type":"match","buildId":"b","route":"nope"}` + "\n" + `{"type":"status","status":403}`, false},
+		"redirect":      {`{"type":"redirect","location":"/login"}`, true},
+		"status":        {`{"type":"status","status":403}`, true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
