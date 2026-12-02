@@ -25,9 +25,9 @@ The page is styled on the first paint in both modes. A production page links the
 | `src/app.css` | `@import "tailwindcss"` and a `@theme` block that adds the `brand` colors. |
 | `main.go` | `//go:embed all:dist` passed to `WithDist`, `WithDevProxy(os.Getenv("SOLIDGO_DEV"))`, the QuickJS runtime factory and the logger. |
 | `app.go` | The loaders. `solidgo gen` reads it to write `src/capabilities.gen.ts`. |
-| `src/routes/layout.tsx` | Layout `data`: the workspace name loads with the first page and is kept across navigations. Nav links use `activeClass`. |
+| `src/routes/layout.tsx` | Layout `route.data`: the workspace name loads with the first page and is kept across navigations. Nav links use `activeClass`. |
 | `src/routes/page.tsx` | Summary cards from a Go loader. |
-| `src/routes/items/page.tsx` | `search("q")` and `search("status")` in the loader input, so Go does the filtering; a search form that works without JavaScript too. |
+| `src/routes/items/page.tsx` | `query("q")` and `query("status")` in the loader input, so Go does the filtering; a search form that works without JavaScript too. |
 | `src/routes/items/[id]/page.tsx` | A fast loader and a slow one inside `<Loading>` that streams after the shell. An unknown id throws the loader's `not_found` to `error.tsx`. |
 | `src/components/local-time.tsx` | `clientOnly()`: the server renders the UTC date and the browser swaps in the viewer's local time. |
 | `src/routes/error.tsx`, `src/routes/not-found.tsx` | The error view and the 404 page, both inside the root layout. |

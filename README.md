@@ -122,15 +122,18 @@ func main() {
 }
 ```
 
-A route asks for Go data with `defineData` and `cap`. `solidgo gen` typed
+A route asks for Go data with `defineRoute` and `cap`. `solidgo gen` typed
 `site.info` from the Go registration, and the plugin writes `./$types`.
 
 ```tsx
 // src/routes/page.tsx
-import { cap, defineData } from "@lunarhue/solidgo";
+import { cap, defineRoute } from "@lunarhue/solidgo";
 import type { PageProps } from "./$types";
 
-export const data = defineData({ site: cap("site.info", {}) });
+export const route = defineRoute({
+  data: { site: cap("site.info", {}) },
+  head: ({ data }) => ({ title: data.site.data()?.name ?? "Home" }),
+});
 
 export default function HomePage(props: PageProps) {
   return <h1>{props.data.site.data()?.name ?? "Loading…"}</h1>;

@@ -44,10 +44,10 @@ Every view sits under one `<RouterProvider>` and shares its data cache, which ke
 
 `<PeekContext>` and `<PeekIndex>` are plain Solid contexts that `app.tsx` provides above the views. `useContext` reaches them from inside a peek like from anywhere else. `<PeekLink>` uses them to open a drawer from the page, or to stack one when it's already inside a drawer.
 
-A page sets its drawer with `meta.peek`, which `src/meta.ts` adds to `AppMeta`:
+A page sets its drawer with `route.meta.peek`, which `src/meta.ts` adds to `AppMeta`:
 
 ```ts
-export const meta = defineMeta({ peek: { width: "md", title: "Machine" } });
+export const route = defineRoute({ meta: { peek: { width: "md", title: "Machine" } } });
 ```
 
 Go never reads it. `app.AllowClientMeta("peek")` tells the middleware chain to skip the key.
@@ -59,12 +59,12 @@ Go never reads it. `app.AllowClientMeta("peek")` tells the middleware chain to s
 A route declares its query like any other data:
 
 ```ts
-export const data = defineData({
-  machine: gql(MachineQuery, { id: param("id") }),
+export const route = defineRoute({
+  data: { machine: gql(MachineQuery, { id: param("id") }) },
 });
 ```
 
-`gql()` is `cap("graphql", { query, ...variables })`. Go's input type is `map[string]string`: the document under `query` and each variable under its own name. Because variables are top-level strings, `param()` and `search()` can fill them. The data comes over the usual paths, streamed on a cold load and over `/_data` after that.
+`gql()` is `cap("graphql", { query, ...variables })`. Go's input type is `map[string]string`: the document under `query` and each variable under its own name. Because variables are top-level strings, `param()` and `query()` can fill them. The data comes over the usual paths, streamed on a cold load and over `/_data` after that.
 
 `src/graphql.ts` is the adapter. Its `hydrate` hook gets every `graphql` value the router receives, whether from server rendering, a navigation or a preload. It merges each object that has a `__typename` and an `id` into one entry per entity. `useQuery(MachineQuery, props.data.machine)` reads the route's value with each entity's fields replaced by the newest the cache has. The **Live** checkbox on a machine revalidates its path every two seconds. The fleet table behind the peek then shows the new CPU without loading its own query again. The server skips the cache and renders from the payload, since a cache there would be shared by every request in the runtime.
 

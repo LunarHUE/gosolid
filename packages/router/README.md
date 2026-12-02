@@ -2,7 +2,7 @@
 
 The Solid 2 side of SolidGo: route authoring helpers, the types that describe the contract with the Go server, and the client router.
 
-This is a pre-0.1 release, and the API can still change. The root entry has the route authoring helpers, contract types and `href()`. `@lunarhue/solidgo/data` has the `/_data` client (`createDataClient`, `DataLoadError`, `DataStreamError`, `withChunkSkewFallback`), `@lunarhue/solidgo/router` has `<RouterProvider>`, `<RouterView>`, `<Link>`, `useSearchParam`, the view state hooks, history, the scroll manager, `matchRoutes()` and `preloadRoutes()`, and `@lunarhue/solidgo/server` and `@lunarhue/solidgo/client` have the entries `@lunarhue/solidgo-vite` generates. A page's `search` export takes any synchronous [Standard Schema v1](https://standardschema.dev) schema: Valibot, Zod or ArkType (see [Search params](#search-params)).
+This is a pre-0.1 release, and the API can still change. The root entry has the route authoring helpers, contract types and `href()`. `@lunarhue/solidgo/data` has the `/_data` client (`createDataClient`, `DataLoadError`, `DataStreamError`, `withChunkSkewFallback`), `@lunarhue/solidgo/router` has `<RouterProvider>`, `<RouterView>`, `<Link>`, `useSearchParam`, the view state hooks, history, the scroll manager, `matchRoutes()` and `preloadRoutes()`, and `@lunarhue/solidgo/server` and `@lunarhue/solidgo/client` have the entries `@lunarhue/solidgo-vite` generates. A route's `search` schema can be any synchronous [Standard Schema v1](https://standardschema.dev) schema: Valibot, Zod or ArkType (see [Search params](#search-params)).
 
 ```sh
 bun add @lunarhue/solidgo solid-js @solidjs/web
@@ -10,25 +10,31 @@ bun add @lunarhue/solidgo solid-js @solidjs/web
 
 ```tsx
 // src/routes/(authed)/machines/[id]/page.tsx
-import { cap, defineData, defineMeta, param } from "@lunarhue/solidgo";
+import { cap, defineRoute, param } from "@lunarhue/solidgo";
 
-export const meta = defineMeta({ auth: { session: "required" } });
-
-export const data = defineData({
-  summary: cap("machine.get", { id: param("id") }),
+export const route = defineRoute({
+  meta: { auth: { session: "required" } },
+  data: {
+    summary: cap("machine.get", { id: param("id") }),
+  },
+  head: ({ data }) => ({ title: data.summary.data()?.hostname ?? "Machine" }),
 });
 ```
 
-`param("id")` stands for the matched route param. `search("page")` stands for the `page` query param of the URL, its first value or `""`, so `cap("machine.list", { page: search("page") })` loads `/machines?page=2` with `{ page: "2" }`. Either fits any string field of the input, optional ones included. A route whose data reads `search()` params loads again when one of them changes; any other query param, such as a client-side filter, never reaches `/_data`.
+A page or layout declares everything Go and the router read about it in one `route` export. `defineRoute` returns its argument unchanged and only checks types: `meta` holds Go middleware rules and `AppMeta`, `search` the query schema, `data` the capability calls and `head` the `<head>` tags. Each key is optional. `head` takes its `data` and `search` types from the keys beside it, so it needs no annotations.
 
-A `layout.tsx` can export `data` too. The layout gets reads of its own keys as `props.data`, apart from the page's, and Go loads them side by side with the page's on a cold load and on `/_data`. Moving between routes under the same layout keeps its data: the router seeds the new route with the values it has and asks `/_data` to skip that layout. A change to the layout's params or `search()` inputs loads it again, and so do `useRevalidator()` and a Go restart in dev.
+`param("id")` stands for the matched route param. `query("page")` stands for the `page` query param of the URL, its first value or `""`, so `cap("machine.list", { page: query("page") })` loads `/machines?page=2` with `{ page: "2" }`. Either fits any string field of the input, optional ones included. A route whose data reads `query()` params loads again when one of them changes. Any other query param, such as a client-side filter, never reaches `/_data`.
+
+A `layout.tsx` can have `data` too. The layout gets reads of its own keys as `props.data`, apart from the page's, and Go loads them side by side with the page's on a cold load and on `/_data`. Moving between routes under the same layout keeps its data: the router seeds the new route with the values it has and asks `/_data` to skip that layout. A change to the layout's params or `query()` inputs loads it again, and so do `useRevalidator()` and a Go restart in dev.
 
 ```tsx
 // src/routes/(authed)/orgs/[org]/layout.tsx
-import { cap, defineData, param } from "@lunarhue/solidgo";
+import { cap, defineRoute, param } from "@lunarhue/solidgo";
 import type { LayoutProps } from "./$types";
 
-export const data = defineData({ org: cap("org.get", { id: param("org") }) });
+export const route = defineRoute({
+  data: { org: cap("org.get", { id: param("org") }) },
+});
 
 export default function OrgLayout(props: LayoutProps) {
   return <nav>{props.data.org.data()?.name}{props.children}</nav>;
@@ -162,11 +168,13 @@ defineClientCapability("graphql", {
 
 ## Search params
 
-A page's `search` export is a schema for its query string. Any [Standard Schema v1](https://standardschema.dev) library works, such as Valibot, Zod or ArkType, as long as it validates synchronously; the router calls `~standard.validate` and depends on none of them. The page reads it with `props.search()`, which updates in place when the query changes. A param the schema rejects falls back to its default, and the others keep their values:
+A page's `route.search` is a schema for its query string. Any [Standard Schema v1](https://standardschema.dev) library works, such as Valibot, Zod or ArkType, as long as it validates synchronously; the router calls `~standard.validate` and depends on none of them. The page reads it with `props.search()`, which updates in place when the query changes. A param the schema rejects falls back to its default, and the others keep their values:
 
 ```tsx
-export const search = v.object({
-  tab: v.optional(v.picklist(["overview", "metrics", "logs"]), "overview"),
+export const route = defineRoute({
+  search: v.object({
+    tab: v.optional(v.picklist(["overview", "metrics", "logs"]), "overview"),
+  }),
 });
 
 export default function MachinePage(props: PageProps) {
@@ -234,19 +242,26 @@ await hydrateApp({
 
 ## Head
 
-The `head` exports of a route's layouts and page get the page's props and return its title, `<meta>` and `<link>` tags. A layout's `titleTemplate` wraps the titles of the pages inside it:
+`route.head` sets a route's title, `<meta>` and `<link>` tags. It is the tags themselves, or a function of `{ params, search, data, context }` that returns them. A page's head reads the page's data and a layout's head the layout's own. A layout's `titleTemplate` wraps the titles of the pages inside it:
 
 ```tsx
 // layout.tsx
-export const head = () => ({ titleTemplate: "%s | Acme", links: [{ rel: "icon", href: "/favicon.svg" }] });
+export const route = defineRoute({
+  head: { titleTemplate: "%s | Acme", links: [{ rel: "icon", href: "/favicon.svg" }] },
+});
 
 // machines/[id]/page.tsx
-export const head = (props: PageProps) => ({
-  title: props.data.detail.data()?.hostname ?? "Machine", // "m1.lab | Acme"
-  meta: [{ name: "description", content: "One machine" }],
-  links: [{ rel: "canonical", href: `https://acme.test/machines/${props.params.id}` }],
+export const route = defineRoute({
+  data: { detail: cap("machine.get", { id: param("id") }) },
+  head: ({ data, params }) => ({
+    title: data.detail.data()?.hostname ?? "Machine", // "m1.lab | Acme"
+    meta: [{ name: "description", content: "One machine" }],
+    links: [{ rel: "canonical", href: `https://acme.test/machines/${params.id}` }],
+  }),
 });
 ```
+
+`HeadMeta` is one of the real `<meta>` shapes: `{ name, content }`, `{ property, content }`, `{ "http-equiv", content }` or `{ charset }`. Common names such as `description`, `og:title` and `twitter:card` autocomplete, and any other string still passes. A `{ name: "description" }` without `content` fails to compile. `HeadLink` autocompletes `rel` values and takes a fixed set of attributes (`as`, `type`, `sizes`, `media`, `crossorigin`, `hreflang`, `integrity` and a few more), so a misspelled one is a compile error.
 
 `titleTemplate` is a string with `%s` for the title, or a function of it. Meta tags and links add up from the outermost layout in. A deeper tag replaces one with the same `name`, `property` or `http-equiv`, and a deeper canonical link replaces the outer one.
 

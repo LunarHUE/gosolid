@@ -511,7 +511,7 @@ export interface RouterViewProps {
   /** Leave the route's layouts out: all of them for true, or the outermost n for a number. */
   readonly skipLayout?: boolean | number;
   /**
-   * Whether the page's `head` export sets the document's title and `<meta>`.
+   * Whether the page's `route.head` sets the document's title and `<meta>`.
    * Defaults to true without `skipLayout`, so a peek leaves the page's head alone.
    */
   readonly head?: boolean;
