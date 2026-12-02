@@ -1,5 +1,0 @@
----
-"@lunarhue/gosolid": minor
----
-
-Links preload by default. `<Link preload>` takes `"intent"`, `"viewport"`, `"chunks"` or `false`, and `preloadDelay` sets how long the pointer or focus rests before an intent preload, which leaving or blurring cancels. `"viewport"` preloads once the link scrolls into view, and `"chunks"` loads the route's chunks without asking `/_data`. `<RouterProvider>` takes `defaultPreload` (`"intent"` unless set) and `defaultPreloadDelay` (50 ms). `usePreload()` and `Router.preload` are now typed off `RouteRegistry` like `href()`: `preload("/machines/[id]", { params: { id } })`, with `mode: "chunks"` to skip the data. `Router.preload` no longer takes a raw path. A preload warms capability `hydrate` hooks. A preload the middleware answers with a redirect or a status stays silent: the page doesn't move, `onStatus` isn't called, the cache's `onRedirect`, `onStatus` and `onVersionSkew` aren't called for an entry no view holds, and the cache drops the answer so the next navigation asks again.
