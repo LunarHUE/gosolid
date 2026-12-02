@@ -91,9 +91,35 @@ export type LogMark = "✓" | "○" | "✗" | "↻" | "➜";
 
 const markColors: Record<LogMark, Paint> = { "✓": green, "○": dim, "✗": red, "↻": cyan, "➜": cyan };
 
-/** A lifecycle line such as `  go    ✓ ready in 2.1s`. */
+/** A lifecycle line such as `  go    ✓ ready in 2.1s`. A `✗` line is red all through, since it reports a failure. */
 export function formatEvent(source: LogSource, mark: LogMark, text: string, options: Pick<ResolvedLogOptions, "color">): string {
-  return `${badge(source, options.color)}${markColors[mark](options.color, mark)} ${text}`;
+  return `${badge(source, options.color)}${markColors[mark](options.color, mark)} ${mark === "✗" ? red(options.color, text) : text}`;
+}
+
+/** Whether a block of command output is an error's, with a red gutter, or plain output, with a dim one. */
+export type BlockTone = "error" | "info";
+
+/** The column the gutter sits in: under the mark of a lifecycle line. */
+const GUTTER_INDENT = " ".repeat(8);
+
+const gutter = (tone: BlockTone, color: boolean): string => (tone === "error" ? red : dim)(color, "│");
+
+/** Expands leading tabs, as in a Go stack trace, so lines line up after the gutter whatever the terminal's tab stops. */
+const expandTabs = (line: string): string => line.replace(/^\t+/, (tabs) => "    ".repeat(tabs.length));
+
+/**
+ * Formats a command's output to go under a lifecycle line, such as a failed
+ * `go build`: each line after a newline, indented to the mark column with a
+ * `│` gutter, red for errors and dim otherwise. The text itself is left as
+ * it is, so `file:line:col` stays whole and terminals can link it. Returns
+ * "" for output that is only whitespace.
+ */
+export function formatBlock(output: string, tone: BlockTone, options: Pick<ResolvedLogOptions, "color">): string {
+  const lines = output.replaceAll("\r\n", "\n").trimEnd().split("\n");
+  while (lines.length > 0 && lines[0]?.trim() === "") lines.shift();
+  if (lines.length === 0) return "";
+  const bar = gutter(tone, options.color);
+  return lines.map((line) => `\n${GUTTER_INDENT}${bar}${line === "" ? "" : ` ${expandTabs(line)}`}`).join("");
 }
 
 /** A finished step with its duration, such as `  go    ✓ gen unchanged in 18ms`. */
@@ -197,6 +223,9 @@ export function formatRequest(fields: Fields, options: ResolvedLogOptions): stri
   return parts.length === 0 ? line.trimEnd() : `${line} ${dim(options.color, `(${parts.join(", ")})`)}`;
 }
 
+/** Which of the Go server's streams a line came from. */
+export type GoStream = "stdout" | "stderr";
+
 /** A Go log line ready for the Vite logger. */
 export interface GoLogLine {
   readonly level: "info" | "warn" | "error";
@@ -230,21 +259,33 @@ function formatTextLine(line: string, color: boolean): GoLogLine | undefined {
 }
 
 /**
+ * Any other line from the server, such as a panic, a stack frame or a
+ * `listen tcp: bind: address already in use` before the logger is set up:
+ * the `go` badge and a gutter, red and logged as an error on stderr, dim on
+ * stdout. The text is left as it is apart from leading tabs.
+ */
+function formatPlainLine(line: string, stream: GoStream, color: boolean): GoLogLine {
+  const tone: BlockTone = stream === "stderr" ? "error" : "info";
+  return { level: stream === "stderr" ? "error" : "info", text: `${badge("go", color)}${gutter(tone, color)} ${expandTabs(line.trimEnd())}` };
+}
+
+/**
  * Formats a line the Go server wrote. A JSON `slog` record becomes an
  * `http` request line, an `ssr ✓ ready` line, an `ssr` line for JS console
  * output (records with `source` "ssr"), or a `go` line with its level,
  * message and key=value pairs. Go's plain `log` format gets the `go` badge
- * too. Any other line, such as a panic or a compiler error, passes through
- * as it is. Returns undefined for a request the options hide.
+ * too. Any other line, such as a panic or a compiler error, gets the `go`
+ * badge and a `│` gutter, red on `stream` stderr. Returns undefined for a
+ * request the options hide.
  */
-export function formatGoLine(line: string, options: ResolvedLogOptions): GoLogLine | undefined {
+export function formatGoLine(line: string, options: ResolvedLogOptions, stream: GoStream = "stdout"): GoLogLine | undefined {
   let entry: unknown;
   try {
     entry = JSON.parse(line);
   } catch {
-    return formatTextLine(line, options.color) ?? { level: "info", text: line };
+    return formatTextLine(line, options.color) ?? formatPlainLine(line, stream, options.color);
   }
-  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return { level: "info", text: line };
+  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return formatPlainLine(line, stream, options.color);
   const fields = new Map<string, unknown>(Object.entries(entry));
   const lvl = baseLevel(str(fields.get("level")));
   const level = levels[lvl] ?? "info";

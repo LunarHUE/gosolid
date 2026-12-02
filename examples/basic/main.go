@@ -1,7 +1,7 @@
 // Command basic is the smallest GoSolid app: one Go binary that embeds its
 // Vite build and serves pages, /_data and /_client from it.
 //
-// Build it with gosolid build, which writes src/capabilities.gen.ts, runs
+// Build it with gosolid build, which writes .gosolid/capabilities.gen.d.ts, runs
 // vite build into dist/ and compiles bin/server with dist/ embedded.
 package main
 

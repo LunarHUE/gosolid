@@ -13,5 +13,5 @@
     "jsxImportSource": "@solidjs/web",
     "rootDirs": ["src/routes", ".gosolid/types"]
   },
-  "include": ["src", "vite.config.ts", ".gosolid/routes.gen.d.ts"]
+  "include": ["src", "vite.config.ts", ".gosolid/*.d.ts"]
 }

@@ -26,7 +26,7 @@ Sign in as `ada`, an admin, or `bob`, who isn't.
 | File | What it shows |
 | --- | --- |
 | `main.go` | `//go:embed all:dist` passed to `WithDist`, the QuickJS runtime factory, `GOSOLID_DEV`, the logger, and the login form's handler mounted next to the app. |
-| `app.go` | The `auth` middleware and the loaders. `gosolid gen` reads it to write `src/capabilities.gen.ts`. |
+| `app.go` | The `auth` middleware and the loaders. `gosolid gen` reads it to write `.gosolid/capabilities.gen.d.ts`. |
 | `src/routes/layout.tsx` | Runs `auth` with `session: "optional"` for every page, so the header knows who is signed in. |
 | `src/routes/(public)/` | `/` with a fast loader and a `head` that reads it, and `/login`. |
 | `src/routes/(authed)/layout.tsx` | `session: "required"`: a cold load without a session gets a 302 to `/login`, an SPA navigation a redirect frame. |

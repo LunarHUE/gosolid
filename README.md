@@ -9,7 +9,7 @@ Bun process in production.
   that resolves flushes its HTML fragment and hydration data into the same
   response. The browser hydrates from that data and fetches nothing again.
 - **Go capabilities, typed in TypeScript.** You register loaders, middleware
-  and protocol adapters in Go. `gosolid gen` writes `capabilities.gen.ts`, so
+  and protocol adapters in Go. `gosolid gen` writes `capabilities.gen.d.ts`, so
   a route that asks for `cap("machine.get", { id })` gets Go's input and output
   types. Middleware narrows `props.context` per route group: inside
   `(authed)/`, `props.context.auth.viewer` is a non-null `Viewer`.
@@ -146,7 +146,7 @@ which gives one binary with the client, `ssr.js` and `routes.json` inside.
 To run Go yourself, under Delve or `air`, set `go.external` or
 `GOSOLID_GO_SERVER=http://127.0.0.1:8080`. Vite then proxies to that server
 and still runs codegen, but doesn't build or start Go. The Go CLI has one
-command, `gosolid gen`, which writes `src/capabilities.gen.ts` from the
+command, `gosolid gen`, which writes `.gosolid/capabilities.gen.d.ts` from the
 package's registrations. It takes `--dir`, `--pkg`, `--out` and `--watch`, and
 reads no config file.
 

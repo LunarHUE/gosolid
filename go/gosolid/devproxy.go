@@ -43,7 +43,6 @@ var devProxyPrefixes = []string{"/@vite/", "/@fs/", "/@id/", "/src/", "/node_mod
 const (
 	// A cold ssr.js build on a large app can take several seconds.
 	devFetchTimeout = 30 * time.Second
-	devPingTimeout  = 2 * time.Second
 	devMaxBody      = 64 << 20
 )
 
@@ -59,8 +58,8 @@ const (
 // uses a Runtime built from /__gosolid/ssr.js?route=<id> for just the
 // routes it shows, plus the not-found route. Each set of routes gets its
 // own Runtime the first time it renders after a change, so an edit costs
-// one small bundle, not the whole app. [New] also posts to
-// /__gosolid/server-ready once.
+// one small bundle, not the whole app. Once the server is listening, call
+// [App.NotifyDevServerReady] so open tabs pick up the restart.
 // The build [WithDist] sets is ignored, since it may be stale or missing.
 //
 // A render that fails in dev mode answers 500 with an HTML page that shows
@@ -128,11 +127,6 @@ func (d *devServer) start(a *App) {
 	if !isLoopbackHost(d.target.Hostname()) {
 		a.logger.Warn("gosolid: dev proxy host is not loopback; the dev server can read local files", "url", d.target.String())
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), devPingTimeout)
-		defer cancel()
-		_ = a.NotifyDevServerReady(ctx)
-	}()
 }
 
 func isLoopbackHost(host string) bool {
@@ -159,9 +153,11 @@ func (*devServer) proxies(r *http.Request) bool {
 }
 
 // NotifyDevServerReady posts to the dev server's /__gosolid/server-ready so
-// it can tell open tabs the Go server restarted. [New] already does this
-// once in the background, so call it only to signal again. Without a dev
-// proxy it does nothing and returns nil.
+// it can tell open tabs the Go server restarted. Call it once the listener
+// is bound, after [net.Listen] and before [http.Server.Serve]: the tabs
+// refetch right away, and a server that isn't listening yet would refuse
+// them. [New] doesn't call it, so each start signals exactly once. Without a
+// dev proxy it does nothing and returns nil.
 func (a *App) NotifyDevServerReady(ctx context.Context) error {
 	d := a.dev
 	if d == nil {

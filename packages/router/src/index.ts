@@ -27,8 +27,8 @@ export {
 //   }
 //
 // `gosolid gen` writes ServerCapabilities and ServerMiddleware into
-// capabilities.gen.ts, and the Vite plugin writes RouteRegistry. AppMeta is the
-// app's own, for route metadata only TypeScript reads.
+// .gosolid/capabilities.gen.d.ts, and the Vite plugin writes RouteRegistry.
+// AppMeta is the app's own, for route metadata only TypeScript reads.
 // ---------------------------------------------------------------------------
 
 /** Route metadata only the client reads, such as how a peek opens. */

@@ -79,7 +79,7 @@ export {
 } from "./manifest.js";
 export { scanRoutes, type ScanRoutesOptions, type ScannedRoute, type ScannedRoutes } from "./routes.js";
 export type { BuildOptions, ResolvedBuildOptions } from "./build.js";
-export type { GoGoSolidOptions } from "./go-dev.js";
+export type { GoGenOptions, GoGoSolidOptions } from "./go-dev.js";
 export type { GoSolidLogOptions } from "./logger.js";
 export { generateRouteTypes, writeRouteTypes, type GeneratedFile, type TypegenOptions, type WriteRouteTypesResult } from "./typegen.js";
 
@@ -422,7 +422,7 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
       // routes it needs. In middleware mode the first request builds both.
       if (goEnabled()) server.httpServer?.once("listening", endpoints.warm);
       if (logOptions.browser !== false) installBrowserLog(server, logOptions);
-      if (goEnabled()) installGoDev(server, resolveGoOptions(root, options.go), undefined, logOptions, dirname(resolved.routesDir));
+      if (goEnabled()) installGoDev(server, resolveGoOptions(root, options.go), undefined, logOptions, resolved.generatedDir);
     },
   };
 }

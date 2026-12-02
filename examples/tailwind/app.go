@@ -89,7 +89,7 @@ func filterItems(in ListInput) []Item {
 }
 
 // register adds the loaders. gosolid gen reads these calls to write
-// src/capabilities.gen.ts.
+// .gosolid/capabilities.gen.d.ts.
 func register(app *gosolid.App, slow time.Duration) {
 	app.Handle("workspace.info", gosolid.NewLoaderNoInput(func(context.Context) (Workspace, error) {
 		return Workspace{Name: "Acme Platform", Plan: "Team", Region: "eu-west-1"}, nil

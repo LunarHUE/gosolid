@@ -1,6 +1,6 @@
 // Command gosolid is the GoSolid CLI.
 //
-//	gosolid gen      write capabilities.gen.ts from the app's registrations
+//	gosolid gen      write capabilities.gen.d.ts from the app's registrations
 //	gosolid version  print the version
 //	gosolid help     print usage
 //
@@ -27,7 +27,7 @@ type command struct {
 
 func commands() []command {
 	return []command{
-		{"gen", "write capabilities.gen.ts from the app's registrations", runGen},
+		{"gen", "write capabilities.gen.d.ts from the app's registrations", runGen},
 		{"version", "print the version", runVersion},
 		{"help", "print usage, or help for one command", runHelp},
 	}

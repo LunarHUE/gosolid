@@ -143,8 +143,8 @@ mux.Handle("/", app)
 ## 4. Codegen & Vite Build Pipeline
 
 ### Go → TypeScript (`gosolid gen`)
-Generates **`capabilities.gen.ts`** from Go source without executing user code or requiring a running database/secrets — so fresh clones and CI can run `gosolid gen` before `oxlint` and `tsc`:
-- **Static analysis (`go/types`):** `gosolid gen` inspects `gosolid.NewLoader[In, Out]`, `gosolid.NewCapability[In]`, and `gosolid.NewMiddleware[Rule, Ctx]` registrations directly in the Go package named by `--dir` and `--pkg` (both default to `.`), writing `--out` (default `src/capabilities.gen.ts`), preserving `json` tags and doc comments. Only rewrites the output file when content changes.
+Generates **`.gosolid/capabilities.gen.d.ts`** from Go source without executing user code or requiring a running database/secrets — so fresh clones and CI can run `gosolid gen` before `oxlint` and `tsc`:
+- **Static analysis (`go/types`):** `gosolid gen` inspects `gosolid.NewLoader[In, Out]`, `gosolid.NewCapability[In]`, and `gosolid.NewMiddleware[Rule, Ctx]` registrations directly in the Go package named by `--dir` and `--pkg` (both default to `.`), writing `--out` (default `.gosolid/capabilities.gen.d.ts`, beside `routes.gen.d.ts`), preserving `json` tags and doc comments. Only rewrites the output file when content changes.
 - **Ways to run:** standalone (`gosolid gen`), watch-only (`gosolid gen --watch`), automatically by `@lunarhue/gosolid-vite` before each Go rebuild in dev (`go.gen`), or as a pre-build hook in an existing Go watcher (`air`, `Makefile`, etc.). `gosolid gen` is the whole CLI apart from `version` and `help`, and it reads no config file. The reflection-based `go/codegen.Generate` API also remains available programmatically.
 - **`ServerCapabilities`:** maps each loader/capability name to `{ input, output }`.
 - **`ServerMiddleware`:** maps each middleware name (`auth`, `tenant`, `flags`, etc.) to its `rule` type and its **rule-narrowed `context` type** — e.g. `{ session: "required" }` narrows `props.context.auth.viewer` to non-null `Viewer` (guaranteed present on frame 0, never `Viewer | null | undefined`), while `{ session: "optional" }` types it as `Viewer | null`. Go declares this with `gosolid` struct tags: ``Session string `json:"session" gosolid:"enum=required|optional"` `` on the rule and ``Viewer *Viewer `json:"viewer" gosolid:"nonnull=session:required"` `` on the context. The entry then becomes a union with one `{ rule; context }` member per rule value, and `InferContext` picks the member whose rule matches the route's `meta`.
@@ -153,7 +153,7 @@ Generates **`capabilities.gen.ts`** from Go source without executing user code o
 ### Vite Plugin (`@lunarhue/gosolid-vite`)
 Scans `src/routes/` with first-class **route groups** (`(authed)/`, `(auth)/`, `(peeks)/` — pathless directories that scope layouts, `meta`, and middleware context without adding URL segments) plus `layout.tsx`, `page.tsx`, `error.tsx`, `not-found.tsx`, `[param]`, and `[...splat]`:
 1. **`.gosolid/routes.gen.d.ts`** — flat `RouteRegistry` interface (fast `tsc`, no recursive route-tree generics) powering `<Link>`, `href()`, and `navigate()`.
-2. **`.gosolid/types/**/$types.d.ts`** — mapped via `tsconfig.json` `rootDirs` (SvelteKit pattern). Each route's generated `$types.d.ts` passes its ancestor layout/group chain into `InferContext`, which looks up each module's `meta` keys against `ServerMiddleware` (from `capabilities.gen.ts`) and merges their rule-narrowed context types:
+2. **`.gosolid/types/**/$types.d.ts`** — mapped via `tsconfig.json` `rootDirs` (SvelteKit pattern). Each route's generated `$types.d.ts` passes its ancestor layout/group chain into `InferContext`, which looks up each module's `meta` keys against `ServerMiddleware` (from `capabilities.gen.d.ts`) and merges their rule-narrowed context types:
    ```ts
    // .gosolid/types/(authed)/machines/[id]/$types.d.ts (auto-generated)
    import type { InferContext, InferData, InferSearch } from "@lunarhue/gosolid";
@@ -254,7 +254,7 @@ In production the browser talks only to Go's port. In dev, with `gosolid({ go: {
 Vite starts Go with `GOSOLID_DEV` set to its own address, which Go passes to `gosolid.WithDevProxy(...)`:
 - **Client HMR (~30–50 ms, zero Go restart):** Vite serves client modules and its HMR WebSocket directly.
 - **SSR & route hot-reload (~50–100 ms, zero Go restart):** `@lunarhue/gosolid-vite` serves live `/__gosolid/routes.json` and `/__gosolid/ssr.js` (incrementally rebuilt with Rolldown) with an invalidation signal. `gosolid.App` swaps its in-memory `RouteManifest` and recycles its `quickjs-ng` pool (~15 ms), keeping dev/prod QuickJS parity without a Node-side loader RPC bridge.
-- **Go hot-reload (~2 s via isolated `quickjs/clib`):** Vite rebuilds and restarts Go on `.go` changes. On startup in dev, `gosolid.App` pings `POST <GOSOLID_DEV>/__gosolid/server-ready` so Vite broadcasts a `gosolid:server-restarted` HMR event to refresh active `/_data` loaders in open tabs, whatever restarted the Go binary.
+- **Go hot-reload (~2 s via isolated `quickjs/clib`):** Vite rebuilds and restarts Go on `.go` changes. Once its listener is bound, the app calls `app.NotifyDevServerReady(ctx)`, which posts `POST <GOSOLID_DEV>/__gosolid/server-ready` once, so Vite broadcasts a `gosolid:server-restarted` HMR event to refresh active `/_data` loaders in open tabs, whatever restarted the Go binary.
 
 `*App` also proxies Vite's client paths (`/@vite/client`, `/@fs/*`, `/src/*`, `/node_modules/.vite/*`) and HMR WebSocket itself, so opening Go's port in dev still works. That is the fallback for running Go without the plugin's `go` option; see topology 2 below.
 
@@ -269,14 +269,14 @@ gosolid({
     addr: "127.0.0.1:8080",   // where Go listens and Vite proxies (default "127.0.0.1:8080")
     args: ["--addr", "127.0.0.1:8080"],
     watch: ["templates/**/*.tmpl"], // more files that rebuild, besides every non-test .go file
-    gen: true,                // gosolid gen before each build; a string runs that shell command; false skips it
+    gen: true,                // gosolid gen before each build; { pkg, out } picks the package or file; a string runs that shell command; false skips it
     external: undefined,      // URL of a Go server you run yourself; GOSOLID_GO_SERVER overrides it
   },
 });
 ```
 
 Once Vite is listening, the plugin:
-- runs `gosolid gen` (from the `PATH`, or `go run github.com/lunarhue/gosolid/go/cmd/gosolid gen`) into `src/capabilities.gen.ts`;
+- runs `gosolid gen` (from the `PATH`, or `go run github.com/lunarhue/gosolid/go/cmd/gosolid gen`) into `.gosolid/capabilities.gen.d.ts`;
 - builds the package to `<dir>/.gosolid/tmp/server` and starts it with `GOSOLID_DEV=http://127.0.0.1:<Vite's bound port>` and `GOSOLID_LOG_FORMAT=json`, printing its log lines through Vite's logger;
 - watches `**/*.go` under `dir` (not `*_test.go`, `.git`, `node_modules`, `.gosolid` or `dist`) plus `go.watch` with Vite's watcher, and on a change runs gen, builds, sends the old server SIGTERM (SIGKILL after 5 s) and starts the new one. A failed build is logged and the old server keeps running;
 - stops the Go server when Vite closes or gets SIGINT or SIGTERM;
@@ -356,7 +356,7 @@ gosolid/
 │   ├── .golangci.yml          # golangci-lint v2
 │   ├── cmd/gosolid/           # CLI (gosolid gen)
 │   ├── gosolid/               # Core Go SDK (`import "github.com/lunarhue/gosolid/go/gosolid"`, zero CGO)
-│   ├── codegen/               # Go -> capabilities.gen.ts reflector/emitter
+│   ├── codegen/               # Go -> capabilities.gen.d.ts reflector/emitter
 │   └── engine/
 │       └── quickjs/           # quickjs-ng Runtime + pool + event loop
 │           └── clib/          # Isolated quickjs-ng C amalgamation (~2s incremental Go builds)

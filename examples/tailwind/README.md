@@ -24,7 +24,7 @@ The page is styled on the first paint in both modes. A production page links the
 | `vite.config.ts` | `gosolid()`, `solid({ ssr: true })` and `tailwindcss()`. No entry files or route table. |
 | `src/app.css` | `@import "tailwindcss"` and a `@theme` block that adds the `brand` colors. |
 | `main.go` | `//go:embed all:dist` passed to `WithDist`, `WithDevProxy(os.Getenv("GOSOLID_DEV"))`, the QuickJS runtime factory and the logger. |
-| `app.go` | The loaders. `gosolid gen` reads it to write `src/capabilities.gen.ts`. |
+| `app.go` | The loaders. `gosolid gen` reads it to write `.gosolid/capabilities.gen.d.ts`. |
 | `src/routes/layout.tsx` | Layout `route.data`: the workspace name loads with the first page and is kept across navigations. Nav links use `activeClass`. |
 | `src/routes/page.tsx` | Summary cards from a Go loader. |
 | `src/routes/items/page.tsx` | `query("q")` and `query("status")` in the loader input, so Go does the filtering; a search form that works without JavaScript too. |

@@ -85,19 +85,20 @@ The plugin writes these, and rewrites a file only when its content changes, so `
 | `.gosolid/routes.gen.d.ts`             | Every page route in `RouteRegistry`, keyed by id (`"/machines/[id]"`), with its `params` and `search`. |
 | `.gosolid/types/<folder>/$types.d.ts`  | `PageProps`, `LayoutProps`, `NotFoundProps` or `ErrorProps` for the files in that folder of `src/routes`. |
 | `.gosolid/context.gen.d.ts`            | `InferContext`, re-exported from `@lunarhue/gosolid`, which the `$types` files use.                    |
+| `.gosolid/capabilities.gen.d.ts`       | `ServerCapabilities` and `ServerMiddleware` from the Go registrations. `gosolid gen` writes it, not the plugin, though the `go` option runs it. |
 
 A page's `data` holds reads of the keys in its own `route.data`, and a layout's `data` those of its own: `LayoutProps["data"]` is `InferData<typeof Layout>`. In `routes.json` a layout's keys sit in the data of every route under it as `$layout[i].key`, `i` being the layout's index in `layouts`, so they never collide with the page's keys or another layout's. Keys starting with `$` are otherwise reserved, and the build fails on one.
 
 A page's `context` has one key per middleware named in the `route.meta` of the page or any layout above it, typed from `ServerMiddleware`. A page with no `auth` layout above it has no `props.context.auth`, and reading it is a compile error. When a route goes away, its `$types.d.ts` goes too.
 
-Point `tsconfig.json` at them. `rootDirs` lets `./$types` in a route file resolve to the generated file. tsc skips dot-folders when it expands `include`, so name the registry file:
+Point `tsconfig.json` at them. `rootDirs` lets `./$types` in a route file resolve to the generated file. tsc skips dot-folders when it expands `include`, so name `.gosolid/` itself:
 
 ```jsonc
 {
   "compilerOptions": {
     "rootDirs": ["src/routes", ".gosolid/types"]
   },
-  "include": ["src", ".gosolid/routes.gen.d.ts"]
+  "include": ["src", ".gosolid/*.d.ts"]
 }
 ```
 
@@ -193,7 +194,7 @@ With the `go` option, `vite` runs the whole dev loop:
 gosolid({ go: { pkg: "./cmd/web", args: ["--addr", "127.0.0.1:8080"] } });
 ```
 
-Once Vite is listening, the dev server runs `gosolid gen` into `src/capabilities.gen.ts`, builds the package to `.gosolid/tmp/server` and starts it with `GOSOLID_DEV` set to Vite's bound address and `GOSOLID_LOG_FORMAT=json`. Go's log lines come out through Vite's logger (see [Dev logging](#dev-logging)). When a watched file changes it does all three again, sends the old server SIGTERM (SIGKILL after 5 seconds) and starts the new one. A failed build is logged and the old server keeps running. The server stops when Vite closes or gets SIGINT or SIGTERM. Every request Vite doesn't serve itself is proxied to Go, so open Vite's port.
+Once Vite is listening, the dev server runs `gosolid gen` into `.gosolid/capabilities.gen.d.ts`, builds the package to `.gosolid/tmp/server` and starts it with `GOSOLID_DEV` set to Vite's bound address and `GOSOLID_LOG_FORMAT=json`. Go's log lines come out through Vite's logger (see [Dev logging](#dev-logging)). When a watched file changes it does all three again, sends the old server SIGTERM (SIGKILL after 5 seconds) and starts the new one. A failed build is logged and the old server keeps running. The server stops when Vite closes or gets SIGINT or SIGTERM. Every request Vite doesn't serve itself is proxied to Go, so open Vite's port.
 
 | `go` option | Default          | What it sets                                                                                                   |
 | ----------- | ---------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -202,7 +203,7 @@ Once Vite is listening, the dev server runs `gosolid gen` into `src/capabilities
 | `addr`      | `127.0.0.1:8080` | Where Go listens, and so where Vite proxies. The plugin doesn't pass it to Go: use `args` if your server takes a flag. |
 | `args`      | none             | Arguments for the Go server.                                                                                   |
 | `watch`     | none             | More globs (`**`, `*`, `?`, `{a,b}`) or folders, relative to `dir`, that rebuild. Every `.go` file under `dir` is watched already, apart from `*_test.go` and anything under `.git`, `node_modules`, `.gosolid` or `dist`. |
-| `gen`       | `true`           | `true` runs `gosolid gen` from the `PATH`, or through `go run` when it isn't there. A string runs that shell command from the Vite root instead. `false` skips codegen. |
+| `gen`       | `true`           | `true` runs `gosolid gen` on `pkg` from the `PATH`, or through `go run` when it isn't there, into `.gosolid/capabilities.gen.d.ts`. `{ pkg, out }` runs the same command on another package, relative to `dir`, or into another file, relative to the Vite root. A string runs that shell command from the Vite root instead. `false` skips codegen. |
 | `external`  | none             | The URL of a Go server you run yourself, under Delve or `air`. Vite proxies to it and runs codegen, but doesn't build or start Go. |
 
 `GOSOLID_GO_SERVER=http://127.0.0.1:8080 vite` does what `external` does without touching the config, and turns the proxy on even when `go` isn't set. Start that server with `GOSOLID_DEV` pointing at Vite.
@@ -218,7 +219,7 @@ The plugin prints Vite, the Go supervisor, the Go server's `slog` records, JS `c
 ```text
   vite  ✓ ready in 567ms
   go    ○ building .gosolid/tmp/server...
-  go    ✓ gen src/capabilities.gen.ts in 614ms
+  go    ✓ gen .gosolid/capabilities.gen.d.ts in 614ms
   go    ✓ ready in 2.1s  (http://127.0.0.1:8080)
   go    INFO  listening  addr=http://127.0.0.1:8080 build=dev
   ssr   ✓ ready /machines/[id] in 99ms
@@ -232,7 +233,10 @@ The plugin prints Vite, the Go supervisor, the Go server's `slog` records, JS `c
 
   go    ○ rebuilding (app.go)...
   go    ✓ gen unchanged in 18ms
-  go    ✓ restarted in 2.0s
+  go    ✗ gosolid[GS409]: build failed (exit 1)
+        │ # example.com/app
+        │ ./app.go:42:9: undefined: machineID
+  go    ○ the previous server keeps running
 ```
 
 The Go server should log through `slog`. The plugin reads the JSON records it asks for with `GOSOLID_LOG_FORMAT=json`, and also Go's plain `2026/12/01 05:06:42 INFO msg k=v` format, so `slog` calls made before `slog.SetDefault` still get the `go` badge. Records with `source=ssr`, which the QuickJS engine adds to console output, get the `ssr` badge.
@@ -246,7 +250,7 @@ The Go server should log through `slog`. The plugin reads the JSON records it as
 | `detailed`  | Every middleware and every loader.                            |
 | `off`       | The status and total time only.                               |
 
-Requests for `/_client/`, `/@vite/`, `/@fs/`, `/@id/`, `/src/` and `/node_modules/` stay hidden unless `log.assets` is `true`. Go output that isn't a log record, such as a panic, prints as it is, and a failed build prints the compiler's output under `go    ✗ build failed`. Color follows the terminal and `NO_COLOR`. Unless the app sets its own `customLogger`, the plugin also restyles Vite's startup and HMR lines to match and hides the module runner's `(ssr) connected.` message.
+Requests for `/_client/`, `/@vite/`, `/@fs/`, `/@id/`, `/src/` and `/node_modules/` stay hidden unless `log.assets` is `true`. Go output that isn't a log record, such as a panic or `listen tcp 127.0.0.1:8080: bind: address already in use`, gets the `go` badge and a `│` gutter, red and logged as an error when it comes on stderr. A failed `go build`, `gosolid gen` or custom `go.gen` command prints its output under the red `✗` line in a red gutter, with `file:line:col` left whole so the terminal can link it. A custom `go.gen` command's output on success goes under its `✓` line in a dim gutter. Color follows the terminal and `NO_COLOR`. Unless the app sets its own `customLogger`, the plugin also restyles Vite's startup and HMR lines to match and hides the module runner's `(ssr) connected.` message.
 
 ```ts
 gosolid({ go: {}, log: { timings: "detailed", assets: true } });

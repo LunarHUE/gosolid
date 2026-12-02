@@ -127,7 +127,7 @@ Source: packages/vite/src/manifest.ts
 
 ## GS309 data entry isn't a descriptor
 Cause: A `data` value is not `{ capability, input }`.
-Fix: Build each entry with `cap()` from `capabilities.gen.ts` (or `@lunarhue/gosolid`).
+Fix: Build each entry with `cap()` from `@lunarhue/gosolid`, typed by `.gosolid/capabilities.gen.d.ts`.
 Source: packages/vite/src/manifest.ts
 
 ## GS310 invalid capability name
@@ -389,7 +389,7 @@ Source: go/gosolid/ssr.go
 
 ## GS814 unknown capability
 Cause: `routes.json` names a capability the Go app never registered. `errors.Is(err, gosolid.ErrUnknownCapability)`.
-Fix: Register it with `app.Handle`, then run `gosolid gen` to refresh `capabilities.gen.ts`.
+Fix: Register it with `app.Handle`, then run `gosolid gen` to refresh `.gosolid/capabilities.gen.d.ts`.
 Source: go/gosolid/capability.go
 
 ## GS815 unknown middleware

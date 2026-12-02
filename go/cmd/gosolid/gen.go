@@ -18,9 +18,9 @@ import (
 	"github.com/lunarhue/gosolid/go/codegen"
 )
 
-// defaultOut is where capabilities.gen.ts goes, relative to the working
+// defaultOut is where capabilities.gen.d.ts goes, relative to the working
 // directory.
-const defaultOut = "src/capabilities.gen.ts"
+const defaultOut = ".gosolid/capabilities.gen.d.ts"
 
 // genOptions is what gosolid gen runs with. Paths are absolute.
 type genOptions struct {
@@ -65,11 +65,11 @@ func parseGenFlags(args []string, stderr io.Writer) (genOptions, int) {
 	fset.SetOutput(stderr)
 	dir := fset.String("dir", ".", "Go module directory")
 	pkg := fset.String("pkg", ".", "Go package directory, relative to --dir")
-	out := fset.String("out", defaultOut, "output .ts file")
+	out := fset.String("out", defaultOut, "output .d.ts file")
 	watch := fset.Bool("watch", false, "regenerate whenever a .go file changes")
 	interval := fset.Duration("interval", 300*time.Millisecond, "how often --watch polls for changes")
 	fset.Usage = func() {
-		_, _ = fmt.Fprintln(stderr, "Usage: gosolid gen [flags]\n\nWrite capabilities.gen.ts from the Go package's registrations.\n\nFlags:")
+		_, _ = fmt.Fprintln(stderr, "Usage: gosolid gen [flags]\n\nWrite capabilities.gen.d.ts from the Go package's registrations.\n\nFlags:")
 		fset.PrintDefaults()
 	}
 	if err := fset.Parse(args); err != nil {
