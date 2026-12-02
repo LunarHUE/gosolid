@@ -15,7 +15,7 @@ const git = (...args: string[]): string => execFileSync("git", args, { cwd: root
 
 /**
  * True for a file that changes no code: changesets, issue templates, Markdown and licenses.
- * ERRORS.md and skills/ are Markdown that ships in @lunarhue/solidgo, and check:skills reads them.
+ * ERRORS.md and skills/ are Markdown that ships in @lunarhue/gosolid, and check:skills reads them.
  */
 function isDocs(file: string): boolean {
   if (file === "ERRORS.md" || file.startsWith("skills/")) return false;

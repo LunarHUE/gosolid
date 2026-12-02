@@ -107,12 +107,12 @@ function toJson(value: unknown, where: string, params?: readonly string[]): Json
 function routeOf(module: string, exports: RouteModuleExports | undefined): { readonly meta?: unknown; readonly data?: unknown } {
   for (const name of ["meta", "data"] as const) {
     if (exports?.[name] !== undefined) {
-      throw new Error(`gosolid: ${module}: move export ${name} into export const route = defineRoute({ ${name} }).`);
+      throw new Error(`gosolid[GS311]: ${module}: move export ${name} into export const route = defineRoute({ ${name} }).`);
     }
   }
   const route = exports?.route;
   if (route === undefined) return {};
-  if (!isRecord(route)) throw new Error(`gosolid: ${module}: export route must be a plain object, as defineRoute returns.`);
+  if (!isRecord(route)) throw new Error(`gosolid[GS312]: ${module}: export route must be a plain object, as defineRoute returns.`);
   return route;
 }
 

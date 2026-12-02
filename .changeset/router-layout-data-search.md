@@ -1,5 +1,5 @@
 ---
-"@lunarhue/solidgo": minor
+"@lunarhue/gosolid": minor
 ---
 
 Layouts load data, and loaders read query params. A `layout.tsx` can export `data = defineData({ ... })`; the layout gets reads of its own keys as `props.data`, apart from the page's, on the server and on SPA navigations. Moving between routes under the same layout reuses its values and sends `skip=<level>` so `/_data` doesn't load them again; a change to the layout's params or search inputs, `useRevalidator()` or `refresh()` loads them afresh. `search("page")` stands for a query param in a capability's input, next to `param("id")`, and `BoundInput` takes `ParamRef | SearchRef` for string fields, optional ones included. The data cache keys a route by its pathname plus only the query params its data reads, so a change to any other param stays on the client. `DataClient.load` takes the layout levels to skip, `AcquireOptions` and `prefetch` take the route's layout data, and `SharedDataCache.invalidate(path)` also drops the path's query-keyed entries. In Go, routes.json data keys `$layout[i].key` belong to the layout at index `i`, `{"$search": "page"}` inputs bind to the request's query, `/_data?path=` may carry a query and takes `skip`, and `Matcher.MatchQuery`, `Matcher.NotFoundQuery` and `LayoutDataKey` are new.

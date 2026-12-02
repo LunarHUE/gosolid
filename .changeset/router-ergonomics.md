@@ -1,5 +1,5 @@
 ---
-"@lunarhue/solidgo": minor
+"@lunarhue/gosolid": minor
 ---
 
 Add active links, view state hooks, revalidation and layout heads to the router. A `<Link>` whose view shows its route gets `aria-current="page"`, `data-active` and `activeClass` (else `inactiveClass`). `/` matches only itself, and other links match the paths under them on a segment boundary, so `/machines` is active on `/machines/m1` but not on `/machinesx`; `activeOptions` takes `exact` and `includeSearch`. `isLinkActive(href, location, options)` exposes the same check. `useLocation()`, `useParams()` and `useNavigation()` read the nearest view's location, matched params and pending navigation. `Router.revalidate(path?)` and `useRevalidator()` load the data on screen again after a mutation and drop cached copies, keeping the old data until the new data arrives and following a redirect frame when the session expired. `head` exports from layouts now merge with the page's: `titleTemplate` wraps nested titles, and `links` renders managed `<link>` tags on the server and patches them on navigation. `ViewHandle` gains `params` and `pending`.

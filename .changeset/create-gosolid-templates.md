@@ -1,8 +1,8 @@
 ---
-"@lunarhue/create-solidgo": minor
+"@lunarhue/create-gosolid": minor
 ---
 
-`create-solidgo` writes from real template projects and takes more settings:
+`create-gosolid` writes from real template projects and takes more settings:
 
 - `--template monorepo` writes the app to `apps/web` and a shared Solid component package to `packages/ui`, which the home page imports as `@<name>/ui`. `base`, one app, is still the default.
 - `--pm bun|pnpm|npm` fits the workspace to the package manager: `workspaces` in `package.json` for Bun and npm, `pnpm-workspace.yaml` for pnpm, and `*` instead of `workspace:*` for npm. It defaults to the one running the command.
