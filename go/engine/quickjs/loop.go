@@ -89,26 +89,29 @@ type renderState struct {
 	written    int64
 	maxTimers  int
 	timerCount int // timers scheduled so far, fired or not
+	maxFetches int
+	fetchCount int // __goFetch calls so far, refused ones included
 
 	done     bool
 	jsErr    string // set when the bundle passed an error to __hostDone
 	writeErr error
-	limitErr error // ErrOutputLimit or ErrTimerLimit
+	limitErr error // ErrOutputLimit, ErrTimerLimit or ErrFetchLimit
 }
 
 func newRenderState(ctx context.Context, allowed func(string) bool, loader gosolid.LoaderFunc, out io.Writer, log *slog.Logger, limits Limits) *renderState {
 	lctx, cancel := context.WithCancel(ctx)
 	st := &renderState{
-		ctx:       lctx,
-		cancel:    cancel,
-		allowed:   allowed,
-		loader:    loader,
-		log:       log,
-		out:       out,
-		results:   make(chan fetchResult, 16),
-		timers:    make(map[int64]time.Time),
-		maxOutput: limits.MaxOutputBytes,
-		maxTimers: limits.MaxTimersPerRender,
+		ctx:        lctx,
+		cancel:     cancel,
+		allowed:    allowed,
+		loader:     loader,
+		log:        log,
+		out:        out,
+		results:    make(chan fetchResult, 16),
+		timers:     make(map[int64]time.Time),
+		maxOutput:  limits.MaxOutputBytes,
+		maxTimers:  limits.MaxTimersPerRender,
+		maxFetches: limits.MaxFetchesPerRender,
 	}
 	st.flusher, _ = out.(http.Flusher)
 	return st
@@ -307,6 +310,10 @@ func (w *worker) hostFetch(arg string) (string, error) {
 	if err := json.Unmarshal([]byte(arg), &call); err != nil {
 		return "", err
 	}
+	if st.fetchCount >= st.maxFetches {
+		return "", w.overLimit(ErrFetchLimit)
+	}
+	st.fetchCount++
 	if !st.allowed(call.Name) {
 		st.log.Warn("quickjs: __goFetch of a capability not allowed for this render", "capability", call.Name)
 		return "", errors.New(string(gosolid.ErrCodeForbidden))

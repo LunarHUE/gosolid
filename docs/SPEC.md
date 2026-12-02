@@ -305,7 +305,7 @@ GoSolid eliminates the root cause of React2Shell-class RCEs structurally (no cli
    - **Deadlines & redaction:** `DataTimeout` (15 s) + `r.Context()` cancellation on client disconnect; real Go errors are logged server-side only and never sent in client error frames (`not_found`, `loader_failed`, `timeout`, `forbidden`).
    - **Pluggable `StreamCodec`:** V1 ships NDJSON by default (0 KB client decoder, zero Go deps, HTTP/1.1–3 compatible); framing sits behind a small internal `StreamCodec` interface so binary codecs can plug in later without changing routes, middleware, or capabilities.
 3. **QuickJS SSR Sandbox (`go/engine/quickjs`):**
-   - Hard C-level caps: `JS_SetMemoryLimit` (32 MB/engine), `JS_SetMaxStackSize` (2 MB/engine, enough for 64 nested layouts), `RenderTimeout` (5 s via `JS_SetInterruptHandler`), `MaxOutputBytes` (4 MB), `MaxTimersPerRender` (256).
+   - Hard C-level caps: `JS_SetMemoryLimit` (32 MB/engine), `JS_SetMaxStackSize` (2 MB/engine, enough for 64 nested layouts), `RenderTimeout` (5 s via `JS_SetInterruptHandler`), `MaxOutputBytes` (4 MB), `MaxTimersPerRender` (256), `MaxFetchesPerRender` (256).
    - Fail-fast backpressure: `PoolAcquireTimeout` (1 s) returns `503 Service Unavailable` (`Retry-After`) instead of queuing unbounded goroutines or starving `/healthz` and `/api/*`.
    - Route-scoped `__goFetch` gate: JS can only request capability keys already authorized by Go middleware for the matched route(s).
 4. **Cross-Request Isolation & Hydration XSS:**

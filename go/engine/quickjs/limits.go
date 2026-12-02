@@ -32,6 +32,9 @@ var (
 	// ErrTimerLimit means the bundle scheduled more than
 	// [Limits.MaxTimersPerRender] timers.
 	ErrTimerLimit = errors.New("quickjs: render timer limit exceeded")
+	// ErrFetchLimit means the bundle called __goFetch more than
+	// [Limits.MaxFetchesPerRender] times.
+	ErrFetchLimit = errors.New("quickjs: render fetch limit exceeded")
 )
 
 // Limits are the ceilings each engine and each render runs under. A zero
@@ -65,6 +68,10 @@ type Limits struct {
 	// one render may schedule in total. Past it Render returns
 	// [ErrTimerLimit].
 	MaxTimersPerRender int
+	// MaxFetchesPerRender caps how many __goFetch calls one render may
+	// make in total, refused ones included. Past it Render returns
+	// [ErrFetchLimit].
+	MaxFetchesPerRender int
 	// PoolAcquireTimeout bounds how long Render waits for an engine. Past
 	// it Render returns [ErrPoolBusy] instead of queuing.
 	PoolAcquireTimeout time.Duration
@@ -82,6 +89,7 @@ func DefaultLimits() Limits {
 		RenderTimeout:             5 * time.Second,
 		MaxOutputBytes:            4 << 20,
 		MaxTimersPerRender:        256,
+		MaxFetchesPerRender:       256,
 		PoolAcquireTimeout:        time.Second,
 		HeapRecycleWatermarkBytes: 16 << 20,
 	}
@@ -104,6 +112,9 @@ func (l Limits) withDefaults() Limits {
 	}
 	if l.MaxTimersPerRender <= 0 {
 		l.MaxTimersPerRender = d.MaxTimersPerRender
+	}
+	if l.MaxFetchesPerRender <= 0 {
+		l.MaxFetchesPerRender = d.MaxFetchesPerRender
 	}
 	if l.PoolAcquireTimeout <= 0 {
 		l.PoolAcquireTimeout = d.PoolAcquireTimeout

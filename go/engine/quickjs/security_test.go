@@ -39,6 +39,8 @@ const routes = {
   "/flood-catch": () => { for (;;) { try { __hostWrite("x".repeat(1024)); } catch {} } },
   "/timers": () => { for (;;) setTimeout(() => {}, 1000); },
   "/timers-catch": () => { for (;;) { try { setTimeout(() => {}, 1000); } catch {} } },
+  "/fetches": async () => { for (;;) await __goFetch("echo").catch(() => {}); },
+  "/fetches-catch": () => { for (;;) { try { __goFetch("echo").catch(() => {}); } catch {} } },
   "/slow": async () => { await __goFetch("block"); __hostWrite("slow"); },
   "/pollute-strict": () => { "use strict"; Object.prototype.pwned = true; },
   "/pollute-sloppy": function () {
@@ -106,6 +108,7 @@ func TestDefaultLimits(t *testing.T) {
 		RenderTimeout:             5 * time.Second,
 		MaxOutputBytes:            4 << 20,
 		MaxTimersPerRender:        256,
+		MaxFetchesPerRender:       256,
 		PoolAcquireTimeout:        time.Second,
 		HeapRecycleWatermarkBytes: 16 << 20,
 	}
@@ -254,6 +257,35 @@ func TestTimerLimit(t *testing.T) {
 			err := rt.Render(context.Background(), req(url), noLoader, io.Discard)
 			if !errors.Is(err, quickjs.ErrTimerLimit) {
 				t.Fatalf("err = %v, want ErrTimerLimit", err)
+			}
+			wantReplaced(t, rt)
+		})
+	}
+}
+
+// A bundle that calls __goFetch without end fails the render, even when it
+// swallows the errors, so it can't start loaders until the timeout.
+func TestFetchLimit(t *testing.T) {
+	for _, url := range []string{"/fetches", "/fetches-catch"} {
+		t.Run(url, func(t *testing.T) {
+			rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{MaxFetchesPerRender: 16}})
+			warm(t, rt)
+			calls := 0
+			var mu sync.Mutex
+			loader := func(context.Context, string, json.RawMessage) (any, error) {
+				mu.Lock()
+				calls++
+				mu.Unlock()
+				return true, nil
+			}
+			err := rt.Render(context.Background(), req(url), loader, io.Discard)
+			if !errors.Is(err, quickjs.ErrFetchLimit) {
+				t.Fatalf("err = %v, want ErrFetchLimit", err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if calls > 16 {
+				t.Errorf("%d loader calls, over the limit of 16", calls)
 			}
 			wantReplaced(t, rt)
 		})
