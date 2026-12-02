@@ -67,10 +67,14 @@ flowchart LR
 ### Engine Abstraction
 ```go
 type Runtime interface {
-    Render(ctx context.Context, req RenderRequest, loader LoaderFunc, out io.Writer) error
+    Render(ctx context.Context, req RenderRequest, data DataFunc, out io.Writer) error
     Close() error
 }
+
+// DataFunc loads the data the route of req.Views[view] declares under key.
+type DataFunc func(ctx context.Context, view int, key string) (any, error)
 ```
+- **Go resolves SSR data:** `RenderRequest.Routes` carries the route ID and params Go matched for each view, and the runtime asks for data by `(view, key)`. Go looks up the capability and binds its input (`$param`, and `$search` from the request's query for the view on the request's own path) from its own `routes.json`, then runs it under that view's middleware context. JS never sends a capability name or an input.
 - **Default engine:** `quickjs-ng` (CGO, C amalgamation isolated in its own Go package `quickjs/clib` for ~2 s incremental Go builds).
 - **Swappable backends:** `wazero` (QuickJS-WASM) or `v8go` can implement `Runtime` without touching any framework or app code.
 - **Safety:** `ctx.Done()` triggers `JS_SetInterruptHandler` to halt runaway JS; errored or cancelled engines are discarded from the pool. Optional build-time `.qjsb` bytecode precompilation cuts cold start to ~10 ms.
@@ -309,7 +313,7 @@ GoSolid eliminates the root cause of React2Shell-class RCEs structurally (no cli
    - Hard C-level caps: `JS_SetMemoryLimit` (32 MB/engine), `JS_SetMaxStackSize` (2 MB/engine, enough for 64 nested layouts), `RenderTimeout` (5 s via `JS_SetInterruptHandler`), `MaxOutputBytes` (4 MB), `MaxTimersPerRender` (256), `MaxFetchesPerRender` (256).
    - Slow clients: `__hostWrite` queues chunks (bounded by `MaxOutputBytes`) for a writer goroutine that flushes each one under a per-write deadline (`RenderTimeout`), so an engine goes back to the pool when its JS finishes, however slowly the client reads.
    - Fail-fast backpressure: `PoolAcquireTimeout` (1 s) returns `503 Service Unavailable` (`Retry-After`) instead of queuing unbounded goroutines or starving `/healthz` and `/api/*`.
-   - Route-scoped `__goFetch` gate: JS can only request capability keys already authorized by Go middleware for the matched route(s).
+   - Go-resolved `__goFetch(view, key)`: JS names a view and a data key; Go picks the capability and input from `routes.json` for the route it matched and its middleware authorized, so a compromised render can't call another capability or change an input.
 4. **Cross-Request Isolation & Hydration XSS:**
    - Freeze JS intrinsics (`Object.prototype`, `Array.prototype`, etc.) in the QuickJS prelude at boot.
    - Poison-on-error + post-reset heap watermark: any render that errors, times out, cancels, or exceeds the watermark destroys and replaces its `JSRuntime`. A failed write to the client is the exception: it happens after the JS is done with the engine.

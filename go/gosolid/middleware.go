@@ -88,30 +88,30 @@ func (a *App) RunMiddlewareChain(ctx context.Context, r *http.Request, match Rou
 	return res, nil
 }
 
-// runViewChains runs the middleware chain of each view in matches. Views
-// run in order, each starting from the ctx the one before it produced, so
-// the returned ctx holds every view's values; when two views run the same
-// middleware, loaders see the later view's value. A view whose Matched is
-// false runs the chain of the route in its Match, which is the not-found
-// route or, without one, nothing. The second result holds each view's
-// [ChainResult.Context], in view order.
-func (a *App) runViewChains(r *http.Request, matches []ViewMatch) (context.Context, []map[string]any, error) {
-	ctx := r.Context()
+// runViewChains runs the middleware chain of each view in matches. Each
+// view's chain starts from r's own context, so a view's loaders see only
+// the values of its own middlewares, the way a /_data request for that
+// view would. A view whose route ID is empty, which matched nothing on an
+// app without a not-found route, runs nothing. It returns each view's ctx
+// and [ChainResult.Context], in view order.
+func (a *App) runViewChains(r *http.Request, matches []ViewMatch) ([]context.Context, []map[string]any, error) {
+	ctxs := make([]context.Context, len(matches))
 	contexts := make([]map[string]any, len(matches))
 	for i := range matches {
 		vm := &matches[i]
-		if !vm.Matched && vm.Match.Route.ID == "" {
+		if vm.Match.Route.ID == "" {
+			ctxs[i] = r.Context()
 			contexts[i] = map[string]any{}
 			continue
 		}
-		res, err := a.RunMiddlewareChain(ctx, r, vm.Match)
+		res, err := a.RunMiddlewareChain(r.Context(), r, vm.Match)
 		if err != nil {
 			return nil, nil, fmt.Errorf("view %q: %w", vm.View.Name, err)
 		}
-		ctx = res.Ctx
+		ctxs[i] = res.Ctx
 		contexts[i] = res.Context
 	}
-	return ctx, contexts, nil
+	return ctxs, contexts, nil
 }
 
 // writeChainError answers a request the middleware chain stopped: 302 for a

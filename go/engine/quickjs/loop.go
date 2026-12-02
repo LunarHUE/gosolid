@@ -76,12 +76,11 @@ type fetchResult struct {
 
 // renderState is one render's view of the event loop.
 type renderState struct {
-	ctx     context.Context // for loaders; canceled when the render ends
-	cancel  context.CancelFunc
-	allowed func(name string) bool
-	loader  gosolid.LoaderFunc
-	log     *slog.Logger
-	out     *output
+	ctx    context.Context // for loaders; canceled when the render ends
+	cancel context.CancelFunc
+	data   gosolid.DataFunc
+	log    *slog.Logger
+	out    *output
 
 	results  chan fetchResult
 	inflight int
@@ -100,13 +99,12 @@ type renderState struct {
 	limitErr error // ErrOutputLimit, ErrTimerLimit or ErrFetchLimit
 }
 
-func newRenderState(ctx context.Context, allowed func(string) bool, loader gosolid.LoaderFunc, out *output, log *slog.Logger, limits Limits) *renderState {
+func newRenderState(ctx context.Context, data gosolid.DataFunc, out *output, log *slog.Logger, limits Limits) *renderState {
 	lctx, cancel := context.WithCancel(ctx)
 	st := &renderState{
 		ctx:        lctx,
 		cancel:     cancel,
-		allowed:    allowed,
-		loader:     loader,
+		data:       data,
 		log:        log,
 		out:        out,
 		results:    make(chan fetchResult, 16),
@@ -292,18 +290,19 @@ func (w *worker) hostDone(arg string) (string, error) {
 	return "", nil
 }
 
-// hostFetch starts a loader goroutine for __goFetch. A name outside the
-// render's allowlist fails the call at once, which rejects the promise
-// with "forbidden" and leaves nothing for the loop to wait on.
+// hostFetch starts a loader goroutine for __goFetch(view, key). JS names
+// only the view and the data key; the DataFunc picks the capability and
+// its input from Go's own route match, so nothing JS passes reaches a
+// capability as input.
 func (w *worker) hostFetch(arg string) (string, error) {
 	st := w.st
 	if st == nil {
 		return "", errNoRender
 	}
 	var call struct {
-		ID    int64           `json:"id"`
-		Name  string          `json:"name"`
-		Input json.RawMessage `json:"input"`
+		ID   int64  `json:"id"`
+		View int    `json:"view"`
+		Key  string `json:"key"`
 	}
 	if err := json.Unmarshal([]byte(arg), &call); err != nil {
 		return "", err
@@ -312,22 +311,18 @@ func (w *worker) hostFetch(arg string) (string, error) {
 		return "", w.overLimit(ErrFetchLimit)
 	}
 	st.fetchCount++
-	if !st.allowed(call.Name) {
-		st.log.Warn("quickjs: __goFetch of a capability not allowed for this render", "capability", call.Name)
-		return "", errors.New(string(gosolid.ErrCodeForbidden))
-	}
 	st.inflight++
-	ctx, loader, results, log := st.ctx, st.loader, st.results, st.log
+	ctx, data, results, log := st.ctx, st.data, st.results, st.log
 	go func() {
 		res := fetchResult{id: call.ID}
-		v, err := callLoader(ctx, loader, call.Name, call.Input)
+		v, err := callData(ctx, data, call.View, call.Key)
 		if err == nil {
 			res.payload, err = safeJSON(v)
 		}
 		if err != nil {
 			code := errorCode(err)
 			if code != gosolid.ErrCodeTimeout || ctx.Err() == nil {
-				log.Error("quickjs: loader failed", "capability", call.Name, "code", code, "err", err)
+				log.Error("quickjs: loader failed", "view", call.View, "key", call.Key, "code", code, "err", err)
 			}
 			res.payload = []byte(code)
 		} else {
@@ -341,13 +336,13 @@ func (w *worker) hostFetch(arg string) (string, error) {
 	return "", nil
 }
 
-func callLoader(ctx context.Context, loader gosolid.LoaderFunc, name string, input json.RawMessage) (v any, err error) {
+func callData(ctx context.Context, data gosolid.DataFunc, view int, key string) (v any, err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			err = fmt.Errorf("loader %q panicked: %v", name, p)
+			err = fmt.Errorf("data %q of view %d panicked: %v", key, view, p)
 		}
 	}()
-	return loader(ctx, name, input)
+	return data(ctx, view, key)
 }
 
 // errorCode maps a loader error to the code the page sees.
@@ -355,6 +350,8 @@ func errorCode(err error) gosolid.ErrorCode {
 	switch {
 	case errors.Is(err, gosolid.ErrUnknownCapability):
 		return gosolid.ErrCodeNotFound
+	case errors.Is(err, gosolid.ErrUndeclaredCapability):
+		return gosolid.ErrCodeForbidden
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return gosolid.ErrCodeTimeout
 	}

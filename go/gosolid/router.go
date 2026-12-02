@@ -351,19 +351,32 @@ func (discardWriter) WriteHeader(int)             {}
 // ViewMatch is one view and the route its path matched.
 type ViewMatch struct {
 	View ViewRequest
-	// Matched is false when no route matched View.Path; Match is then zero.
+	// Matched is false when no route matched View.Path. Match is then the
+	// not-found route, or zero without one.
 	Matched bool
 	Match   RouteMatch
 }
 
-// MatchViews matches every view's path with mx, in order. It fails on the
-// first view whose path is unsafe or whose data can't be bound.
-func MatchViews(mx *Matcher, views []ViewRequest) ([]ViewMatch, error) {
+// MatchViews matches every view's path with mx, in order. A view whose
+// path is reqPath, the request's own escaped path, binds the route's
+// {"$search": name} inputs to query, the way /_data binds them to its
+// path's query; any other view, such as a peek, binds them to "". A view
+// no route matches gets Matched false and, when mx has a not-found route,
+// that route bound the same way in Match. It fails on the first view whose
+// path is unsafe or whose data can't be bound.
+func MatchViews(mx *Matcher, views []ViewRequest, reqPath string, query url.Values) ([]ViewMatch, error) {
 	out := make([]ViewMatch, 0, len(views))
 	for _, v := range views {
-		rm, ok, err := mx.Match(v.Path)
+		var q url.Values
+		if v.Path == reqPath {
+			q = query
+		}
+		rm, ok, err := mx.MatchQuery(v.Path, q)
 		if err != nil {
 			return nil, fmt.Errorf("view %q: %w", v.Name, err)
+		}
+		if !ok {
+			rm, _ = mx.NotFoundQuery(q)
 		}
 		out = append(out, ViewMatch{View: v, Matched: ok, Match: rm})
 	}

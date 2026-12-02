@@ -356,7 +356,7 @@ func TestMatchViews(t *testing.T) {
 		{Name: "page", Path: "/machines/m1"},
 		{Name: "peek", Path: "/docs/intro"},
 		{Name: "drawer", Path: "/nowhere"},
-	})
+	}, "/machines/m1", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,12 +367,12 @@ func TestMatchViews(t *testing.T) {
 		t.Errorf("MatchViews = %+v", got)
 	}
 
-	_, err = gosolid.MatchViews(mx, []gosolid.ViewRequest{{Name: "page", Path: "/"}, {Name: "peek", Path: "/%2e%2e/etc"}})
+	_, err = gosolid.MatchViews(mx, []gosolid.ViewRequest{{Name: "page", Path: "/"}, {Name: "peek", Path: "/%2e%2e/etc"}}, "/", nil)
 	if !errors.Is(err, gosolid.ErrBadPath) || !strings.Contains(err.Error(), `"peek"`) {
 		t.Errorf("bad peek path: %v", err)
 	}
 
-	if got, err := gosolid.MatchViews(nil, []gosolid.ViewRequest{{Name: "page", Path: "/"}}); err != nil || got[0].Matched {
+	if got, err := gosolid.MatchViews(nil, []gosolid.ViewRequest{{Name: "page", Path: "/"}}, "/", nil); err != nil || got[0].Matched {
 		t.Errorf("nil matcher = %+v %v", got, err)
 	}
 }

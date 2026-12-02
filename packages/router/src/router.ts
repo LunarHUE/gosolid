@@ -34,7 +34,7 @@ import { applyHead, headTags, mergeHeads } from "./head.js";
 import { appendSearch, buildHref, type HrefArgs, type HrefOptions, type RouteId, type UntypedHrefOptions } from "./href.js";
 import type { DataDescriptor, DataRead, HeadDescriptor, JsonValue, StandardSchemaV1 } from "./index.js";
 import { dataSearch, layoutData, layoutKey, resolveInput, routeData, type Descriptors, type LayoutData } from "./internal.js";
-import { matchRoutes, notFoundRoute } from "./match.js";
+import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute } from "./match.js";
 import { formatQuery, parseQuery, resolvePath } from "./query.js";
 
 export {
@@ -165,6 +165,12 @@ const loadSource = async (source: RouteModuleSource): Promise<RouteModule> => (t
  */
 export async function preloadRoutes(routes: readonly ClientRoute[], pathname: string): Promise<readonly ClientRoute[]> {
   const target = matchRoutes(routes, pathname)?.route ?? notFoundRoute(routes);
+  return target === undefined ? routes : preloadRoute(routes, target.id);
+}
+
+/** `preloadRoutes` for the route with id `id`, found by id rather than by path. */
+export async function preloadRoute(routes: readonly ClientRoute[], id: string): Promise<readonly ClientRoute[]> {
+  const target = routes.find((route) => route.id === id);
   if (target === undefined) return routes;
   const layouts = target.layouts ?? [];
   const errors = target.errors ?? [];
@@ -275,6 +281,12 @@ export function useView(): ViewHandle | null {
 // ---------------------------------------------------------------------------
 
 /** Props of `<RouterProvider>`. */
+/** A route Go matched: its id and params. */
+export interface ServerRoute {
+  readonly id: string;
+  readonly params: { readonly [name: string]: string };
+}
+
 export interface RouterProviderProps {
   /**
    * Every route, as `virtual:gosolid/routes` exports them. A route with the id
@@ -293,6 +305,14 @@ export interface RouterProviderProps {
   readonly context?: { readonly [name: string]: unknown } | undefined;
   /** Pass `import.meta.hot` in dev, so a Go server restart reloads the data on screen. */
   readonly hot?: HotEvents | undefined;
+  /**
+   * On the server, the route Go matched for each view's pathname, which
+   * `createServerEntry` sets from the render request. A view on one of
+   * these pathnames renders Go's route, so the page shows what Go loaded
+   * data and ran middleware for. An id of `""` or `not-found` shows the
+   * not-found route. The client ignores it.
+   */
+  readonly serverRoutes?: ReadonlyMap<string, ServerRoute> | undefined;
   /**
    * A data load a view holds ended with an HTTP status instead of data, such
    * as a 401 when the session expired. The view still shows the status in
@@ -410,7 +430,12 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
     cache,
     history: untrack(() => props.history),
     context: () => props.context ?? hydratedContext ?? {},
-    match: (pathname) => matchRoutes(routes, pathname),
+    match: (pathname) => {
+      const matched = isServer ? untrack(() => props.serverRoutes)?.get(pathname) : undefined;
+      if (matched === undefined) return matchRoutes(routes, pathname);
+      const route = matched.id === NOT_FOUND_ROUTE_ID ? undefined : routes.find((r) => r.id === matched.id);
+      return route === undefined ? undefined : { route, params: { ...matched.params } };
+    },
     notFound: notFoundRoute(routes),
     preload: (route, ...[options]) => {
       // PreloadOptions & HrefOptions is UntypedHrefOptions with the route's own keys.

@@ -27,11 +27,11 @@ const telemetryRoutes = `{"version":1,"routes":[
 ]}`
 
 // streamRuntime writes a shell, flushes, waits and writes the rest, the
-// way a streaming render does. It calls machine.get before the shell.
+// way a streaming render does. It loads "summary" before the shell.
 type streamRuntime struct{ wait time.Duration }
 
-func (s streamRuntime) Render(ctx context.Context, _ gosolid.RenderRequest, loader gosolid.LoaderFunc, out io.Writer) error {
-	if _, err := loader(ctx, "machine.get", json.RawMessage(`{"id":"m1"}`)); err != nil {
+func (s streamRuntime) Render(ctx context.Context, _ gosolid.RenderRequest, data gosolid.DataFunc, out io.Writer) error {
+	if _, err := data(ctx, 0, "summary"); err != nil {
 		return err
 	}
 	if _, err := io.WriteString(out, "<html>shell"); err != nil {

@@ -59,7 +59,7 @@ const rootRoutes = `{"version":1,"routes":[
 // pageRuntime writes "page:" and records the request, without loading data.
 type pageRuntime struct{ got gosolid.RenderRequest }
 
-func (p *pageRuntime) Render(_ context.Context, req gosolid.RenderRequest, _ gosolid.LoaderFunc, out io.Writer) error {
+func (p *pageRuntime) Render(_ context.Context, req gosolid.RenderRequest, _ gosolid.DataFunc, out io.Writer) error {
 	p.got = req
 	_, err := io.WriteString(out, "page:")
 	return err

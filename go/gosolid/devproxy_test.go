@@ -180,8 +180,8 @@ type devRuntime struct {
 	closed chan struct{}
 }
 
-func (d *devRuntime) Render(ctx context.Context, req gosolid.RenderRequest, loader gosolid.LoaderFunc, out io.Writer) error {
-	v, err := loader(ctx, "cap", nil)
+func (d *devRuntime) Render(ctx context.Context, req gosolid.RenderRequest, data gosolid.DataFunc, out io.Writer) error {
+	v, err := data(ctx, 0, "d")
 	if err != nil {
 		return err
 	}
@@ -312,7 +312,7 @@ func TestDevHotReload(t *testing.T) {
 // failingRuntime fails every render with err.
 type failingRuntime struct{ err error }
 
-func (f failingRuntime) Render(context.Context, gosolid.RenderRequest, gosolid.LoaderFunc, io.Writer) error {
+func (f failingRuntime) Render(context.Context, gosolid.RenderRequest, gosolid.DataFunc, io.Writer) error {
 	return f.err
 }
 

@@ -32,7 +32,7 @@ type ownedRuntime struct {
 	closes atomic.Int32
 }
 
-func (o *ownedRuntime) Render(_ context.Context, _ gosolid.RenderRequest, _ gosolid.LoaderFunc, out io.Writer) error {
+func (o *ownedRuntime) Render(_ context.Context, _ gosolid.RenderRequest, _ gosolid.DataFunc, out io.Writer) error {
 	_, err := io.WriteString(out, "bundle="+o.bundle)
 	return err
 }

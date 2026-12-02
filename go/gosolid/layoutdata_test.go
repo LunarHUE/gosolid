@@ -251,18 +251,42 @@ func TestDataNotFoundSearch(t *testing.T) {
 }
 
 func TestRenderAllowsLayoutCapabilities(t *testing.T) {
-	rt := &scriptRuntime{calls: []string{"org.get", "members.list", "echo"}}
+	rt := &scriptRuntime{calls: []string{"$layout[1].org", "list", "q"}}
 	app := mustNew(t, gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(layoutRoutes)}}), gosolid.WithRuntime(rt), gosolid.WithBuildID("b7"))
-	// scriptRuntime sends {"id":"m1"} to every capability.
-	app.Handle("org.get", gosolid.NewLoader(func(context.Context, orgInput) (string, error) { return "org", nil }))
-	app.Handle("members.list", gosolid.NewLoader(func(context.Context, orgInput) (string, error) { return "list", nil }))
-	app.Handle("echo", gosolid.NewLoader(func(context.Context, orgInput) (string, error) { return "echo", nil }))
+	// Go binds every input: the org param, and on SSR too the page query.
+	app.Handle("org.get", gosolid.NewLoader(func(_ context.Context, in orgInput) (string, error) { return "org " + in.ID, nil }))
+	app.Handle("members.list", gosolid.NewLoader(func(_ context.Context, in membersInput) (string, error) { return in.Org + " page " + in.Page, nil }))
+	app.Handle("echo", gosolid.NewLoader(func(_ context.Context, in echoInput) (string, error) { return "echo " + in.V, nil }))
 	app.Use("auth", gosolid.NewMiddleware(func(context.Context, *http.Request, authRule) (struct{}, error) { return struct{}{}, nil }))
 	rec := serve(t, app, http.MethodGet, "/orgs/o1/members?page=2")
-	if want := `org.get="org";members.list="list";echo=undeclared;`; rec.Code != http.StatusOK || rec.Body.String() != want {
+	if want := `$layout[1].org="org o1";list="o1 page 2";q=undeclared;`; rec.Code != http.StatusOK || rec.Body.String() != want {
 		t.Errorf("render = %d %q, want %q", rec.Code, rec.Body.String(), want)
 	}
 	if rt.got.URL != "/orgs/o1/members?page=2" {
 		t.Errorf("RenderRequest.URL = %q", rt.got.URL)
+	}
+}
+
+// SSR binds {"$search": name} the way /_data does: the view on the
+// request's own path reads the request's query, the not-found route
+// included, and any other view, such as a peek, reads "".
+func TestRenderSearch(t *testing.T) {
+	rt := &scriptRuntime{calls: []string{"q"}}
+	app := mustNew(t, gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(layoutRoutes)}}), gosolid.WithRuntime(rt))
+	app.Handle("echo", gosolid.NewLoader(func(_ context.Context, in echoInput) (string, error) { return "echo " + in.V, nil }))
+	app.Handle("members.list", gosolid.NewLoader(func(_ context.Context, in membersInput) (string, error) { return in.Org + " page " + in.Page, nil }))
+	app.Use("auth", gosolid.NewMiddleware(func(context.Context, *http.Request, authRule) (struct{}, error) { return struct{}{}, nil }))
+	rec := serve(t, app, http.MethodGet, "/nowhere?q=lost")
+	if want := `q="echo lost";`; rec.Code != http.StatusNotFound || rec.Body.String() != want {
+		t.Errorf("not-found = %d %q, want %q", rec.Code, rec.Body.String(), want)
+	}
+
+	app.ResolveViews(func(r *http.Request) []gosolid.ViewRequest {
+		return []gosolid.ViewRequest{{Name: "page", Path: r.URL.EscapedPath()}, {Name: "peek", Path: r.URL.Query().Get("p")}}
+	})
+	rt.calls = []string{"list", "1/list"}
+	rec = serve(t, app, http.MethodGet, "/orgs/o1/members?page=3&p="+url.QueryEscape("/orgs/o2/members"))
+	if want := `list="o1 page 3";1/list="o2 page ";`; rec.Code != http.StatusOK || rec.Body.String() != want {
+		t.Errorf("peek = %d %q, want %q", rec.Code, rec.Body.String(), want)
 	}
 }

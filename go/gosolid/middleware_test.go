@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -257,17 +258,17 @@ func TestAllowClientMeta(t *testing.T) {
 	app.AllowClientMeta("bad key")
 }
 
-// chainRuntime counts renders and calls machine.get once per render. The
-// routes it renders must declare machine.get in their data.
+// chainRuntime counts renders and loads the data key "m" of the first view
+// once per render. The routes it renders must declare it.
 type chainRuntime struct {
 	renders int
 	got     gosolid.RenderRequest
 }
 
-func (c *chainRuntime) Render(ctx context.Context, req gosolid.RenderRequest, loader gosolid.LoaderFunc, out io.Writer) error {
+func (c *chainRuntime) Render(ctx context.Context, req gosolid.RenderRequest, data gosolid.DataFunc, out io.Writer) error {
 	c.renders++
 	c.got = req
-	if _, err := loader(ctx, "machine.get", json.RawMessage(`{"id":"m1"}`)); err != nil {
+	if _, err := data(ctx, 0, "m"); err != nil {
 		return err
 	}
 	_, err := io.WriteString(out, "<p>ok</p>")
@@ -399,5 +400,49 @@ func TestColdLoadMiddlewarePerView(t *testing.T) {
 	}
 	if got := mustString(rt.got.Contexts); got != `[{},{"auth":{"viewer":"bo"}}]` {
 		t.Errorf("Contexts = %s", got)
+	}
+}
+
+// viewsRuntime loads key "m" of every view and writes what each returned.
+type viewsRuntime struct{}
+
+func (viewsRuntime) Render(ctx context.Context, req gosolid.RenderRequest, data gosolid.DataFunc, out io.Writer) error {
+	for i := range req.Views {
+		v, err := data(ctx, i, "m")
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(out, "%d=%s;", i, mustString(v)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (viewsRuntime) Close() error { return nil }
+
+// Each view's loaders see only that view's middleware values, as a /_data
+// request for the view alone would: the open page's loader doesn't see
+// the viewer the peek's auth middleware found.
+func TestLoadersRunUnderTheirViewContext(t *testing.T) {
+	app := mustNew(t, gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(chainRoutes)}}), gosolid.WithRuntime(viewsRuntime{}))
+	app.Use("auth", authMW)
+	app.AllowClientMeta("peek")
+	app.Handle("machine.get", gosolid.NewLoader(func(ctx context.Context, in machineInput) (string, error) {
+		a, ok := authMW.FromContext(ctx)
+		if !ok {
+			return in.ID + " anonymous", nil
+		}
+		return in.ID + " " + a.Viewer, nil
+	}))
+	app.ResolveViews(func(r *http.Request) []gosolid.ViewRequest {
+		return []gosolid.ViewRequest{{Name: "page", Path: r.URL.EscapedPath()}, {Name: "peek", Path: r.URL.Query().Get("p")}}
+	})
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/open?p=/machines/m2", http.NoBody)
+	r.Header.Set("X-User", "bo")
+	rec := httptest.NewRecorder()
+	app.ServeHTTP(rec, r)
+	if want := `0=" anonymous";1="m2 bo";`; rec.Code != http.StatusOK || rec.Body.String() != want {
+		t.Errorf("got %d %q, want %q", rec.Code, rec.Body.String(), want)
 	}
 }

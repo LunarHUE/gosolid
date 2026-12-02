@@ -378,8 +378,8 @@ Fix: Raise `quickjs.Config.PoolSize`, or make renders faster. The client sees `R
 Source: go/gosolid/ssr.go
 
 ## GS812 undeclared capability
-Cause: SSR called a capability the matched route's `data` doesn't declare. `errors.Is(err, gosolid.ErrUndeclaredCapability)`.
-Fix: Add the capability to the route's `export const data`, then rebuild.
+Cause: SSR asked for a data key, or a view, that the route Go matched doesn't declare. `errors.Is(err, gosolid.ErrUndeclaredCapability)`.
+Fix: Add the key to the route's `data`, then rebuild, so `routes.json` and the SSR bundle agree.
 Source: go/gosolid/ssr.go
 
 ## GS813 no runtime configured

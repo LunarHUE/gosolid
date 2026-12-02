@@ -61,7 +61,7 @@ func TestNewLoadsMatcher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := MatchViews(a.matcher(), views)
+	got, err := MatchViews(a.matcher(), views, r.URL.EscapedPath(), r.URL.Query())
 	if err != nil || len(got) != 1 || !got[0].Matched {
 		t.Fatalf("MatchViews = %+v %v", got, err)
 	}

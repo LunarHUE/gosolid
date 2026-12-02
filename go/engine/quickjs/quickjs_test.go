@@ -3,7 +3,6 @@ package quickjs_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -21,8 +20,8 @@ const testBundle = `
 const routes = {
   "/": async () => {
     __hostWrite("<html><body><h1>shell</h1>");
-    const slow = __goFetch("slow");
-    const fast = await __goFetch("fast");
+    const slow = __goFetch(0, "slow");
+    const fast = await __goFetch(0, "fast");
     __hostWrite("<p>fast:" + fast.n + "</p>");
     const s = await slow;
     __hostWrite("<p>slow:" + s.n + "</p></body></html>");
@@ -30,7 +29,7 @@ const routes = {
   "/parallel": async () => {
     const order = [];
     const vals = await Promise.all(["a", "b", "c"].map((k) =>
-      __goFetch(k, { k }).then((v) => { order.push(v.k); return v.k; })));
+      __goFetch(0, k).then((v) => { order.push(v.k); return v.k; })));
     __hostWrite("order=" + order.join(",") + " all=" + vals.join(","));
   },
   "/timers": () => new Promise((resolve) => {
@@ -45,17 +44,27 @@ const routes = {
     setTimeout(() => { __hostWrite(log.join(",")); resolve(); }, 40);
   }),
   "/xss": async () => {
-    const d = await __goFetch("evil");
+    const d = await __goFetch(0, "evil");
     __hostWrite("<script>self.$R=" + __safeJSON(d) + "</script>");
     __hostWrite("<p>roundtrip:" + (d.html === "</script><img src=x onerror=alert(1)>" && d.ls === "a\u2028b\u2029c") + "</p>");
   },
   "/gate": async () => {
-    const r = await __goFetch("secret").then(() => "resolved", (e) => e instanceof Error && e.code);
-    const ok = await __goFetch("fast");
+    const r = await __goFetch(0, "secret").then(() => "resolved", (e) => e instanceof Error && e.code);
+    const ok = await __goFetch(0, "fast");
     __hostWrite("secret=" + r + " fast=" + ok.n);
   },
+  "/fetch-args": async () => {
+    const out = [];
+    for (const view of [-1, 0.5, "0", null]) {
+      try { await __goFetch(view, "k"); out.push(view + ":resolved"); }
+      catch (e) { out.push(view + ":" + e.name); }
+    }
+    const v = await __goFetch(1, "k", { input: "evil" }, "more");
+    out.push("1:" + v.n);
+    __hostWrite(out.join(" "));
+  },
   "/loader-error": async () => {
-    const r = await __goFetch("fail").then(() => "resolved", (e) => e.message + "/" + e.code);
+    const r = await __goFetch(0, "fail").then(() => "resolved", (e) => e.message + "/" + e.code);
     __hostWrite("fail=" + r);
   },
   "/count": () => {
@@ -67,7 +76,7 @@ const routes = {
   "/throw": () => { throw new Error("sync boom"); },
   "/done-error": () => { __hostDone("async boom"); },
   "/stall": () => new Promise(() => {}),
-  "/hang": async () => { __hostWrite("<p>before</p>"); await __goFetch("block"); },
+  "/hang": async () => { __hostWrite("<p>before</p>"); await __goFetch(0, "block"); },
   "/spin": () => { for (;;) {} },
   "/two-chunks": async () => { __hostWrite("<p>a</p>"); await null; __hostWrite("<p>b</p>"); },
 };
@@ -84,7 +93,7 @@ func req(url string) gosolid.RenderRequest {
 
 var page = req("/count")
 
-func noLoader(context.Context, string, json.RawMessage) (any, error) { return nil, nil }
+func noLoader(context.Context, int, string) (any, error) { return nil, nil }
 
 func quietLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
@@ -104,7 +113,7 @@ func newRuntime(t *testing.T, cfg quickjs.Config) *quickjs.Runtime {
 	return rt
 }
 
-func render(t *testing.T, rt *quickjs.Runtime, url string, loader gosolid.LoaderFunc) string {
+func render(t *testing.T, rt *quickjs.Runtime, url string, loader gosolid.DataFunc) string {
 	t.Helper()
 	var b strings.Builder
 	if err := rt.Render(context.Background(), req(url), loader, &b); err != nil {
@@ -238,9 +247,9 @@ func TestClose(t *testing.T) {
 // Many renders at once share the pool without mixing state.
 func TestConcurrentRenders(t *testing.T) {
 	rt := newRuntime(t, quickjs.Config{PoolSize: 3})
-	loader := func(_ context.Context, _ string, input json.RawMessage) (any, error) {
+	loader := func(_ context.Context, _ int, key string) (any, error) {
 		time.Sleep(time.Millisecond)
-		return input, nil
+		return map[string]string{"k": key}, nil
 	}
 	var wg sync.WaitGroup
 	for range 12 {

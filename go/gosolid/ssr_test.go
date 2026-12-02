@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -71,21 +72,27 @@ func TestClientAssetETag(t *testing.T) {
 	}
 }
 
-// scriptRuntime calls each capability in calls through the loader and
-// writes "<cap>=<result or error>;" for each.
+// scriptRuntime loads each data key in calls through the DataFunc and
+// writes "<call>=<result or error>;" for each. A call is a key of view 0,
+// or "<view>/<key>".
 type scriptRuntime struct {
 	calls []string
 	err   error
 	got   gosolid.RenderRequest
 }
 
-func (s *scriptRuntime) Render(ctx context.Context, req gosolid.RenderRequest, loader gosolid.LoaderFunc, out io.Writer) error {
+func (s *scriptRuntime) Render(ctx context.Context, req gosolid.RenderRequest, data gosolid.DataFunc, out io.Writer) error {
 	s.got = req
 	if s.err != nil {
 		return s.err
 	}
 	for _, c := range s.calls {
-		v, err := loader(ctx, c, json.RawMessage(`{"id":"m1"}`))
+		view, key := 0, c
+		if v, k, ok := strings.Cut(c, "/"); ok {
+			view, _ = strconv.Atoi(v)
+			key = k
+		}
+		v, err := data(ctx, view, key)
 		res := mustString(v)
 		if err != nil {
 			res = "error"
@@ -123,10 +130,10 @@ func newSSRApp(t *testing.T, routes string, rt gosolid.Runtime) *gosolid.App {
 }
 
 func TestRenderNotFound(t *testing.T) {
-	rt := &scriptRuntime{calls: []string{"graphql"}}
+	rt := &scriptRuntime{calls: []string{"q"}}
 	app := newSSRApp(t, ssrRoutes, rt)
 	rec := serve(t, app, http.MethodGet, "/nowhere")
-	if rec.Code != http.StatusNotFound || rec.Body.String() != `graphql="gql";` {
+	if rec.Code != http.StatusNotFound || rec.Body.String() != `q="gql";` {
 		t.Fatalf("unmatched = %d %q", rec.Code, rec.Body.String())
 	}
 	if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
@@ -138,16 +145,23 @@ func TestRenderNotFound(t *testing.T) {
 	if rt.got.URL != "/nowhere" {
 		t.Errorf("rendered %q", rt.got.URL)
 	}
+	if r := rt.got.Routes; len(r) != 1 || r[0].ID != gosolid.NotFoundRouteID || r[0].Params == nil {
+		t.Errorf("Routes = %+v", r)
+	}
 
 	// A peek view no route matches renders not-found without making the
 	// page a 404.
 	app.ResolveViews(func(r *http.Request) []gosolid.ViewRequest {
 		return []gosolid.ViewRequest{{Name: "page", Path: r.URL.EscapedPath()}, {Name: "peek", Path: "/nowhere"}}
 	})
-	rt.calls = []string{"machine.get", "graphql"}
+	rt.calls = []string{"m", "1/q"}
 	rec = serve(t, app, http.MethodGet, "/machines/m1")
-	if rec.Code != http.StatusOK || rec.Body.String() != `machine.get={"id":"m1","online":true};graphql="gql";` {
+	if rec.Code != http.StatusOK || rec.Body.String() != `m={"id":"m1","online":true};1/q="gql";` {
 		t.Errorf("unmatched peek = %d %q", rec.Code, rec.Body.String())
+	}
+	want := []gosolid.RenderRoute{{ID: "machine", Params: map[string]string{"id": "m1"}}, {ID: gosolid.NotFoundRouteID, Params: map[string]string{}}}
+	if got := rt.got.Routes; len(got) != 2 || got[0].ID != want[0].ID || got[0].Params["id"] != "m1" || got[1].ID != want[1].ID {
+		t.Errorf("Routes = %+v, want %+v", got, want)
 	}
 
 	// No not-found route: a plain 404 and the runtime never runs.
@@ -163,16 +177,18 @@ func TestRenderNotFound(t *testing.T) {
 	}
 }
 
-func TestRenderScopedLoader(t *testing.T) {
+func TestRenderDataByViewAndKey(t *testing.T) {
 	secretCalls := 0
-	rt := &scriptRuntime{calls: []string{"machine.get", "graphql", "nope"}}
+	rt := &scriptRuntime{calls: []string{"m", "q", "nope", "1/m", "-1/m"}}
 	app := newSSRApp(t, ssrRoutes, rt)
 	app.Handle("admin.secret", gosolid.NewLoader(func(context.Context, struct{}) (string, error) {
 		secretCalls++
 		return "secret", nil
 	}))
+	// The machine route declares only m; q belongs to the not-found route,
+	// and there is no view 1.
 	rec := serve(t, app, http.MethodGet, "/machines/m1")
-	want := `machine.get={"id":"m1","online":true};graphql=undeclared;nope=undeclared;`
+	want := `m={"id":"m1","online":true};q=undeclared;nope=undeclared;1/m=undeclared;-1/m=undeclared;`
 	if rec.Code != http.StatusOK || rec.Body.String() != want {
 		t.Errorf("machine page = %d %q", rec.Code, rec.Body.String())
 	}

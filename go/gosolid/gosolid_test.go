@@ -369,17 +369,31 @@ func TestViews(t *testing.T) {
 	}
 }
 
-// fakeRuntime records the request it got and writes a fixed body.
+// renderRoutes declares the "summary" data fakeRuntime loads.
+const renderRoutes = `{"version":1,"routes":[
+  {"id":"machine","path":"/machines/{id}","params":["id"],"module":"m","layouts":[],"meta":{},
+   "data":{"summary":{"capability":"machine.get","input":{"id":{"$param":"id"}}}}},
+  {"id":"home","path":"/","params":[],"module":"h","layouts":[],"meta":{},
+   "data":{"summary":{"capability":"machine.get","input":{"id":"m1"}}}}
+]}`
+
+// withRenderRoutes serves renderRoutes.
+func withRenderRoutes() gosolid.Option {
+	return gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(renderRoutes)}})
+}
+
+// fakeRuntime records the request it got and writes a fixed body after the
+// first view's "summary" data.
 type fakeRuntime struct {
 	got  gosolid.RenderRequest
 	body string
 	err  error
 }
 
-func (f *fakeRuntime) Render(ctx context.Context, req gosolid.RenderRequest, loader gosolid.LoaderFunc, out io.Writer) error {
+func (f *fakeRuntime) Render(ctx context.Context, req gosolid.RenderRequest, data gosolid.DataFunc, out io.Writer) error {
 	f.got = req
 	if f.body != "" {
-		v, err := loader(ctx, "machine.get", json.RawMessage(`{"id":"m1"}`))
+		v, err := data(ctx, 0, "summary")
 		if err != nil {
 			return err
 		}
@@ -406,7 +420,7 @@ func serve(t *testing.T, h http.Handler, method, target string) *httptest.Respon
 
 func TestHandlerRender(t *testing.T) {
 	rt := &fakeRuntime{body: "<p>"}
-	app := newTestApp(t, gosolid.WithRuntime(rt), gosolid.WithBuildID("b1"))
+	app := newTestApp(t, withRenderRoutes(), gosolid.WithRuntime(rt), gosolid.WithBuildID("b1"))
 	rec := serve(t, app, http.MethodGet, "/machines/m1?tab=logs")
 	if rec.Code != http.StatusOK || rec.Body.String() != `<p>{"id":"m1","online":true}` {
 		t.Fatalf("GET = %d %q", rec.Code, rec.Body.String())
@@ -421,6 +435,9 @@ func TestHandlerRender(t *testing.T) {
 	if rt.got.URL != want.URL || rt.got.BuildID != want.BuildID || len(rt.got.Views) != 1 || rt.got.Views[0] != want.Views[0] {
 		t.Errorf("RenderRequest = %+v", rt.got)
 	}
+	if r := rt.got.Routes; len(r) != 1 || r[0].ID != "machine" || r[0].Params["id"] != "m1" {
+		t.Errorf("RenderRequest.Routes = %+v", r)
+	}
 
 	if rec := serve(t, app, http.MethodPost, "/"); rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST = %d", rec.Code)
@@ -434,7 +451,7 @@ func TestHandlerRenderError(t *testing.T) {
 		t.Errorf("code = %d", rec.Code)
 	}
 	// Body already streaming: the status stays 200 and the body is kept.
-	app = newTestApp(t, gosolid.WithRuntime(&fakeRuntime{body: "<p>", err: errors.New("late")}))
+	app = newTestApp(t, withRenderRoutes(), gosolid.WithRuntime(&fakeRuntime{body: "<p>", err: errors.New("late")}))
 	rec := serve(t, app, http.MethodGet, "/")
 	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), "<p>") {
 		t.Errorf("late error = %d %q", rec.Code, rec.Body.String())
@@ -453,7 +470,7 @@ func TestRenderErrorLogged(t *testing.T) {
 }
 
 func TestMountOnMux(t *testing.T) {
-	app := newTestApp(t, gosolid.WithRuntime(&fakeRuntime{body: "<p>"}), gosolid.WithBuildID("b1"))
+	app := newTestApp(t, withRenderRoutes(), gosolid.WithRuntime(&fakeRuntime{body: "<p>"}), gosolid.WithBuildID("b1"))
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 	mux.Handle("/", app)

@@ -54,10 +54,6 @@ type Config struct {
 	Bytecode []byte
 	// PoolSize caps how many engines exist at once. Defaults to GOMAXPROCS.
 	PoolSize int
-	// AllowedCapabilities, when non-nil, lists the only capability names
-	// __goFetch may call during any render. [WithAllowedCapabilities]
-	// narrows it further per request.
-	AllowedCapabilities []string
 	// Logger receives console output from JS and loader errors that the
 	// page sees only as a safe code. Defaults to slog.Default().
 	Logger *slog.Logger
@@ -74,12 +70,11 @@ type Config struct {
 // Runtime renders pages with a pool of quickjs-ng engines. It is safe for
 // concurrent use.
 type Runtime struct {
-	code    []byte
-	allowed map[string]bool // nil: any name
-	log     *slog.Logger
-	limits  Limits
-	fresh   bool
-	reset   string // the global recycle calls; tests swap it
+	code   []byte
+	log    *slog.Logger
+	limits Limits
+	fresh  bool
+	reset  string // the global recycle calls; tests swap it
 
 	idle chan *worker
 	slot chan struct{} // one token per engine that may still be created
@@ -144,12 +139,6 @@ func New(cfg Config) (*Runtime, error) {
 		idle:   make(chan *worker, cfg.PoolSize),
 		slot:   make(chan struct{}, cfg.PoolSize),
 	}
-	if cfg.AllowedCapabilities != nil {
-		r.allowed = make(map[string]bool, len(cfg.AllowedCapabilities))
-		for _, name := range cfg.AllowedCapabilities {
-			r.allowed[name] = true
-		}
-	}
 	w, err := r.boot()
 	if err != nil {
 		return nil, err
@@ -185,32 +174,6 @@ func Compile(bundle []byte) ([]byte, error) {
 // PoolSize reports the most engines the pool keeps.
 func (r *Runtime) PoolSize() int { return cap(r.slot) }
 
-type allowKey struct{}
-
-// WithAllowedCapabilities returns a context under which Render lets
-// __goFetch call only the named capabilities, on top of
-// [Config.AllowedCapabilities]. A call to any other name rejects at once
-// with the code "forbidden" and never reaches the loader. The caller
-// passes the capabilities that the matched routes declare and that their
-// middleware authorized.
-func WithAllowedCapabilities(ctx context.Context, names ...string) context.Context {
-	set := make(map[string]bool, len(names))
-	for _, n := range names {
-		set[n] = true
-	}
-	return context.WithValue(ctx, allowKey{}, set)
-}
-
-func (r *Runtime) gate(ctx context.Context) func(string) bool {
-	scoped, _ := ctx.Value(allowKey{}).(map[string]bool)
-	return func(name string) bool {
-		if r.allowed != nil && !r.allowed[name] {
-			return false
-		}
-		return scoped == nil || scoped[name]
-	}
-}
-
 // Render implements [gosolid.Runtime]. It doesn't lock the goroutine to
 // an OS thread: the bridge re-reads the stack top at every entry into C,
 // and a goroutine can't change threads during a cgo call. A locked
@@ -233,25 +196,24 @@ func (r *Runtime) gate(ctx context.Context) func(string) bool {
 // The reset counts against RenderTimeout too.
 // Any error, including ctx ending or a limit, destroys it, and the pool
 // makes a new one on demand.
-func (r *Runtime) Render(ctx context.Context, req gosolid.RenderRequest, loader gosolid.LoaderFunc, out io.Writer) error {
+func (r *Runtime) Render(ctx context.Context, req gosolid.RenderRequest, data gosolid.DataFunc, out io.Writer) error {
 	if r.isClosed() {
 		return ErrClosed
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if loader == nil || out == nil {
-		return errors.New("quickjs: Render needs a loader and a writer")
+	if data == nil || out == nil {
+		return errors.New("quickjs: Render needs a DataFunc and a writer")
 	}
 	if len(req.Views) == 0 {
 		return fmt.Errorf("quickjs: no views to render for %q", req.URL)
 	}
-	arg, err := json.Marshal([]renderArg{{URL: req.URL, BuildID: req.BuildID, Views: req.Views, Contexts: req.Contexts}})
+	arg, err := json.Marshal([]renderArg{{URL: req.URL, BuildID: req.BuildID, Views: req.Views, Contexts: req.Contexts, Routes: req.Routes}})
 	if err != nil {
 		return err
 	}
 
-	gate := r.gate(ctx)
 	w, err := r.acquire(ctx)
 	if err != nil {
 		return err
@@ -286,7 +248,7 @@ func (r *Runtime) Render(ctx context.Context, req gosolid.RenderRequest, loader 
 		close(fired)
 	})
 	o = startOutput(ctx, out, r.limits.RenderTimeout)
-	st := newRenderState(rctx, gate, loader, o, r.log, r.limits)
+	st := newRenderState(rctx, data, o, r.log, r.limits)
 	err = w.render(rctx, arg, st)
 	reuse := false
 	if err == nil {
@@ -350,11 +312,14 @@ func (r *Runtime) recycle(w *worker) (bool, error) {
 // renderArg is the request object passed to globalThis.__render.
 // contexts[i] is the middleware context of views[i], which the bundle gives
 // its router as props.context; the router sends it on to the client.
+// routes[i] is the route Go matched for views[i], whose data the bundle
+// asks for with __goFetch(i, key).
 type renderArg struct {
 	URL      string                `json:"url"`
 	BuildID  string                `json:"buildId"`
 	Views    []gosolid.ViewRequest `json:"views"`
 	Contexts []map[string]any      `json:"contexts,omitempty"`
+	Routes   []gosolid.RenderRoute `json:"routes,omitempty"`
 }
 
 func (r *Runtime) isClosed() bool {

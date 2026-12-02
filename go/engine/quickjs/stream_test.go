@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -58,7 +59,7 @@ func TestShellFlushesBeforeSlowLoader(t *testing.T) {
 	rt := newRuntime(t, quickjs.Config{PoolSize: 1})
 	out := newFlushRecorder()
 	var atSlow string
-	loader := func(ctx context.Context, name string, _ json.RawMessage) (any, error) {
+	loader := func(ctx context.Context, _ int, name string) (any, error) {
 		switch name {
 		case "fast":
 			return map[string]int{"n": 1}, nil
@@ -94,12 +95,12 @@ func TestShellFlushesBeforeSlowLoader(t *testing.T) {
 }
 
 // Loaders finish in the reverse of the order JS started them; each promise
-// settles as its own goroutine finishes, with its own input.
+// settles as its own goroutine finishes, with its own key.
 func TestParallelLoadersSettleOutOfOrder(t *testing.T) {
 	rt := newRuntime(t, quickjs.Config{})
 	delay := map[string]time.Duration{"a": 60 * time.Millisecond, "b": 30 * time.Millisecond, "c": 0}
 	var running, maxRunning atomic.Int32
-	loader := func(ctx context.Context, name string, input json.RawMessage) (any, error) {
+	loader := func(ctx context.Context, _ int, name string) (any, error) {
 		n := running.Add(1)
 		defer running.Add(-1)
 		for {
@@ -113,7 +114,7 @@ func TestParallelLoadersSettleOutOfOrder(t *testing.T) {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
-		return input, nil
+		return map[string]string{"k": name}, nil
 	}
 	start := time.Now()
 	got := render(t, rt, "/parallel", loader)
@@ -139,7 +140,7 @@ func TestTimerOrdering(t *testing.T) {
 // hydration <script>, and must still reach JS unchanged.
 func TestHydrationPayloadEscaping(t *testing.T) {
 	rt := newRuntime(t, quickjs.Config{})
-	loader := func(context.Context, string, json.RawMessage) (any, error) {
+	loader := func(context.Context, int, string) (any, error) {
 		return map[string]string{
 			"html": "</script><img src=x onerror=alert(1)>",
 			"ls":   "a\u2028b\u2029c",
@@ -165,60 +166,42 @@ func TestHydrationPayloadEscaping(t *testing.T) {
 	}
 }
 
-// A capability outside the allowlist rejects at once with "forbidden" and
-// never reaches the loader, and the render goes on.
-func TestGoFetchGate(t *testing.T) {
-	cases := []struct {
-		name string
-		cfg  quickjs.Config
-		ctx  func(context.Context) context.Context
-	}{
-		{"config", quickjs.Config{AllowedCapabilities: []string{"fast"}}, func(c context.Context) context.Context { return c }},
-		{"per request", quickjs.Config{}, func(c context.Context) context.Context {
-			return quickjs.WithAllowedCapabilities(c, "fast")
-		}},
-		{"intersection", quickjs.Config{AllowedCapabilities: []string{"fast"}}, func(c context.Context) context.Context {
-			return quickjs.WithAllowedCapabilities(c, "fast", "secret")
-		}},
+// JS names only a view index and a key. Go decides what runs: a key the
+// DataFunc refuses rejects with "forbidden" and the render goes on.
+func TestGoFetchByViewAndKey(t *testing.T) {
+	rt := newRuntime(t, quickjs.Config{})
+	type call struct {
+		view int
+		key  string
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			rt := newRuntime(t, tc.cfg)
-			var called []string
-			var mu sync.Mutex
-			loader := func(_ context.Context, name string, _ json.RawMessage) (any, error) {
-				mu.Lock()
-				called = append(called, name)
-				mu.Unlock()
-				return map[string]int{"n": 7}, nil
-			}
-			ctx, cancel := context.WithTimeout(tc.ctx(context.Background()), 5*time.Second)
-			defer cancel()
-			var b strings.Builder
-			if err := rt.Render(ctx, req("/gate"), loader, &b); err != nil {
-				t.Fatal(err)
-			}
-			if got := b.String(); got != "secret=forbidden fast=7" {
-				t.Errorf("got %q", got)
-			}
-			if len(called) != 1 || called[0] != "fast" {
-				t.Errorf("loader called for %q", called)
-			}
-		})
+	var (
+		mu     sync.Mutex
+		called []call
+	)
+	data := func(_ context.Context, view int, key string) (any, error) {
+		mu.Lock()
+		called = append(called, call{view, key})
+		mu.Unlock()
+		if key == "secret" {
+			return nil, gosolid.ErrUndeclaredCapability
+		}
+		return map[string]int{"n": 7}, nil
+	}
+	if got := render(t, rt, "/gate", data); got != "secret=forbidden fast=7" {
+		t.Errorf("got %q", got)
+	}
+	if want := []call{{0, "secret"}, {0, "fast"}}; !slices.Equal(called, want) {
+		t.Errorf("DataFunc calls = %v, want %v", called, want)
 	}
 
-	// No allowlist anywhere: every name reaches the loader.
-	rt := newRuntime(t, quickjs.Config{})
-	if got := render(t, rt, "/gate", func(context.Context, string, json.RawMessage) (any, error) {
-		return map[string]int{"n": 1}, nil
-	}); got != "secret=resolved fast=1" {
-		t.Errorf("no allowlist: got %q", got)
+	// Anything but a view index throws before Go sees it, and extra
+	// arguments never reach Go.
+	called = nil
+	if got, want := render(t, rt, "/fetch-args", data), "-1:TypeError 0.5:TypeError 0:TypeError null:TypeError 1:7"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
-	// An empty per-request list allows nothing.
-	var b strings.Builder
-	ctx := quickjs.WithAllowedCapabilities(context.Background())
-	if err := rt.Render(ctx, req("/gate"), noLoader, &b); err == nil {
-		t.Errorf("empty allowlist: want the fast fetch to fail the render, got %q", b.String())
+	if want := []call{{1, "k"}}; !slices.Equal(called, want) {
+		t.Errorf("DataFunc calls = %v, want %v", called, want)
 	}
 }
 
@@ -231,20 +214,20 @@ func TestLoaderErrorCodes(t *testing.T) {
 		gosolid.ErrUnknownCapability:         "fail=not_found/not_found",
 		context.DeadlineExceeded:             "fail=timeout/timeout",
 	} {
-		got := render(t, rt, "/loader-error", func(context.Context, string, json.RawMessage) (any, error) {
+		got := render(t, rt, "/loader-error", func(context.Context, int, string) (any, error) {
 			return nil, err
 		})
 		if got != want {
 			t.Errorf("loader error %v: got %q, want %q", err, got, want)
 		}
 	}
-	got := render(t, rt, "/loader-error", func(context.Context, string, json.RawMessage) (any, error) {
+	got := render(t, rt, "/loader-error", func(context.Context, int, string) (any, error) {
 		panic("loader bug")
 	})
 	if got != "fail=loader_failed/loader_failed" {
 		t.Errorf("panicking loader: got %q", got)
 	}
-	got = render(t, rt, "/loader-error", func(context.Context, string, json.RawMessage) (any, error) {
+	got = render(t, rt, "/loader-error", func(context.Context, int, string) (any, error) {
 		return func() {}, nil // not JSON-encodable
 	})
 	if got != "fail=loader_failed/loader_failed" {
@@ -427,7 +410,7 @@ func TestCancelDiscardsEngine(t *testing.T) {
 			rt := newRuntime(t, quickjs.Config{PoolSize: 1})
 			count(t, rt)
 			loaderDone := make(chan struct{})
-			loader := func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
+			loader := func(ctx context.Context, _ int, _ string) (any, error) {
 				defer close(loaderDone)
 				<-ctx.Done()
 				return nil, ctx.Err()

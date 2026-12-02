@@ -2,7 +2,6 @@ package quickjs
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -47,4 +46,4 @@ globalThis.__hangReset = () => { for (;;) {} };
 	}
 }
 
-func nopLoader(context.Context, string, json.RawMessage) (any, error) { return nil, nil }
+func nopLoader(context.Context, int, string) (any, error) { return nil, nil }
