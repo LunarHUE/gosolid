@@ -1,5 +1,11 @@
 # @lunarhue/gosolid-vite
 
+## 0.1.1
+
+### Patch Changes
+
+- [#117](https://github.com/LunarHUE/gosolid/pull/117) [`d4a6e96`](https://github.com/LunarHUE/gosolid/commit/d4a6e961df138848aeaa1bb02d982601542829aa) Thanks [@tristendillon](https://github.com/tristendillon)! - The dev server builds the Go binary with `-tags gosolid_dev`, which is now the only build that has the dev proxy. A new `go.tags` option adds more build tags, and any `-tags` in `GOFLAGS` are kept rather than replaced.
+
 ## 0.1.0
 
 ### Minor Changes
