@@ -48,6 +48,10 @@ Each pair is the wrong way, then the right way.
 - Wrong: writing to the `ResponseWriter` in a middleware, or returning a bare error to redirect.
 - Right: return `gosolid.Redirect("/login")`, `gosolid.ExternalRedirect(url)` or `gosolid.Status(403)`, wrapped or not. (GS817, GS902, GS906)
 
+**Middleware keeps server state out of the page.**
+- Wrong: returning a session token, a database handle or a full user record as the value the page gets, since `props.context` is serialized into the HTML and the `/_data` context frame.
+- Right: `gosolid.NewMiddleware(func(ctx, r, rule R) (S, C, error))`. Loaders read the server value `S` with `mw.FromContext(ctx)`; only `C` reaches `props.context` and the generated types. Use `gosolid.NoClient` for `C` when the page needs nothing.
+
 **Search schemas are sync Standard Schema.**
 - Wrong: an async refinement, or parsing `location.search` by hand. (GS508)
 - Right: a sync Valibot, Zod or ArkType schema as `route.search`, read with `props.search()` or `useSearchParam`.

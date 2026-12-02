@@ -131,7 +131,7 @@ func TestNarrowingErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			reg := fakeRegistry{mws: []gosolid.MiddlewareInfo{{Name: "auth", Rule: tt.rule, Context: tt.ctx}}}
+			reg := fakeRegistry{mws: []gosolid.MiddlewareInfo{{Name: "auth", Rule: tt.rule, Client: tt.ctx}}}
 			_, err := codegen.Generate(reg)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("err = %v, want %q", err, tt.want)

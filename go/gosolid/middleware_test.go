@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -24,22 +25,24 @@ type tagRule struct {
 
 func TestMiddlewareChainOrderAndContext(t *testing.T) {
 	var ran []string
-	outer := gosolid.NewMiddleware(func(_ context.Context, _ *http.Request, rule tagRule) (string, error) {
+	outer := gosolid.NewMiddleware(func(_ context.Context, _ *http.Request, rule tagRule) (string, string, error) {
 		ran = append(ran, "outer")
-		return "outer:" + rule.Tag, nil
+		return "outer:" + rule.Tag, "outer:" + rule.Tag, nil
 	})
-	group := gosolid.NewMiddleware(func(ctx context.Context, _ *http.Request, rule tagRule) (string, error) {
+	group := gosolid.NewMiddleware(func(ctx context.Context, _ *http.Request, rule tagRule) (string, string, error) {
 		ran = append(ran, "group")
 		prev, ok := outer.FromContext(ctx)
 		if !ok {
 			t.Error("group: outer value missing")
 		}
-		return prev + "|group:" + rule.Tag, nil
+		v := prev + "|group:" + rule.Tag
+		return v, v, nil
 	})
-	page := gosolid.NewMiddleware(func(ctx context.Context, r *http.Request, _ tagRule) (string, error) {
+	page := gosolid.NewMiddleware(func(ctx context.Context, r *http.Request, _ tagRule) (string, string, error) {
 		ran = append(ran, "page")
 		prev, _ := group.FromContext(ctx)
-		return prev + "|page:" + r.PathValue("org") + "/" + r.PathValue("id"), nil
+		v := prev + "|page:" + r.PathValue("org") + "/" + r.PathValue("id")
+		return v, v, nil
 	})
 
 	app := mustNew(t)
@@ -107,22 +110,22 @@ type guardRule struct {
 }
 
 // guardMW stops the request in the way rule.Mode names.
-var guardMW = gosolid.NewMiddleware(func(_ context.Context, _ *http.Request, rule guardRule) (string, error) {
+var guardMW = gosolid.NewMiddleware(func(_ context.Context, _ *http.Request, rule guardRule) (string, string, error) {
 	switch rule.Mode {
 	case "redirect":
-		return "", gosolid.Redirect("/login")
+		return "", "", gosolid.Redirect("/login")
 	case "external":
-		return "", gosolid.ExternalRedirect("https://id.example.com/authorize")
+		return "", "", gosolid.ExternalRedirect("https://id.example.com/authorize")
 	case "status":
-		return "", gosolid.Status(http.StatusForbidden)
+		return "", "", gosolid.Status(http.StatusForbidden)
 	case "hand-built-redirect":
-		return "", &gosolid.RedirectError{Location: "//evil.com"}
+		return "", "", &gosolid.RedirectError{Location: "//evil.com"}
 	case "hand-built-status":
-		return "", &gosolid.StatusError{Code: http.StatusOK}
+		return "", "", &gosolid.StatusError{Code: http.StatusOK}
 	case "fail":
-		return "", errors.New("database down")
+		return "", "", errors.New("database down")
 	}
-	return "ok", nil
+	return "ok", "ok", nil
 })
 
 func TestMiddlewareChainShortCircuits(t *testing.T) {
@@ -167,9 +170,9 @@ func TestMiddlewareChainShortCircuits(t *testing.T) {
 			afterRan := false
 			app := mustNew(t)
 			app.Use("guard", guardMW)
-			app.Use("after", gosolid.NewMiddleware(func(context.Context, *http.Request, struct{}) (string, error) {
+			app.Use("after", gosolid.NewMiddleware(func(context.Context, *http.Request, struct{}) (string, string, error) {
 				afterRan = true
-				return "", nil
+				return "", "", nil
 			}))
 			// The rule under test sits on the layout, so it runs before
 			// "after" on the page.
@@ -444,5 +447,69 @@ func TestLoadersRunUnderTheirViewContext(t *testing.T) {
 	app.ServeHTTP(rec, r)
 	if want := `0=" anonymous";1="m2 bo";`; rec.Code != http.StatusOK || rec.Body.String() != want {
 		t.Errorf("got %d %q, want %q", rec.Code, rec.Body.String(), want)
+	}
+}
+
+type session struct {
+	Token string
+	User  string
+}
+
+// The server value stays in ctx for loaders; only the client value
+// reaches props.context and the /_data context frame. A NoClient
+// middleware sends nothing at all.
+func TestMiddlewareServerAndClientValues(t *testing.T) {
+	routes := `{"version":1,"routes":[
+  {"id":"me","path":"/me","params":[],"module":"m","layouts":[],"meta":{"auth":{},"tenant":{}},
+   "data":{"m":{"capability":"me"}}}
+]}`
+	auth := gosolid.NewMiddleware(func(context.Context, *http.Request, struct{}) (session, string, error) {
+		return session{Token: "tok-s3cret", User: "ada"}, "ada", nil
+	})
+	tenant := gosolid.NewMiddleware(func(context.Context, *http.Request, struct{}) (string, gosolid.NoClient, error) {
+		return "tenant-internal", gosolid.NoClient{}, nil
+	})
+	rt := &chainRuntime{}
+	app := mustNew(t, gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(routes)}}), gosolid.WithRuntime(rt))
+	app.Use("auth", auth)
+	app.Use("tenant", tenant)
+	var seen string
+	app.Handle("me", gosolid.NewLoaderNoInput(func(ctx context.Context) (string, error) {
+		s, _ := auth.FromContext(ctx)
+		tn, _ := tenant.FromContext(ctx)
+		seen = s.Token + "/" + tn
+		return s.User, nil
+	}))
+
+	if rec := serve(t, app, http.MethodGet, "/me"); rec.Code != http.StatusOK {
+		t.Fatalf("SSR = %d", rec.Code)
+	}
+	if got := mustString(rt.got.Contexts); got != `[{"auth":"ada"}]` {
+		t.Errorf("SSR Contexts = %s", got)
+	}
+	if seen != "tok-s3cret/tenant-internal" {
+		t.Errorf("loader saw %q", seen)
+	}
+
+	rec := serve(t, app, http.MethodGet, "/_data?path=/me")
+	body := rec.Body.String()
+	if !strings.Contains(body, `{"type":"context","context":{"auth":"ada"}}`) {
+		t.Errorf("/_data = %s", body)
+	}
+	for _, secret := range []string{"tok-s3cret", "tenant-internal", `"tenant"`} {
+		if strings.Contains(body, secret) || strings.Contains(mustString(rt.got.Contexts), secret) {
+			t.Errorf("client sees %q: %s", secret, body)
+		}
+	}
+
+	info := map[string]gosolid.MiddlewareInfo{}
+	for _, m := range app.Middlewares() {
+		info[m.Name] = m
+	}
+	if i := info["auth"]; i.Server != reflect.TypeFor[session]() || i.Client != reflect.TypeFor[string]() {
+		t.Errorf("auth info = %+v", i)
+	}
+	if i := info["tenant"]; i.Server != reflect.TypeFor[string]() || i.Client != nil {
+		t.Errorf("tenant info = %+v", i)
 	}
 }

@@ -143,9 +143,9 @@ func newLayoutApp(t *testing.T, seen *string) *gosolid.App {
 		return in.Org + " page " + in.Page, wait(ctx)
 	}))
 	app.Handle("echo", gosolid.NewLoader(func(_ context.Context, in echoInput) (string, error) { return in.V, nil }))
-	app.Use("auth", gosolid.NewMiddleware(func(_ context.Context, r *http.Request, _ authRule) (struct{}, error) {
+	app.Use("auth", gosolid.NewMiddleware(func(_ context.Context, r *http.Request, _ authRule) (struct{}, gosolid.NoClient, error) {
 		*seen = r.URL.RequestURI()
-		return struct{}{}, nil
+		return struct{}{}, gosolid.NoClient{}, nil
 	}))
 	return app
 }
@@ -186,9 +186,9 @@ func TestDataSkipLayouts(t *testing.T) {
 		return in.ID, nil
 	}))
 	app.Handle("members.list", gosolid.NewLoader(func(_ context.Context, in membersInput) (string, error) { return in.Page, nil }))
-	app.Use("auth", gosolid.NewMiddleware(func(_ context.Context, r *http.Request, _ authRule) (struct{}, error) {
+	app.Use("auth", gosolid.NewMiddleware(func(_ context.Context, r *http.Request, _ authRule) (struct{}, gosolid.NoClient, error) {
 		seen = r.URL.RequestURI()
-		return struct{}{}, nil
+		return struct{}{}, gosolid.NoClient{}, nil
 	}))
 
 	rec := serve(t, app, http.MethodGet, "/_data?path="+url.QueryEscape("/orgs/o1/members?page=3")+"&skip=1")
@@ -257,7 +257,9 @@ func TestRenderAllowsLayoutCapabilities(t *testing.T) {
 	app.Handle("org.get", gosolid.NewLoader(func(_ context.Context, in orgInput) (string, error) { return "org " + in.ID, nil }))
 	app.Handle("members.list", gosolid.NewLoader(func(_ context.Context, in membersInput) (string, error) { return in.Org + " page " + in.Page, nil }))
 	app.Handle("echo", gosolid.NewLoader(func(_ context.Context, in echoInput) (string, error) { return "echo " + in.V, nil }))
-	app.Use("auth", gosolid.NewMiddleware(func(context.Context, *http.Request, authRule) (struct{}, error) { return struct{}{}, nil }))
+	app.Use("auth", gosolid.NewMiddleware(func(context.Context, *http.Request, authRule) (struct{}, gosolid.NoClient, error) {
+		return struct{}{}, gosolid.NoClient{}, nil
+	}))
 	rec := serve(t, app, http.MethodGet, "/orgs/o1/members?page=2")
 	if want := `$layout[1].org="org o1";list="o1 page 2";q=undeclared;`; rec.Code != http.StatusOK || rec.Body.String() != want {
 		t.Errorf("render = %d %q, want %q", rec.Code, rec.Body.String(), want)
@@ -275,7 +277,9 @@ func TestRenderSearch(t *testing.T) {
 	app := mustNew(t, gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(layoutRoutes)}}), gosolid.WithRuntime(rt))
 	app.Handle("echo", gosolid.NewLoader(func(_ context.Context, in echoInput) (string, error) { return "echo " + in.V, nil }))
 	app.Handle("members.list", gosolid.NewLoader(func(_ context.Context, in membersInput) (string, error) { return in.Org + " page " + in.Page, nil }))
-	app.Use("auth", gosolid.NewMiddleware(func(context.Context, *http.Request, authRule) (struct{}, error) { return struct{}{}, nil }))
+	app.Use("auth", gosolid.NewMiddleware(func(context.Context, *http.Request, authRule) (struct{}, gosolid.NoClient, error) {
+		return struct{}{}, gosolid.NoClient{}, nil
+	}))
 	rec := serve(t, app, http.MethodGet, "/nowhere?q=lost")
 	if want := `q="echo lost";`; rec.Code != http.StatusNotFound || rec.Body.String() != want {
 		t.Errorf("not-found = %d %q, want %q", rec.Code, rec.Body.String(), want)

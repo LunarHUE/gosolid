@@ -98,27 +98,30 @@ defer app.Close()
 // 1. Middleware (deterministic Go auth/RBAC/tenant, runs on SSR + /_data).
 //    Routes opt in by name through `meta`: `meta: { auth: { session: "required" } }`
 //    runs "auth" with that rule for the route and, on a layout, its whole group.
-//    The returned context flows BOTH to downstream Go loaders (auth.FromContext)
-//    AND down the matched route group as synchronous `props.context.<name>`.
-var auth = gosolid.NewMiddleware(func(ctx context.Context, r *http.Request, rule AuthRule) (AuthCtx, error) {
+//    Middleware[R, S, C] returns two values. S (here *Session, with the token)
+//    stays on the server: downstream Go loaders read it with auth.FromContext.
+//    C (here AuthCtx) is all the client sees, as `props.context.<name>` down
+//    the matched route group and in the /_data context frame, and the only
+//    one `gosolid gen` types. Return gosolid.NoClient for C to send nothing.
+var auth = gosolid.NewMiddleware(func(ctx context.Context, r *http.Request, rule AuthRule) (*Session, AuthCtx, error) {
     // inspect r (cookies, Bearer token, mTLS, r.PathValue) and rule
-    viewer, err := sessions.Viewer(r)
+    sess, err := sessions.Lookup(r)
     switch {
     case err == nil:
-        return AuthCtx{Viewer: viewer}, nil // let the request through
+        return sess, AuthCtx{Viewer: sess.Viewer}, nil // let the request through
     case rule.Session == "required":
         // Wrapping is fine: the framework finds it with errors.As.
-        return AuthCtx{}, fmt.Errorf("session expired: %w", gosolid.Redirect("/login?next="+r.URL.Path))
+        return nil, AuthCtx{}, fmt.Errorf("session expired: %w", gosolid.Redirect("/login?next="+r.URL.Path))
     default:
-        return AuthCtx{}, gosolid.Status(http.StatusForbidden)
+        return nil, AuthCtx{}, gosolid.Status(http.StatusForbidden)
     }
 })
 app.Use("auth", auth)
 
 // 2. Typed Go loader (Go reflects In/Out structs -> full TS types)
 app.Handle("machine.get", gosolid.NewLoader(func(ctx context.Context, in MachineInput) (Machine, error) {
-    viewer, _ := auth.FromContext(ctx) // set when the route's meta ran "auth"
-    return store.GetMachine(ctx, viewer, in.ID)
+    sess, _ := auth.FromContext(ctx) // the *Session, set when the route's meta ran "auth"
+    return store.GetMachine(ctx, sess.Viewer, in.ID)
 }))
 app.Handle("fleet.summary", gosolid.NewLoaderNoInput(func(ctx context.Context) (FleetSummary, error) {
     return store.FleetSummary(ctx)
@@ -148,7 +151,7 @@ mux.Handle("/", app)
 
 ### Go → TypeScript (`gosolid gen`)
 Generates **`.gosolid/capabilities.gen.d.ts`** from Go source without executing user code or requiring a running database/secrets — so fresh clones and CI can run `gosolid gen` before `oxlint` and `tsc`:
-- **Static analysis (`go/types`):** `gosolid gen` inspects `gosolid.NewLoader[In, Out]`, `gosolid.NewCapability[In]`, and `gosolid.NewMiddleware[Rule, Ctx]` registrations directly in the Go package named by `--dir` and `--pkg` (both default to `.`), writing `--out` (default `.gosolid/capabilities.gen.d.ts`, beside `routes.gen.d.ts`), preserving `json` tags and doc comments. Only rewrites the output file when content changes.
+- **Static analysis (`go/types`):** `gosolid gen` inspects `gosolid.NewLoader[In, Out]`, `gosolid.NewCapability[In]`, and `gosolid.NewMiddleware[Rule, Server, Client]` registrations (only `Rule` and `Client` become TypeScript; `Server` never leaves Go, and a `NoClient` middleware gets a rule type alone) directly in the Go package named by `--dir` and `--pkg` (both default to `.`), writing `--out` (default `.gosolid/capabilities.gen.d.ts`, beside `routes.gen.d.ts`), preserving `json` tags and doc comments. Only rewrites the output file when content changes.
 - **Ways to run:** standalone (`gosolid gen`), watch-only (`gosolid gen --watch`), automatically by `@lunarhue/gosolid-vite` before each Go rebuild in dev (`go.gen`), or as a pre-build hook in an existing Go watcher (`air`, `Makefile`, etc.). `gosolid gen` is the whole CLI apart from `version` and `help`, and it reads no config file. The reflection-based `go/codegen.Generate` API also remains available programmatically.
 - **`ServerCapabilities`:** maps each loader/capability name to `{ input, output }`.
 - **`ServerMiddleware`:** maps each middleware name (`auth`, `tenant`, `flags`, etc.) to its `rule` type and its **rule-narrowed `context` type** — e.g. `{ session: "required" }` narrows `props.context.auth.viewer` to non-null `Viewer` (guaranteed present on frame 0, never `Viewer | null | undefined`), while `{ session: "optional" }` types it as `Viewer | null`. Go declares this with `gosolid` struct tags: ``Session string `json:"session" gosolid:"enum=required|optional"` `` on the rule and ``Viewer *Viewer `json:"viewer" gosolid:"nonnull=session:required"` `` on the context. The entry then becomes a union with one `{ rule; context }` member per rule value, and `InferContext` picks the member whose rule matches the route's `meta`.

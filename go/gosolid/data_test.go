@@ -511,13 +511,13 @@ type orgCtx struct {
 }
 
 // orgMW gives the org the route's orgId param names.
-var orgMW = gosolid.NewMiddleware(func(_ context.Context, r *http.Request, _ struct{}) (orgCtx, error) {
-	return orgCtx{Org: r.PathValue("orgId")}, nil
+var orgMW = gosolid.NewMiddleware(func(_ context.Context, r *http.Request, _ struct{}) (orgCtx, orgCtx, error) {
+	return orgCtx{Org: r.PathValue("orgId")}, orgCtx{Org: r.PathValue("orgId")}, nil
 })
 
 // oddMW returns a value encoding/json can't write.
-var oddMW = gosolid.NewMiddleware(func(context.Context, *http.Request, struct{}) (func(), error) {
-	return func() {}, nil
+var oddMW = gosolid.NewMiddleware(func(context.Context, *http.Request, struct{}) (struct{}, func(), error) {
+	return struct{}{}, func() {}, nil
 })
 
 func newContextApp(t *testing.T, logs *bytes.Buffer) (*gosolid.App, *gosolid.RouteManifest) {

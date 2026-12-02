@@ -32,8 +32,11 @@ type CapabilitySchema struct {
 
 // MiddlewareSchema describes a middleware.
 type MiddlewareSchema struct {
-	Name    string
-	Rule    *Type
+	Name string
+	Rule *Type
+	// Context is the client value type, C in Middleware[R, S, C], or nil
+	// for a middleware whose C is gosolid.NoClient. The server value never
+	// reaches the client, so the schema leaves it out.
 	Context *Type
 	Pos     token.Position
 }

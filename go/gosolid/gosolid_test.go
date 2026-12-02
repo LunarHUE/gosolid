@@ -39,17 +39,17 @@ type authCtx struct {
 
 // authMW is the test app's "auth" middleware. Tests read its context with
 // authMW.FromContext.
-var authMW = gosolid.NewMiddleware(func(_ context.Context, r *http.Request, rule authRule) (authCtx, error) {
+var authMW = gosolid.NewMiddleware(func(_ context.Context, r *http.Request, rule authRule) (authCtx, authCtx, error) {
 	user := r.Header.Get("X-User")
 	switch {
 	case user != "":
-		return authCtx{Viewer: user}, nil
+		return authCtx{Viewer: user}, authCtx{Viewer: user}, nil
 	case rule.Session == "required":
-		return authCtx{}, fmt.Errorf("no session: %w", gosolid.Redirect("/login?next="+r.URL.Path))
+		return authCtx{}, authCtx{}, fmt.Errorf("no session: %w", gosolid.Redirect("/login?next="+r.URL.Path))
 	case rule.Session == "forbidden":
-		return authCtx{}, gosolid.Status(http.StatusForbidden)
+		return authCtx{}, authCtx{}, gosolid.Status(http.StatusForbidden)
 	default:
-		return authCtx{}, nil
+		return authCtx{}, authCtx{}, nil
 	}
 })
 
@@ -212,7 +212,9 @@ func TestFromContext(t *testing.T) {
 	}
 
 	// Each *Middleware is its own key, even with the same types.
-	other := gosolid.NewMiddleware(func(context.Context, *http.Request, authRule) (authCtx, error) { return authCtx{}, nil })
+	other := gosolid.NewMiddleware(func(context.Context, *http.Request, authRule) (authCtx, authCtx, error) {
+		return authCtx{}, authCtx{}, nil
+	})
 	if _, ok := other.FromContext(ctx); ok {
 		t.Error("another middleware's FromContext saw auth's value")
 	}
@@ -232,7 +234,7 @@ func TestMiddlewareErrors(t *testing.T) {
 	}
 	app := mustNew(t)
 	for name, err := range mws {
-		app.Use(name, gosolid.NewMiddleware(func(context.Context, *http.Request, struct{}) (int, error) { return 0, err }))
+		app.Use(name, gosolid.NewMiddleware(func(context.Context, *http.Request, struct{}) (int, int, error) { return 0, 0, err }))
 	}
 	ctx := t.Context()
 	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", http.NoBody)
@@ -306,8 +308,8 @@ func TestRegistrationPanics(t *testing.T) {
 	cases := map[string]func(){
 		"duplicate loader": func() { app.Handle("machine.get", intLoader) },
 		"duplicate middleware": func() {
-			app.Use("auth", gosolid.NewMiddleware(func(context.Context, *http.Request, struct{}) (struct{}, error) {
-				return struct{}{}, nil
+			app.Use("auth", gosolid.NewMiddleware(func(context.Context, *http.Request, struct{}) (struct{}, gosolid.NoClient, error) {
+				return struct{}{}, gosolid.NoClient{}, nil
 			}))
 		},
 		"invalid name":            func() { app.Handle("has space", intLoader) },
@@ -315,11 +317,11 @@ func TestRegistrationPanics(t *testing.T) {
 		"nil endpoint":            func() { app.Handle("nil.endpoint", nil) },
 		"nil interceptor":         func() { app.Use("nil.mw", nil) },
 		"typed nil loader":        func() { app.Handle("nil.loader", (*gosolid.Loader[struct{}, int])(nil)) },
-		"typed nil middleware":    func() { app.Use("nil.typed", (*gosolid.Middleware[struct{}, int])(nil)) },
+		"typed nil middleware":    func() { app.Use("nil.typed", (*gosolid.Middleware[struct{}, int, int])(nil)) },
 		"nil loader func":         func() { gosolid.NewLoader[struct{}, int](nil) },
 		"nil no-input func":       func() { gosolid.NewLoaderNoInput[int](nil) },
 		"nil capability func":     func() { gosolid.NewCapability[struct{}](nil) },
-		"nil middleware func":     func() { gosolid.NewMiddleware[struct{}, int](nil) },
+		"nil middleware func":     func() { gosolid.NewMiddleware[struct{}, int, int](nil) },
 	}
 	for name, fn := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -346,7 +348,7 @@ func TestIntrospection(t *testing.T) {
 		t.Errorf("machine.get types = %v -> %v", caps[1].Input, caps[1].Output)
 	}
 	mws := app.Middlewares()
-	if len(mws) != 1 || mws[0].Rule.Name() != "authRule" || mws[0].Context.Name() != "authCtx" {
+	if len(mws) != 1 || mws[0].Rule.Name() != "authRule" || mws[0].Server.Name() != "authCtx" || mws[0].Client.Name() != "authCtx" {
 		t.Errorf("Middlewares = %+v", mws)
 	}
 }

@@ -286,8 +286,8 @@ func (c ErrorCode) Valid() bool { return slices.Contains(errorCodes, c) }
 //	{"type":"data","key":"detail","ok":false,"error":{"code":"timeout"}}
 //	{"type":"done"}
 //
-// The context frame carries what the route's middlewares returned, keyed by
-// middleware name. The server sends it only when the chain let the request
+// The context frame carries the client values the route's middlewares
+// returned, keyed by middleware name. The server sends it only when the chain let the request
 // through and gave at least one value. Without it the context is empty.
 //
 // When middleware denies the request, the stream is a single control

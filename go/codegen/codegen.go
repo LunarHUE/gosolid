@@ -84,9 +84,11 @@ func SchemaOf(reg Registry) (Schema, error) {
 		if err != nil {
 			return Schema{}, fmt.Errorf("middleware %q rule: %w", m.Name, err)
 		}
-		ctx, err := reflectType(m.Context)
-		if err != nil {
-			return Schema{}, fmt.Errorf("middleware %q context: %w", m.Name, err)
+		var ctx *Type
+		if m.Client != nil {
+			if ctx, err = reflectType(m.Client); err != nil {
+				return Schema{}, fmt.Errorf("middleware %q context: %w", m.Name, err)
+			}
 		}
 		s.Middlewares = append(s.Middlewares, MiddlewareSchema{Name: m.Name, Rule: rule, Context: ctx})
 	}

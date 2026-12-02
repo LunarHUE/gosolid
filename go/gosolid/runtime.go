@@ -50,7 +50,8 @@ type RenderRequest struct {
 	// view named "page".
 	Views []ViewRequest
 	// Contexts holds one map per entry in Views, in the same order: the
-	// values the view's middlewares returned, keyed by middleware name.
+	// client values the view's middlewares returned, keyed by middleware
+	// name. Middlewares whose client type is [NoClient] aren't in it.
 	// The runtime hands each map to its view as props.context, so
 	// Contexts[i]["auth"] is props.context.auth. It is nil when the app
 	// has no routes.json.

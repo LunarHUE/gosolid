@@ -87,7 +87,7 @@ func TestAnalyzeSchema(t *testing.T) {
 	if got := strings.Join(names, " "); got != "loader:fleet.ids capability:graphql loader:machine.get" {
 		t.Errorf("capabilities = %s", got)
 	}
-	if len(s.Middlewares) != 2 || s.Middlewares[0].Name != "auth" || s.Middlewares[1].Name != "tenant" {
+	if len(s.Middlewares) != 3 || s.Middlewares[0].Name != "audit" || s.Middlewares[1].Name != "auth" || s.Middlewares[2].Name != "tenant" {
 		t.Fatalf("middlewares = %+v", s.Middlewares)
 	}
 
@@ -166,7 +166,10 @@ func TestAnalyzeSchema(t *testing.T) {
 		t.Errorf("field doc from imported package = %q", f.Doc)
 	}
 
-	mw := s.Middlewares[0]
+	if audit := s.Middlewares[0]; audit.Context != nil || audit.Rule == nil || audit.Rule.Name != "AuditRule" {
+		t.Errorf("NoClient middleware = %+v", audit)
+	}
+	mw := s.Middlewares[1]
 	if f := field(t, mw.Rule, "session"); f.Type.Kind != codegen.TypeString || strings.Join(f.Enum, "|") != "required|optional|admin" {
 		t.Errorf("rule session = %+v", f)
 	}

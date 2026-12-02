@@ -259,11 +259,11 @@ func TestRedirectSafety(t *testing.T) {
 
 func TestMiddlewareRejectsOpenRedirect(t *testing.T) {
 	app := mustNew(t)
-	app.Use("bad", gosolid.NewMiddleware(func(_ context.Context, r *http.Request, _ struct{}) (struct{}, error) {
-		return struct{}{}, gosolid.Redirect(r.URL.Query().Get("next"))
+	app.Use("bad", gosolid.NewMiddleware(func(_ context.Context, r *http.Request, _ struct{}) (struct{}, gosolid.NoClient, error) {
+		return struct{}{}, gosolid.NoClient{}, gosolid.Redirect(r.URL.Query().Get("next"))
 	}))
-	app.Use("idp", gosolid.NewMiddleware(func(context.Context, *http.Request, struct{}) (struct{}, error) {
-		return struct{}{}, gosolid.ExternalRedirect("https://idp.example.com/auth")
+	app.Use("idp", gosolid.NewMiddleware(func(context.Context, *http.Request, struct{}) (struct{}, gosolid.NoClient, error) {
+		return struct{}{}, gosolid.NoClient{}, gosolid.ExternalRedirect("https://idp.example.com/auth")
 	}))
 	ctx := t.Context()
 	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/?next=//evil.com", http.NoBody)

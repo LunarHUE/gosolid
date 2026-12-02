@@ -70,6 +70,11 @@ type TenantCtx struct {
 	Slug string `json:"slug"`
 }
 
+// AuditRule says what to record for a route.
+type AuditRule struct {
+	Action string `json:"action"`
+}
+
 func testApp() *gosolid.App {
 	app, err := gosolid.New()
 	if err != nil {
@@ -85,11 +90,15 @@ func testApp() *gosolid.App {
 	}) (json.RawMessage, error) {
 		return nil, nil
 	}))
-	app.Use("auth", gosolid.NewMiddleware(func(context.Context, *http.Request, AuthRule) (AuthCtx, error) {
-		return AuthCtx{}, nil
+	// The server value is never reflected, so a channel in it is fine.
+	app.Use("auth", gosolid.NewMiddleware(func(context.Context, *http.Request, AuthRule) (chan struct{}, AuthCtx, error) {
+		return nil, AuthCtx{}, nil
 	}))
-	app.Use("tenant", gosolid.NewMiddleware(func(context.Context, *http.Request, TenantRule) (TenantCtx, error) {
-		return TenantCtx{}, nil
+	app.Use("tenant", gosolid.NewMiddleware(func(context.Context, *http.Request, TenantRule) (TenantCtx, TenantCtx, error) {
+		return TenantCtx{}, TenantCtx{}, nil
+	}))
+	app.Use("audit", gosolid.NewMiddleware(func(context.Context, *http.Request, AuditRule) (string, gosolid.NoClient, error) {
+		return "", gosolid.NoClient{}, nil
 	}))
 	return app
 }
@@ -180,7 +189,7 @@ func TestGenerateRejectsUnencodable(t *testing.T) {
 			if _, err := codegen.Generate(reg); err == nil {
 				t.Error("want error")
 			}
-			reg = fakeRegistry{mws: []gosolid.MiddlewareInfo{{Name: "m", Rule: typ, Context: typ}}}
+			reg = fakeRegistry{mws: []gosolid.MiddlewareInfo{{Name: "m", Rule: typ, Client: typ}}}
 			if _, err := codegen.Generate(reg); err == nil {
 				t.Error("want error for middleware")
 			}

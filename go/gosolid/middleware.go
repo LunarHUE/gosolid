@@ -11,12 +11,14 @@ import (
 // ChainResult is what [App.RunMiddlewareChain] returns when every
 // middleware lets the request through.
 type ChainResult struct {
-	// Ctx carries each middleware's context value, so loaders and later
+	// Ctx carries each middleware's server value, so loaders and later
 	// middlewares read it with [Middleware.FromContext].
 	Ctx context.Context
-	// Context maps each middleware that ran to the value it returned. The
+	// Context maps each middleware that ran to the client value it
+	// returned, leaving out those whose client type is [NoClient]. The
 	// runtime serializes it as the route's props.context, so
-	// Context["auth"] becomes props.context.auth. It is never nil.
+	// Context["auth"] becomes props.context.auth, and /_data sends it in
+	// its context frame. It is never nil.
 	Context map[string]any
 }
 
@@ -43,7 +45,8 @@ func (a *App) AllowClientMeta(keys ...string) {
 // RunMiddlewareChain runs the middlewares a matched route asks for, in
 // match.MetaOrder: outer layouts first, the page last. Each middleware gets
 // a clone of r whose PathValue returns the route's params, the rule from
-// match.Meta, and a ctx holding the values of the middlewares before it.
+// match.Meta, and a ctx holding the server values of the middlewares
+// before it.
 //
 // The chain stops at the first error and returns it, wrapped:
 //
@@ -77,13 +80,15 @@ func (a *App) RunMiddlewareChain(ctx context.Context, r *http.Request, match Rou
 			return ChainResult{}, fmt.Errorf("route %q: meta key %q: %w", match.Route.ID, name, ErrUnknownMiddleware)
 		}
 		start := time.Now()
-		v, err := e.run(res.Ctx, name, mr, match.Meta[name], a.limits)
+		server, clientVal, err := e.run(res.Ctx, name, mr, match.Meta[name], a.limits)
 		traceFrom(ctx).step(name, time.Since(start), err)
 		if err != nil {
 			return ChainResult{}, fmt.Errorf("route %q: %w", match.Route.ID, err)
 		}
-		res.Ctx = context.WithValue(res.Ctx, e.key, v)
-		res.Context[name] = v
+		res.Ctx = context.WithValue(res.Ctx, e.key, server)
+		if e.client {
+			res.Context[name] = clientVal
+		}
 	}
 	return res, nil
 }

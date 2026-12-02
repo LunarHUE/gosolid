@@ -168,14 +168,14 @@ func TestLoaderResponseHeaders(t *testing.T) {
 }
 
 func TestMiddlewareResponseHeaders(t *testing.T) {
-	auth := gosolid.NewMiddleware(func(ctx context.Context, r *http.Request, _ bool) (string, error) {
+	auth := gosolid.NewMiddleware(func(ctx context.Context, r *http.Request, _ bool) (string, string, error) {
 		h := gosolid.ResponseHeader(ctx)
 		h.Add("Set-Cookie", "session=; Max-Age=0")
 		if r.URL.Query().Get("expired") != "" {
-			return "", gosolid.Redirect("/login")
+			return "", "", gosolid.Redirect("/login")
 		}
 		h.Set("X-User", "ada")
-		return "ada", nil
+		return "ada", "ada", nil
 	})
 	rt := &parallelRuntime{}
 	app := responseApp(t, nil, rt, auth)

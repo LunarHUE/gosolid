@@ -512,7 +512,7 @@ func (a *App) Call(ctx context.Context, name string, input json.RawMessage) (any
 
 // RunMiddleware runs the middleware called name with a JSON-encoded rule.
 // If the middleware lets the request through, RunMiddleware returns ctx
-// with the middleware's context value attached, for [Middleware.FromContext]
+// with the middleware's server value attached, for [Middleware.FromContext]
 // to read. Otherwise the error says why: use errors.As with
 // [*RedirectError] or [*StatusError] to tell a redirect or status stop from
 // a failure.
@@ -523,7 +523,7 @@ func (a *App) RunMiddleware(ctx context.Context, name string, r *http.Request, r
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrUnknownMiddleware, name)
 	}
-	v, err := e.run(ctx, name, r, rule, a.limits)
+	v, _, err := e.run(ctx, name, r, rule, a.limits)
 	if err != nil {
 		return nil, err
 	}
