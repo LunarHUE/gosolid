@@ -32,13 +32,13 @@ describe("HeadMeta", () => {
 });
 
 describe("HeadLink", () => {
-  it("takes common attributes and any other one", () => {
+  it("takes the common attributes", () => {
     const links: HeadLink[] = [
       { rel: "canonical", href: "https://acme.test/" },
       { rel: "preload", href: "/font.woff2", as: "font", type: "font/woff2", crossorigin: "anonymous" },
       { rel: "icon", href: "/icon.png", sizes: "32x32" },
       { rel: "alternate", href: "/de", hreflang: "de" },
-      { rel: "stylesheet", href: "/x.css", integrity: "sha384-abc" },
+      { rel: "stylesheet", href: "/x.css", integrity: "sha384-abc", fetchpriority: "high" },
     ];
     expectTypeOf(links).toEqualTypeOf<HeadLink[]>();
   });
@@ -51,7 +51,9 @@ describe("HeadLink", () => {
     const numeric: HeadLink = { rel: "icon", href: "/i.png", sizes: 32 };
     // @ts-expect-error an attribute is a string, never undefined
     const unset: HeadLink = { rel: "icon", href: "/i.png", integrity: undefined };
-    void [noHref, numeric, unset];
+    // @ts-expect-error a misspelled attribute
+    const typo: HeadLink = { rel: "icon", herf: "/i.png" };
+    void [noHref, numeric, unset, typo];
   });
 });
 

@@ -256,8 +256,8 @@ export type HeadMeta =
 
 /**
  * One `<link>` tag, as its attributes: `{ rel: "canonical", href: "https://..." }`.
- * Common `rel` values and attributes autocomplete; any other attribute is a
- * string too.
+ * Common `rel` and `as` values autocomplete, and any other string passes.
+ * The attributes are a fixed set, so a typo such as `herf` fails to compile.
  */
 export type HeadLink = {
   readonly rel:
@@ -279,7 +279,13 @@ export type HeadLink = {
   readonly crossorigin?: "anonymous" | "use-credentials" | "";
   readonly hreflang?: string;
   readonly title?: string;
-  readonly [attribute: string]: string;
+  readonly integrity?: string;
+  readonly referrerpolicy?: string;
+  readonly fetchpriority?: "high" | "low" | "auto";
+  readonly blocking?: "render";
+  readonly imagesrcset?: string;
+  readonly imagesizes?: string;
+  readonly color?: string;
 };
 
 /** A route's `head`, or what its `head` function returns. */
