@@ -179,9 +179,27 @@ export const isInternal = (config: ResolvedConfig): boolean => config.plugins.so
 
 // The dev server's ssr.js builder carries this marker too, so the plugin
 // knows that build is for dev: it keeps base at "/" and points the page at
-// Vite's modules instead of a client build.
+// Vite's modules instead of a client build. Its api names the routes the
+// build in progress is for.
 const devBundleName = "lunarhue:gosolid-dev-bundle";
-const devBundleMarker: Plugin = { name: devBundleName };
+
+/** What the dev ssr.js builder's marker plugin carries on `api`. */
+interface DevBundleScope {
+  /** The route ids the build in progress bundles, or undefined for every route. */
+  routes: readonly string[] | undefined;
+}
+
+const isScope = (api: unknown): api is DevBundleScope =>
+  typeof api === "object" && api !== null && "routes" in api && (api.routes === undefined || Array.isArray(api.routes));
+
+/**
+ * The route ids the dev ssr.js build `config` belongs to is for, or undefined
+ * when it bundles every route or isn't a dev ssr.js build.
+ */
+export function devBundleRoutes(config: ResolvedConfig): readonly string[] | undefined {
+  const api: unknown = config.plugins.find((plugin) => plugin.name === devBundleName)?.api;
+  return isScope(api) ? api.routes : undefined;
+}
 
 /** Whether `plugins`, as a Vite config lists them, include the dev ssr.js builder's marker. */
 export function isDevBundle(plugins: readonly PluginOption[] | undefined): boolean {
@@ -253,38 +271,56 @@ export async function buildManifestFor(config: ResolvedConfig, scanned: ScannedR
 
 /** Builds the server bundle in memory, for the dev server to hand to Go. */
 export interface SsrBundler {
-  /** Bundles the `ssr` environment again and returns ssr.js. */
-  readonly bundle: () => Promise<string>;
+  /**
+   * Bundles the `ssr` environment again and returns ssr.js. With `routes`,
+   * a list of route ids, the route table holds only those routes and the
+   * not-found route, so the build reads only their modules.
+   */
+  readonly bundle: (routes?: readonly string[]) => Promise<string>;
 }
 
-/** An `SsrBundler` for the app `config` belongs to. It sets up its Vite builder once and reuses it. */
+/**
+ * An `SsrBundler` for the app `config` belongs to. It sets up its Vite
+ * builder once and reuses it. Builds run one at a time, since they share
+ * the builder and the marker that says which routes the build is for.
+ */
 export function createSsrBundler(config: ResolvedConfig): SsrBundler {
   let builder: Promise<ViteBuilder> | undefined;
+  const scope: DevBundleScope = { routes: undefined };
+  const marker: Plugin<DevBundleScope> = { name: devBundleName, api: scope };
+  const build = async (routes: readonly string[] | undefined): Promise<string> => {
+    builder ??= createBuilder(
+      internalConfig(config, { build: { ...config.inlineConfig.build, write: false }, plugins: [...(config.inlineConfig.plugins ?? []), marker] }),
+      null,
+    );
+    let ready: ViteBuilder;
+    try {
+      ready = await builder;
+    } catch (error) {
+      // A config error may be fixed by the next request, so try again then.
+      builder = undefined;
+      throw error;
+    }
+    const environment = ready.environments.ssr;
+    if (environment === undefined) throw new Error("gosolid[GS402]: the app has no ssr environment to bundle.");
+    scope.routes = routes;
+    const result = await ready.build(environment);
+    const outputs = Array.isArray(result) ? result : [result];
+    for (const output of outputs) {
+      if (!("output" in output)) continue;
+      for (const file of output.output) {
+        if (file.type === "chunk" && file.fileName === SSR_FILE) return file.code;
+      }
+    }
+    throw new Error(`gosolid[GS403]: the ssr build produced no ${SSR_FILE}.`);
+  };
+  let queue: Promise<unknown> = Promise.resolve();
   return {
-    async bundle() {
-      builder ??= createBuilder(
-        internalConfig(config, { build: { ...config.inlineConfig.build, write: false }, plugins: [...(config.inlineConfig.plugins ?? []), devBundleMarker] }),
-        null,
-      );
-      let ready: ViteBuilder;
-      try {
-        ready = await builder;
-      } catch (error) {
-        // A config error may be fixed by the next request, so try again then.
-        builder = undefined;
-        throw error;
-      }
-      const environment = ready.environments.ssr;
-      if (environment === undefined) throw new Error("gosolid[GS402]: the app has no ssr environment to bundle.");
-      const result = await ready.build(environment);
-      const outputs = Array.isArray(result) ? result : [result];
-      for (const output of outputs) {
-        if (!("output" in output)) continue;
-        for (const file of output.output) {
-          if (file.type === "chunk" && file.fileName === SSR_FILE) return file.code;
-        }
-      }
-      throw new Error(`gosolid[GS403]: the ssr build produced no ${SSR_FILE}.`);
+    bundle(routes) {
+      // queue never rejects, so a failed build doesn't stop the next one.
+      const next = queue.then(() => build(routes));
+      queue = next.catch(() => undefined);
+      return next;
     },
   };
 }
