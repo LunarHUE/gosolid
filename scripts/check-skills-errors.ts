@@ -11,7 +11,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const codePattern = /\bSG\d{3}\b/g;
+const codePattern = /\bGS\d{3}\b/g;
 const problems: string[] = [];
 
 function files(dir: string, keep: (path: string) => boolean): string[] {
@@ -47,7 +47,7 @@ const catalog = new Map<string, Entry>();
 const sections = readFileSync(join(root, "ERRORS.md"), "utf8").split(/^(?=## )/m);
 for (const section of sections) {
   const [heading = "", ...lines] = section.trimEnd().split("\n");
-  const match = /^## (SG\d{3})\b/.exec(heading);
+  const match = /^## (GS\d{3})\b/.exec(heading);
   if (match === null) {
     if (heading.startsWith("## ")) problems.push(`ERRORS.md: "${heading}" is not a "## GSnnn title" heading`);
     continue;
