@@ -178,9 +178,12 @@ Go's dev mode (`GOSOLID_DEV=http://127.0.0.1:5173`) reads these from the Vite de
 | --------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `GET /__gosolid/routes.json`      | The live route table.                                                                                      |
 | `GET /__gosolid/ssr.js`           | The server bundle, built the same way as `dist/ssr.js`. 404 while there is neither an `ssrEntry` nor a routes folder. |
+| `GET /__gosolid/ssr.js?route=<id>` | The same bundle with only the routes named, one `route` parameter per route id, plus the not-found route. Go asks for this one. |
 | `POST /__gosolid/server-ready`    | Sends browsers the `gosolid:server-restarted` HMR event, with `{ timestamp }`, and answers 204.            |
 
 Every change to a file Vite watches, apart from `generatedDir` and `outDir`, starts a new revision. Both GET endpoints send it as `X-GoSolid-SSR-Rev` and as the `ETag`, and answer 304 when `If-None-Match` names the current one. The bundle is built on the first request after a change, not on every save.
+
+Go builds one runtime per set of routes a page shows, from `ssr.js?route=`. The first render of `/machines/[id]` after a change builds a bundle with that route's page, its layouts and error modules, and `not-found.tsx`, and leaves the app's other routes out. Each set of routes is built once per revision, and requests for the same set share the build. On a 100-route app this halves the cold build and the rebuild after an edit, since both scale with the page's routes instead of the app's.
 
 ## The Go server in dev
 
@@ -218,7 +221,7 @@ The plugin prints Vite, the Go supervisor, the Go server's `slog` records, JS `c
   go    ✓ gen src/capabilities.gen.ts in 614ms
   go    ✓ ready in 2.1s  (http://127.0.0.1:8080)
   go    INFO  listening  addr=http://127.0.0.1:8080 build=dev
-  ssr   ✓ ready 6 routes in 99ms
+  ssr   ✓ ready /machines/[id] in 99ms
   ssr   LOG   hello world
   http  GET   /              200 in 8ms   (compile: 1ms, auth: 0ms, shell: 6ms, render: 7ms)
   http  DATA  /machines/m1   200 in 14ms  (auth: 1ms, data: 13ms)
