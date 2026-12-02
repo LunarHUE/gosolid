@@ -32,7 +32,7 @@ export const mayCross = (id: string, appFiles: readonly string[]): boolean => {
 export function clientImportError(file: string, importer: string | undefined): string {
   const from = importer === undefined ? "" : ` from ${importer}`;
   return (
-    `solidgo: the server bundle imports the browser-only module ${file}${from}. ` +
+    `solidgo[SG101]: the server bundle imports the browser-only module ${file}${from}. ` +
     `Load it with clientOnly(() => import("…")), import it inside if (!isServer) { … }, ` +
     `or move the route to page.client.tsx.`
   );
@@ -41,7 +41,7 @@ export function clientImportError(file: string, importer: string | undefined): s
 /** The message a build fails with when the browser build imports a server-only module. */
 export function serverImportError(file: string, importer: string | undefined): string {
   const from = importer === undefined ? "" : ` from ${importer}`;
-  return `solidgo: the browser build imports the server-only module ${file}${from}. Import only its types with import type, or move the shared code to a module without .server.`;
+  return `solidgo[SG102]: the browser build imports the server-only module ${file}${from}. Import only its types with import type, or move the shared code to a module without .server.`;
 }
 
 const MARKER = "__solidgo_client_module:";

@@ -21,7 +21,9 @@
     "directory": "packages/router"
   },
   "files": [
-    "dist"
+    "dist",
+    "skills",
+    "ERRORS.md"
   ],
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -69,7 +71,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsdown && tsc -p tsconfig.build.json",
+    "build": "tsdown && tsc -p tsconfig.build.json && bun scripts/copy-agent-docs.ts",
     "typecheck": "tsc -p tsconfig.json",
     "check:package": "publint --strict --pack npm && attw --pack . --profile esm-only",
     "size": "size-limit"

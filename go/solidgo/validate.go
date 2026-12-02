@@ -14,11 +14,11 @@ import (
 
 // Errors from the validators in this file. Test with errors.Is.
 var (
-	ErrBadPath        = errors.New("solidgo: bad path")
-	ErrBadRedirect    = errors.New("solidgo: unsafe redirect")
-	ErrBodyTooLarge   = errors.New("solidgo: body too large")
-	ErrJSONTooDeep    = errors.New("solidgo: JSON nested too deeply")
-	ErrTooManyViews   = errors.New("solidgo: too many views")
+	ErrBadPath        = errors.New("solidgo[SG901]: bad path")
+	ErrBadRedirect    = errors.New("solidgo[SG902]: unsafe redirect")
+	ErrBodyTooLarge   = errors.New("solidgo[SG903]: body too large")
+	ErrJSONTooDeep    = errors.New("solidgo[SG904]: JSON nested too deeply")
+	ErrTooManyViews   = errors.New("solidgo[SG905]: too many views")
 	errTrailingTokens = errors.New("trailing data after JSON value")
 )
 

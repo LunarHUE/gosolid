@@ -81,7 +81,7 @@ declare const requestAnimationFrame: ((fn: () => void) => number) | undefined;
 declare const cancelAnimationFrame: (id: number) => void;
 
 function globalWindow(): ScrollWindow {
-  if (typeof window === "undefined") throw new Error("solidgo: scrolling needs a window");
+  if (typeof window === "undefined") throw new Error("solidgo[SG504]: scrolling needs a window");
   return window;
 }
 

@@ -208,11 +208,11 @@ func New(opts ...Option) (*App, error) {
 	if a.dev == nil && a.dist != nil {
 		web, err := distRoot(a.dist)
 		if err != nil {
-			return nil, fmt.Errorf("solidgo: WithDist: %w", err)
+			return nil, fmt.Errorf("solidgo[SG801]: WithDist: %w", err)
 		}
 		m, err := loadMatcher(web)
 		if err != nil {
-			return nil, fmt.Errorf("solidgo: %w", err)
+			return nil, fmt.Errorf("solidgo[SG802]: %w", err)
 		}
 		a.webFS = web
 		a.routes.Store(m)
@@ -225,7 +225,7 @@ func New(opts ...Option) (*App, error) {
 		case a.webFS != nil:
 			id, err := hashBuild(a.webFS)
 			if err != nil {
-				return nil, fmt.Errorf("solidgo: build ID: %w", err)
+				return nil, fmt.Errorf("solidgo[SG803]: build ID: %w", err)
 			}
 			a.buildID = id
 		}
@@ -281,18 +281,18 @@ func (a *App) setupLogger() {
 // buildRuntime runs the factory on the build's ssr.js.
 func (a *App) buildRuntime() error {
 	if a.webFS == nil {
-		return errors.New("solidgo: WithRuntimeFactory needs a build: set WithDist, or WithDevProxy in dev")
+		return errors.New("solidgo[SG804]: WithRuntimeFactory needs a build: set WithDist, or WithDevProxy in dev")
 	}
 	bundle, err := fs.ReadFile(a.webFS, SSRFile)
 	if err != nil {
-		return fmt.Errorf("solidgo: reading the SSR bundle (run vite build, or set WithDevProxy in dev): %w", err)
+		return fmt.Errorf("solidgo[SG805]: reading the SSR bundle (run vite build, or set WithDevProxy in dev): %w", err)
 	}
 	rt, err := a.factory(RuntimeConfig{Bundle: bundle, Logger: a.logger})
 	if err != nil {
-		return fmt.Errorf("solidgo: building the runtime: %w", err)
+		return fmt.Errorf("solidgo[SG806]: building the runtime: %w", err)
 	}
 	if rt == nil {
-		return errors.New("solidgo: the runtime factory returned no runtime")
+		return errors.New("solidgo[SG807]: the runtime factory returned no runtime")
 	}
 	a.rt.Store(&runtimeSlot{rt: rt, owned: true})
 	return nil
@@ -430,17 +430,17 @@ func loadMatcher(webFS fs.FS) (*Matcher, error) {
 // the same way [http.ServeMux.Handle] does.
 func (a *App) Handle(name string, e Endpoint) {
 	if e == nil {
-		panic(fmt.Sprintf("solidgo: nil endpoint for %q", name))
+		panic(fmt.Sprintf("solidgo[SG701]: nil endpoint for %q", name))
 	}
 	if !validName(name) {
-		panic(fmt.Sprintf("solidgo: invalid capability name %q", name))
+		panic(fmt.Sprintf("solidgo[SG702]: invalid capability name %q", name))
 	}
 	entry := e.endpoint()
 	entry.info.Name = name
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if _, dup := a.caps[name]; dup {
-		panic(fmt.Sprintf("solidgo: capability %q registered twice", name))
+		panic(fmt.Sprintf("solidgo[SG703]: capability %q registered twice", name))
 	}
 	a.caps[name] = entry
 }
@@ -454,17 +454,17 @@ func (a *App) Handle(name string, e Endpoint) {
 // Use panics if name is invalid or already registered.
 func (a *App) Use(name string, m Interceptor) {
 	if m == nil {
-		panic(fmt.Sprintf("solidgo: nil middleware for %q", name))
+		panic(fmt.Sprintf("solidgo[SG704]: nil middleware for %q", name))
 	}
 	if !validName(name) {
-		panic(fmt.Sprintf("solidgo: invalid middleware name %q", name))
+		panic(fmt.Sprintf("solidgo[SG705]: invalid middleware name %q", name))
 	}
 	entry := m.interceptor()
 	entry.info.Name = name
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if _, dup := a.middlewares[name]; dup {
-		panic(fmt.Sprintf("solidgo: middleware %q registered twice", name))
+		panic(fmt.Sprintf("solidgo[SG706]: middleware %q registered twice", name))
 	}
 	a.middlewares[name] = entry
 }

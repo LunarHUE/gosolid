@@ -72,7 +72,7 @@ function toJson(value: unknown, where: string, params?: readonly string[]): Json
   if (value === null || typeof value === "string" || typeof value === "boolean") return value;
   if (typeof value === "number") {
     if (Number.isFinite(value)) return value;
-    throw new Error(`solidgo: ${where} is ${value}, which JSON can't hold.`);
+    throw new Error(`solidgo[SG301]: ${where} is ${value}, which JSON can't hold.`);
   }
   if (Array.isArray(value)) return value.map((item: unknown, i) => toJson(item, `${where}[${i}]`, params));
   if (isRecord(value)) {
@@ -81,27 +81,27 @@ function toJson(value: unknown, where: string, params?: readonly string[]): Json
     if (params !== undefined && keys.length === 1 && typeof ref === "string") {
       if (!params.includes(ref)) {
         const has = params.length === 0 ? "no params" : `the params ${params.join(", ")}`;
-        throw new Error(`solidgo: ${where} refers to the param "${ref}", but the route has ${has}.`);
+        throw new Error(`solidgo[SG302]: ${where} refers to the param "${ref}", but the route has ${has}.`);
       }
       return { $param: ref };
     }
     const query = value.$search;
     if (params !== undefined && keys.length === 1 && typeof query === "string") {
-      if (query === "") throw new Error(`solidgo: ${where} reads a search param with an empty name.`);
+      if (query === "") throw new Error(`solidgo[SG303]: ${where} reads a search param with an empty name.`);
       return { $search: query };
     }
     // fromEntries defines keys as own properties, so "__proto__" stays a plain key.
     return Object.fromEntries(keys.map((key) => [key, toJson(value[key], `${where}.${key}`, params)]));
   }
   const kind = value === undefined ? "undefined" : typeof value === "object" ? "an object that isn't plain" : `a ${typeof value}`;
-  throw new Error(`solidgo: ${where} is ${kind}, which JSON can't hold.`);
+  throw new Error(`solidgo[SG301]: ${where} is ${kind}, which JSON can't hold.`);
 }
 
 function readMeta(module: string, meta: unknown, into: Map<string, JsonValue>): void {
   if (meta === undefined) return;
-  if (!isRecord(meta)) throw new Error(`solidgo: ${module}: export meta must be a plain object.`);
+  if (!isRecord(meta)) throw new Error(`solidgo[SG304]: ${module}: export meta must be a plain object.`);
   for (const [name, rule] of Object.entries(meta)) {
-    if (!validName.test(name)) throw new Error(`solidgo: ${module}: meta key "${name}" is not a valid middleware name.`);
+    if (!validName.test(name)) throw new Error(`solidgo[SG305]: ${module}: meta key "${name}" is not a valid middleware name.`);
     into.set(name, toJson(rule, `${module}: meta.${name}`));
   }
 }
@@ -110,16 +110,16 @@ function readMeta(module: string, meta: unknown, into: Map<string, JsonValue>): 
 // for the layout at index i.
 function readData(module: string, data: unknown, params: readonly string[], prefix = ""): [string, DataDescriptor][] {
   if (data === undefined) return [];
-  if (!isRecord(data)) throw new Error(`solidgo: ${module}: export data must be a plain object.`);
+  if (!isRecord(data)) throw new Error(`solidgo[SG306]: ${module}: export data must be a plain object.`);
   return Object.entries(data).map(([key, descriptor]): [string, DataDescriptor] => {
     const where = `${module}: data.${key}`;
-    if (key === "") throw new Error(`solidgo: ${module}: data has an empty key.`);
-    if (key.startsWith("$")) throw new Error(`solidgo: ${where}: keys starting with "$" are reserved.`);
+    if (key === "") throw new Error(`solidgo[SG307]: ${module}: data has an empty key.`);
+    if (key.startsWith("$")) throw new Error(`solidgo[SG308]: ${where}: keys starting with "$" are reserved.`);
     if (!isRecord(descriptor) || typeof descriptor.capability !== "string" || !isRecord(descriptor.input)) {
-      throw new Error(`solidgo: ${where} must be { capability, input }, as cap() returns.`);
+      throw new Error(`solidgo[SG309]: ${where} must be { capability, input }, as cap() returns.`);
     }
     if (!validName.test(descriptor.capability)) {
-      throw new Error(`solidgo: ${where}: "${descriptor.capability}" is not a valid capability name.`);
+      throw new Error(`solidgo[SG310]: ${where}: "${descriptor.capability}" is not a valid capability name.`);
     }
     const input = Object.entries(descriptor.input).map(([field, value]) => [field, toJson(value, `${where}.input.${field}`, params)] as const);
     return [prefix + key, { capability: descriptor.capability, input: Object.fromEntries(input) }];

@@ -13,9 +13,9 @@ import (
 
 // Errors returned by [App.Call] and [App.RunMiddleware]. Test with errors.Is.
 var (
-	ErrUnknownCapability = errors.New("solidgo: unknown capability")
-	ErrUnknownMiddleware = errors.New("solidgo: unknown middleware")
-	ErrBadInput          = errors.New("solidgo: bad input")
+	ErrUnknownCapability = errors.New("solidgo[SG814]: unknown capability")
+	ErrUnknownMiddleware = errors.New("solidgo[SG815]: unknown middleware")
+	ErrBadInput          = errors.New("solidgo[SG907]: bad input")
 )
 
 // Kind says how a capability was registered. Codegen uses it to pick the
@@ -80,7 +80,7 @@ type Loader[In, Out any] struct {
 // NewLoader returns a loader that calls fn. It panics if fn is nil.
 func NewLoader[In, Out any](fn func(ctx context.Context, in In) (Out, error)) *Loader[In, Out] {
 	if fn == nil {
-		panic("solidgo: NewLoader: nil function")
+		panic("solidgo[SG707]: NewLoader: nil function")
 	}
 	return &Loader[In, Out]{fn: fn}
 }
@@ -89,14 +89,14 @@ func NewLoader[In, Out any](fn func(ctx context.Context, in In) (Out, error)) *L
 // struct{}, so the route passes {} or nothing.
 func NewLoaderNoInput[Out any](fn func(ctx context.Context) (Out, error)) *Loader[struct{}, Out] {
 	if fn == nil {
-		panic("solidgo: NewLoaderNoInput: nil function")
+		panic("solidgo[SG707]: NewLoaderNoInput: nil function")
 	}
 	return &Loader[struct{}, Out]{fn: func(ctx context.Context, _ struct{}) (Out, error) { return fn(ctx) }}
 }
 
 func (l *Loader[In, Out]) endpoint() capEntry {
 	if l == nil || l.fn == nil {
-		panic("solidgo: nil Loader")
+		panic("solidgo[SG708]: nil Loader")
 	}
 	return newCapEntry(KindLoader, l.fn)
 }
@@ -111,14 +111,14 @@ type Capability[In any] struct {
 // NewCapability returns a capability that calls fn. It panics if fn is nil.
 func NewCapability[In any](fn func(ctx context.Context, in In) (json.RawMessage, error)) *Capability[In] {
 	if fn == nil {
-		panic("solidgo: NewCapability: nil function")
+		panic("solidgo[SG707]: NewCapability: nil function")
 	}
 	return &Capability[In]{fn: fn}
 }
 
 func (c *Capability[In]) endpoint() capEntry {
 	if c == nil || c.fn == nil {
-		panic("solidgo: nil Capability")
+		panic("solidgo[SG708]: nil Capability")
 	}
 	return newCapEntry(KindCapability, c.fn)
 }
@@ -180,7 +180,7 @@ type Middleware[R, C any] struct {
 // panics if fn is nil.
 func NewMiddleware[R, C any](fn func(ctx context.Context, r *http.Request, rule R) (C, error)) *Middleware[R, C] {
 	if fn == nil {
-		panic("solidgo: NewMiddleware: nil function")
+		panic("solidgo[SG707]: NewMiddleware: nil function")
 	}
 	return &Middleware[R, C]{fn: fn}
 }
@@ -194,7 +194,7 @@ func (m *Middleware[R, C]) FromContext(ctx context.Context) (C, bool) {
 
 func (m *Middleware[R, C]) interceptor() mwEntry {
 	if m == nil || m.fn == nil {
-		panic("solidgo: nil Middleware")
+		panic("solidgo[SG708]: nil Middleware")
 	}
 	return mwEntry{
 		info: MiddlewareInfo{
@@ -209,7 +209,7 @@ func (m *Middleware[R, C]) interceptor() mwEntry {
 			}
 			c, err := m.fn(ctx, r, rule)
 			if err != nil {
-				return nil, fmt.Errorf("solidgo: middleware %q: %w", name, checkControlError(err))
+				return nil, fmt.Errorf("solidgo[SG817]: middleware %q: %w", name, checkControlError(err))
 			}
 			return c, nil
 		},

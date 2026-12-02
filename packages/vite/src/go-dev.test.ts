@@ -243,7 +243,7 @@ describe("createGoDev", () => {
     log.length = 0;
     dev.trigger();
     await dev.idle();
-    expect(log.slice(-2)).toEqual(["error   go    ✗ build failed (exit 1)\n./main.go:3:2: undefined: foo", "info   go    ○ the previous server keeps running"]);
+    expect(log.slice(-2)).toEqual(["error   go    ✗ solidgo[SG409]: build failed (exit 1)\n./main.go:3:2: undefined: foo", "info   go    ○ the previous server keeps running"]);
     expect(started).toHaveLength(1);
     expect(started[0]?.stopped).toBe(false);
 
@@ -260,7 +260,7 @@ describe("createGoDev", () => {
     dev.trigger();
     await dev.idle();
     started[0]?.exit(2);
-    await vi.waitFor(() => expect(log).toContain("error   go    ✗ server exited with code 2, waiting for a change"));
+    await vi.waitFor(() => expect(log).toContain("error   go    ✗ solidgo[SG410]: server exited with code 2, waiting for a change"));
     await dev.close();
   });
 
@@ -331,7 +331,7 @@ describe("installGoDev", () => {
     const { deps, log } = fakeDeps();
     const server = await createServer({ root: dir, configFile: false, logLevel: "silent", server: { middlewareMode: true, ws: false } });
     installGoDev(server, resolveGoOptions(dir, {}, {}), deps);
-    expect(log).toEqual(["error   go    ✗ the go option needs Vite's own HTTP server, so it does nothing in middleware mode"]);
+    expect(log).toEqual(["error   go    ✗ solidgo[SG412]: the go option needs Vite's own HTTP server, so it does nothing in middleware mode"]);
     await server.close();
   });
 });

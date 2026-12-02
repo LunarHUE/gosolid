@@ -28,13 +28,13 @@ export type DataLoadErrorCode =
   /** The server sent a line that isn't a valid frame. */
   | "bad_frame";
 
-/** The error a DataRead reports. `message` is safe to show. */
+/** The error a DataRead reports. `message` is safe to show and starts with `solidgo[SG601]:`; `code` says what failed. */
 export class DataLoadError extends Error {
   override readonly name = "DataLoadError";
   readonly code: DataLoadErrorCode;
 
   constructor(code: DataLoadErrorCode, message?: string) {
-    super(message ?? code);
+    super(`solidgo[SG601]: ${message ?? code}`);
     this.code = code;
   }
 }
@@ -139,7 +139,7 @@ export function hardNavigate(path: string): void {
 }
 
 function globalFetch(url: string, init: DataFetchInit): Promise<DataResponse> {
-  return typeof fetch === "function" ? fetch(url, init) : Promise.reject(new Error("solidgo: no global fetch"));
+  return typeof fetch === "function" ? fetch(url, init) : Promise.reject(new Error("solidgo[SG603]: no global fetch"));
 }
 
 /** Creates a client that loads `/_data` streams into reactive reads. */

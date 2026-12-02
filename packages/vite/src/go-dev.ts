@@ -205,9 +205,9 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
       const result = await deps.run(cmd);
       if (result.code === 0) return result;
       const output = result.output.trimEnd();
-      deps.error(line("✗", `${name} failed (exit ${result.code})`) + (output === "" ? "" : `\n${output}`));
+      deps.error(line("✗", `solidgo[SG409]: ${name} failed (exit ${result.code})`) + (output === "" ? "" : `\n${output}`));
     } catch (error) {
-      deps.error(line("✗", `${name} failed: ${error instanceof Error ? error.message : String(error)}`));
+      deps.error(line("✗", `solidgo[SG409]: ${name} failed: ${error instanceof Error ? error.message : String(error)}`));
     }
     return undefined;
   };
@@ -276,7 +276,7 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
     void started.exited.then((code) => {
       if (server === started) {
         server = undefined;
-        deps.error(line("✗", `server exited with code ${code ?? "null"}, waiting for a change`));
+        deps.error(line("✗", `solidgo[SG410]: server exited with code ${code ?? "null"}, waiting for a change`));
       }
     });
     return 0;
@@ -366,7 +366,7 @@ export function nodeGoDeps(log: Pick<GoDevDeps, Level>, render?: (line: string) 
       forwardLines(child.stderr, show);
       const exited = new Promise<number | null>((done) => {
         child.on("error", (err) => {
-          log.error(formatEvent("go", "✗", `starting the server failed: ${err.message}`, options));
+          log.error(formatEvent("go", "✗", `solidgo[SG411]: starting the server failed: ${err.message}`, options));
           done(null);
         });
         child.on("exit", (code) => done(code));
@@ -425,7 +425,7 @@ export function installGoDev(
     );
   const http = server.httpServer;
   if (http === null) {
-    used.error(formatEvent("go", "✗", "the go option needs Vite's own HTTP server, so it does nothing in middleware mode", log));
+    used.error(formatEvent("go", "✗", "solidgo[SG412]: the go option needs Vite's own HTTP server, so it does nothing in middleware mode", log));
     return;
   }
   let dev: GoDev | undefined;

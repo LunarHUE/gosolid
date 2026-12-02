@@ -602,7 +602,7 @@ describe("generated route tables", () => {
         container,
       );
       await settle();
-      expect(container.textContent).toBe(`machine caught down at {"id":"m1"}`);
+      expect(container.textContent).toBe(`machine caught solidgo[SG601]: down at {"id":"m1"}`);
       expect(fetch).toHaveBeenCalledTimes(1);
       fail = false;
       reset?.();

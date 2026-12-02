@@ -30,7 +30,7 @@ type ChainResult struct {
 func (a *App) AllowClientMeta(keys ...string) {
 	for _, k := range keys {
 		if !validName(k) {
-			panic(fmt.Sprintf("solidgo: invalid meta key %q", k))
+			panic(fmt.Sprintf("solidgo[SG709]: invalid meta key %q", k))
 		}
 	}
 	a.mu.Lock()

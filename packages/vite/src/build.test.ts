@@ -205,7 +205,7 @@ describe("client/server boundaries", () => {
       "src/entry-client.ts": `console.log("client");\n`,
     });
     await expect(build(dir)).rejects.toThrow(
-      "solidgo: the server bundle imports the browser-only module src/widget.client.ts from src/entry-server.ts. Load it with clientOnly",
+      "solidgo[SG101]: the server bundle imports the browser-only module src/widget.client.ts from src/entry-server.ts. Load it with clientOnly",
     );
   });
 
@@ -215,7 +215,7 @@ describe("client/server boundaries", () => {
       "src/entry-server.ts": render(`() => "ok"`),
       "src/entry-client.ts": `import { secret } from "./db.server";\nconsole.log(secret);\n`,
     });
-    await expect(build(dir)).rejects.toThrow("solidgo: the browser build imports the server-only module src/db.server.ts from src/entry-client.ts.");
+    await expect(build(dir)).rejects.toThrow("solidgo[SG102]: the browser build imports the server-only module src/db.server.ts from src/entry-client.ts.");
   });
 
   it("fails when the browser build imports src/root.tsx", async () => {
@@ -224,7 +224,7 @@ describe("client/server boundaries", () => {
       "src/entry-server.ts": render(`() => "ok"`),
       "src/entry-client.ts": `import Root from "./root";\nconsole.log(Root);\n`,
     });
-    await expect(build(dir)).rejects.toThrow("solidgo: the browser build imports the server-only module src/root.tsx from src/entry-client.ts.");
+    await expect(build(dir)).rejects.toThrow("solidgo[SG102]: the browser build imports the server-only module src/root.tsx from src/entry-client.ts.");
   });
 
   it("lets import type cross either way", async () => {
@@ -262,7 +262,7 @@ describe("client/server boundaries", () => {
       "src/entry-server.ts": render(`async () => (await import("./widget.client.ts")).name`),
       "src/entry-client.ts": `console.log("client");\n`,
     });
-    await expect(build(dir)).rejects.toThrow("solidgo: the server bundle imports the browser-only module src/widget.client.ts.");
+    await expect(build(dir)).rejects.toThrow("solidgo[SG101]: the server bundle imports the browser-only module src/widget.client.ts.");
   });
 
   it("keeps a clientOnly() loader's module out of ssr.js", async () => {

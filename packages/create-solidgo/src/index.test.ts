@@ -110,6 +110,7 @@ const get = (map: ReadonlyMap<string, string>, path: string): string => {
 
 const baseFiles = [
   ".gitignore",
+  "AGENTS.md",
   "README.md",
   "app.go",
   "dist/.gitkeep",
@@ -127,6 +128,7 @@ const baseFiles = [
 
 const monorepoFiles = [
   ".gitignore",
+  "AGENTS.md",
   "README.md",
   "apps/web/app.go",
   "apps/web/dist/.gitkeep",

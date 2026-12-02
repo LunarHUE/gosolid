@@ -252,7 +252,7 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
       const found = id.startsWith("node:") ? null : await this.resolve(id, importer, { skipSelf: true });
       if (found !== null && !found.external) return found;
       const from = importer === undefined ? "" : ` from ${relative(root, importer)}`;
-      return this.error(`solidgo: the server bundle imports the Node built-in "${id}"${from}, which QuickJS doesn't have.`);
+      return this.error(`solidgo[SG103]: the server bundle imports the Node built-in "${id}"${from}, which QuickJS doesn't have.`);
     },
     load(id) {
       if (id === devConsoleId) return devConsole === false ? undefined : devConsoleModule(devConsole);

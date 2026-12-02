@@ -147,6 +147,15 @@ command, `solidgo gen`, which writes `src/capabilities.gen.ts` from the
 package's registrations. It takes `--dir`, `--pkg`, `--out` and `--watch`, and
 reads no config file.
 
+## For AI agents
+
+`@lunarhue/solidgo` ships an [Agent Skill](https://agentskills.io) and the error catalog, so a coding agent in your app can read them from `node_modules`:
+
+- `node_modules/@lunarhue/solidgo/skills/solidgo/SKILL.md` says how the pieces fit and where each source of truth lives.
+- `node_modules/@lunarhue/solidgo/ERRORS.md` explains every `solidgo[SGnnn]:` error code, with its cause, fix and source file.
+
+Apps from `create-solidgo` have an `AGENTS.md` that points at both. To install the skill into an agent's skill folder instead, run `npx skills add LunarHUE/solidgo`.
+
 ## Examples
 
 | Example | What it shows |
@@ -174,6 +183,8 @@ examples/    Example apps, each with its own go.mod
 e2e/         Playwright suite against compiled Go binaries
 scripts/     Repo tooling (pack, consumer types, docs-only, changeset check)
 docs/        Design docs
+skills/      Agent Skill shipped in @lunarhue/solidgo
+ERRORS.md    The solidgo[SGnnn] error catalog, also shipped in @lunarhue/solidgo
 ```
 
 ## Repo scripts
@@ -187,6 +198,8 @@ scripts from the repo root with `bun run <script>`:
 - `build` writes ESM and `.d.ts` files to each package's `dist`.
 - `check:package` runs `publint` and `arethetypeswrong` on each packed
   package. Needs `build`.
+- `check:skills` checks that every `SGnnn` code in source has an entry in
+  `ERRORS.md` and the other way round, and validates `skills/*/SKILL.md`.
 - `check:consumer-types` typechecks the packed packages from a consumer's
   point of view. Needs `build`.
 - `size` checks each entry against its `size-limit`. Needs `build`.

@@ -154,7 +154,7 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
       case "/__solidgo/ssr.js":
         if (!read) break;
         if (!options.ssrEntry.startsWith("virtual:") && !existsSync(resolve(root, options.ssrEntry))) {
-          sendJson(res, 404, { error: `solidgo: there is no server entry at ${options.ssrEntry}. Create it, or set ssrEntry in solidgo().` });
+          sendJson(res, 404, { error: `solidgo[SG406]: there is no server entry at ${options.ssrEntry}. Create it, or set ssrEntry in solidgo().` });
           return true;
         }
         await serve(req, res, "ssr", "text/javascript; charset=utf-8", options.bundle);
@@ -169,7 +169,7 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
         return false;
     }
     res.setHeader("Allow", path === "/__solidgo/server-ready" ? "POST" : "GET, HEAD");
-    sendJson(res, 405, { error: `solidgo: ${path} doesn't take ${req.method ?? "this method"}.` });
+    sendJson(res, 405, { error: `solidgo[SG407]: ${path} doesn't take ${req.method ?? "this method"}.` });
     return true;
   };
 
@@ -428,9 +428,9 @@ export function createCodegenRunner(options: CodegenRunnerOptions): CodegenRunne
     }
     running = run(options.command, options.cwd).then(
       (code) => {
-        if (code !== 0) options.onError?.(`solidgo: "${options.command}" exited with code ${code}.`);
+        if (code !== 0) options.onError?.(`solidgo[SG408]: "${options.command}" exited with code ${code}.`);
       },
-      (error: unknown) => options.onError?.(`solidgo: "${options.command}" failed: ${errorMessage(error)}`),
+      (error: unknown) => options.onError?.(`solidgo[SG408]: "${options.command}" failed: ${errorMessage(error)}`),
     );
     void running.then(() => {
       running = undefined;

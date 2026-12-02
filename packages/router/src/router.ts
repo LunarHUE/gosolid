@@ -547,7 +547,7 @@ function searchObject(search: string): Record<string, string | string[]> {
 // Runs a Standard Schema synchronously.
 function validate(schema: StandardSchemaV1, value: unknown): StandardSchemaV1.Result<unknown> {
   const result = schema["~standard"].validate(value);
-  if (result instanceof Promise) throw new TypeError("solidgo: search schema must be sync");
+  if (result instanceof Promise) throw new TypeError("solidgo[SG508]: search schema must be sync");
   return result;
 }
 
@@ -649,7 +649,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const router = useRouter() as InternalRouter;
   const given = untrack(() => props.history) ?? router.history;
-  if (given === undefined) throw new Error("solidgo: <RouterView> needs a history");
+  if (given === undefined) throw new Error("solidgo[SG509]: <RouterView> needs a history");
   const history: RouterHistory = given;
   const name = untrack(() => props.name) ?? "page";
   let navId = 0;
@@ -1041,7 +1041,7 @@ export type Navigate = <const Route extends RouteId>(route: Route, ...args: Href
 
 function targetView(router: Router, nearest: ViewHandle | null, name: string | undefined): ViewHandle {
   const view = name === undefined ? (nearest ?? router.view()) : router.view(name);
-  if (view === undefined) throw new Error(`solidgo: no <RouterView>${name === undefined ? "" : ` named ${name}`} to navigate`);
+  if (view === undefined) throw new Error(`solidgo[SG510]: no <RouterView>${name === undefined ? "" : ` named ${name}`} to navigate`);
   return view;
 }
 

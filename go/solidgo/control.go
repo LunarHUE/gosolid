@@ -7,7 +7,7 @@ import (
 )
 
 // ErrBadStatus is returned by [Status] for a code outside 400–599.
-var ErrBadStatus = errors.New("solidgo: bad status code")
+var ErrBadStatus = errors.New("solidgo[SG906]: bad status code")
 
 // RedirectError stops a request and sends the client to Location with 302
 // Found (or a redirect control frame on /_data). Make one with [Redirect]

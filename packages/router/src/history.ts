@@ -107,7 +107,7 @@ export interface HistoryWindow {
 declare const window: HistoryWindow | undefined;
 
 function globalWindow(): HistoryWindow {
-  if (typeof window === "undefined") throw new Error("solidgo: createBrowserHistory needs a window");
+  if (typeof window === "undefined") throw new Error("solidgo[SG501]: createBrowserHistory needs a window");
   return window;
 }
 
@@ -229,7 +229,7 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
   function target(to: string, idx: number, state: unknown): HistoryLocation {
     const url = new URL(to, win.location.href);
     if (url.origin !== win.location.origin) {
-      throw new Error(`solidgo: ${url.origin} is another origin`);
+      throw new Error(`solidgo[SG502]: ${url.origin} is another origin`);
     }
     return { pathname: url.pathname, search: url.search, hash: url.hash, state, idx };
   }
@@ -337,7 +337,7 @@ export function createMemoryHistory(initialEntries: readonly string[] = ["/"]): 
 
   function at(i: number): HistoryLocation {
     const entry = entries[i];
-    if (entry === undefined) throw new Error(`solidgo: no history entry ${i}`);
+    if (entry === undefined) throw new Error(`solidgo[SG503]: no history entry ${i}`);
     return entry;
   }
 

@@ -15,11 +15,11 @@ import (
 // reports it by returning an error that wraps ErrRuntimeBusy or that has a
 // Busy() bool method returning true, so engines don't have to import this
 // package's errors.
-var ErrRuntimeBusy = errors.New("solidgo: runtime busy")
+var ErrRuntimeBusy = errors.New("solidgo[SG811]: runtime busy")
 
 // ErrUndeclaredCapability means the runtime asked for a capability that no
 // rendered route declares in its data. Test with errors.Is.
-var ErrUndeclaredCapability = errors.New("solidgo: capability not declared by the route")
+var ErrUndeclaredCapability = errors.New("solidgo[SG812]: capability not declared by the route")
 
 // isBusy reports whether err says the runtime was out of engines.
 func isBusy(err error) bool {
@@ -114,7 +114,7 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	rt, release := a.acquireRuntime()
 	defer release()
 	if rt == nil {
-		http.Error(w, "solidgo: no runtime configured", http.StatusServiceUnavailable)
+		http.Error(w, "solidgo[SG813]: no runtime configured", http.StatusServiceUnavailable)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
