@@ -43,9 +43,9 @@ import {
   type InferData,
   type InferSearch,
   type RouteManifest,
-} from "@lunarhue/solidgo";
-import { hydrateApp } from "@lunarhue/solidgo/client";
-import { createDataClient, DataStreamError, withChunkSkewFallback } from "@lunarhue/solidgo/data";
+} from "@lunarhue/gosolid";
+import { hydrateApp } from "@lunarhue/gosolid/client";
+import { createDataClient, DataStreamError, withChunkSkewFallback } from "@lunarhue/gosolid/data";
 import {
   createMemoryHistory,
   createSharedDataCache,
@@ -66,15 +66,15 @@ import {
   type PreloadMode,
   type HeadDescriptor,
   type ViewStatusProps,
-} from "@lunarhue/solidgo/router";
-import { createServerEntry, Head, Outlet, Scripts, type ClientAssets, type RenderRequest } from "@lunarhue/solidgo/server";
+} from "@lunarhue/gosolid/router";
+import { createServerEntry, Head, Outlet, Scripts, type ClientAssets, type RenderRequest } from "@lunarhue/gosolid/server";
 
 export interface Machine {
   readonly id: string;
   readonly hostname: string;
 }
 
-declare module "@lunarhue/solidgo" {
+declare module "@lunarhue/gosolid" {
   interface ServerCapabilities {
     "machine.get": { input: { id: string }; output: Machine };
   }
@@ -161,10 +161,10 @@ export const useGo = () => {
 // Shaped like an app's vite.config.ts, which installs vite beside the plugin.
 const viteConsumer = `
 import { defineConfig } from "vite";
-import { resolveOptions, solidgo, type SolidGoPluginOptions } from "@lunarhue/solidgo-vite";
+import { resolveOptions, gosolid, type GoSolidPluginOptions } from "@lunarhue/gosolid-vite";
 
-const options: SolidGoPluginOptions = { routesDir: "src/routes" };
-export const plugin = solidgo(options);
+const options: GoSolidPluginOptions = { routesDir: "src/routes" };
+export const plugin = gosolid(options);
 export const resolved = resolveOptions(options);
 export default defineConfig({ plugins: [plugin] });
 `;
@@ -176,7 +176,7 @@ const consumers: readonly Consumer[] = [
   { name: "vite", source: viteConsumer, installs: ["vite"] },
 ];
 
-const packageName: Readonly<Record<Package, string>> = { router: "@lunarhue/solidgo", vite: "@lunarhue/solidgo-vite" };
+const packageName: Readonly<Record<Package, string>> = { router: "@lunarhue/gosolid", vite: "@lunarhue/gosolid-vite" };
 const peers: Readonly<Record<Package, readonly string[]>> = {
   router: ["solid-js", "@solidjs/web"],
   vite: ["vite"],
@@ -242,7 +242,7 @@ function run(cwd: string, project: string): string | undefined {
 
 let failed = false;
 for (const { name, source, installs, deps = [] } of consumers) {
-  const dir = mkdtempSync(join(tmpdir(), "solidgo-consumer-"));
+  const dir = mkdtempSync(join(tmpdir(), "gosolid-consumer-"));
   try {
     install(dir, installs, deps);
     writeFileSync(join(dir, "package.json"), JSON.stringify({ type: "module" }));

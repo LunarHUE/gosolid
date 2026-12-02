@@ -7,7 +7,7 @@ import { codegenWatch, createCodegenRunner, type CodegenRunner } from "./dev.js"
 import { formatDone, formatEvent, formatGoLine, formatMs, resolveLogOptions, type LogMark, type ResolvedLogOptions } from "./logger.js";
 
 /** How the dev server builds, runs and restarts the Go server. */
-export interface SolidGoGoOptions {
+export interface GoGoSolidOptions {
   /** The Go module directory, relative to the Vite root. Defaults to `.`. */
   readonly dir?: string;
   /** The package to build, relative to `dir`. Defaults to `.`. */
@@ -29,13 +29,13 @@ export interface SolidGoGoOptions {
   /**
    * The URL of a Go server you run yourself, under Delve or `air` for
    * example. The plugin then proxies to it and runs codegen, but doesn't
-   * build or start Go. The `SOLIDGO_GO_SERVER` environment variable sets the
+   * build or start Go. The `GOSOLID_GO_SERVER` environment variable sets the
    * same thing and wins over this.
    */
   readonly external?: string;
   /**
-   * Codegen before each build. `true`, the default, runs `solidgo gen` in
-   * `dir`, through `go run` when `solidgo` isn't on the `PATH`. A string is a
+   * Codegen before each build. `true`, the default, runs `gosolid gen` in
+   * `dir`, through `go run` when `gosolid` isn't on the `PATH`. A string is a
    * shell command run from the Vite root instead. `false` turns it off.
    */
   readonly gen?: boolean | string;
@@ -75,8 +75,8 @@ export interface GoDevDeps {
   readonly run: (cmd: GoCommand) => Promise<RunResult>;
   /** Starts the Go server. */
   readonly start: (cmd: GoCommand) => GoProcess;
-  /** Whether `solidgo` is on the `PATH`. */
-  readonly hasSolidgo: () => boolean;
+  /** Whether `gosolid` is on the `PATH`. */
+  readonly hasGosolid: () => boolean;
   readonly info: (message: string) => void;
   readonly warn: (message: string) => void;
   readonly error: (message: string) => void;
@@ -93,9 +93,9 @@ export interface ResolvedGoOptions {
   readonly gen: boolean | string;
 }
 
-/** Fills in the `go` defaults against the Vite root. `SOLIDGO_GO_SERVER` in `env` overrides `external`. */
-export function resolveGoOptions(root: string, options: SolidGoGoOptions = {}, env: NodeJS.ProcessEnv = process.env): ResolvedGoOptions {
-  const external = env.SOLIDGO_GO_SERVER || options.external;
+/** Fills in the `go` defaults against the Vite root. `GOSOLID_GO_SERVER` in `env` overrides `external`. */
+export function resolveGoOptions(root: string, options: GoGoSolidOptions = {}, env: NodeJS.ProcessEnv = process.env): ResolvedGoOptions {
+  const external = env.GOSOLID_GO_SERVER || options.external;
   return {
     dir: resolve(root, options.dir ?? "."),
     pkg: options.pkg ?? ".",
@@ -114,7 +114,7 @@ export function goTarget(go: ResolvedGoOptions): string {
   return go.external ?? withScheme(go.addr.startsWith(":") ? `127.0.0.1${go.addr}` : go.addr);
 }
 
-/** The `SOLIDGO_DEV` URL for a dev server bound to `address`. */
+/** The `GOSOLID_DEV` URL for a dev server bound to `address`. */
 export function devUrlFor(address: AddressInfo): string {
   const wildcard = address.address === "::" || address.address === "0.0.0.0";
   const host = wildcard ? "127.0.0.1" : address.family === "IPv6" ? `[${address.address}]` : address.address;
@@ -122,12 +122,12 @@ export function devUrlFor(address: AddressInfo): string {
 }
 
 /** The binary the supervisor builds, relative to `dir`. */
-export const SERVER_BINARY = join(".solidgo", "tmp", process.platform === "win32" ? "server.exe" : "server");
+export const SERVER_BINARY = join(".gosolid", "tmp", process.platform === "win32" ? "server.exe" : "server");
 
 /** How long the old server gets to exit after SIGTERM before it is killed, in milliseconds. */
 export const STOP_TIMEOUT = 5000;
 
-const ignoredDirs = new Set([".git", "node_modules", ".solidgo", "dist"]);
+const ignoredDirs = new Set([".git", "node_modules", ".gosolid", "dist"]);
 
 const pkgTarget = (pkg: string): string => {
   const slashed = pkg.split(sep).join("/");
@@ -140,7 +140,7 @@ export interface GoDevOptions {
   readonly go: ResolvedGoOptions;
   /** Where the Go server reaches Vite. */
   readonly devUrl: string;
-  /** Where `solidgo gen` writes, absolute. */
+  /** Where `gosolid gen` writes, absolute. */
   readonly genOut: string;
   /** How long to wait for more changes before rebuilding, in milliseconds. Defaults to 100. */
   readonly delay?: number;
@@ -166,7 +166,7 @@ export interface GoDev {
 
 /**
  * Keeps a freshly built Go server running beside the dev server. Each
- * trigger runs codegen, builds `.solidgo/tmp/server` and swaps the running
+ * trigger runs codegen, builds `.gosolid/tmp/server` and swaps the running
  * server for the new one. A failed build leaves the old server running. With
  * `external` set it only runs codegen.
  */
@@ -194,9 +194,9 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
     if (go.gen === false) return undefined;
     if (typeof go.gen === "string") return { command: go.gen, args: [], cwd: root, shell: true };
     const flags = ["gen", "--pkg", go.pkg, "--out", options.genOut];
-    return deps.hasSolidgo()
-      ? { command: "solidgo", args: flags, cwd: go.dir }
-      : { command: "go", args: ["run", "github.com/lunarhue/solidgo/go/cmd/solidgo", ...flags], cwd: go.dir };
+    return deps.hasGosolid()
+      ? { command: "gosolid", args: flags, cwd: go.dir }
+      : { command: "go", args: ["run", "github.com/lunarhue/gosolid/go/cmd/gosolid", ...flags], cwd: go.dir };
   };
 
   /** Runs cmd, and on failure logs a red header with its output below, untouched. */
@@ -205,9 +205,9 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
       const result = await deps.run(cmd);
       if (result.code === 0) return result;
       const output = result.output.trimEnd();
-      deps.error(line("✗", `solidgo[SG409]: ${name} failed (exit ${result.code})`) + (output === "" ? "" : `\n${output}`));
+      deps.error(line("✗", `gosolid[GS409]: ${name} failed (exit ${result.code})`) + (output === "" ? "" : `\n${output}`));
     } catch (error) {
-      deps.error(line("✗", `solidgo[SG409]: ${name} failed: ${error instanceof Error ? error.message : String(error)}`));
+      deps.error(line("✗", `gosolid[GS409]: ${name} failed: ${error instanceof Error ? error.message : String(error)}`));
     }
     return undefined;
   };
@@ -224,7 +224,7 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
       deps.info(formatDone("go", "codegen", ms, log) + (output === "" ? "" : `\n${output}`));
       return;
     }
-    // solidgo gen prints "unchanged <file>" or "wrote <file>".
+    // gosolid gen prints "unchanged <file>" or "wrote <file>".
     const unchanged = /^unchanged /m.test(result.output);
     deps.info(formatDone("go", unchanged ? "gen unchanged" : `gen ${relative(root, options.genOut)}`, ms, log));
   };
@@ -262,7 +262,7 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
       command: binary,
       args: go.args,
       cwd: go.dir,
-      env: { SOLIDGO_DEV: options.devUrl, SOLIDGO_LOG_FORMAT: "json" },
+      env: { GOSOLID_DEV: options.devUrl, GOSOLID_LOG_FORMAT: "json" },
     });
     server = started;
     const took = formatMs(performance.now() - began);
@@ -276,7 +276,7 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
     void started.exited.then((code) => {
       if (server === started) {
         server = undefined;
-        deps.error(line("✗", `solidgo[SG410]: server exited with code ${code ?? "null"}, waiting for a change`));
+        deps.error(line("✗", `gosolid[GS410]: server exited with code ${code ?? "null"}, waiting for a change`));
       }
     });
     return 0;
@@ -347,7 +347,7 @@ export function nodeGoDeps(log: Pick<GoDevDeps, Level>, render?: (line: string) 
     });
   return {
     ...log,
-    hasSolidgo: () => (process.env.PATH ?? "").split(delimiter).some((dir) => dir !== "" && existsSync(join(dir, process.platform === "win32" ? "solidgo.exe" : "solidgo"))),
+    hasGosolid: () => (process.env.PATH ?? "").split(delimiter).some((dir) => dir !== "" && existsSync(join(dir, process.platform === "win32" ? "gosolid.exe" : "gosolid"))),
     run: (cmd) =>
       new Promise((done, fail) => {
         const child = spawn(cmd.command, cmd.shell === true ? [] : [...cmd.args], { cwd: cmd.cwd, env: env(cmd), shell: cmd.shell === true, stdio: ["ignore", "pipe", "pipe"] });
@@ -366,7 +366,7 @@ export function nodeGoDeps(log: Pick<GoDevDeps, Level>, render?: (line: string) 
       forwardLines(child.stderr, show);
       const exited = new Promise<number | null>((done) => {
         child.on("error", (err) => {
-          log.error(formatEvent("go", "✗", `solidgo[SG411]: starting the server failed: ${err.message}`, options));
+          log.error(formatEvent("go", "✗", `gosolid[GS411]: starting the server failed: ${err.message}`, options));
           done(null);
         });
         child.on("exit", (code) => done(code));
@@ -399,7 +399,7 @@ export function nodeGoDeps(log: Pick<GoDevDeps, Level>, render?: (line: string) 
  * listening, rebuilds on watched changes, and stops the Go server when Vite
  * closes or the process gets SIGINT or SIGTERM. The Go server's JSON log
  * and the supervisor's own lines print through Vite's logger, without its
- * timestamp, formatted with `log`. `solidgo gen` writes capabilities.gen.ts
+ * timestamp, formatted with `log`. `gosolid gen` writes capabilities.gen.ts
  * into `appDir`, the folder that holds the routes folder: src/ by default, or
  * the Vite root with `routesDir: "routes"`.
  */
@@ -425,7 +425,7 @@ export function installGoDev(
     );
   const http = server.httpServer;
   if (http === null) {
-    used.error(formatEvent("go", "✗", "solidgo[SG412]: the go option needs Vite's own HTTP server, so it does nothing in middleware mode", log));
+    used.error(formatEvent("go", "✗", "gosolid[GS412]: the go option needs Vite's own HTTP server, so it does nothing in middleware mode", log));
     return;
   }
   let dev: GoDev | undefined;
@@ -450,7 +450,7 @@ export function installGoDev(
     };
     server.watcher.on("add", changed).on("change", changed).on("unlink", changed);
     process.on("SIGINT", onSignal).on("SIGTERM", onSignal).on("exit", onExit);
-    if (go.external !== undefined) used.info(formatEvent("go", "○", `proxying to ${go.external}, run it with SOLIDGO_DEV=${devUrl}`, log));
+    if (go.external !== undefined) used.info(formatEvent("go", "○", `proxying to ${go.external}, run it with GOSOLID_DEV=${devUrl}`, log));
     dev.trigger();
   };
   if (http.listening) begin();

@@ -1,4 +1,4 @@
-// The browser entry. The one @lunarhue/solidgo-vite generates calls
+// The browser entry. The one @lunarhue/gosolid-vite generates calls
 // hydrateApp(); this one does the same steps with two changes for peeks:
 // it loads the modules of every peek in ?p= before hydrating, since the
 // server rendered those too, and its scroll manager leaves the page where
@@ -10,9 +10,9 @@ import {
   preloadRoutes,
   RouterProvider,
   type HistoryLocation,
-} from "@lunarhue/solidgo/router";
+} from "@lunarhue/gosolid/router";
 import { hydrate } from "@solidjs/web";
-import { routes } from "virtual:solidgo/routes";
+import { routes } from "virtual:gosolid/routes";
 import App from "./app.tsx";
 import { peekPaths, splitPath, withPeeks } from "./peek.ts";
 
@@ -22,7 +22,7 @@ async function start(): Promise<void> {
   const root = document.getElementById("app");
   if (root === null) throw new Error("peek-graphql: the page has no #app.");
   // <Head /> writes the build ID, so a /_data answer from another build loads the page in full.
-  const buildId = document.querySelector<HTMLMetaElement>('meta[name="solidgo-build-id"]')?.content;
+  const buildId = document.querySelector<HTMLMetaElement>('meta[name="gosolid-build-id"]')?.content;
   const cache = createSharedDataCache(buildId === undefined ? {} : { buildId });
   const history = createBrowserHistory();
   createScrollManager({ shouldScroll: (update) => pageOf(update.location) !== pageOf(update.previous) }).attach(history);

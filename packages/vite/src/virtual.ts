@@ -1,12 +1,12 @@
 // The virtual modules the plugin generates, so an app needs no entry files,
 // no route table and no asset wiring of its own:
 //
-// - `virtual:solidgo/routes`: the route table from the routes folder. The
+// - `virtual:gosolid/routes`: the route table from the routes folder. The
 //   client imports each route lazily, one chunk per module; the server
 //   bundle imports them statically, since QuickJS runs one IIFE.
-// - `virtual:solidgo/assets`: the URLs the page links, read from the client
+// - `virtual:gosolid/assets`: the URLs the page links, read from the client
 //   build's Vite manifest, or Vite's own modules in dev.
-// - `virtual:solidgo/entry-client.tsx` and `virtual:solidgo/entry-server.tsx`:
+// - `virtual:gosolid/entry-client.tsx` and `virtual:gosolid/entry-server.tsx`:
 //   the entries used when `src/entry-client.tsx` or `src/entry-server.tsx`
 //   doesn't exist.
 import { readFileSync } from "node:fs";
@@ -14,13 +14,13 @@ import { posix } from "node:path";
 import type { ScannedRoutes } from "./routes.js";
 
 /** The route table, generated from the routes folder. */
-export const ROUTES_ID = "virtual:solidgo/routes";
+export const ROUTES_ID = "virtual:gosolid/routes";
 /** The browser build's URLs, for the server entry. */
-export const ASSETS_ID = "virtual:solidgo/assets";
+export const ASSETS_ID = "virtual:gosolid/assets";
 /** The browser entry used when the app has none. */
-export const ENTRY_CLIENT_ID = "virtual:solidgo/entry-client.tsx";
+export const ENTRY_CLIENT_ID = "virtual:gosolid/entry-client.tsx";
 /** The server entry used when the app has none. */
-export const ENTRY_SERVER_ID = "virtual:solidgo/entry-server.tsx";
+export const ENTRY_SERVER_ID = "virtual:gosolid/entry-server.tsx";
 
 /** Every virtual module the plugin serves. */
 export const VIRTUAL_IDS: readonly string[] = [ROUTES_ID, ASSETS_ID, ENTRY_CLIENT_ID, ENTRY_SERVER_ID];
@@ -28,13 +28,13 @@ export const VIRTUAL_IDS: readonly string[] = [ROUTES_ID, ASSETS_ID, ENTRY_CLIEN
 /** The URL a browser loads a virtual module from in dev. */
 export const devUrl = (id: string): string => `/@id/__x00__${id}`;
 
-/** One route's chunks and stylesheets. Mirrors `RouteAssets` in `@lunarhue/solidgo/server`. */
+/** One route's chunks and stylesheets. Mirrors `RouteAssets` in `@lunarhue/gosolid/server`. */
 export interface RouteAssets {
   readonly css: readonly string[];
   readonly modulepreload: readonly string[];
 }
 
-/** What `virtual:solidgo/assets` exports. Mirrors `ClientAssets` in `@lunarhue/solidgo/server`. */
+/** What `virtual:gosolid/assets` exports. Mirrors `ClientAssets` in `@lunarhue/gosolid/server`. */
 export interface ClientAssets {
   readonly entry: string;
   readonly scripts: readonly string[];
@@ -56,7 +56,7 @@ export interface ManifestChunk {
 export type ViteManifest = { readonly [key: string]: ManifestChunk };
 
 /**
- * The source of `virtual:solidgo/routes`: `export const routes`, one entry
+ * The source of `virtual:gosolid/routes`: `export const routes`, one entry
  * per scanned route with its id, Go pattern, layouts, error modules, the
  * level each error module wraps, and page.
  * `paths` turns a module path relative to the app root into the specifier to
@@ -71,7 +71,7 @@ export function routesModule(scanned: ScannedRoutes, paths: (module: string) => 
   const names = new Map<string, string>();
   const lines: string[] = [];
   const clientPages = new Set(scanned.routes.filter((route) => route.clientOnly === true).map((route) => route.module));
-  if (clientPages.size > 0) lines.push(`import { clientOnly as __clientOnly } from "@lunarhue/solidgo";`);
+  if (clientPages.size > 0) lines.push(`import { clientOnly as __clientOnly } from "@lunarhue/gosolid";`);
   const ref = (module: string): string => {
     let name = names.get(module);
     if (name === undefined) {
@@ -108,11 +108,11 @@ export interface AppModules {
   readonly app?: string | undefined;
 }
 
-/** The source of `virtual:solidgo/entry-client.tsx`. `devImports` are the dev-only modules it imports first. */
+/** The source of `virtual:gosolid/entry-client.tsx`. `devImports` are the dev-only modules it imports first. */
 export function entryClientModule(modules: AppModules, devImports: readonly string[] = []): string {
   return [
     ...devImports.map((module) => `import ${JSON.stringify(module)};`),
-    `import { hydrateApp } from "@lunarhue/solidgo/client";`,
+    `import { hydrateApp } from "@lunarhue/gosolid/client";`,
     `import { routes } from ${JSON.stringify(ROUTES_ID)};`,
     ...(modules.app === undefined ? [] : [`import App from ${JSON.stringify(modules.app)};`]),
     `hydrateApp({ routes${modules.app === undefined ? "" : ", app: App"}, hot: import.meta.hot });`,
@@ -120,11 +120,11 @@ export function entryClientModule(modules: AppModules, devImports: readonly stri
   ].join("\n");
 }
 
-/** The source of `virtual:solidgo/entry-server.tsx`. */
+/** The source of `virtual:gosolid/entry-server.tsx`. */
 export function entryServerModule(modules: AppModules): string {
   const options = ["routes", "assets", ...(modules.root === undefined ? [] : ["root: Root"]), ...(modules.app === undefined ? [] : ["app: App"])];
   return [
-    `import { createServerEntry } from "@lunarhue/solidgo/server";`,
+    `import { createServerEntry } from "@lunarhue/gosolid/server";`,
     `import { routes } from ${JSON.stringify(ROUTES_ID)};`,
     `import assets from ${JSON.stringify(ASSETS_ID)};`,
     ...(modules.root === undefined ? [] : [`import Root from ${JSON.stringify(modules.root)};`]),
@@ -180,7 +180,7 @@ export interface DevStyleGraph {
 /**
  * The stylesheets the browser applies in dev, found in the dev server
  * bundle's module graph and in the order the browser runs them: those the
- * entry reaches without going through `virtual:solidgo/routes`, then for
+ * entry reaches without going through `virtual:gosolid/routes`, then for
  * each route those its layouts, error modules and page reach beyond the
  * entry's. Like a production build, it skips what server-only modules import
  * themselves, the server entry's own stylesheets included, and follows
@@ -221,12 +221,12 @@ export function devStyles(
   return { css, routes };
 }
 
-// The dev server bundle's `virtual:solidgo/assets` exports this string until
+// The dev server bundle's `virtual:gosolid/assets` exports this string until
 // its chunk is rendered and the module graph, with every stylesheet, is known.
-const devAssetsMark = "__solidgo_dev_assets__";
+const devAssetsMark = "__gosolid_dev_assets__";
 const devAssetsMarks = new RegExp(`(["'\`])${devAssetsMark}\\1`, "g");
 
-/** The source of `virtual:solidgo/assets` in the dev server bundle, for `fillDevAssets` to complete. */
+/** The source of `virtual:gosolid/assets` in the dev server bundle, for `fillDevAssets` to complete. */
 export const devAssetsModule = (): string => `export default ${JSON.stringify(devAssetsMark)};\n`;
 
 /** `code` with `assets` in place of what `devAssetsModule` exported, or undefined when `code` doesn't have it. */
@@ -255,7 +255,7 @@ function collect(manifest: ViteManifest, key: string, seen: Set<string>, js: str
 export function buildAssets(manifest: ViteManifest, base: string, scanned: ScannedRoutes | undefined): ClientAssets {
   const entryKey = Object.keys(manifest).find((key) => manifest[key]?.isEntry === true);
   const entry = entryKey === undefined ? undefined : manifest[entryKey];
-  if (entryKey === undefined || entry === undefined) throw new Error("solidgo[SG404]: the client build's manifest has no entry chunk.");
+  if (entryKey === undefined || entry === undefined) throw new Error("gosolid[GS404]: the client build's manifest has no entry chunk.");
   const url = (file: string): string => `${base}${file}`;
   const shared = new Set<string>();
   const js: string[] = [];
@@ -278,12 +278,12 @@ export function readManifest(file: string): ViteManifest {
   try {
     text = readFileSync(file, "utf8");
   } catch {
-    throw new Error(`solidgo[SG405]: the server bundle needs the client build's manifest at ${file}. Build the client environment first; vite build does.`);
+    throw new Error(`gosolid[GS405]: the server bundle needs the client build's manifest at ${file}. Build the client environment first; vite build does.`);
   }
   // A Vite manifest is an object of chunks.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   return JSON.parse(text) as ViteManifest;
 }
 
-/** The source of `virtual:solidgo/assets`. */
+/** The source of `virtual:gosolid/assets`. */
 export const assetsModule = (assets: ClientAssets): string => `export default ${JSON.stringify(assets)};\n`;

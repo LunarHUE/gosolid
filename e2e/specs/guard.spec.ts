@@ -26,7 +26,7 @@ test("guardLeave asks before a link leaves a dirty form", async ({ page }) => {
   page.once("dialog", (dialog) => void dialog.accept());
   await page.getByRole("link", { name: "Home" }).click();
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole("heading", { name: "SolidGo basic" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "GoSolid basic" })).toBeVisible();
   expect(await hasMark(page)).toBe(true);
 });
 

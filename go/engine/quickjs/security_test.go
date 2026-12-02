@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lunarhue/solidgo/go/engine/quickjs"
+	"github.com/lunarhue/gosolid/go/engine/quickjs"
 )
 
 // hostileBundle is a server bundle whose routes attack the sandbox.

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lunarhue/solidgo/go/codegen"
+	"github.com/lunarhue/gosolid/go/codegen"
 )
 
 func TestWriteFileIfChanged(t *testing.T) {

@@ -40,7 +40,7 @@ type Loaded<T> = { readonly component: T } | { readonly error: unknown };
  * loading as soon as the component is created. A failed import throws to the
  * nearest error boundary.
  *
- * In the server bundle the SolidGo Vite plugin removes `loader`, so the
+ * In the server bundle the GoSolid Vite plugin removes `loader`, so the
  * module and everything it imports stay out of `ssr.js`.
  */
 export function clientOnly<T extends Component<any>>(loader: () => Promise<{ readonly default: T }>): ClientOnlyComponent<T> {

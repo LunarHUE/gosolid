@@ -1,6 +1,6 @@
 import type { ScannedRoute, ScannedRoutes } from "./routes.js";
 
-// These mirror the routes.json types in @lunarhue/solidgo, which a type test
+// These mirror the routes.json types in @lunarhue/gosolid, which a type test
 // holds them to. The plugin keeps its own copy so it needs no runtime
 // dependency on the router.
 
@@ -78,7 +78,7 @@ function toJson(value: unknown, where: string, params?: readonly string[]): Json
   if (value === null || typeof value === "string" || typeof value === "boolean") return value;
   if (typeof value === "number") {
     if (Number.isFinite(value)) return value;
-    throw new Error(`solidgo[SG301]: ${where} is ${value}, which JSON can't hold.`);
+    throw new Error(`gosolid[GS301]: ${where} is ${value}, which JSON can't hold.`);
   }
   if (Array.isArray(value)) return value.map((item: unknown, i) => toJson(item, `${where}[${i}]`, params));
   if (isRecord(value)) {
@@ -87,40 +87,40 @@ function toJson(value: unknown, where: string, params?: readonly string[]): Json
     if (params !== undefined && keys.length === 1 && typeof ref === "string") {
       if (!params.includes(ref)) {
         const has = params.length === 0 ? "no params" : `the params ${params.join(", ")}`;
-        throw new Error(`solidgo[SG302]: ${where} refers to the param "${ref}", but the route has ${has}.`);
+        throw new Error(`gosolid[GS302]: ${where} refers to the param "${ref}", but the route has ${has}.`);
       }
       return { $param: ref };
     }
     const query = value.$search;
     if (params !== undefined && keys.length === 1 && typeof query === "string") {
-      if (query === "") throw new Error(`solidgo[SG303]: ${where} reads a query param with an empty name.`);
+      if (query === "") throw new Error(`gosolid[GS303]: ${where} reads a query param with an empty name.`);
       return { $search: query };
     }
     // fromEntries defines keys as own properties, so "__proto__" stays a plain key.
     return Object.fromEntries(keys.map((key) => [key, toJson(value[key], `${where}.${key}`, params)]));
   }
   const kind = value === undefined ? "undefined" : typeof value === "object" ? "an object that isn't plain" : `a ${typeof value}`;
-  throw new Error(`solidgo[SG301]: ${where} is ${kind}, which JSON can't hold.`);
+  throw new Error(`gosolid[GS301]: ${where} is ${kind}, which JSON can't hold.`);
 }
 
 /** The module's `route` export, checked to be a plain object. */
 function routeOf(module: string, exports: RouteModuleExports | undefined): { readonly meta?: unknown; readonly data?: unknown } {
   for (const name of ["meta", "data"] as const) {
     if (exports?.[name] !== undefined) {
-      throw new Error(`solidgo: ${module}: move export ${name} into export const route = defineRoute({ ${name} }).`);
+      throw new Error(`gosolid[GS311]: ${module}: move export ${name} into export const route = defineRoute({ ${name} }).`);
     }
   }
   const route = exports?.route;
   if (route === undefined) return {};
-  if (!isRecord(route)) throw new Error(`solidgo: ${module}: export route must be a plain object, as defineRoute returns.`);
+  if (!isRecord(route)) throw new Error(`gosolid[GS312]: ${module}: export route must be a plain object, as defineRoute returns.`);
   return route;
 }
 
 function readMeta(module: string, meta: unknown, into: Map<string, JsonValue>): void {
   if (meta === undefined) return;
-  if (!isRecord(meta)) throw new Error(`solidgo[SG304]: ${module}: route.meta must be a plain object.`);
+  if (!isRecord(meta)) throw new Error(`gosolid[GS304]: ${module}: route.meta must be a plain object.`);
   for (const [name, rule] of Object.entries(meta)) {
-    if (!validName.test(name)) throw new Error(`solidgo[SG305]: ${module}: meta key "${name}" is not a valid middleware name.`);
+    if (!validName.test(name)) throw new Error(`gosolid[GS305]: ${module}: meta key "${name}" is not a valid middleware name.`);
     into.set(name, toJson(rule, `${module}: meta.${name}`));
   }
 }
@@ -129,16 +129,16 @@ function readMeta(module: string, meta: unknown, into: Map<string, JsonValue>): 
 // for the layout at index i.
 function readData(module: string, data: unknown, params: readonly string[], prefix = ""): [string, DataDescriptor][] {
   if (data === undefined) return [];
-  if (!isRecord(data)) throw new Error(`solidgo[SG306]: ${module}: route.data must be a plain object.`);
+  if (!isRecord(data)) throw new Error(`gosolid[GS306]: ${module}: route.data must be a plain object.`);
   return Object.entries(data).map(([key, descriptor]): [string, DataDescriptor] => {
     const where = `${module}: data.${key}`;
-    if (key === "") throw new Error(`solidgo[SG307]: ${module}: data has an empty key.`);
-    if (key.startsWith("$")) throw new Error(`solidgo[SG308]: ${where}: keys starting with "$" are reserved.`);
+    if (key === "") throw new Error(`gosolid[GS307]: ${module}: data has an empty key.`);
+    if (key.startsWith("$")) throw new Error(`gosolid[GS308]: ${where}: keys starting with "$" are reserved.`);
     if (!isRecord(descriptor) || typeof descriptor.capability !== "string" || !isRecord(descriptor.input)) {
-      throw new Error(`solidgo[SG309]: ${where} must be { capability, input }, as cap() returns.`);
+      throw new Error(`gosolid[GS309]: ${where} must be { capability, input }, as cap() returns.`);
     }
     if (!validName.test(descriptor.capability)) {
-      throw new Error(`solidgo[SG310]: ${where}: "${descriptor.capability}" is not a valid capability name.`);
+      throw new Error(`gosolid[GS310]: ${where}: "${descriptor.capability}" is not a valid capability name.`);
     }
     const input = Object.entries(descriptor.input).map(([field, value]) => [field, toJson(value, `${where}.input.${field}`, params)] as const);
     return [prefix + key, { capability: descriptor.capability, input: Object.fromEntries(input) }];

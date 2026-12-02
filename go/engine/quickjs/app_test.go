@@ -10,8 +10,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/lunarhue/solidgo/go/engine/quickjs"
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/go/engine/quickjs"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 func TestErrPoolBusyIsBusy(t *testing.T) {
@@ -25,10 +25,10 @@ func TestErrPoolBusyIsBusy(t *testing.T) {
 // the only engine waits on a loader, a second page gets 503.
 func TestAppPoolBusy(t *testing.T) {
 	cfg := quickjs.Config{PoolSize: 1, Limits: quickjs.Limits{PoolAcquireTimeout: 50 * time.Millisecond}}
-	app, err := solidgo.New(
-		solidgo.WithDist(fstest.MapFS{"ssr.js": {Data: []byte(hostileBundle)}}),
-		solidgo.WithRuntimeFactory(quickjs.Factory(cfg)),
-		solidgo.WithLogger(solidgo.LoggerConfig{Handler: slog.DiscardHandler, DisableRequestLogs: true}),
+	app, err := gosolid.New(
+		gosolid.WithDist(fstest.MapFS{"ssr.js": {Data: []byte(hostileBundle)}}),
+		gosolid.WithRuntimeFactory(quickjs.Factory(cfg)),
+		gosolid.WithLogger(gosolid.LoggerConfig{Handler: slog.DiscardHandler, DisableRequestLogs: true}),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +39,7 @@ func TestAppPoolBusy(t *testing.T) {
 		}
 	}()
 	started, unblock := make(chan struct{}), make(chan struct{})
-	app.Handle("block", solidgo.NewLoaderNoInput(func(ctx context.Context) (bool, error) {
+	app.Handle("block", gosolid.NewLoaderNoInput(func(ctx context.Context) (bool, error) {
 		close(started)
 		select {
 		case <-unblock:

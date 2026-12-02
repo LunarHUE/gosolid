@@ -1,4 +1,4 @@
-import { clientOnly } from "@lunarhue/solidgo";
+import { clientOnly } from "@lunarhue/gosolid";
 
 const Loaded = clientOnly(() => import("./local-time.client"));
 

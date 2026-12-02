@@ -1,7 +1,7 @@
-// Keeps ERRORS.md, the SGnnn codes in source and skills/*/SKILL.md in step:
+// Keeps ERRORS.md, the GSnnn codes in source and skills/*/SKILL.md in step:
 //
-// - every SGnnn in packages/*/src and go/solidgo (tests excluded) has a
-//   `## SGnnn` entry in ERRORS.md with Cause, Fix and an existing Source file;
+// - every GSnnn in packages/*/src and go/gosolid (tests excluded) has a
+//   `## GSnnn` entry in ERRORS.md with Cause, Fix and an existing Source file;
 // - every entry in ERRORS.md is used in source, unless its heading says (removed);
 // - every SKILL.md has the frontmatter the agentskills.io spec asks for.
 //
@@ -11,7 +11,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const codePattern = /\bSG\d{3}\b/g;
+const codePattern = /\bGS\d{3}\b/g;
 const problems: string[] = [];
 
 function files(dir: string, keep: (path: string) => boolean): string[] {
@@ -27,7 +27,7 @@ const sources = [
   ...readdirSync(join(root, "packages"), { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && existsSync(join(root, "packages", entry.name, "src")))
     .flatMap((entry) => files(join(root, "packages", entry.name, "src"), isTsSource)),
-  ...files(join(root, "go", "solidgo"), (path) => path.endsWith(".go") && !path.endsWith("_test.go") && !path.includes("testdata")),
+  ...files(join(root, "go", "gosolid"), (path) => path.endsWith(".go") && !path.endsWith("_test.go") && !path.includes("testdata")),
 ];
 
 /** Each code used in source, with the first file that uses it. */
@@ -47,9 +47,9 @@ const catalog = new Map<string, Entry>();
 const sections = readFileSync(join(root, "ERRORS.md"), "utf8").split(/^(?=## )/m);
 for (const section of sections) {
   const [heading = "", ...lines] = section.trimEnd().split("\n");
-  const match = /^## (SG\d{3})\b/.exec(heading);
+  const match = /^## (GS\d{3})\b/.exec(heading);
   if (match === null) {
-    if (heading.startsWith("## ")) problems.push(`ERRORS.md: "${heading}" is not a "## SGnnn title" heading`);
+    if (heading.startsWith("## ")) problems.push(`ERRORS.md: "${heading}" is not a "## GSnnn title" heading`);
     continue;
   }
   const code = match[1] ?? "";

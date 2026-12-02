@@ -1,7 +1,7 @@
-// Command basic is the smallest SolidGo app: one Go binary that embeds its
+// Command basic is the smallest GoSolid app: one Go binary that embeds its
 // Vite build and serves pages, /_data and /_client from it.
 //
-// Build it with solidgo build, which writes src/capabilities.gen.ts, runs
+// Build it with gosolid build, which writes src/capabilities.gen.ts, runs
 // vite build into dist/ and compiles bin/server with dist/ embedded.
 package main
 
@@ -19,8 +19,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/lunarhue/solidgo/go/engine/quickjs"
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/go/engine/quickjs"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 // dist holds routes.json, ssr.js and client/ from vite build. A fresh
@@ -43,19 +43,19 @@ func run() error {
 	slow := flag.Duration("slow", 800*time.Millisecond, "how long the slow metrics loader takes")
 	flag.Parse()
 
-	// When `vite` starts this binary, SOLIDGO_DEV is the Vite dev server: it serves the
+	// When `vite` starts this binary, GOSOLID_DEV is the Vite dev server: it serves the
 	// client, routes.json and ssr.js live, and dist/ is ignored.
-	dev := os.Getenv("SOLIDGO_DEV")
-	opts := []solidgo.Option{
-		solidgo.WithDist(dist),
-		solidgo.WithDevProxy(dev),
-		solidgo.WithRuntimeFactory(quickjs.Factory(quickjs.Config{})),
-		solidgo.WithLogger(solidgo.LoggerConfig{SetDefault: true}),
+	dev := os.Getenv("GOSOLID_DEV")
+	opts := []gosolid.Option{
+		gosolid.WithDist(dist),
+		gosolid.WithDevProxy(dev),
+		gosolid.WithRuntimeFactory(quickjs.Factory(quickjs.Config{})),
+		gosolid.WithLogger(gosolid.LoggerConfig{SetDefault: true}),
 	}
 	if *buildID != "" {
-		opts = append(opts, solidgo.WithBuildID(*buildID))
+		opts = append(opts, gosolid.WithBuildID(*buildID))
 	}
-	app, err := solidgo.New(opts...)
+	app, err := gosolid.New(opts...)
 	if err != nil {
 		return err
 	}

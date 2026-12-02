@@ -1,4 +1,4 @@
-import { RouterView } from "@lunarhue/solidgo/router";
+import { RouterView } from "@lunarhue/gosolid/router";
 
 // Rendered inside the router by both generated entries, so the server's tree
 // and the client's match. A navigation the middleware turns away with a

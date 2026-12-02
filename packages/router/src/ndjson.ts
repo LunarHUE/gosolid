@@ -44,7 +44,7 @@ export class DataStreamError extends Error {
   readonly line: string;
 
   constructor(message: string, line: string) {
-    super(`solidgo[SG602]: ${message}`);
+    super(`gosolid[GS602]: ${message}`);
     this.line = line;
   }
 }

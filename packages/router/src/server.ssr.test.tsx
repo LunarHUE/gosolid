@@ -74,7 +74,7 @@ describe("createServerEntry", () => {
     const html = await h.html;
     expect(html.startsWith("<!DOCTYPE html><html")).toBe(true);
     expect(h.fetches).toEqual([["machine.get", { id: "m1" }]]);
-    expect(html).toContain('<meta name="solidgo-build-id" content="b1"');
+    expect(html).toContain('<meta name="gosolid-build-id" content="b1"');
     expect(html).toContain('<link rel="stylesheet" href="/_client/assets/entry-abc.css"');
     for (const chunk of ["entry-client-abc.js", "web-abc.js", "page-abc.js"]) {
       expect(html).toContain(`<link rel="modulepreload" href="/_client/assets/${chunk}"`);
@@ -109,7 +109,7 @@ describe("createServerEntry", () => {
     expect(html).toMatch(/<section[^>]*data-keys="org"[^>]*>(<!--\$-->)?m1\.lab/);
     expect(html).toMatch(/<p[^>]*class="keys"[^>]*>list<\/p>/);
     // The client finds the values under the path plus the params the data reads.
-    expect(html).toContain('"solidgo:data:/machines/m1?org=o1&q=gpu"');
+    expect(html).toContain('"gosolid:data:/machines/m1?org=o1&q=gpu"');
     expect(html).toContain('"$layout[1].org"');
   });
 

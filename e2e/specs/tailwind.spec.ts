@@ -123,11 +123,11 @@ test.describe("vite dev server", () => {
     // and ssr.js from Vite.
     vite = spawn(join(EXAMPLE, "node_modules", ".bin", "vite"), ["--port", String(vitePort), "--strictPort", "--host", "127.0.0.1"], {
       cwd: EXAMPLE,
-      env: { ...process.env, SOLIDGO_GO_SERVER: `http://127.0.0.1:${goPort}` },
+      env: { ...process.env, GOSOLID_GO_SERVER: `http://127.0.0.1:${goPort}` },
       stdio: "ignore",
     });
     // Go proxies Vite's own paths, so this answers once both are up.
-    go = await startBinary(TAILWIND_BINARY, goPort, "/@vite/client", { SOLIDGO_DEV: base });
+    go = await startBinary(TAILWIND_BINARY, goPort, "/@vite/client", { GOSOLID_DEV: base });
     // The first page waits on the dev ssr.js build.
     const deadline = Date.now() + 60_000;
     for (;;) {

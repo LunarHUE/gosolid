@@ -14,11 +14,11 @@ a release and credit you in the advisory unless you'd prefer we didn't.
 
 ## Scope
 
-SolidGo's server runs untrusted requests through Go middleware and renders
+GoSolid's server runs untrusted requests through Go middleware and renders
 HTML inside an embedded JavaScript engine. These count as vulnerabilities:
 
 - A request that skips the middleware chain on SSR or on `/_data`.
-- Script injection through the data SolidGo streams into `<script>` tags.
+- Script injection through the data GoSolid streams into `<script>` tags.
 - State from one request leaking into another through a pooled engine.
 - Loader error text or server-side details reaching the client.
 - A crash or hang of the server from a crafted request.

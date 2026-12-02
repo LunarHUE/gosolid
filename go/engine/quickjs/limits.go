@@ -20,7 +20,7 @@ func (busyError) Busy() bool { return true }
 var (
 	// ErrPoolBusy means every engine stayed in use for
 	// [Limits.PoolAcquireTimeout]. It has a Busy() bool method that
-	// returns true, so a [solidgo.App] answers 503 Service Unavailable
+	// returns true, so a [gosolid.App] answers 503 Service Unavailable
 	// with a Retry-After header.
 	ErrPoolBusy error = busyError{}
 	// ErrRenderTimeout means the render ran past [Limits.RenderTimeout].

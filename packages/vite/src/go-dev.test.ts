@@ -24,7 +24,7 @@ interface FakeProcess {
 }
 
 /** Deps that record every command, fail `go build` while `buildFails` is set and print `genOutput` from codegen. */
-function fakeDeps(options: { solidgo?: boolean } = {}) {
+function fakeDeps(options: { gosolid?: boolean } = {}) {
   const log: string[] = [];
   const started: FakeProcess[] = [];
   const state: { buildFails: boolean; genOutput: string; buildGate?: Promise<void> | undefined } = {
@@ -32,7 +32,7 @@ function fakeDeps(options: { solidgo?: boolean } = {}) {
     genOutput: "unchanged /app/web/src/capabilities.gen.ts\n",
   };
   const deps: GoDevDeps = {
-    hasSolidgo: () => options.solidgo ?? true,
+    hasGosolid: () => options.gosolid ?? true,
     info: (message) => log.push(`info ${message}`),
     warn: (message) => log.push(`warn ${message}`),
     error: (message) => log.push(`error ${message}`),
@@ -83,10 +83,10 @@ describe("resolveGoOptions", () => {
     expect(resolveGoOptions("/app/web", { dir: "../server", pkg: "cmd/api" }, {})).toMatchObject({ dir: "/app/server", pkg: "cmd/api" });
   });
 
-  it("lets SOLIDGO_GO_SERVER override external", () => {
+  it("lets GOSOLID_GO_SERVER override external", () => {
     expect(resolveGoOptions("/app", { external: "http://127.0.0.1:1" }, {}).external).toBe("http://127.0.0.1:1");
-    expect(resolveGoOptions("/app", { external: "http://127.0.0.1:1" }, { SOLIDGO_GO_SERVER: "127.0.0.1:2345" }).external).toBe("http://127.0.0.1:2345");
-    expect(resolveGoOptions("/app", {}, { SOLIDGO_GO_SERVER: "" }).external).toBeUndefined();
+    expect(resolveGoOptions("/app", { external: "http://127.0.0.1:1" }, { GOSOLID_GO_SERVER: "127.0.0.1:2345" }).external).toBe("http://127.0.0.1:2345");
+    expect(resolveGoOptions("/app", {}, { GOSOLID_GO_SERVER: "" }).external).toBeUndefined();
   });
 
   it("proxies to addr, or to external", () => {
@@ -95,7 +95,7 @@ describe("resolveGoOptions", () => {
     expect(goTarget(go({ external: "http://127.0.0.1:2345" }))).toBe("http://127.0.0.1:2345");
   });
 
-  it("builds SOLIDGO_DEV from the bound address", () => {
+  it("builds GOSOLID_DEV from the bound address", () => {
     expect(devUrlFor({ address: "127.0.0.1", family: "IPv4", port: 5174 })).toBe("http://127.0.0.1:5174");
     expect(devUrlFor({ address: "::", family: "IPv6", port: 5173 })).toBe("http://127.0.0.1:5173");
     expect(devUrlFor({ address: "::1", family: "IPv6", port: 5173 })).toBe("http://[::1]:5173");
@@ -110,8 +110,8 @@ const options = (overrides: Partial<ResolvedGoOptions> = {}) => ({
   delay: 1,
 });
 
-async function firstCommand(gen: ResolvedGoOptions["gen"], solidgo: boolean): Promise<string | undefined> {
-  const { deps, log } = fakeDeps({ solidgo });
+async function firstCommand(gen: ResolvedGoOptions["gen"], gosolid: boolean): Promise<string | undefined> {
+  const { deps, log } = fakeDeps({ gosolid });
   const dev = createGoDev(options({ gen, pkg: "cmd/api" }), deps);
   dev.trigger();
   await dev.idle();
@@ -191,24 +191,24 @@ describe("createGoDev", () => {
     await dev.close();
   });
 
-  it("runs gen, builds and starts the server with SOLIDGO_DEV", async () => {
+  it("runs gen, builds and starts the server with GOSOLID_DEV", async () => {
     const { deps, log, started } = fakeDeps();
     const dev = createGoDev(options(), deps);
     dev.trigger();
     await dev.idle();
     const binary = join("/app", SERVER_BINARY);
     expect(log.filter((line) => !line.startsWith("info"))).toEqual([
-      "run solidgo gen --pkg . --out /app/web/src/capabilities.gen.ts",
+      "run gosolid gen --pkg . --out /app/web/src/capabilities.gen.ts",
       `run go build -o ${binary} .`,
       `start ${binary} --addr 127.0.0.1:8080`,
     ]);
-    expect(started[0]?.cmd).toMatchObject({ cwd: "/app", env: { SOLIDGO_DEV: "http://127.0.0.1:5174", SOLIDGO_LOG_FORMAT: "json" } });
+    expect(started[0]?.cmd).toMatchObject({ cwd: "/app", env: { GOSOLID_DEV: "http://127.0.0.1:5174", GOSOLID_LOG_FORMAT: "json" } });
     await dev.close();
     expect(started[0]?.stopped).toBe(true);
   });
 
   it("falls back to go run, a custom command, or no codegen", async () => {
-    expect(await firstCommand(true, false)).toBe("run go run github.com/lunarhue/solidgo/go/cmd/solidgo gen --pkg cmd/api --out /app/web/src/capabilities.gen.ts");
+    expect(await firstCommand(true, false)).toBe("run go run github.com/lunarhue/gosolid/go/cmd/gosolid gen --pkg cmd/api --out /app/web/src/capabilities.gen.ts");
     expect(await firstCommand("make gen", true)).toBe("run make gen");
     expect(await firstCommand(false, true)).toBe(`run go build -o ${join("/app", SERVER_BINARY)} ./cmd/api`);
   });
@@ -224,7 +224,7 @@ describe("createGoDev", () => {
     dev.trigger();
     await dev.idle();
     expect(log.filter((line) => !line.startsWith("info"))).toEqual([
-      "run solidgo gen --pkg . --out /app/web/src/capabilities.gen.ts",
+      "run gosolid gen --pkg . --out /app/web/src/capabilities.gen.ts",
       `run go build -o ${join("/app", SERVER_BINARY)} .`,
       "stop 0",
       `start ${join("/app", SERVER_BINARY)} --addr 127.0.0.1:8080`,
@@ -243,7 +243,7 @@ describe("createGoDev", () => {
     log.length = 0;
     dev.trigger();
     await dev.idle();
-    expect(log.slice(-2)).toEqual(["error   go    ✗ solidgo[SG409]: build failed (exit 1)\n./main.go:3:2: undefined: foo", "info   go    ○ the previous server keeps running"]);
+    expect(log.slice(-2)).toEqual(["error   go    ✗ gosolid[GS409]: build failed (exit 1)\n./main.go:3:2: undefined: foo", "info   go    ○ the previous server keeps running"]);
     expect(started).toHaveLength(1);
     expect(started[0]?.stopped).toBe(false);
 
@@ -260,7 +260,7 @@ describe("createGoDev", () => {
     dev.trigger();
     await dev.idle();
     started[0]?.exit(2);
-    await vi.waitFor(() => expect(log).toContain("error   go    ✗ solidgo[SG410]: server exited with code 2, waiting for a change"));
+    await vi.waitFor(() => expect(log).toContain("error   go    ✗ gosolid[GS410]: server exited with code 2, waiting for a change"));
     await dev.close();
   });
 
@@ -269,7 +269,7 @@ describe("createGoDev", () => {
     const dev = createGoDev(options({ external: "http://127.0.0.1:2345" }), deps);
     dev.trigger();
     await dev.idle();
-    expect(log.filter((line) => !line.startsWith("info"))).toEqual(["run solidgo gen --pkg . --out /app/web/src/capabilities.gen.ts"]);
+    expect(log.filter((line) => !line.startsWith("info"))).toEqual(["run gosolid gen --pkg . --out /app/web/src/capabilities.gen.ts"]);
     expect(log.some((line) => line.includes("building"))).toBe(false);
     expect(started).toEqual([]);
     await dev.close();
@@ -285,7 +285,7 @@ describe("createGoDev", () => {
       "/app/templates/a/page.tmpl",
       "/app/main_test.go",
       "/app/node_modules/x/y.go",
-      "/app/.solidgo/tmp/x.go",
+      "/app/.gosolid/tmp/x.go",
       "/app/dist/z.go",
       "/app/.git/a.go",
       "/app/web/src/page.tsx",
@@ -303,7 +303,7 @@ describe("installGoDev", () => {
   });
 
   it("starts Go with Vite's real port, rebuilds on a .go change and stops Go on close", async () => {
-    dir = mkdtempSync(join(tmpdir(), "solidgo-go-dev-"));
+    dir = mkdtempSync(join(tmpdir(), "gosolid-go-dev-"));
     const { deps, log, started } = fakeDeps();
     const listeners = process.listeners("SIGTERM");
     const server = await createServer({ root: dir, configFile: false, logLevel: "silent", server: { port: 0, host: "127.0.0.1", ws: false } });
@@ -313,7 +313,7 @@ describe("installGoDev", () => {
     if (address === null || address === undefined || typeof address === "string") throw new Error("Vite has no port");
 
     await vi.waitFor(() => expect(started).toHaveLength(1));
-    expect(started[0]?.cmd.env?.SOLIDGO_DEV).toBe(`http://127.0.0.1:${address.port}`);
+    expect(started[0]?.cmd.env?.GOSOLID_DEV).toBe(`http://127.0.0.1:${address.port}`);
 
     server.watcher.emit("change", join(dir, "main.go"));
     server.watcher.emit("change", join(dir, "main_test.go"));
@@ -327,11 +327,11 @@ describe("installGoDev", () => {
   });
 
   it("does nothing in middleware mode", async () => {
-    dir = mkdtempSync(join(tmpdir(), "solidgo-go-dev-"));
+    dir = mkdtempSync(join(tmpdir(), "gosolid-go-dev-"));
     const { deps, log } = fakeDeps();
     const server = await createServer({ root: dir, configFile: false, logLevel: "silent", server: { middlewareMode: true, ws: false } });
     installGoDev(server, resolveGoOptions(dir, {}, {}), deps);
-    expect(log).toEqual(["error   go    ✗ solidgo[SG412]: the go option needs Vite's own HTTP server, so it does nothing in middleware mode"]);
+    expect(log).toEqual(["error   go    ✗ gosolid[GS412]: the go option needs Vite's own HTTP server, so it does nothing in middleware mode"]);
     await server.close();
   });
 });

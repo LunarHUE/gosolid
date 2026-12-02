@@ -12,19 +12,19 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
-const solidgoPath = "github.com/lunarhue/solidgo/go/solidgo"
+const gosolidPath = "github.com/lunarhue/gosolid/go/gosolid"
 
-// nameRE is solidgo's rule for capability and middleware names.
+// nameRE is gosolid's rule for capability and middleware names.
 var nameRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z][A-Za-z0-9_-]*)*$`)
 
 // AnalyzeFiles builds a [Schema] from a type-checked package. It finds
-// every call to (*solidgo.App).Handle and (*solidgo.App).Use in files and
+// every call to (*gosolid.App).Handle and (*gosolid.App).Use in files and
 // reads the endpoint's input and output types from its static type, so
-// the second argument must have type *solidgo.Loader, *solidgo.Capability
-// or *solidgo.Middleware, not the Endpoint or Interceptor interface. Names
+// the second argument must have type *gosolid.Loader, *gosolid.Capability
+// or *gosolid.Middleware, not the Endpoint or Interceptor interface. Names
 // must be constant strings.
 //
 // info must have Types, Uses and Selections filled in. Doc comments come
@@ -91,7 +91,7 @@ func (a *analyzer) call(call *ast.CallExpr) {
 		return
 	}
 	args := call.Args
-	// (*solidgo.App).Handle(app, name, e) passes the receiver first.
+	// (*gosolid.App).Handle(app, name, e) passes the receiver first.
 	if s := a.info.Selections[sel]; s != nil && s.Kind() == types.MethodExpr {
 		args = args[1:]
 	}
@@ -118,7 +118,7 @@ func (a *analyzer) call(call *ast.CallExpr) {
 	seen[name] = pos
 
 	tv := a.info.Types[args[1]]
-	named := solidgoInstance(tv.Type)
+	named := gosolidInstance(tv.Type)
 	want := []string{"Loader", "Capability"}
 	if what == "middleware" {
 		want = []string{"Middleware"}
@@ -145,13 +145,13 @@ func (a *analyzer) call(call *ast.CallExpr) {
 	case "Loader":
 		in, out := arg(0, "input"), arg(1, "output")
 		if ok {
-			a.schema.Capabilities = append(a.schema.Capabilities, CapabilitySchema{Name: name, Kind: solidgo.KindLoader, Input: in, Output: out, Pos: pos})
+			a.schema.Capabilities = append(a.schema.Capabilities, CapabilitySchema{Name: name, Kind: gosolid.KindLoader, Input: in, Output: out, Pos: pos})
 		}
 	case "Capability":
 		in := arg(0, "input")
 		out := &Type{Kind: TypeUnknown, Name: "RawMessage", PkgPath: "encoding/json"}
 		if ok {
-			a.schema.Capabilities = append(a.schema.Capabilities, CapabilitySchema{Name: name, Kind: solidgo.KindCapability, Input: in, Output: out, Pos: pos})
+			a.schema.Capabilities = append(a.schema.Capabilities, CapabilitySchema{Name: name, Kind: gosolid.KindCapability, Input: in, Output: out, Pos: pos})
 		}
 	case "Middleware":
 		rule, ctx := arg(0, "rule"), arg(1, "context")
@@ -165,7 +165,7 @@ func (a *analyzer) call(call *ast.CallExpr) {
 func (a *analyzer) name(what string, arg ast.Expr) (string, bool) {
 	tv := a.info.Types[arg]
 	if tv.Value == nil || tv.Value.Kind() != constant.String {
-		a.errorf(arg.Pos(), "%s name must be a constant string, so solidgo gen can read it without running the program", what)
+		a.errorf(arg.Pos(), "%s name must be a constant string, so gosolid gen can read it without running the program", what)
 		return "", false
 	}
 	name := constant.StringVal(tv.Value)
@@ -186,12 +186,12 @@ func (a *analyzer) typeString(t types.Type) string {
 func wantDesc(want []string) string {
 	parts := make([]string, len(want))
 	for i, w := range want {
-		parts[i] = "*solidgo." + w
+		parts[i] = "*gosolid." + w
 	}
 	return strings.Join(parts, " or ")
 }
 
-// isAppMethod reports whether fn is (*solidgo.App).Handle or Use.
+// isAppMethod reports whether fn is (*gosolid.App).Handle or Use.
 func isAppMethod(fn *types.Func) bool {
 	if fn.Name() != "Handle" && fn.Name() != "Use" {
 		return false
@@ -205,12 +205,12 @@ func isAppMethod(fn *types.Func) bool {
 		recv = p.Elem()
 	}
 	named, ok := types.Unalias(recv).(*types.Named)
-	return ok && isSolidgo(named.Obj(), "App")
+	return ok && isGosolid(named.Obj(), "App")
 }
 
-// solidgoInstance returns the named type behind *solidgo.Loader[...],
-// *solidgo.Capability[...] or *solidgo.Middleware[...], or nil.
-func solidgoInstance(t types.Type) *types.Named {
+// gosolidInstance returns the named type behind *gosolid.Loader[...],
+// *gosolid.Capability[...] or *gosolid.Middleware[...], or nil.
+func gosolidInstance(t types.Type) *types.Named {
 	if t == nil {
 		return nil
 	}
@@ -219,7 +219,7 @@ func solidgoInstance(t types.Type) *types.Named {
 		return nil
 	}
 	named, ok := types.Unalias(p.Elem()).(*types.Named)
-	if !ok || named.Obj().Pkg() == nil || named.Obj().Pkg().Path() != solidgoPath {
+	if !ok || named.Obj().Pkg() == nil || named.Obj().Pkg().Path() != gosolidPath {
 		return nil
 	}
 	switch named.Obj().Name() {
@@ -235,8 +235,8 @@ func solidgoInstance(t types.Type) *types.Named {
 	return nil
 }
 
-func isSolidgo(obj types.Object, name string) bool {
-	return obj.Pkg() != nil && obj.Pkg().Path() == solidgoPath && obj.Name() == name
+func isGosolid(obj types.Object, name string) bool {
+	return obj.Pkg() != nil && obj.Pkg().Path() == gosolidPath && obj.Name() == name
 }
 
 // typeWalker reduces go/types types to [Type], mirroring the reflection
@@ -383,7 +383,7 @@ func (w *typeWalker) fields(st *types.Struct, owner *types.TypeName) ([]Field, e
 				return fmt.Errorf("field %s: %w", f.Name, err)
 			}
 			f.Type = typ
-			if err := applySolidgoTag(&f, reflect.StructTag(st.Tag(i)).Get("solidgo")); err != nil {
+			if err := applyGosolidTag(&f, reflect.StructTag(st.Tag(i)).Get("gosolid")); err != nil {
 				return fmt.Errorf("field %s: %w", f.Name, err)
 			}
 			list.add(f, depth)

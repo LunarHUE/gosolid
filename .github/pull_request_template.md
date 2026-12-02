@@ -2,7 +2,7 @@ Closes #
 
 ## What changed
 
-<!-- What a user of SolidGo will notice, then anything a reviewer should know. -->
+<!-- What a user of GoSolid will notice, then anything a reviewer should know. -->
 
 ## Checklist
 

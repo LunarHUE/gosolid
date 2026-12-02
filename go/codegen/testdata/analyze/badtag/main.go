@@ -1,22 +1,22 @@
-// Command badtag misuses solidgo struct tags.
+// Command badtag misuses gosolid struct tags.
 package main
 
 import (
 	"context"
 	"net/http"
 
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 type rule struct {
-	Session string `json:"session" solidgo:"enum=required|optional"`
+	Session string `json:"session" gosolid:"enum=required|optional"`
 }
 
 type ctx struct {
-	Viewer *string `json:"viewer" solidgo:"nonnull=session:admin"`
+	Viewer *string `json:"viewer" gosolid:"nonnull=session:admin"`
 }
 
 func main() {
-	app, _ := solidgo.New()
-	app.Use("auth", solidgo.NewMiddleware(func(context.Context, *http.Request, rule) (ctx, error) { return ctx{}, nil }))
+	app, _ := gosolid.New()
+	app.Use("auth", gosolid.NewMiddleware(func(context.Context, *http.Request, rule) (ctx, error) { return ctx{}, nil }))
 }

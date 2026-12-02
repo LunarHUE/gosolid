@@ -9,8 +9,8 @@ import type { LogErrorOptions, Logger, LogOptions, LogType } from "vite";
 export type LogTimings = "render" | "summary" | "detailed" | "off";
 
 /** What the dev server prints for the Go server's requests. */
-export interface SolidGoLogOptions {
-  /** Timing detail on request lines. Defaults to `summary`. `SOLIDGO_LOG_TIMINGS` wins over it. */
+export interface GoSolidLogOptions {
+  /** Timing detail on request lines. Defaults to `summary`. `GOSOLID_LOG_TIMINGS` wins over it. */
   readonly timings?: LogTimings;
   /** Prints static asset and Vite module requests, hidden by default. */
   readonly assets?: boolean;
@@ -36,15 +36,15 @@ const timingModes = new Set<string>(["render", "summary", "detailed", "off"]);
 const isTimings = (value: string | undefined): value is LogTimings => value !== undefined && timingModes.has(value);
 
 /**
- * Fills in the log defaults. `SOLIDGO_LOG_TIMINGS` in `env` overrides
+ * Fills in the log defaults. `GOSOLID_LOG_TIMINGS` in `env` overrides
  * `timings`, and color is on for a terminal unless `NO_COLOR` is set.
  */
 export function resolveLogOptions(
-  options: SolidGoLogOptions = {},
+  options: GoSolidLogOptions = {},
   env: NodeJS.ProcessEnv = process.env,
   tty: boolean = process.stdout.isTTY,
 ): ResolvedLogOptions {
-  const fromEnv = env.SOLIDGO_LOG_TIMINGS;
+  const fromEnv = env.GOSOLID_LOG_TIMINGS;
   return {
     timings: isTimings(fromEnv) ? fromEnv : (options.timings ?? "summary"),
     assets: options.assets ?? false,
@@ -332,7 +332,7 @@ export function formatViteMessage(type: LogType, msg: string, options: LogOption
  * Wraps a Vite logger so it drops the messages `isNoise` matches and
  * restyles the ones `formatViteMessage` knows to match the dev log.
  */
-export function createSolidGoLogger(base: Logger, log: Pick<ResolvedLogOptions, "color"> = resolveLogOptions()): Logger {
+export function createGoSolidLogger(base: Logger, log: Pick<ResolvedLogOptions, "color"> = resolveLogOptions()): Logger {
   const restyle = (type: LogType, msg: string, options?: LogOptions): [string, LogOptions | undefined] => {
     const text = formatViteMessage(type, msg, options, log);
     return text === undefined ? [msg, options] : [text, { ...options, timestamp: false }];

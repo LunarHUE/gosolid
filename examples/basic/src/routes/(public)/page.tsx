@@ -1,5 +1,5 @@
-import { cap, defineRoute } from "@lunarhue/solidgo";
-import { Link } from "@lunarhue/solidgo/router";
+import { cap, defineRoute } from "@lunarhue/gosolid";
+import { Link } from "@lunarhue/gosolid/router";
 import type { PageProps } from "./$types";
 
 export const route = defineRoute({
@@ -7,8 +7,8 @@ export const route = defineRoute({
     site: cap("site.info", {}),
   },
   head: ({ data }) => ({
-    title: data.site.data()?.name ?? "SolidGo basic",
-    meta: [{ name: "description", content: "The smallest SolidGo app." }],
+    title: data.site.data()?.name ?? "GoSolid basic",
+    meta: [{ name: "description", content: "The smallest GoSolid app." }],
   }),
 });
 

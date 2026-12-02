@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lunarhue/solidgo/go/engine/quickjs"
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/go/engine/quickjs"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 // flushRecorder is an io.Writer and http.Flusher. It keeps what was
@@ -71,7 +71,7 @@ func TestShellFlushesBeforeSlowLoader(t *testing.T) {
 			atSlow, _ = out.snapshot()
 			return map[string]int{"n": 2}, nil
 		}
-		return nil, solidgo.ErrUnknownCapability
+		return nil, gosolid.ErrUnknownCapability
 	}
 	if err := rt.Render(context.Background(), req("/"), loader, out); err != nil {
 		t.Fatal(err)
@@ -226,7 +226,7 @@ func TestLoaderErrorCodes(t *testing.T) {
 	rt := newRuntime(t, quickjs.Config{})
 	for err, want := range map[error]string{
 		errors.New("db password is hunter2"): "fail=loader_failed/loader_failed",
-		solidgo.ErrUnknownCapability:         "fail=not_found/not_found",
+		gosolid.ErrUnknownCapability:         "fail=not_found/not_found",
 		context.DeadlineExceeded:             "fail=timeout/timeout",
 	} {
 		got := render(t, rt, "/loader-error", func(context.Context, string, json.RawMessage) (any, error) {
@@ -360,9 +360,9 @@ func TestConsoleTagsSSRSource(t *testing.T) {
 		t.Errorf("record = %v", rec)
 	}
 
-	t.Setenv("SOLIDGO_LOG_FORMAT", "")
+	t.Setenv("GOSOLID_LOG_FORMAT", "")
 	buf.Reset()
-	rt = newRuntime(t, quickjs.Config{Logger: slog.New(solidgo.NewDevHandler(&buf, solidgo.DevLogOptions{Color: solidgo.ColorNever}))})
+	rt = newRuntime(t, quickjs.Config{Logger: slog.New(gosolid.NewDevHandler(&buf, gosolid.DevLogOptions{Color: gosolid.ColorNever}))})
 	render(t, rt, "/console", noLoader)
 	if got, want := buf.String(), "  ssr   WARN  careful {\"a\":1}\n"; got != want {
 		t.Errorf("dev log = %q, want %q", got, want)

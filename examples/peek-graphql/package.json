@@ -1,11 +1,11 @@
 {
-  "name": "@lunarhue/solidgo-example-peek-graphql",
+  "name": "@lunarhue/gosolid-example-peek-graphql",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "bun run --cwd ../.. build && vite build",
-    "build:app": "go run github.com/lunarhue/solidgo/go/cmd/solidgo gen --pkg ./webui && vite build && go build -o bin/server . && go build -o bin/api ./cmd/api",
+    "build:app": "go run github.com/lunarhue/gosolid/go/cmd/gosolid gen --pkg ./webui && vite build && go build -o bin/server . && go build -o bin/api ./cmd/api",
     "dev": "bun run --cwd ../.. build && vite",
     "api": "go run ./cmd/api",
     "start": "./bin/server",
@@ -13,12 +13,12 @@
     "e2e": "playwright test -c e2e/playwright.config.ts"
   },
   "dependencies": {
-    "@lunarhue/solidgo": "workspace:*",
+    "@lunarhue/gosolid": "workspace:*",
     "@solidjs/web": "catalog:",
     "solid-js": "catalog:"
   },
   "devDependencies": {
-    "@lunarhue/solidgo-vite": "workspace:*",
+    "@lunarhue/gosolid-vite": "workspace:*",
     "@playwright/test": "catalog:",
     "@solidjs/vite-plugin": "catalog:",
     "@types/node": "catalog:",

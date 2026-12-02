@@ -17,7 +17,7 @@ test("a /_data answer from another build loads the page in full", async ({ page 
   server = await startBasic(port, { BUILD_ID: "build-a" });
   await page.goto(`${server.url}/`);
   await hydrated(page);
-  await expect(page.locator('meta[name="solidgo-build-id"]')).toHaveAttribute("content", "build-a");
+  await expect(page.locator('meta[name="gosolid-build-id"]')).toHaveAttribute("content", "build-a");
   await markWindow(page);
 
   await server.stop();
@@ -29,7 +29,7 @@ test("a /_data answer from another build loads the page in full", async ({ page 
   expect((await data).headers()["x-build-id"]).toBe("build-b");
   await reload;
   await expect(page).toHaveURL(`${server.url}/login`);
-  await expect(page.locator('meta[name="solidgo-build-id"]')).toHaveAttribute("content", "build-b");
+  await expect(page.locator('meta[name="gosolid-build-id"]')).toHaveAttribute("content", "build-b");
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   expect(await hasMark(page)).toBe(false);
 });

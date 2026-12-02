@@ -4,7 +4,7 @@ import type { DataDescriptor, JsonValue, ParamRef, QueryRef } from "./index.js";
 import { formatQuery, parseQuery } from "./query.js";
 
 /** The `<meta name>` the server writes its build ID into, for the client's `/_data` skew check. */
-export const BUILD_ID_META = "solidgo-build-id";
+export const BUILD_ID_META = "gosolid-build-id";
 
 /** A route's or layout's `route.data`. */
 export type Descriptors = { readonly [key: string]: DataDescriptor };

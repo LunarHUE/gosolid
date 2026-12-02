@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lunarhue/solidgo/go/engine/quickjs"
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/go/engine/quickjs"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 // fuzzBundle reads the whole request, fetches data through __goFetch and
@@ -115,10 +115,10 @@ func FuzzQuickJSRender(f *testing.F) {
 		if json.Unmarshal(ctxJSON, &ctx) != nil {
 			ctx = map[string]any{"raw": string(ctxJSON)}
 		}
-		req := solidgo.RenderRequest{
+		req := gosolid.RenderRequest{
 			URL:      url,
 			BuildID:  "fuzz",
-			Views:    []solidgo.ViewRequest{{Name: solidgo.DefaultView, Path: url}},
+			Views:    []gosolid.ViewRequest{{Name: gosolid.DefaultView, Path: url}},
 			Contexts: []map[string]any{ctx},
 		}
 		loader := func(context.Context, string, json.RawMessage) (any, error) {
@@ -149,7 +149,7 @@ func FuzzQuickJSRender(f *testing.F) {
 		}
 		var echo struct {
 			URL   string                `json:"url"`
-			Views []solidgo.ViewRequest `json:"views"`
+			Views []gosolid.ViewRequest `json:"views"`
 		}
 		if err := json.Unmarshal([]byte(doc), &echo); err != nil {
 			t.Fatalf("echo %q: %v", doc, err)

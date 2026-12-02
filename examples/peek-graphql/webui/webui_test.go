@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lunarhue/solidgo/examples/peek-graphql/backend"
-	"github.com/lunarhue/solidgo/examples/peek-graphql/webui"
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/examples/peek-graphql/backend"
+	"github.com/lunarhue/gosolid/examples/peek-graphql/webui"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 func TestViews(t *testing.T) {
@@ -49,8 +49,8 @@ func TestViews(t *testing.T) {
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("views = %v, want %v", got, tc.want)
 			}
-			// What Views returns always gets past SolidGo's own check.
-			if err := solidgo.ValidateViews(views, solidgo.DefaultLimits()); err != nil {
+			// What Views returns always gets past GoSolid's own check.
+			if err := gosolid.ValidateViews(views, gosolid.DefaultLimits()); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -79,7 +79,7 @@ func TestNewRegistersViewsAndGraphQL(t *testing.T) {
 			}
 
 			caps := app.Capabilities()
-			if !slices.ContainsFunc(caps, func(c solidgo.CapabilityInfo) bool { return c.Name == "graphql" }) {
+			if !slices.ContainsFunc(caps, func(c gosolid.CapabilityInfo) bool { return c.Name == "graphql" }) {
 				t.Fatalf("capabilities = %v, want graphql", caps)
 			}
 

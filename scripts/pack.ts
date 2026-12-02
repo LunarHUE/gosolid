@@ -113,7 +113,7 @@ function packageDirs(): Map<string, string> {
  */
 function buildTarball(dir: string, packagesDir: string): string {
   // Staged outside the repo: a crash midway leaves only a stray temp directory.
-  const temp = mkdtempSync(join(tmpdir(), "solidgo-pack-"));
+  const temp = mkdtempSync(join(tmpdir(), "gosolid-pack-"));
   try {
     // Bun's tarball is only read for its package.json, where the versions are resolved.
     const output = run("bun", ["pm", "pack", "--destination", temp, "--quiet"], dir);

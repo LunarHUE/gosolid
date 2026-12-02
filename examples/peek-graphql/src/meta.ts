@@ -6,7 +6,7 @@ export interface PeekMeta {
   readonly title?: string;
 }
 
-declare module "@lunarhue/solidgo" {
+declare module "@lunarhue/gosolid" {
   interface AppMeta {
     peek?: PeekMeta;
   }

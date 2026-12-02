@@ -21,7 +21,7 @@ declare module "../index.js" {
 
   interface ServerMiddleware {
     readonly auth: { readonly rule: { readonly session: "required" | "optional" }; readonly context: { readonly viewer: Viewer } };
-    // Shaped like a rule-narrowed entry from `solidgo gen`: one member per rule value.
+    // Shaped like a rule-narrowed entry from `gosolid gen`: one member per rule value.
     readonly org:
       | { readonly rule: { readonly access: "member" }; readonly context: { readonly org: string; readonly member: Viewer } }
       | { readonly rule: { readonly access: "public" }; readonly context: { readonly org: string } };

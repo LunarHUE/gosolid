@@ -22,11 +22,11 @@ export {
 // ---------------------------------------------------------------------------
 // Registries the app fills in through module augmentation.
 //
-//   declare module "@lunarhue/solidgo" {
+//   declare module "@lunarhue/gosolid" {
 //     interface ServerCapabilities { "machine.get": { input: { id: string }; output: Machine } }
 //   }
 //
-// `solidgo gen` writes ServerCapabilities and ServerMiddleware into
+// `gosolid gen` writes ServerCapabilities and ServerMiddleware into
 // capabilities.gen.ts, and the Vite plugin writes RouteRegistry. AppMeta is the
 // app's own, for route metadata only TypeScript reads.
 // ---------------------------------------------------------------------------

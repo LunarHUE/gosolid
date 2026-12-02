@@ -1,5 +1,5 @@
-import { cap, defineRoute, query } from "@lunarhue/solidgo";
-import { Link, useNavigate } from "@lunarhue/solidgo/router";
+import { cap, defineRoute, query } from "@lunarhue/gosolid";
+import { Link, useNavigate } from "@lunarhue/gosolid/router";
 import { For, Show } from "solid-js";
 import * as v from "valibot";
 import { LocalTime } from "../../components/local-time";

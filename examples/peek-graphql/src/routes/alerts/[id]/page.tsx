@@ -1,4 +1,4 @@
-import { defineRoute, param } from "@lunarhue/solidgo";
+import { defineRoute, param } from "@lunarhue/gosolid";
 import { Show } from "solid-js";
 import { gql, useQuery } from "../../../graphql.ts";
 import { PeekLink } from "../../../peek-link.tsx";

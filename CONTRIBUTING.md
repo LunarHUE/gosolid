@@ -71,8 +71,8 @@ A pull request merges when the checks pass and a maintainer has read it.
 
 ## Changesets
 
-Every pull request that changes what `@lunarhue/solidgo` or
-`@lunarhue/solidgo-vite` ships needs a changeset. CI fails without one.
+Every pull request that changes what `@lunarhue/gosolid` or
+`@lunarhue/gosolid-vite` ships needs a changeset. CI fails without one.
 
 ```sh
 bun run changeset
@@ -128,7 +128,7 @@ after a failure. Never run `npm publish` inside a package folder. That ships
 To see what would ship without publishing, pack into an empty folder:
 
 ```sh
-bun run release:pack --out-dir /tmp/solidgo-pack --dry-run
+bun run release:pack --out-dir /tmp/gosolid-pack --dry-run
 ```
 
 ### Go
@@ -141,7 +141,7 @@ git tag go/v0.1.0
 git push origin go/v0.1.0
 ```
 
-`go get github.com/lunarhue/solidgo/go@v0.1.0` then resolves it. Until 1.0,
+`go get github.com/lunarhue/gosolid/go@v0.1.0` then resolves it. Until 1.0,
 bump the minor for a breaking change and the patch for anything else. A tag
 is permanent once the Go module proxy has seen it, so never move or reuse one.
 
@@ -180,7 +180,7 @@ oxlint enforces most of it. The rest:
 
 golangci-lint enforces most of it. The rest:
 
-- The `solidgo` package stays free of cgo and external dependencies. Engine
+- The `gosolid` package stays free of cgo and external dependencies. Engine
   code goes under `engine/`.
 - Only the render goroutine calls into QuickJS. Loaders talk to it through
   channels.

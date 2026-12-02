@@ -32,8 +32,8 @@ describe("headTags", () => {
   it("marks meta and link tags as the router's", () => {
     expect(headTags({ title: "t", meta: [{ name: "a", content: "b" }], links: [{ rel: "canonical", href: "/x" }] })).toEqual([
       { tag: "title", props: { children: "t" } },
-      { tag: "meta", props: { name: "a", content: "b", "data-solidgo-head": "" } },
-      { tag: "link", props: { rel: "canonical", href: "/x", "data-solidgo-head": "" } },
+      { tag: "meta", props: { name: "a", content: "b", "data-gosolid-head": "" } },
+      { tag: "link", props: { rel: "canonical", href: "/x", "data-gosolid-head": "" } },
     ]);
   });
 });

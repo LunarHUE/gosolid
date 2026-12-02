@@ -1,8 +1,8 @@
 {
-  "name": "@lunarhue/solidgo",
+  "name": "@lunarhue/gosolid",
   "license": "MIT",
   "version": "0.1.0",
-  "description": "The Solid 2 router, route authoring API and server and client entries for SolidGo.",
+  "description": "The Solid 2 router, route authoring API and server and client entries for GoSolid.",
   "keywords": [
     "solid",
     "solid-js",
@@ -11,13 +11,13 @@
     "go",
     "typescript"
   ],
-  "homepage": "https://github.com/LunarHUE/solidgo#readme",
-  "bugs": "https://github.com/LunarHUE/solidgo/issues",
+  "homepage": "https://github.com/LunarHUE/gosolid#readme",
+  "bugs": "https://github.com/LunarHUE/gosolid/issues",
   "type": "module",
   "sideEffects": false,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/LunarHUE/solidgo.git",
+    "url": "git+https://github.com/LunarHUE/gosolid.git",
     "directory": "packages/router"
   },
   "files": [

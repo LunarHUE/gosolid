@@ -1,14 +1,14 @@
 {
-  "name": "@lunarhue/solidgo-monorepo",
+  "name": "@lunarhue/gosolid-monorepo",
   "private": true,
   "packageManager": "bun@1.4.2",
   "type": "module",
   "workspaces": {
     "packages": [
       "packages/*",
-      "packages/create-solidgo/templates/base",
-      "packages/create-solidgo/templates/monorepo/apps/*",
-      "packages/create-solidgo/templates/monorepo/packages/*",
+      "packages/create-gosolid/templates/base",
+      "packages/create-gosolid/templates/monorepo/apps/*",
+      "packages/create-gosolid/templates/monorepo/packages/*",
       "e2e",
       "examples/*",
       "scripts"

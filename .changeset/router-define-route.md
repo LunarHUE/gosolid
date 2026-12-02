@@ -1,5 +1,5 @@
 ---
-"@lunarhue/solidgo": minor
+"@lunarhue/gosolid": minor
 ---
 
 Routes declare everything in one export: `export const route = defineRoute({ meta, search, data, head })`. Every key is optional, and `defineRoute` returns its argument unchanged. `meta` keeps literal rules such as `"required"`, so `InferContext` still narrows the viewer. `head` is either the tags themselves or a function of `{ params, search, data, context }`, and it takes the types of `data` and `search` from the keys beside it, so `head: ({ data }) => ({ title: data.machine.data()?.hostname ?? "Machine" })` needs no annotations. A layout's `head` now reads the layout's own data, not the page's.

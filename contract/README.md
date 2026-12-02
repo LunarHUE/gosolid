@@ -1,6 +1,6 @@
 # Contract fixtures
 
-Go and TypeScript both read these files in their tests. `go test` (`TestSharedContract`) parses every `*.ndjson` stream and `routes.json` with the server's strict decoders, and `vitest` checks the same files against Valibot schemas typed as the `@lunarhue/solidgo` types. Change a fixture, or the shapes on either side, and both suites have to pass again.
+Go and TypeScript both read these files in their tests. `go test` (`TestSharedContract`) parses every `*.ndjson` stream and `routes.json` with the server's strict decoders, and `vitest` checks the same files against Valibot schemas typed as the `@lunarhue/gosolid` types. Change a fixture, or the shapes on either side, and both suites have to pass again.
 
 ## routes.json
 
@@ -71,7 +71,7 @@ A middleware value that can't be encoded as JSON fails the request: the server l
 | `forbidden` | The loader refused the viewer. |
 | `bad_path` | The requested path was malformed or unsafe. |
 
-`error-codes.json` lists the same codes. Go compares it with `solidgo.ErrorCodes()` and vitest with the `DataErrorCode` schema, so adding a code means changing all three.
+`error-codes.json` lists the same codes. Go compares it with `gosolid.ErrorCodes()` and vitest with the `DataErrorCode` schema, so adding a code means changing all three.
 
 ### redirect
 

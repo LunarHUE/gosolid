@@ -19,7 +19,7 @@ jobs:
     # private. The repository check keeps forks' own copies of the workflow quiet. The
     # Version Packages pull request gets no preview, since nobody installs a version bump.
     if: >-
-      github.event.repository.private == false && github.repository == 'LunarHUE/solidgo'
+      github.event.repository.private == false && github.repository == 'LunarHUE/gosolid'
       && github.head_ref != 'changeset-release/main'
     runs-on: ubuntu-latest
     permissions:

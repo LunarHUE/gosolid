@@ -1,7 +1,7 @@
-// Command tailwind is a SolidGo app styled with Tailwind CSS v4: one Go
+// Command tailwind is a GoSolid app styled with Tailwind CSS v4: one Go
 // binary that embeds its Vite build, Tailwind's stylesheet included.
 //
-// Build it with `bun run build:app`, which runs solidgo gen, vite build into
+// Build it with `bun run build:app`, which runs gosolid gen, vite build into
 // dist/ and go build into bin/server.
 package main
 
@@ -19,8 +19,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/lunarhue/solidgo/go/engine/quickjs"
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/go/engine/quickjs"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 // dist holds routes.json, ssr.js and client/ from vite build. A fresh
@@ -42,14 +42,14 @@ func run() error {
 	slow := flag.Duration("slow", 600*time.Millisecond, "how long the activity loader takes")
 	flag.Parse()
 
-	// Under vite, SOLIDGO_DEV is the Vite dev server, which serves the
+	// Under vite, GOSOLID_DEV is the Vite dev server, which serves the
 	// client, routes.json and ssr.js live. dist/ is ignored then.
-	dev := os.Getenv("SOLIDGO_DEV")
-	app, err := solidgo.New(
-		solidgo.WithDist(dist),
-		solidgo.WithDevProxy(dev),
-		solidgo.WithRuntimeFactory(quickjs.Factory(quickjs.Config{})),
-		solidgo.WithLogger(solidgo.LoggerConfig{SetDefault: true}),
+	dev := os.Getenv("GOSOLID_DEV")
+	app, err := gosolid.New(
+		gosolid.WithDist(dist),
+		gosolid.WithDevProxy(dev),
+		gosolid.WithRuntimeFactory(quickjs.Factory(quickjs.Config{})),
+		gosolid.WithLogger(gosolid.LoggerConfig{SetDefault: true}),
 	)
 	if err != nil {
 		return err

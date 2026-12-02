@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 // SessionCookie holds the signed-in viewer's name. It is not signed: this
@@ -34,13 +34,13 @@ var viewers = map[string]Viewer{
 type AuthRule struct {
 	// Session says who may open the route: anyone ("optional"), anyone
 	// signed in, or only admins.
-	Session string `json:"session" solidgo:"enum=optional|required|admin"`
+	Session string `json:"session" gosolid:"enum=optional|required|admin"`
 }
 
 // AuthCtx is what the auth middleware hands to loaders and to the route's
 // props.context.auth.
 type AuthCtx struct {
-	Viewer *Viewer `json:"viewer" solidgo:"nonnull=session:required|admin"`
+	Viewer *Viewer `json:"viewer" gosolid:"nonnull=session:required|admin"`
 }
 
 // SiteInfo is what the home page shows.
@@ -96,17 +96,17 @@ func findMachine(id string) (Machine, bool) {
 	return Machine{}, false
 }
 
-var auth = solidgo.NewMiddleware(func(_ context.Context, r *http.Request, rule AuthRule) (AuthCtx, error) {
+var auth = gosolid.NewMiddleware(func(_ context.Context, r *http.Request, rule AuthRule) (AuthCtx, error) {
 	viewer, ok := viewerOf(r)
 	if !ok && rule.Session == "optional" {
 		return AuthCtx{}, nil
 	}
 	if !ok {
 		next := r.URL.Path
-		return AuthCtx{}, solidgo.Redirect("/login?next=" + url.QueryEscape(next))
+		return AuthCtx{}, gosolid.Redirect("/login?next=" + url.QueryEscape(next))
 	}
 	if rule.Session == "admin" && !viewer.Admin {
-		return AuthCtx{}, solidgo.Status(http.StatusForbidden)
+		return AuthCtx{}, gosolid.Status(http.StatusForbidden)
 	}
 	return AuthCtx{Viewer: &viewer}, nil
 })
@@ -120,18 +120,18 @@ func viewerOf(r *http.Request) (Viewer, bool) {
 	return v, ok
 }
 
-// register adds the example's middleware and loaders to app. solidgo gen
+// register adds the example's middleware and loaders to app. gosolid gen
 // reads these calls to write src/capabilities.gen.ts.
-func register(app *solidgo.App, slow time.Duration) {
+func register(app *gosolid.App, slow time.Duration) {
 	app.Use("auth", auth)
 
-	app.Handle("site.info", solidgo.NewLoaderNoInput(func(context.Context) (SiteInfo, error) {
-		return SiteInfo{Name: "SolidGo basic", Machines: len(fleet)}, nil
+	app.Handle("site.info", gosolid.NewLoaderNoInput(func(context.Context) (SiteInfo, error) {
+		return SiteInfo{Name: "GoSolid basic", Machines: len(fleet)}, nil
 	}))
-	app.Handle("machine.list", solidgo.NewLoaderNoInput(func(context.Context) ([]Machine, error) {
+	app.Handle("machine.list", gosolid.NewLoaderNoInput(func(context.Context) ([]Machine, error) {
 		return fleet, nil
 	}))
-	app.Handle("machine.get", solidgo.NewLoader(func(_ context.Context, in MachineInput) (Machine, error) {
+	app.Handle("machine.get", gosolid.NewLoader(func(_ context.Context, in MachineInput) (Machine, error) {
 		m, ok := findMachine(in.ID)
 		if !ok {
 			return Machine{}, errNoMachine
@@ -140,7 +140,7 @@ func register(app *solidgo.App, slow time.Duration) {
 	}))
 	// The slow loader: the page's shell and the fast loaders stream first,
 	// and this one's fragment follows when it's done.
-	app.Handle("machine.metrics", solidgo.NewLoader(func(ctx context.Context, in MachineInput) (Metrics, error) {
+	app.Handle("machine.metrics", gosolid.NewLoader(func(ctx context.Context, in MachineInput) (Metrics, error) {
 		select {
 		case <-time.After(slow):
 		case <-ctx.Done():
@@ -155,7 +155,7 @@ func register(app *solidgo.App, slow time.Duration) {
 		}
 		return Metrics{CPU: n % 100, Memory: (n / 100) % 100}, nil
 	}))
-	app.Handle("admin.stats", solidgo.NewLoaderNoInput(func(context.Context) (AdminStats, error) {
+	app.Handle("admin.stats", gosolid.NewLoaderNoInput(func(context.Context) (AdminStats, error) {
 		return AdminStats{Viewers: len(viewers)}, nil
 	}))
 }

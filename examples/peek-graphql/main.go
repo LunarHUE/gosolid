@@ -22,10 +22,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/lunarhue/solidgo/examples/peek-graphql/backend"
-	"github.com/lunarhue/solidgo/examples/peek-graphql/webui"
-	"github.com/lunarhue/solidgo/go/engine/quickjs"
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/examples/peek-graphql/backend"
+	"github.com/lunarhue/gosolid/examples/peek-graphql/webui"
+	"github.com/lunarhue/gosolid/go/engine/quickjs"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 // dist holds routes.json, ssr.js and client/ from vite build. A fresh
@@ -57,17 +57,17 @@ func run() error {
 		b = remote
 	}
 
-	// With Vite in front, SOLIDGO_DEV is the Vite dev server: it serves
+	// With Vite in front, GOSOLID_DEV is the Vite dev server: it serves
 	// the client, routes.json and ssr.js live, and dist/ is ignored.
-	dev := os.Getenv("SOLIDGO_DEV")
-	opts := []solidgo.Option{
-		solidgo.WithDist(dist),
-		solidgo.WithDevProxy(dev),
-		solidgo.WithRuntimeFactory(quickjs.Factory(quickjs.Config{})),
-		solidgo.WithLogger(solidgo.LoggerConfig{SetDefault: true}),
+	dev := os.Getenv("GOSOLID_DEV")
+	opts := []gosolid.Option{
+		gosolid.WithDist(dist),
+		gosolid.WithDevProxy(dev),
+		gosolid.WithRuntimeFactory(quickjs.Factory(quickjs.Config{})),
+		gosolid.WithLogger(gosolid.LoggerConfig{SetDefault: true}),
 	}
 	if *buildID != "" {
-		opts = append(opts, solidgo.WithBuildID(*buildID))
+		opts = append(opts, gosolid.WithBuildID(*buildID))
 	}
 	app, err := webui.New(b, opts...)
 	if err != nil {

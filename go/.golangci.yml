@@ -80,4 +80,4 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/lunarhue/solidgo/go
+        - github.com/lunarhue/gosolid/go

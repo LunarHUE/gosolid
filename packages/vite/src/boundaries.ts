@@ -32,7 +32,7 @@ export const mayCross = (id: string, appFiles: readonly string[]): boolean => {
 export function clientImportError(file: string, importer: string | undefined): string {
   const from = importer === undefined ? "" : ` from ${importer}`;
   return (
-    `solidgo[SG101]: the server bundle imports the browser-only module ${file}${from}. ` +
+    `gosolid[GS101]: the server bundle imports the browser-only module ${file}${from}. ` +
     `Load it with clientOnly(() => import("…")), import it inside if (!isServer) { … }, ` +
     `or move the route to page.client.tsx.`
   );
@@ -41,10 +41,10 @@ export function clientImportError(file: string, importer: string | undefined): s
 /** The message a build fails with when the browser build imports a server-only module. */
 export function serverImportError(file: string, importer: string | undefined): string {
   const from = importer === undefined ? "" : ` from ${importer}`;
-  return `solidgo[SG102]: the browser build imports the server-only module ${file}${from}. Import only its types with import type, or move the shared code to a module without .server.`;
+  return `gosolid[GS102]: the browser build imports the server-only module ${file}${from}. Import only its types with import type, or move the shared code to a module without .server.`;
 }
 
-const MARKER = "__solidgo_client_module:";
+const MARKER = "__gosolid_client_module:";
 
 /**
  * A line to append to a `*.client` module in a server build. Only a dynamic
@@ -52,15 +52,15 @@ const MARKER = "__solidgo_client_module:";
  * a dead `if (!isServer)` branch. The string survives minifying, so
  * `clientModulesIn` finds a module that stayed.
  */
-export const clientModuleMarker = (file: string): string => `\nglobalThis.__solidgo_client_module = ${JSON.stringify(MARKER + file)};\n`;
+export const clientModuleMarker = (file: string): string => `\nglobalThis.__gosolid_client_module = ${JSON.stringify(MARKER + file)};\n`;
 
 /** The `*.client` modules whose marker is in `code`. */
 export function clientModulesIn(code: string): string[] {
-  return [...code.matchAll(/__solidgo_client_module:([^"'`]+)/g)].map((match) => match[1] ?? "");
+  return [...code.matchAll(/__gosolid_client_module:([^"'`]+)/g)].map((match) => match[1] ?? "");
 }
 
 /** The modules `clientOnly` is imported from. */
-const CLIENT_ONLY_SOURCES: readonly string[] = ["@lunarhue/solidgo"];
+const CLIENT_ONLY_SOURCES: readonly string[] = ["@lunarhue/gosolid"];
 
 interface Node {
   readonly type: string;
@@ -90,7 +90,7 @@ const name = (node: unknown): string | undefined =>
 /**
  * `code` with the arguments of every `clientOnly(...)` call blanked out, or
  * undefined when it has none. `clientOnly` must be imported from
- * `@lunarhue/solidgo`, by name or through a namespace. The arguments become
+ * `@lunarhue/gosolid`, by name or through a namespace. The arguments become
  * spaces, newlines kept, so every other line and column stays where it was
  * and the module needs no new source map. `file` picks the parser's
  * language by its extension.

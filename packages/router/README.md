@@ -1,16 +1,16 @@
-# @lunarhue/solidgo
+# @lunarhue/gosolid
 
-The Solid 2 side of SolidGo: route authoring helpers, the types that describe the contract with the Go server, and the client router.
+The Solid 2 side of GoSolid: route authoring helpers, the types that describe the contract with the Go server, and the client router.
 
-This is a pre-0.1 release, and the API can still change. The root entry has the route authoring helpers, contract types and `href()`. `@lunarhue/solidgo/data` has the `/_data` client (`createDataClient`, `DataLoadError`, `DataStreamError`, `withChunkSkewFallback`), `@lunarhue/solidgo/router` has `<RouterProvider>`, `<RouterView>`, `<Link>`, `useSearchParam`, the view state hooks, history, the scroll manager, `matchRoutes()` and `preloadRoutes()`, and `@lunarhue/solidgo/server` and `@lunarhue/solidgo/client` have the entries `@lunarhue/solidgo-vite` generates. A route's `search` schema can be any synchronous [Standard Schema v1](https://standardschema.dev) schema: Valibot, Zod or ArkType (see [Search params](#search-params)).
+This is a pre-0.1 release, and the API can still change. The root entry has the route authoring helpers, contract types and `href()`. `@lunarhue/gosolid/data` has the `/_data` client (`createDataClient`, `DataLoadError`, `DataStreamError`, `withChunkSkewFallback`), `@lunarhue/gosolid/router` has `<RouterProvider>`, `<RouterView>`, `<Link>`, `useSearchParam`, the view state hooks, history, the scroll manager, `matchRoutes()` and `preloadRoutes()`, and `@lunarhue/gosolid/server` and `@lunarhue/gosolid/client` have the entries `@lunarhue/gosolid-vite` generates. A route's `search` schema can be any synchronous [Standard Schema v1](https://standardschema.dev) schema: Valibot, Zod or ArkType (see [Search params](#search-params)).
 
 ```sh
-bun add @lunarhue/solidgo solid-js @solidjs/web
+bun add @lunarhue/gosolid solid-js @solidjs/web
 ```
 
 ```tsx
 // src/routes/(authed)/machines/[id]/page.tsx
-import { cap, defineRoute, param } from "@lunarhue/solidgo";
+import { cap, defineRoute, param } from "@lunarhue/gosolid";
 
 export const route = defineRoute({
   meta: { auth: { session: "required" } },
@@ -29,7 +29,7 @@ A `layout.tsx` can have `data` too. The layout gets reads of its own keys as `pr
 
 ```tsx
 // src/routes/(authed)/orgs/[org]/layout.tsx
-import { cap, defineRoute, param } from "@lunarhue/solidgo";
+import { cap, defineRoute, param } from "@lunarhue/gosolid";
 import type { LayoutProps } from "./$types";
 
 export const route = defineRoute({
@@ -41,10 +41,10 @@ export default function OrgLayout(props: LayoutProps) {
 }
 ```
 
-`cap` only accepts capabilities the Go app registered, with the input types Go declared. `solidgo gen` writes those into `capabilities.gen.ts` by augmenting `ServerCapabilities` and `ServerMiddleware`. Apps add their own route metadata by augmenting `AppMeta`:
+`cap` only accepts capabilities the Go app registered, with the input types Go declared. `gosolid gen` writes those into `capabilities.gen.ts` by augmenting `ServerCapabilities` and `ServerMiddleware`. Apps add their own route metadata by augmenting `AppMeta`:
 
 ```ts
-declare module "@lunarhue/solidgo" {
+declare module "@lunarhue/gosolid" {
   interface AppMeta {
     peek?: { surface: "peek" | "page" };
   }
@@ -53,25 +53,25 @@ declare module "@lunarhue/solidgo" {
 
 ## Entries
 
-`@lunarhue/solidgo-vite` writes both entries for you. Write your own only to change what they do:
+`@lunarhue/gosolid-vite` writes both entries for you. Write your own only to change what they do:
 
 ```tsx
 // src/entry-server.tsx
-import { createServerEntry } from "@lunarhue/solidgo/server";
-import assets from "virtual:solidgo/assets";
-import { routes } from "virtual:solidgo/routes";
+import { createServerEntry } from "@lunarhue/gosolid/server";
+import assets from "virtual:gosolid/assets";
+import { routes } from "virtual:gosolid/routes";
 import App from "./app.tsx";
 import Root from "./root.tsx";
 
 createServerEntry({ routes, assets, root: Root, app: App });
 ```
 
-`createServerEntry` installs `__render` for Go's QuickJS runtime. Each render starts every loader of each requested view's route through Go at once, writes `<!DOCTYPE html>`, and streams the document with the app inside `<RouterProvider>`, over a memory history at the request URL and with the middleware context Go passed. `hydrateApp({ routes, app, hot, onRedirect, onStatus })` from `@lunarhue/solidgo/client` is the other half: it reads the build ID for the `/_data` skew check, follows the browser history with scroll restoration, loads the current route's modules and hydrates `#app`.
+`createServerEntry` installs `__render` for Go's QuickJS runtime. Each render starts every loader of each requested view's route through Go at once, writes `<!DOCTYPE html>`, and streams the document with the app inside `<RouterProvider>`, over a memory history at the request URL and with the middleware context Go passed. `hydrateApp({ routes, app, hot, onRedirect, onStatus })` from `@lunarhue/gosolid/client` is the other half: it reads the build ID for the `/_data` skew check, follows the browser history with scroll restoration, loads the current route's modules and hydrates `#app`.
 
 A custom document goes in `src/root.tsx`:
 
 ```tsx
-import { Head, Outlet, Scripts } from "@lunarhue/solidgo/server";
+import { Head, Outlet, Scripts } from "@lunarhue/gosolid/server";
 
 export default function Root() {
   return (
@@ -96,7 +96,7 @@ export default function Root() {
 `<RouterProvider>` holds the routes and a data cache. Each `<RouterView>` follows its own history and renders its route's layouts and page as an ordinary Solid subtree, so `useContext()` works inside it as anywhere else. A background page and a peek are two views over two histories, sharing one cache:
 
 ```tsx
-import { createBrowserHistory, createSharedDataCache, Link, RouterProvider, RouterView } from "@lunarhue/solidgo/router";
+import { createBrowserHistory, createSharedDataCache, Link, RouterProvider, RouterView } from "@lunarhue/gosolid/router";
 
 const cache = createSharedDataCache();
 
@@ -150,7 +150,7 @@ A `<Link>` whose view shows its route gets `aria-current="page"` and `data-activ
 `href()`, `<Link>` and `useNavigate()` take a route id from `RouteRegistry`, which the Vite plugin generates. A route with params won't compile without them:
 
 ```ts
-import { href } from "@lunarhue/solidgo";
+import { href } from "@lunarhue/gosolid";
 
 href("/machines/[id]", { params: { id: "m1" }, search: { tab: "logs" } }); // "/machines/m1?tab=logs"
 ```
@@ -158,7 +158,7 @@ href("/machines/[id]", { params: { id: "m1" }, search: { tab: "logs" } }); // "/
 `defineClientCapability` hooks a client cache into a capability. `hydrate` gets each value the server sent, and `subscribe` takes the key over on the client:
 
 ```ts
-import { defineClientCapability } from "@lunarhue/solidgo";
+import { defineClientCapability } from "@lunarhue/gosolid";
 
 defineClientCapability("graphql", {
   hydrate(input, payload) { graphcache.seed(input, payload); },
@@ -187,7 +187,7 @@ export default function MachinePage(props: PageProps) {
 A filter that only one component cares about doesn't have to live in the route file. `useSearchParam` reads and writes one param of the view the component is in:
 
 ```tsx
-import { useSearchParam } from "@lunarhue/solidgo/router";
+import { useSearchParam } from "@lunarhue/gosolid/router";
 
 const [status, setStatus] = useSearchParam("status", v.optional(v.picklist(["all", "open"]), "all"));
 setStatus("open"); // replaces ?status=..., keeping the rest of the URL
@@ -201,7 +201,7 @@ Writes go through the view's history, so `guardLeave` can block them, and every 
 Components inside a view read its state without props. Outside every view they read the `page` view.
 
 ```tsx
-import { useLocation, useNavigation, useParams, useRevalidator } from "@lunarhue/solidgo/router";
+import { useLocation, useNavigation, useParams, useRevalidator } from "@lunarhue/gosolid/router";
 
 const location = useLocation(); // location().pathname, location().search
 const params = useParams<{ id: string }>(); // params().id
@@ -222,8 +222,8 @@ Every load a view holds ends the same way, whether a navigation, `revalidate()`,
 
 ```ts
 // src/entry-client.tsx
-import { hydrateApp } from "@lunarhue/solidgo/client";
-import { routes } from "virtual:solidgo/routes";
+import { hydrateApp } from "@lunarhue/gosolid/client";
+import { routes } from "virtual:gosolid/routes";
 import App from "./app";
 
 await hydrateApp({
@@ -265,11 +265,11 @@ export const route = defineRoute({
 
 `titleTemplate` is a string with `%s` for the title, or a function of it. Meta tags and links add up from the outermost layout in. A deeper tag replaces one with the same `name`, `property` or `http-equiv`, and a deeper canonical link replaces the outer one.
 
-The server renders them into `<head>` with Solid's `useHead`, so the server entry has to render the whole document. On the client the router sets `document.title` and replaces the `<meta>` and `<link>` tags it marked with `data-solidgo-head`. A link both routes have keeps its node, so a stylesheet isn't fetched again. Tags the app wrote itself stay. Only the page view sets the head. A view with `skipLayout`, such as a peek, leaves it alone unless it gets `head`.
+The server renders them into `<head>` with Solid's `useHead`, so the server entry has to render the whole document. On the client the router sets `document.title` and replaces the `<meta>` and `<link>` tags it marked with `data-gosolid-head`. A link both routes have keeps its node, so a stylesheet isn't fetched again. Tags the app wrote itself stay. Only the page view sets the head. A view with `skipLayout`, such as a peek, leaves it alone unless it gets `head`.
 
 ## Hydration
 
-`createServerEntry` and `hydrateApp` (see [Entries](#entries)) do all of this for you, and the entries `@lunarhue/solidgo-vite` generates call them. A cold load streams each view's data into the page, and the client adopts it without a `/_data` request.
+`createServerEntry` and `hydrateApp` (see [Entries](#entries)) do all of this for you, and the entries `@lunarhue/gosolid-vite` generates call them. A cold load streams each view's data into the page, and the client adopts it without a `/_data` request.
 
 ### Hand-written render and hydrate (advanced)
 
@@ -302,7 +302,7 @@ renderToStream(() => <Document cache={cache} context={req.contexts?.[0]} />).pip
 `clientOnly(loader)` wraps a component that needs the browser, such as an editor, a chart or a map:
 
 ```tsx
-import { clientOnly } from "@lunarhue/solidgo";
+import { clientOnly } from "@lunarhue/gosolid";
 
 const Chart = clientOnly(() => import("./Chart.client"));
 
@@ -310,14 +310,14 @@ const Chart = clientOnly(() => import("./Chart.client"));
 <button onPointerEnter={() => void Chart.preload()}>Show chart</button>;
 ```
 
-It takes the loaded component's props plus `fallback`. The server renders `fallback`, and so does the client while it hydrates, so the markup matches; the browser then loads the module and swaps the component in. Created after hydration, as on an SPA navigation, it starts loading at once, and a module already loaded renders without the fallback. `preload()` starts the import early. A failed import throws to the nearest `error.tsx` or `<Errored>`, and the next one tries again. With `@lunarhue/solidgo-vite`, the server bundle never contains the loader or what it imports.
+It takes the loaded component's props plus `fallback`. The server renders `fallback`, and so does the client while it hydrates, so the markup matches; the browser then loads the module and swaps the component in. Created after hydration, as on an SPA navigation, it starts loading at once, and a module already loaded renders without the fallback. `preload()` starts the import early. A failed import throws to the nearest `error.tsx` or `<Errored>`, and the next one tries again. With `@lunarhue/gosolid-vite`, the server bundle never contains the loader or what it imports.
 
 ## History
 
 The router keeps its own history over the browser's. Each entry gets a `__idx` in `history.state`, so the router knows how far Back or Forward went and can save scroll positions per entry.
 
 ```ts
-import { createBrowserHistory, createScrollManager } from "@lunarhue/solidgo/router";
+import { createBrowserHistory, createScrollManager } from "@lunarhue/gosolid/router";
 
 const history = createBrowserHistory();
 

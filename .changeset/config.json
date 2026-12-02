@@ -3,7 +3,7 @@
   "baseBranch": "main",
   "access": "public",
   "ignore": [],
-  "fixed": [["@lunarhue/solidgo", "@lunarhue/solidgo-vite", "@lunarhue/create-solidgo"]],
+  "fixed": [["@lunarhue/gosolid", "@lunarhue/gosolid-vite", "@lunarhue/create-gosolid"]],
   "linked": [],
   "privatePackages": {
     "version": false,
@@ -12,5 +12,5 @@
   "format": "auto",
   "updateInternalDependencies": "patch",
   "commit": false,
-  "changelog": ["@changesets/changelog-github", { "repo": "LunarHUE/solidgo" }]
+  "changelog": ["@changesets/changelog-github", { "repo": "LunarHUE/gosolid" }]
 }

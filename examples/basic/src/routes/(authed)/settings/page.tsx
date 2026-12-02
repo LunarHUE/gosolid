@@ -1,5 +1,5 @@
-import { defineRoute } from "@lunarhue/solidgo";
-import { useView } from "@lunarhue/solidgo/router";
+import { defineRoute } from "@lunarhue/gosolid";
+import { useView } from "@lunarhue/gosolid/router";
 import { createSignal, onCleanup } from "solid-js";
 
 export const route = defineRoute({

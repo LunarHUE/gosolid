@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lunarhue/solidgo/go/codegen"
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/go/codegen"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
@@ -54,12 +54,12 @@ type Viewer struct {
 }
 
 type AuthRule struct {
-	Session string `json:"session" solidgo:"enum=required|optional|admin"`
+	Session string `json:"session" gosolid:"enum=required|optional|admin"`
 }
 
 type AuthCtx struct {
-	Viewer *Viewer  `json:"viewer" solidgo:"nonnull=session:required|admin"`
-	Roles  []string `json:"roles,omitempty" solidgo:"nonnull=session:admin"`
+	Viewer *Viewer  `json:"viewer" gosolid:"nonnull=session:required|admin"`
+	Roles  []string `json:"roles,omitempty" gosolid:"nonnull=session:admin"`
 }
 
 type TenantRule struct {
@@ -70,25 +70,25 @@ type TenantCtx struct {
 	Slug string `json:"slug"`
 }
 
-func testApp() *solidgo.App {
-	app, err := solidgo.New()
+func testApp() *gosolid.App {
+	app, err := gosolid.New()
 	if err != nil {
 		panic(err)
 	}
-	app.Handle("machine.get", solidgo.NewLoader(func(context.Context, MachineInput) (Machine, error) {
+	app.Handle("machine.get", gosolid.NewLoader(func(context.Context, MachineInput) (Machine, error) {
 		return Machine{internal: "x"}, nil
 	}))
-	app.Handle("fleet.ids", solidgo.NewLoaderNoInput(func(context.Context) ([]string, error) { return nil, nil }))
-	app.Handle("graphql", solidgo.NewCapability(func(context.Context, struct {
+	app.Handle("fleet.ids", gosolid.NewLoaderNoInput(func(context.Context) ([]string, error) { return nil, nil }))
+	app.Handle("graphql", gosolid.NewCapability(func(context.Context, struct {
 		Query     string         `json:"query"`
 		Variables map[string]any `json:"variables,omitempty"`
 	}) (json.RawMessage, error) {
 		return nil, nil
 	}))
-	app.Use("auth", solidgo.NewMiddleware(func(context.Context, *http.Request, AuthRule) (AuthCtx, error) {
+	app.Use("auth", gosolid.NewMiddleware(func(context.Context, *http.Request, AuthRule) (AuthCtx, error) {
 		return AuthCtx{}, nil
 	}))
-	app.Use("tenant", solidgo.NewMiddleware(func(context.Context, *http.Request, TenantRule) (TenantCtx, error) {
+	app.Use("tenant", gosolid.NewMiddleware(func(context.Context, *http.Request, TenantRule) (TenantCtx, error) {
 		return TenantCtx{}, nil
 	}))
 	return app
@@ -135,7 +135,7 @@ func TestGenerateStable(t *testing.T) {
 }
 
 func TestGenerateEmpty(t *testing.T) {
-	app, err := solidgo.New()
+	app, err := gosolid.New()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,11 +145,11 @@ func TestGenerateEmpty(t *testing.T) {
 	}
 	lint := "// oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type\n"
 	want := codegen.Header + "\n" +
-		lint + "export interface SolidgoCapabilities {\n}\n\n" +
-		lint + "export interface SolidgoMiddleware {\n}\n\n" +
-		"declare module \"@lunarhue/solidgo\" {\n" +
-		"  " + lint + "  interface ServerCapabilities extends SolidgoCapabilities {}\n" +
-		"  " + lint + "  interface ServerMiddleware extends SolidgoMiddleware {}\n" +
+		lint + "export interface GosolidCapabilities {\n}\n\n" +
+		lint + "export interface GosolidMiddleware {\n}\n\n" +
+		"declare module \"@lunarhue/gosolid\" {\n" +
+		"  " + lint + "  interface ServerCapabilities extends GosolidCapabilities {}\n" +
+		"  " + lint + "  interface ServerMiddleware extends GosolidMiddleware {}\n" +
 		"}\n"
 	if string(got) != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
@@ -158,12 +158,12 @@ func TestGenerateEmpty(t *testing.T) {
 
 // fakeRegistry lets tests hand codegen types no real loader would use.
 type fakeRegistry struct {
-	caps []solidgo.CapabilityInfo
-	mws  []solidgo.MiddlewareInfo
+	caps []gosolid.CapabilityInfo
+	mws  []gosolid.MiddlewareInfo
 }
 
-func (f fakeRegistry) Capabilities() []solidgo.CapabilityInfo { return f.caps }
-func (f fakeRegistry) Middlewares() []solidgo.MiddlewareInfo  { return f.mws }
+func (f fakeRegistry) Capabilities() []gosolid.CapabilityInfo { return f.caps }
+func (f fakeRegistry) Middlewares() []gosolid.MiddlewareInfo  { return f.mws }
 
 func TestGenerateRejectsUnencodable(t *testing.T) {
 	bad := []reflect.Type{
@@ -174,11 +174,11 @@ func TestGenerateRejectsUnencodable(t *testing.T) {
 	}
 	for _, typ := range bad {
 		t.Run(typ.String(), func(t *testing.T) {
-			reg := fakeRegistry{caps: []solidgo.CapabilityInfo{{Name: "x", Kind: solidgo.KindLoader, Input: typ, Output: typ}}}
+			reg := fakeRegistry{caps: []gosolid.CapabilityInfo{{Name: "x", Kind: gosolid.KindLoader, Input: typ, Output: typ}}}
 			if _, err := codegen.Generate(reg); err == nil {
 				t.Error("want error")
 			}
-			reg = fakeRegistry{mws: []solidgo.MiddlewareInfo{{Name: "m", Rule: typ, Context: typ}}}
+			reg = fakeRegistry{mws: []gosolid.MiddlewareInfo{{Name: "m", Rule: typ, Context: typ}}}
 			if _, err := codegen.Generate(reg); err == nil {
 				t.Error("want error for middleware")
 			}
@@ -187,7 +187,7 @@ func TestGenerateRejectsUnencodable(t *testing.T) {
 }
 
 func TestGenerateNilTypes(t *testing.T) {
-	reg := fakeRegistry{caps: []solidgo.CapabilityInfo{{Name: "x", Kind: solidgo.KindLoader}}}
+	reg := fakeRegistry{caps: []gosolid.CapabilityInfo{{Name: "x", Kind: gosolid.KindLoader}}}
 	got, err := codegen.Generate(reg)
 	if err != nil {
 		t.Fatal(err)

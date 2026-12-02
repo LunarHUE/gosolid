@@ -27,7 +27,7 @@ import {
   type DevStylesObserver,
   type RunCommand,
 } from "./dev.js";
-import { solidgo, type SolidGoPluginOptions } from "./index.js";
+import { gosolid, type GoSolidPluginOptions } from "./index.js";
 
 interface Running {
   readonly dir: string;
@@ -47,7 +47,7 @@ const entry = (text: string): string => `Object.assign(globalThis, { render: () 
 
 // The assets the dev server bundle hands createServerEntry.
 const devBundleAssets = async (app: Running): Promise<{ css: string[]; routes: Record<string, { css: string[] }> }> => {
-  const res = await fetch(app.url("/__solidgo/ssr.js"));
+  const res = await fetch(app.url("/__gosolid/ssr.js"));
   const code = await res.text();
   if (res.status !== 200) throw new Error(code);
   const scope: { assets?: { css: string[]; routes: Record<string, { css: string[] }> } } = {};
@@ -56,8 +56,8 @@ const devBundleAssets = async (app: Running): Promise<{ css: string[]; routes: R
   return scope.assets;
 };
 const styledEntry = [
-  `import assets from "virtual:solidgo/assets";`,
-  `import { routes } from "virtual:solidgo/routes";`,
+  `import assets from "virtual:gosolid/assets";`,
+  `import { routes } from "virtual:gosolid/routes";`,
   `import "./root.css";`,
   `import "./app.ts";`,
   `globalThis.assets = assets;`,
@@ -76,15 +76,15 @@ describe("dev endpoints", () => {
     }
   });
 
-  const start = async (files: Record<string, string>, options: SolidGoPluginOptions = {}): Promise<Running> => {
-    const dir = mkdtempSync(join(tmpdir(), "solidgo-dev-"));
+  const start = async (files: Record<string, string>, options: GoSolidPluginOptions = {}): Promise<Running> => {
+    const dir = mkdtempSync(join(tmpdir(), "gosolid-dev-"));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
     for (const [file, content] of Object.entries(files)) write(dir, file, content);
     const server = await createServer({
       root: dir,
       configFile: false,
       logLevel: "silent",
-      plugins: [solidgo({ ssrEntry: "src/entry-server.ts", ...options })],
+      plugins: [gosolid({ ssrEntry: "src/entry-server.ts", ...options })],
       server: { middlewareMode: true, ws: false },
     });
     cleanup.push(() => server.close());
@@ -99,14 +99,14 @@ describe("dev endpoints", () => {
 
   it("serves routes.json with a revision, and 304 while it holds", async () => {
     const app = await start({ "src/routes/page.ts": page("admin") });
-    const first = await fetch(app.url("/__solidgo/routes.json"));
+    const first = await fetch(app.url("/__gosolid/routes.json"));
     expect(first.status).toBe(200);
     expect(first.headers.get("content-type")).toBe("application/json; charset=utf-8");
     const etag = first.headers.get("etag");
-    expect(etag).toBe(`"${first.headers.get("x-solidgo-ssr-rev")}"`);
+    expect(etag).toBe(`"${first.headers.get("x-gosolid-ssr-rev")}"`);
     expect(await first.json()).toMatchObject({ version: 1, routes: [{ id: "/", meta: { auth: { role: "admin" } } }] });
 
-    const again = await fetch(app.url("/__solidgo/routes.json"), { headers: { "If-None-Match": etag ?? "" } });
+    const again = await fetch(app.url("/__gosolid/routes.json"), { headers: { "If-None-Match": etag ?? "" } });
     expect(again.status).toBe(304);
     expect(again.headers.get("etag")).toBe(etag);
 
@@ -114,7 +114,7 @@ describe("dev endpoints", () => {
     const file = write(app.dir, "src/routes/page.ts", page("owner"));
     app.server.watcher.emit("change", file);
     await vi.waitFor(async () => {
-      const next = await fetch(app.url("/__solidgo/routes.json"), { headers: { "If-None-Match": etag ?? "" } });
+      const next = await fetch(app.url("/__gosolid/routes.json"), { headers: { "If-None-Match": etag ?? "" } });
       expect(next.status).toBe(200);
       expect(next.headers.get("etag")).not.toBe(etag);
       expect(await next.json()).toMatchObject({ routes: [{ meta: { auth: { role: "owner" } } }] });
@@ -123,34 +123,34 @@ describe("dev endpoints", () => {
 
   it("lists a route added while the server runs", async () => {
     const app = await start({ "src/routes/page.ts": page("admin") });
-    await fetch(app.url("/__solidgo/routes.json"));
+    await fetch(app.url("/__gosolid/routes.json"));
     app.server.watcher.emit("add", write(app.dir, "src/routes/about/page.ts", "export default () => null;\n"));
-    expect(await (await fetch(app.url("/__solidgo/routes.json"))).json()).toMatchObject({ routes: [{ id: "/" }, { id: "/about" }] });
+    expect(await (await fetch(app.url("/__gosolid/routes.json"))).json()).toMatchObject({ routes: [{ id: "/" }, { id: "/about" }] });
   });
 
   it("answers 404 for ssr.js without a server entry or a routes folder", async () => {
     const app = await start({ "src/other.ts": "export const x = 1;\n" });
-    const res = await fetch(app.url("/__solidgo/ssr.js"));
+    const res = await fetch(app.url("/__gosolid/ssr.js"));
     expect(res.status).toBe(404);
     expect(res.headers.get("content-type")).toBe("application/json; charset=utf-8");
-    expect(await res.json()).toEqual({ error: "solidgo[SG406]: there is no server entry at src/entry-server.ts. Create it, or set ssrEntry in solidgo()." });
+    expect(await res.json()).toEqual({ error: "gosolid[GS406]: there is no server entry at src/entry-server.ts. Create it, or set ssrEntry in gosolid()." });
   });
 
   it("bundles ssr.js and builds it again after a change", async () => {
     const app = await start({ "src/routes/page.ts": page("admin"), "src/entry-server.ts": entry("first") });
-    const first = await fetch(app.url("/__solidgo/ssr.js"));
+    const first = await fetch(app.url("/__gosolid/ssr.js"));
     expect(first.status).toBe(200);
     expect(first.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
     const code = await first.text();
     expect(code).toMatch(/^\(function\(\)/);
     expect(code).toContain(`"first"`);
     const etag = first.headers.get("etag") ?? "";
-    expect((await fetch(app.url("/__solidgo/ssr.js"), { headers: { "If-None-Match": etag } })).status).toBe(304);
+    expect((await fetch(app.url("/__gosolid/ssr.js"), { headers: { "If-None-Match": etag } })).status).toBe(304);
 
     app.server.watcher.emit("change", write(app.dir, "src/entry-server.ts", entry("second")));
-    const next = await fetch(app.url("/__solidgo/ssr.js"), { headers: { "If-None-Match": etag } });
+    const next = await fetch(app.url("/__gosolid/ssr.js"), { headers: { "If-None-Match": etag } });
     expect(next.status).toBe(200);
-    expect(Number(next.headers.get("x-solidgo-ssr-rev")?.split("-")[1])).toBeGreaterThan(Number(etag.slice(1, -1).split("-")[1]));
+    expect(Number(next.headers.get("x-gosolid-ssr-rev")?.split("-")[1])).toBeGreaterThan(Number(etag.slice(1, -1).split("-")[1]));
     expect(await next.text()).toContain(`"second"`);
   });
 
@@ -185,7 +185,7 @@ describe("dev endpoints", () => {
       "src/routes/widget.client.ts": `export default () => window.location.href;\n`,
       "src/routes/page.ts": `import widget from "./widget.client";\nexport default () => widget;\n`,
     });
-    const res = await fetch(app.url("/__solidgo/routes.json"));
+    const res = await fetch(app.url("/__gosolid/routes.json"));
     expect(res.status).toBeGreaterThanOrEqual(500);
     expect(await res.text()).toContain("the server bundle imports the browser-only module src/routes/widget.client.ts from src/routes/page.ts");
   });
@@ -196,7 +196,7 @@ describe("dev endpoints", () => {
       "src/routes/layout.ts": `export const route = { meta: { auth: { role: "user" } } };\nexport const load = () => import("./widget.client");\nexport default () => null;\n`,
       "src/routes/term/page.client.ts": `throw new Error("page.client ran on the server");\n`,
     });
-    const res = await fetch(app.url("/__solidgo/routes.json"));
+    const res = await fetch(app.url("/__gosolid/routes.json"));
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ routes: [{ id: "/term", meta: { auth: { role: "user" } } }] });
   });
@@ -217,27 +217,27 @@ describe("dev endpoints", () => {
   it("ignores changes to generated types", async () => {
     const app = await start({ "src/routes/page.ts": page("admin") });
     const send = vi.spyOn(app.server.ws, "send");
-    const rev = (await fetch(app.url("/__solidgo/routes.json"))).headers.get("x-solidgo-ssr-rev");
-    app.server.watcher.emit("change", join(app.dir, ".solidgo/routes.gen.d.ts"));
-    expect((await fetch(app.url("/__solidgo/routes.json"))).headers.get("x-solidgo-ssr-rev")).toBe(rev);
+    const rev = (await fetch(app.url("/__gosolid/routes.json"))).headers.get("x-gosolid-ssr-rev");
+    app.server.watcher.emit("change", join(app.dir, ".gosolid/routes.gen.d.ts"));
+    expect((await fetch(app.url("/__gosolid/routes.json"))).headers.get("x-gosolid-ssr-rev")).toBe(rev);
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("broadcasts solidgo:source-changed when a source file changes", async () => {
+  it("broadcasts gosolid:source-changed when a source file changes", async () => {
     const app = await start({ "src/routes/page.ts": page("admin") });
     const send = vi.spyOn(app.server.ws, "send");
     app.server.watcher.emit("change", write(app.dir, "src/routes/page.ts", page("owner")));
     expect(send).toHaveBeenCalledWith({ type: "custom", event: SOURCE_CHANGED_EVENT, data: { file: "src/routes/page.ts" } });
   });
 
-  it("broadcasts solidgo:server-restarted on server-ready", async () => {
+  it("broadcasts gosolid:server-restarted on server-ready", async () => {
     const app = await start({});
     const send = vi.spyOn(app.server.ws, "send");
-    const res = await fetch(app.url("/__solidgo/server-ready"), { method: "POST" });
+    const res = await fetch(app.url("/__gosolid/server-ready"), { method: "POST" });
     expect(res.status).toBe(204);
     expect(send).toHaveBeenCalledWith({ type: "custom", event: SERVER_RESTARTED_EVENT, data: { timestamp: expect.any(Number) } });
 
-    const wrong = await fetch(app.url("/__solidgo/server-ready"));
+    const wrong = await fetch(app.url("/__gosolid/server-ready"));
     expect(wrong.status).toBe(405);
     expect(wrong.headers.get("allow")).toBe("POST");
   });
@@ -273,7 +273,7 @@ describe("dev endpoints", () => {
 
     // Vite's own paths never reach Go.
     seen.length = 0;
-    expect((await fetch(app.url("/__solidgo/routes.json"))).status).toBe(200);
+    expect((await fetch(app.url("/__gosolid/routes.json"))).status).toBe(200);
     expect((await fetch(app.url("/src/entry-client.ts"))).status).toBe(200);
     expect(seen).toEqual([]);
   });
@@ -282,7 +282,7 @@ describe("dev endpoints", () => {
     const [pattern] = Object.keys(goServerProxy("http://go"));
     const go = new RegExp(pattern ?? "");
     const toGo = ["/", "/login", "/_data/x", "/srcfoo", "/api/v1"];
-    const toVite = ["/@vite/client", "/@fs/x.ts", "/@id/__x00__v", "/src/a.tsx", "/node_modules/.vite/deps/x.js", "/_client/client.js", "/__solidgo/ssr.js"];
+    const toVite = ["/@vite/client", "/@fs/x.ts", "/@id/__x00__v", "/src/a.tsx", "/node_modules/.vite/deps/x.js", "/_client/client.js", "/__gosolid/ssr.js"];
     expect(toGo.filter((path) => !go.test(path))).toEqual([]);
     expect(toVite.filter((path) => go.test(path))).toEqual([]);
   });
@@ -324,7 +324,7 @@ describe("createCodegenRunner", () => {
     const onError = vi.fn<(message: string) => void>();
     const runner = createCodegenRunner({ command: "gen", cwd: "/", delay: 0, run: () => Promise.resolve(2), onError });
     runner.trigger();
-    await vi.waitFor(() => expect(onError).toHaveBeenCalledWith(`solidgo[SG408]: "gen" exited with code 2.`));
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledWith(`gosolid[GS408]: "gen" exited with code 2.`));
     await runner.idle();
   });
 
@@ -519,7 +519,7 @@ describe("browser log", () => {
         root: tmpdir(),
         configFile: false,
         logLevel: "silent",
-        plugins: [spy, solidgo({ log: { browser } })],
+        plugins: [spy, gosolid({ log: { browser } })],
         server: { middlewareMode: true, ws: false },
       });
       expect(on?.mock.calls.some((call) => call[0] === CLIENT_LOG_EVENT)).toBe(browser !== false);
@@ -528,12 +528,12 @@ describe("browser log", () => {
   });
 });
 
-const serve = (dir: string, options: SolidGoPluginOptions): Promise<ViteDevServer> =>
+const serve = (dir: string, options: GoSolidPluginOptions): Promise<ViteDevServer> =>
   createServer({
     root: dir,
     configFile: false,
     logLevel: "silent",
-    plugins: [solidgo({ clientEntry: "src/entry-client.ts", ...options })],
+    plugins: [gosolid({ clientEntry: "src/entry-client.ts", ...options })],
     server: { middlewareMode: true, ws: false },
   });
 
@@ -544,7 +544,7 @@ describe("dev console injection", () => {
   });
 
   const app = (): string => {
-    const dir = mkdtempSync(join(tmpdir(), "solidgo-console-"));
+    const dir = mkdtempSync(join(tmpdir(), "gosolid-console-"));
     dirs.push(dir);
     write(dir, "src/entry-client.ts", `console.log("hi");\n`);
     write(dir, "src/other.ts", `export const x = 1;\n`);
@@ -563,12 +563,12 @@ describe("dev console injection", () => {
       const get = async (path: string): Promise<string> => (await fetch(`http://127.0.0.1:${address.port}${path}`)).text();
       const entryModule = await get("/src/entry-client.ts");
       expect(entryModule).toMatch(
-        /^import "\/@id\/__x00__virtual:solidgo\/dev-styles";\s*import "\/@id\/__x00__virtual:solidgo\/dev-console";\s*console\.log\("hi"\);/,
+        /^import "\/@id\/__x00__virtual:gosolid\/dev-styles";\s*import "\/@id\/__x00__virtual:gosolid\/dev-console";\s*console\.log\("hi"\);/,
       );
       expect(await get("/src/other.ts")).not.toContain(DEV_CONSOLE_ID);
       const virtual = await get(`/@id/__x00__${DEV_CONSOLE_ID}`);
       expect(virtual).toContain('"errors"');
-      expect(virtual).toContain("solidgo.devConsole");
+      expect(virtual).toContain("gosolid.devConsole");
       // Vite gives the module its own HMR context.
       expect(virtual).toContain("createHotContext");
     } finally {
@@ -594,7 +594,7 @@ describe("dev console injection", () => {
       root: dir,
       configFile: false,
       logLevel: "silent",
-      plugins: [solidgo({ ssrEntry: "src/entry-server.ts", clientEntry: "src/entry-client.ts" })],
+      plugins: [gosolid({ ssrEntry: "src/entry-server.ts", clientEntry: "src/entry-client.ts" })],
     });
     await builder.buildApp();
     const out = join(dir, "dist");
@@ -602,7 +602,7 @@ describe("dev console injection", () => {
     expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
       const code = readFileSync(join(out, file), "utf8");
-      expect(code).not.toContain("solidgo.devConsole");
+      expect(code).not.toContain("gosolid.devConsole");
       expect(code).not.toContain(CLIENT_LOG_EVENT);
       expect(code).not.toContain("data-vite-dev-id");
     }

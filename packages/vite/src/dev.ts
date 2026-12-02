@@ -7,22 +7,22 @@ import { formatBrowserLog, type ResolvedLogOptions } from "./logger.js";
 import { serializeRouteManifest, type RouteManifest } from "./manifest.js";
 
 /** The HMR event the dev server sends browsers when Go reports it has restarted. */
-export const SERVER_RESTARTED_EVENT = "solidgo:server-restarted";
+export const SERVER_RESTARTED_EVENT = "gosolid:server-restarted";
 
 /**
  * The HMR event the dev server sends browsers when a watched source file
  * changes. Go's dev error page (`DevSourceChangedEvent` in
- * go/solidgo/deverror.go) reloads on it, so fixing the file that broke a
+ * go/gosolid/deverror.go) reloads on it, so fixing the file that broke a
  * server render brings the page back.
  */
-export const SOURCE_CHANGED_EVENT = "solidgo:source-changed";
+export const SOURCE_CHANGED_EVENT = "gosolid:source-changed";
 
 /**
  * The paths the Vite dev server answers itself. When Go is in front, its dev
  * proxy forwards these same paths to Vite (`devProxyPrefixes` in
- * go/solidgo/devproxy.go), plus `/__solidgo/`, so keep the two lists in step.
+ * go/gosolid/devproxy.go), plus `/__gosolid/`, so keep the two lists in step.
  */
-export const VITE_PATH_PREFIXES: readonly string[] = ["/@vite/", "/@fs/", "/@id/", "/src/", "/node_modules/", "/_client/", "/__solidgo/"];
+export const VITE_PATH_PREFIXES: readonly string[] = ["/@vite/", "/@fs/", "/@id/", "/src/", "/node_modules/", "/_client/", "/__gosolid/"];
 
 /**
  * A `server.proxy` table that sends every path outside
@@ -36,11 +36,11 @@ export function goServerProxy(target: string): Record<string, ProxyOptions> {
   return { [`^/(?!${vite})`]: { target, changeOrigin: false, xfwd: true } };
 }
 
-/** Settings for the dev endpoints under `/__solidgo/`. */
+/** Settings for the dev endpoints under `/__gosolid/`. */
 export interface DevEndpointsOptions {
   /**
    * The server entry, relative to the Vite root, or a virtual id the plugin
-   * serves. `/__solidgo/ssr.js` answers 404 while the file doesn't exist.
+   * serves. `/__gosolid/ssr.js` answers 404 while the file doesn't exist.
    */
   readonly ssrEntry: string;
   /** Folders, relative to the Vite root, whose changes don't make a new revision: generated types and build output. */
@@ -76,16 +76,16 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 /**
  * Adds the endpoints Go's dev mode talks to:
  *
- * - `GET /__solidgo/routes.json`: the live route table.
- * - `GET /__solidgo/ssr.js`: the server bundle, built on request and kept
+ * - `GET /__gosolid/routes.json`: the live route table.
+ * - `GET /__gosolid/ssr.js`: the server bundle, built on request and kept
  *   until a file changes.
- * - `POST /__solidgo/server-ready`: sends browsers the
- *   `solidgo:server-restarted` HMR event and answers 204.
+ * - `POST /__gosolid/server-ready`: sends browsers the
+ *   `gosolid:server-restarted` HMR event and answers 204.
  *
  * Each change to a watched file outside `ignore` starts a new revision and
- * sends browsers the `solidgo:source-changed` HMR event.
+ * sends browsers the `gosolid:source-changed` HMR event.
  *
- * Both GET endpoints carry the revision in `X-SolidGo-SSR-Rev` and `ETag`, and
+ * Both GET endpoints carry the revision in `X-GoSolid-SSR-Rev` and `ETag`, and
  * answer 304 when `If-None-Match` names the current one.
  */
 export function installDevEndpoints(server: ViteDevServer, options: DevEndpointsOptions): DevEndpoints {
@@ -122,7 +122,7 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
   const serve = async (req: IncomingMessage, res: ServerResponse, key: string, type: string, make: () => Promise<string>): Promise<void> => {
     const at = rev();
     const etag = `"${at}"`;
-    res.setHeader("X-SolidGo-SSR-Rev", at);
+    res.setHeader("X-GoSolid-SSR-Rev", at);
     res.setHeader("ETag", etag);
     res.setHeader("Cache-Control", "no-cache");
     if (req.headers["if-none-match"] === etag) {
@@ -147,19 +147,19 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
     const path = (req.url ?? "").split("?")[0];
     const read = req.method === "GET" || req.method === "HEAD";
     switch (path) {
-      case "/__solidgo/routes.json":
+      case "/__gosolid/routes.json":
         if (!read) break;
         await serve(req, res, "routes", "application/json; charset=utf-8", async () => serializeRouteManifest(await options.manifest()));
         return true;
-      case "/__solidgo/ssr.js":
+      case "/__gosolid/ssr.js":
         if (!read) break;
         if (!options.ssrEntry.startsWith("virtual:") && !existsSync(resolve(root, options.ssrEntry))) {
-          sendJson(res, 404, { error: `solidgo[SG406]: there is no server entry at ${options.ssrEntry}. Create it, or set ssrEntry in solidgo().` });
+          sendJson(res, 404, { error: `gosolid[GS406]: there is no server entry at ${options.ssrEntry}. Create it, or set ssrEntry in gosolid().` });
           return true;
         }
         await serve(req, res, "ssr", "text/javascript; charset=utf-8", options.bundle);
         return true;
-      case "/__solidgo/server-ready":
+      case "/__gosolid/server-ready":
         if (req.method !== "POST") break;
         server.ws.send({ type: "custom", event: SERVER_RESTARTED_EVENT, data: { timestamp: Date.now() } });
         res.statusCode = 204;
@@ -168,8 +168,8 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
       default:
         return false;
     }
-    res.setHeader("Allow", path === "/__solidgo/server-ready" ? "POST" : "GET, HEAD");
-    sendJson(res, 405, { error: `solidgo[SG407]: ${path} doesn't take ${req.method ?? "this method"}.` });
+    res.setHeader("Allow", path === "/__gosolid/server-ready" ? "POST" : "GET, HEAD");
+    sendJson(res, 405, { error: `gosolid[GS407]: ${path} doesn't take ${req.method ?? "this method"}.` });
     return true;
   };
 
@@ -183,10 +183,10 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
 }
 
 /** The HMR event the dev console module sends the dev server with each browser console message. */
-export const CLIENT_LOG_EVENT = "solidgo:client-log";
+export const CLIENT_LOG_EVENT = "gosolid:client-log";
 
 /** The id the client entry imports the dev console module by. */
-export const DEV_CONSOLE_ID = "virtual:solidgo/dev-console";
+export const DEV_CONSOLE_ID = "virtual:gosolid/dev-console";
 
 /** What `installDevConsole` needs from `import.meta.hot`. */
 export interface DevConsoleHot {
@@ -215,7 +215,7 @@ export interface DevConsoleScope {
  * anything outside itself.
  */
 export function installDevConsole(hot: DevConsoleHot | undefined, mode: true | "errors", scope: DevConsoleScope): void {
-  const guard = Symbol.for("solidgo.devConsole");
+  const guard = Symbol.for("gosolid.devConsole");
   if (hot === undefined || scope[guard] === true) return;
   scope[guard] = true;
   const limit = 50;
@@ -262,7 +262,7 @@ export function installDevConsole(hot: DevConsoleHot | undefined, mode: true | "
     if (sending) return;
     sending = true;
     try {
-      hot.send("solidgo:client-log", { level, message: args.map(show).join(" ") });
+      hot.send("gosolid:client-log", { level, message: args.map(show).join(" ") });
     } catch {
       // The socket is gone; DevTools still has the message.
     } finally {
@@ -286,13 +286,13 @@ export function installDevConsole(hot: DevConsoleHot | undefined, mode: true | "
   });
 }
 
-/** The source of `virtual:solidgo/dev-console` for `mode`. */
+/** The source of `virtual:gosolid/dev-console` for `mode`. */
 export function devConsoleModule(mode: true | "errors"): string {
   return `(${installDevConsole.toString()})(import.meta.hot, ${JSON.stringify(mode)}, globalThis);\n`;
 }
 
 /** The id the client entry imports the dev stylesheet handoff module by. */
-export const DEV_STYLES_ID = "virtual:solidgo/dev-styles";
+export const DEV_STYLES_ID = "virtual:gosolid/dev-styles";
 
 /** An element `installDevStyles` reads or removes. */
 export interface DevStylesElement {
@@ -352,13 +352,13 @@ export function installDevStyles(root: string, doc: DevStylesDocument | undefine
   observer.observe(doc.head, { childList: true });
 }
 
-/** The source of `virtual:solidgo/dev-styles` for the Vite root `root`. */
+/** The source of `virtual:gosolid/dev-styles` for the Vite root `root`. */
 export function devStylesModule(root: string): string {
   return `(${installDevStyles.toString()})(${JSON.stringify(root)}, globalThis.document, globalThis.MutationObserver);\n`;
 }
 
 /**
- * A handler for `solidgo:client-log` that prints each message, formatted
+ * A handler for `gosolid:client-log` that prints each message, formatted
  * with `formatBrowserLog`, through `logger`. Malformed messages are dropped.
  */
 export function browserLogHandler(logger: Pick<Logger, "info" | "warn" | "error">, log: ResolvedLogOptions): (payload: unknown) => void {
@@ -428,9 +428,9 @@ export function createCodegenRunner(options: CodegenRunnerOptions): CodegenRunne
     }
     running = run(options.command, options.cwd).then(
       (code) => {
-        if (code !== 0) options.onError?.(`solidgo[SG408]: "${options.command}" exited with code ${code}.`);
+        if (code !== 0) options.onError?.(`gosolid[GS408]: "${options.command}" exited with code ${code}.`);
       },
-      (error: unknown) => options.onError?.(`solidgo[SG408]: "${options.command}" failed: ${errorMessage(error)}`),
+      (error: unknown) => options.onError?.(`gosolid[GS408]: "${options.command}" failed: ${errorMessage(error)}`),
     );
     void running.then(() => {
       running = undefined;

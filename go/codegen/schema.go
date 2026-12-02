@@ -4,7 +4,7 @@ import (
 	"go/token"
 	"strings"
 
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 // Schema is the language-neutral description of an app's capabilities
@@ -19,7 +19,7 @@ type Schema struct {
 // CapabilitySchema describes a loader or capability.
 type CapabilitySchema struct {
 	Name string
-	Kind solidgo.Kind
+	Kind gosolid.Kind
 	// Input is struct{} for loaders made with NewLoaderNoInput.
 	Input *Type
 	// Output is unknown for capabilities, whose handlers return
@@ -97,10 +97,10 @@ type Field struct {
 	Type   *Type
 	Doc    string
 	// Enum lists the only values a string field takes, from a
-	// solidgo:"enum=a|b" tag. The field's TypeScript type is the union of
+	// gosolid:"enum=a|b" tag. The field's TypeScript type is the union of
 	// those string literals.
 	Enum []string
-	// NonNullWhen is set by a solidgo:"nonnull=field:a|b" tag on a top-level
+	// NonNullWhen is set by a gosolid:"nonnull=field:a|b" tag on a top-level
 	// field of a middleware context. It says the field is present and not
 	// null whenever the route's rule sets field to one of the values.
 	NonNullWhen *Narrowing

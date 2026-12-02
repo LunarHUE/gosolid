@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/lunarhue/solidgo/examples/peek-graphql/backend"
+	"github.com/lunarhue/gosolid/examples/peek-graphql/backend"
 )
 
 func main() {

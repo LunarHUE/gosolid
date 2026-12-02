@@ -1,3 +1,3 @@
-module github.com/lunarhue/solidgo/go
+module github.com/lunarhue/gosolid/go
 
 go 1.26

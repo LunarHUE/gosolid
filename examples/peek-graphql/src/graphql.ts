@@ -5,7 +5,7 @@
 // `__typename` and an `id` that comes in, from any view and any query, is
 // merged into one entry per entity. Reads go through `live()`, so when the
 // peek polls m1's cpu the background list's row for m1 moves too.
-import { cap, defineClientCapability, type DataRead, type JsonValue, type ParamRef, type QueryRef } from "@lunarhue/solidgo";
+import { cap, defineClientCapability, type DataRead, type JsonValue, type ParamRef, type QueryRef } from "@lunarhue/gosolid";
 import { isServer } from "@solidjs/web";
 import { createSignal, runWithOwner, type Signal } from "solid-js";
 

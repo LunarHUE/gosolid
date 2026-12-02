@@ -257,7 +257,7 @@ describe("authoring helpers", () => {
 });
 
 describe("entries", () => {
-  it("keeps history and scroll in @lunarhue/solidgo/router, out of the root", async () => {
+  it("keeps history and scroll in @lunarhue/gosolid/router, out of the root", async () => {
     const root = await import("./index.js");
     const router = await import("./router.js");
     for (const name of ["createBrowserHistory", "createMemoryHistory", "createScrollManager"]) {

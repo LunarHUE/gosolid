@@ -14,7 +14,7 @@ describe("moduleSide", () => {
 describe("stripClientOnlyLoaders", () => {
   it("blanks the loader and keeps every position", () => {
     const code = [
-      `import { clientOnly } from "@lunarhue/solidgo";`,
+      `import { clientOnly } from "@lunarhue/gosolid";`,
       `const Terminal = clientOnly(() => import("./Terminal.client"));`,
       `const Map = clientOnly(`,
       `  () => import("./Map"),`,
@@ -24,7 +24,7 @@ describe("stripClientOnlyLoaders", () => {
     const out = stripClientOnlyLoaders(code, "/app/src/page.tsx");
     expect(out).toBe(
       [
-        `import { clientOnly } from "@lunarhue/solidgo";`,
+        `import { clientOnly } from "@lunarhue/gosolid";`,
         `const Terminal = clientOnly(                                 );`,
         `const Map = clientOnly(`,
         `                        `,
@@ -37,8 +37,8 @@ describe("stripClientOnlyLoaders", () => {
 
   it("follows renamed and namespace imports, in TSX", () => {
     const code = [
-      `import * as sg from "@lunarhue/solidgo";`,
-      `import { clientOnly as only } from "@lunarhue/solidgo";`,
+      `import * as sg from "@lunarhue/gosolid";`,
+      `import { clientOnly as only } from "@lunarhue/gosolid";`,
       `const A = sg.clientOnly(() => import("./a"));`,
       `const B = only<typeof import("./b").default>(() => import("./b"));`,
       `export default () => <div>é {A && B}</div>;`,
@@ -56,9 +56,9 @@ describe("stripClientOnlyLoaders", () => {
   });
 
   it("works past non-ASCII text", () => {
-    const code = `import { clientOnly } from "@lunarhue/solidgo";\nconst s = "日本語 🎉";\nconst A = clientOnly(() => import("./a"));\n`;
+    const code = `import { clientOnly } from "@lunarhue/gosolid";\nconst s = "日本語 🎉";\nconst A = clientOnly(() => import("./a"));\n`;
     expect(stripClientOnlyLoaders(code, "/app/a.ts")).toBe(
-      `import { clientOnly } from "@lunarhue/solidgo";\nconst s = "日本語 🎉";\nconst A = clientOnly(                   );\n`,
+      `import { clientOnly } from "@lunarhue/gosolid";\nconst s = "日本語 🎉";\nconst A = clientOnly(                   );\n`,
     );
   });
 });
@@ -67,7 +67,7 @@ describe("clientModuleMarker", () => {
   it("is found in the bundle, minified or not", () => {
     const marker = clientModuleMarker("src/widget.client.ts");
     expect(clientModulesIn(`var a = 1;${marker}`)).toEqual(["src/widget.client.ts"]);
-    expect(clientModulesIn(`globalThis.__solidgo_client_module="__solidgo_client_module:src/a.client.tsx"`)).toEqual(["src/a.client.tsx"]);
+    expect(clientModulesIn(`globalThis.__gosolid_client_module="__gosolid_client_module:src/a.client.tsx"`)).toEqual(["src/a.client.tsx"]);
     expect(clientModulesIn(`var a = 1;`)).toEqual([]);
   });
 });

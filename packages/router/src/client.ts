@@ -1,4 +1,4 @@
-// The `@lunarhue/solidgo/client` entry: `hydrateApp()`, the browser half of
+// The `@lunarhue/gosolid/client` entry: `hydrateApp()`, the browser half of
 // `createServerEntry()`. It picks up the page the server streamed and runs
 // the app as an SPA from then on.
 //
@@ -13,7 +13,7 @@ import { createScrollManager } from "./scroll.js";
 
 /** Settings for `hydrateApp`. */
 export interface HydrateAppOptions {
-  /** The route table, as `virtual:solidgo/routes` exports it. */
+  /** The route table, as `virtual:gosolid/routes` exports it. */
   readonly routes: readonly ClientRoute[];
   /** What renders inside `<RouterProvider>`. It must be what the server entry rendered. Defaults to a lone `<RouterView>`. */
   readonly app?: Component | undefined;
@@ -48,7 +48,7 @@ export interface HydrateAppOptions {
  */
 export async function hydrateApp(options: HydrateAppOptions): Promise<() => void> {
   const root = options.root ?? document.getElementById("app");
-  if (root === null) throw new Error("solidgo[SG506]: no #app to hydrate");
+  if (root === null) throw new Error("gosolid[GS506]: no #app to hydrate");
   const buildId = document.querySelector<HTMLMetaElement>(`meta[name="${BUILD_ID_META}"]`)?.content;
   const cache = createSharedDataCache(buildId === undefined ? {} : { buildId });
   const history = createBrowserHistory();

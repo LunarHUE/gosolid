@@ -1,0 +1,11 @@
+node_modules/
+bin/
+.gosolid/
+# Written by gosolid gen from the Go registrations in apps/web/app.go.
+apps/web/src/capabilities.gen.ts
+# The Vite build. The .gitkeep files let go build embed dist/ before it exists.
+apps/web/dist/*
+!apps/web/dist/.gitkeep
+!apps/web/dist/client/
+apps/web/dist/client/*
+!apps/web/dist/client/.gitkeep

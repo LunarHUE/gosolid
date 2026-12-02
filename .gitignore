@@ -16,12 +16,12 @@ examples/tailwind/dist/client/*
 !examples/peek-graphql/dist/
 examples/peek-graphql/dist/*
 !examples/peek-graphql/dist/.gitkeep
-!packages/create-solidgo/templates/**/dist/
-packages/create-solidgo/templates/**/dist/*
-!packages/create-solidgo/templates/**/dist/.gitkeep
-!packages/create-solidgo/templates/**/dist/client/
-packages/create-solidgo/templates/**/dist/client/*
-!packages/create-solidgo/templates/**/dist/client/.gitkeep
+!packages/create-gosolid/templates/**/dist/
+packages/create-gosolid/templates/**/dist/*
+!packages/create-gosolid/templates/**/dist/.gitkeep
+!packages/create-gosolid/templates/**/dist/client/
+packages/create-gosolid/templates/**/dist/client/*
+!packages/create-gosolid/templates/**/dist/client/.gitkeep
 coverage
 *.tsbuildinfo
 # Copied from the repo root by the router build, to ship in the package.
@@ -29,7 +29,7 @@ packages/router/skills/
 packages/router/ERRORS.md
 .worktrees
 .release
-.solidgo
+.gosolid
 bin/
 e2e/playwright-report
 e2e/test-results
