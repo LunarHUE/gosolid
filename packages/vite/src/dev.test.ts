@@ -15,19 +15,22 @@ import {
   devStylesModule,
   globToRegExp,
   goServerProxy,
+  installDevEndpoints,
+  keepsRevision,
   browserLogHandler,
   installDevConsole,
   installDevStyles,
   SERVER_RESTARTED_EVENT,
   SOURCE_CHANGED_EVENT,
   type DevConsoleEvent,
+  type DevEndpoints,
   type DevConsoleScope,
   type DevStylesDocument,
   type DevStylesElement,
   type DevStylesObserver,
   type RunCommand,
 } from "./dev.js";
-import { gosolid, type GoSolidPluginOptions } from "./index.js";
+import { gosolid, type GoSolidPluginOptions, type RouteManifest } from "./index.js";
 
 interface Running {
   readonly dir: string;
@@ -223,6 +226,97 @@ describe("dev endpoints", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("keeps the revision for edits that can't change the server bundle", async () => {
+    const app = await start({
+      "src/routes/page.tsx": `import "./home.css";\nexport default () => null;\n`,
+      "src/routes/home.css": ".home { color: green; }\n",
+      "src/routes/widget.client.tsx": "export default () => null;\n",
+      "main.go": "package main\n",
+      "go.mod": "module app\n",
+      "go.sum": "",
+    });
+    const send = vi.spyOn(app.server.ws, "send");
+    const revOf = async (): Promise<string | null> => (await fetch(app.url("/__gosolid/routes.json"))).headers.get("x-gosolid-ssr-rev");
+    const rev = await revOf();
+    for (const [file, content] of [
+      ["main.go", "package main\n\nfunc main() {}\n"],
+      ["go.mod", "module app\n\ngo 1.24\n"],
+      ["go.sum", "x v1.0.0 h1:abc=\n"],
+      ["src/routes/home.css", ".home { color: red; }\n"],
+      ["src/routes/widget.client.tsx", "export default () => 1;\n"],
+    ] as const) {
+      app.server.watcher.emit("change", write(app.dir, file, content));
+    }
+    app.server.watcher.emit("add", write(app.dir, "server.go", "package main\n"));
+    expect(await revOf()).toBe(rev);
+    expect(send).not.toHaveBeenCalled();
+
+    // A route or component edit still makes a new revision.
+    app.server.watcher.emit("change", write(app.dir, "src/routes/page.tsx", `import "./home.css";\nexport default () => 1;\n`));
+    expect(await revOf()).not.toBe(rev);
+    expect(send).toHaveBeenCalledWith({ type: "custom", event: SOURCE_CHANGED_EVENT, data: { file: "src/routes/page.tsx" } });
+  });
+
+  it("makes a new revision for a stylesheet the server bundle inlines", async () => {
+    const app = await start({
+      "src/entry-server.ts": `import text from "./inline.css?inline";\nimport "./linked.css";\nglobalThis.text = text;\n`,
+      "src/inline.css": ".a { color: red; }\n",
+      "src/linked.css": ".b { color: red; }\n",
+    });
+    const first = await fetch(app.url("/__gosolid/ssr.js"));
+    expect(await first.text()).toContain("color:red");
+    const rev = first.headers.get("x-gosolid-ssr-rev");
+    app.server.watcher.emit("change", write(app.dir, "src/linked.css", ".b { color: blue; }\n"));
+    expect((await fetch(app.url("/__gosolid/ssr.js"))).headers.get("x-gosolid-ssr-rev")).toBe(rev);
+    app.server.watcher.emit("change", write(app.dir, "src/inline.css", ".a { color: green; }\n"));
+    const next = await fetch(app.url("/__gosolid/ssr.js"));
+    expect(next.headers.get("x-gosolid-ssr-rev")).not.toBe(rev);
+    expect(await next.text()).toContain("color:green");
+  });
+
+  it("builds ssr.js with each new routes.json, and ahead of the first request, with prebuild", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gosolid-dev-"));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    write(dir, "src/entry-server.ts", entry("first"));
+    const manifest = vi.fn<() => Promise<RouteManifest>>(() => Promise.resolve({ version: 1, routes: [] }));
+    const bundle = vi.fn<() => Promise<string>>(() => Promise.resolve("ssr"));
+    let installed: DevEndpoints | undefined;
+    const plugin: Plugin = {
+      name: "endpoints",
+      configureServer(dev) {
+        installed = installDevEndpoints(dev, { ssrEntry: "src/entry-server.ts", ignore: [], manifest, bundle, prebuild: true });
+      },
+    };
+    const server = await createServer({ root: dir, configFile: false, logLevel: "silent", plugins: [plugin], server: { middlewareMode: true, ws: false } });
+    cleanup.push(() => server.close());
+    const endpoints = installed;
+    if (endpoints === undefined) throw new Error("the plugin didn't run");
+    endpoints.warm();
+    endpoints.warm();
+    expect(manifest).toHaveBeenCalledTimes(1);
+    expect(bundle).toHaveBeenCalledTimes(1);
+
+    // A failed early build is not kept: the next request tries again.
+    endpoints.invalidate();
+    bundle.mockRejectedValueOnce(new Error("syntax error"));
+    endpoints.warm();
+    expect(bundle).toHaveBeenCalledTimes(2);
+    await new Promise((done) => setTimeout(done, 0));
+
+    const http: Server = createHttpServer(server.middlewares);
+    await new Promise<void>((done) => http.listen(0, "127.0.0.1", done));
+    cleanup.push(() => new Promise<void>((done) => http.close(() => done())));
+    const address = http.address();
+    if (address === null || typeof address === "string") throw new Error("the test server has no port");
+    const url = (path: string): string => `http://127.0.0.1:${address.port}${path}`;
+    endpoints.invalidate();
+    expect((await fetch(url("/__gosolid/routes.json"))).status).toBe(200);
+    // routes.json started ssr.js too, so fetching it builds nothing new.
+    expect(bundle).toHaveBeenCalledTimes(3);
+    expect(await (await fetch(url("/__gosolid/ssr.js"))).text()).toBe("ssr");
+    expect(bundle).toHaveBeenCalledTimes(3);
+  });
+
   it("broadcasts gosolid:source-changed when a source file changes", async () => {
     const app = await start({ "src/routes/page.ts": page("admin") });
     const send = vi.spyOn(app.server.ws, "send");
@@ -285,6 +379,27 @@ describe("dev endpoints", () => {
     const toVite = ["/@vite/client", "/@fs/x.ts", "/@id/__x00__v", "/src/a.tsx", "/node_modules/.vite/deps/x.js", "/_client/client.js", "/__gosolid/ssr.js"];
     expect(toGo.filter((path) => !go.test(path))).toEqual([]);
     expect(toVite.filter((path) => go.test(path))).toEqual([]);
+  });
+});
+
+describe("keepsRevision", () => {
+  it("keeps it for Go sources, and for edits to *.client modules and plain stylesheets", () => {
+    for (const file of ["/app/main.go", "/app/go.mod", "/app/go.sum", "C:\\app\\go.work"]) {
+      expect(keepsRevision("change", file)).toBe(true);
+      expect(keepsRevision("add", file)).toBe(true);
+    }
+    for (const file of ["/app/src/a.css", "/app/src/a.scss", "/app/src/w.client.tsx", "/app/src/routes/page.client.ts"]) {
+      expect(keepsRevision("change", file)).toBe(true);
+      expect(keepsRevision("add", file)).toBe(false);
+      expect(keepsRevision("unlink", file)).toBe(false);
+    }
+  });
+
+  it("makes a new one for server code, CSS modules and inlined stylesheets", () => {
+    for (const file of ["/app/src/routes/page.tsx", "/app/src/app.ts", "/app/src/db.server.ts", "/app/src/a.module.css", "/app/goals.md"]) {
+      expect(keepsRevision("change", file)).toBe(false);
+    }
+    expect(keepsRevision("change", "/app/src/a.css", (file) => file === "/app/src/a.css")).toBe(false);
   });
 });
 

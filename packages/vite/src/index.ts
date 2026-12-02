@@ -25,7 +25,16 @@ import {
   serverImportError,
   stripClientOnlyLoaders,
 } from "./boundaries.js";
-import { DEV_CONSOLE_ID, DEV_STYLES_ID, devConsoleModule, devStylesModule, goServerProxy, installBrowserLog, installDevEndpoints } from "./dev.js";
+import {
+  DEV_CONSOLE_ID,
+  DEV_STYLES_ID,
+  devConsoleModule,
+  devStylesModule,
+  goServerProxy,
+  installBrowserLog,
+  installDevEndpoints,
+  isStylesheet,
+} from "./dev.js";
 import { goTarget, installGoDev, resolveGoOptions, type GoGoSolidOptions } from "./go-dev.js";
 import { createGoSolidLogger, formatEvent, resolveLogOptions, type GoSolidLogOptions } from "./logger.js";
 import { serializeRouteManifest } from "./manifest.js";
@@ -71,6 +80,12 @@ export type { BuildOptions, ResolvedBuildOptions } from "./build.js";
 export type { GoGoSolidOptions } from "./go-dev.js";
 export type { GoSolidLogOptions } from "./logger.js";
 export { generateRouteTypes, writeRouteTypes, type GeneratedFile, type TypegenOptions, type WriteRouteTypesResult } from "./typegen.js";
+
+// Stylesheets the last dev ssr.js for each Vite root imported with a query,
+// such as ?inline or ?raw, so the bundle holds their text and an edit to one
+// needs a new bundle. The builder that makes ssr.js may load its own copy of
+// the plugin from the config file, so this lives outside any one copy.
+const inlinedStyles = new Map<string, Set<string>>();
 
 /** Settings for the GoSolid Vite plugin. */
 export interface GoSolidPluginOptions extends BuildOptions {
@@ -304,6 +319,12 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
     // file makes a new bundle, so the list follows added and removed imports.
     renderChunk(code, chunk) {
       if (!dev || this.environment.config.consumer !== "server" || this.environment.mode !== "build" || chunk.facadeModuleId === null) return undefined;
+      const inlined = new Set<string>();
+      for (const id of this.getModuleIds()) {
+        const [file, query] = id.split("?");
+        if (file !== undefined && query !== undefined && query !== "direct" && isStylesheet(file)) inlined.add(file);
+      }
+      inlinedStyles.set(root, inlined);
       const graph: DevStyleGraph = { imports: (id) => this.getModuleInfo(id)?.importedIds, serverOnly: isServerOnly };
       const filled = fillDevAssets(code, devAssets(clientUrl(), devStyles(graph, chunk.facadeModuleId, (scanned ??= scan()), modulePath, root)));
       return filled === undefined ? undefined : { code: filled, map: null };
@@ -363,13 +384,20 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
       };
       server.watcher.on("add", update).on("unlink", update).on("addDir", update).on("unlinkDir", update);
       const bundler = createSsrBundler(server.config);
-      installDevEndpoints(server, {
+      const endpoints = installDevEndpoints(server, {
         ssrEntry: entries.ssr ?? build.ssrEntry,
         ignore: [resolved.generatedDir, build.outDir],
         // Read the folder again here so a request before buildStart still sees the routes.
         manifest: () => loadRouteManifest(server, (scanned ??= scan())),
         bundle: bundler.bundle,
+        // Only a Go server asks for ssr.js, so only then is building it early worth it.
+        prebuild: goEnabled(),
+        inlined: (file) => inlinedStyles.get(root)?.has(normalizePath(file)) === true,
       });
+      // Build both files while Go compiles, once Vite is listening and its
+      // ssr environment can run modules. In middleware mode the first
+      // request builds them.
+      if (goEnabled()) server.httpServer?.once("listening", endpoints.warm);
       if (logOptions.browser !== false) installBrowserLog(server, logOptions);
       if (goEnabled()) installGoDev(server, resolveGoOptions(root, options.go), undefined, logOptions, dirname(resolved.routesDir));
     },

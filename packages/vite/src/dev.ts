@@ -49,6 +49,13 @@ export interface DevEndpointsOptions {
   readonly manifest: () => Promise<RouteManifest>;
   /** Bundles ssr.js from the current sources. */
   readonly bundle: () => Promise<string>;
+  /**
+   * Builds ssr.js alongside each new routes.json, and lets `warm` build both
+   * ahead of the first request. Set it when a Go server will ask for them.
+   */
+  readonly prebuild?: boolean;
+  /** Whether the last ssr.js holds the text of the stylesheet `file`, an absolute path. */
+  readonly inlined?: (file: string) => boolean;
 }
 
 /** What `installDevEndpoints` returns. */
@@ -57,6 +64,38 @@ export interface DevEndpoints {
   readonly rev: () => string;
   /** Starts a new revision, so the next request builds routes.json and ssr.js again. */
   readonly invalidate: () => void;
+  /**
+   * With `prebuild`, starts building routes.json and ssr.js for the current
+   * revision, so Go's first request doesn't wait for both. A failed build
+   * isn't kept, so the request that follows tries again.
+   */
+  readonly warm: () => void;
+}
+
+const goSourceFiles = new Set(["go.mod", "go.sum", "go.work", "go.work.sum"]);
+const stylesheet = /\.(css|less|sass|scss|styl|stylus|pcss|postcss|sss)$/;
+
+/** Whether `file` is a stylesheet, ignoring any query. */
+export const isStylesheet = (file: string): boolean => stylesheet.test(file.split("?")[0] ?? file);
+
+/**
+ * Whether a change to `file` leaves routes.json and ssr.js as they were, so
+ * the dev server keeps its revision. Go sources never reach the bundle, and
+ * Go restarts on its own when they change. Editing a `*.client` module
+ * doesn't change the server bundle either. Nor does editing a plain
+ * stylesheet, since the bundle links it by URL and Vite hot-updates its
+ * contents, unless `inlined` says the bundle holds its text (a `?inline` or
+ * `?raw` import). CSS modules always count, since their class names live in
+ * the bundle. Adding or removing a file always counts, since an import of it
+ * may now resolve differently.
+ */
+export function keepsRevision(event: "add" | "change" | "unlink", file: string, inlined: (file: string) => boolean = () => false): boolean {
+  const path = file.split("?")[0] ?? file;
+  const name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+  if (name.endsWith(".go") || goSourceFiles.has(name)) return true;
+  if (event !== "change") return false;
+  if (/\.client\.[cm]?[jt]sx?$/.test(name)) return true;
+  return isStylesheet(name) && !/\.module\.[^.]+$/.test(name) && !inlined(path);
 }
 
 const inside = (dir: string, file: string): boolean => {
@@ -83,7 +122,8 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
  *   `gosolid:server-restarted` HMR event and answers 204.
  *
  * Each change to a watched file outside `ignore` starts a new revision and
- * sends browsers the `gosolid:source-changed` HMR event.
+ * sends browsers the `gosolid:source-changed` HMR event, unless
+ * `keepsRevision` says the bundle can't have changed.
  *
  * Both GET endpoints carry the revision in `X-GoSolid-SSR-Rev` and `ETag`, and
  * answer 304 when `If-None-Match` names the current one.
@@ -100,12 +140,14 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
   const invalidate = (): void => {
     count += 1;
   };
-  const changed = (file: string): void => {
-    if (ignored.some((dir) => inside(dir, file))) return;
-    invalidate();
-    server.ws.send({ type: "custom", event: SOURCE_CHANGED_EVENT, data: { file: relative(root, file).split(sep).join("/") } });
-  };
-  server.watcher.on("add", changed).on("change", changed).on("unlink", changed);
+  const changed =
+    (event: "add" | "change" | "unlink") =>
+    (file: string): void => {
+      if (keepsRevision(event, file, options.inlined) || ignored.some((dir) => inside(dir, file))) return;
+      invalidate();
+      server.ws.send({ type: "custom", event: SOURCE_CHANGED_EVENT, data: { file: relative(root, file).split(sep).join("/") } });
+    };
+  server.watcher.on("add", changed("add")).on("change", changed("change")).on("unlink", changed("unlink"));
 
   const cached = (key: string, at: string, make: () => Promise<string>): Promise<string> => {
     const hit = cache.get(key);
@@ -117,6 +159,19 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
       if (cache.get(key)?.body === body) cache.delete(key);
     });
     return body;
+  };
+
+  const routes = (): Promise<string> => options.manifest().then(serializeRouteManifest);
+  const hasEntry = (): boolean => options.ssrEntry.startsWith("virtual:") || existsSync(resolve(root, options.ssrEntry));
+  // Starts a build nobody waits on yet. Its failure reaches whoever asks next.
+  const prebuild = (key: string, at: string, make: () => Promise<string>): void => {
+    cached(key, at, make).catch(() => undefined);
+  };
+  const warm = (): void => {
+    if (options.prebuild !== true) return;
+    const at = rev();
+    prebuild("routes", at, routes);
+    if (hasEntry()) prebuild("ssr", at, options.bundle);
   };
 
   const serve = async (req: IncomingMessage, res: ServerResponse, key: string, type: string, make: () => Promise<string>): Promise<void> => {
@@ -149,11 +204,15 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
     switch (path) {
       case "/__gosolid/routes.json":
         if (!read) break;
-        await serve(req, res, "routes", "application/json; charset=utf-8", async () => serializeRouteManifest(await options.manifest()));
+        // Go asks for ssr.js once it sees a new revision, so build both at once.
+        if (options.prebuild === true && req.method === "GET" && req.headers["if-none-match"] !== `"${rev()}"` && hasEntry()) {
+          prebuild("ssr", rev(), options.bundle);
+        }
+        await serve(req, res, "routes", "application/json; charset=utf-8", routes);
         return true;
       case "/__gosolid/ssr.js":
         if (!read) break;
-        if (!options.ssrEntry.startsWith("virtual:") && !existsSync(resolve(root, options.ssrEntry))) {
+        if (!hasEntry()) {
           sendJson(res, 404, { error: `gosolid[GS406]: there is no server entry at ${options.ssrEntry}. Create it, or set ssrEntry in gosolid().` });
           return true;
         }
@@ -179,7 +238,7 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
     }, next);
   });
 
-  return { rev, invalidate };
+  return { rev, invalidate, warm };
 }
 
 /** The HMR event the dev console module sends the dev server with each browser console message. */
