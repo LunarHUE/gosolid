@@ -143,14 +143,16 @@ func TestGenerateEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lint := "// oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type\n"
 	want := codegen.Header + "\n" +
-		lint + "export interface GosolidCapabilities {\n}\n\n" +
-		lint + "export interface GosolidMiddleware {\n}\n\n" +
+		"export interface GosolidCapabilities {\n}\n\n" +
+		"export interface GosolidMiddleware {\n}\n\n" +
 		"declare module \"@lunarhue/gosolid\" {\n" +
-		"  " + lint + "  interface ServerCapabilities extends GosolidCapabilities {}\n" +
-		"  " + lint + "  interface ServerMiddleware extends GosolidMiddleware {}\n" +
+		"  interface ServerCapabilities extends GosolidCapabilities {}\n" +
+		"  interface ServerMiddleware extends GosolidMiddleware {}\n" +
 		"}\n"
+	if strings.Contains(string(got), "oxlint") || strings.Contains(string(got), "eslint") {
+		t.Errorf("generated code carries lint directives:\n%s", got)
+	}
 	if string(got) != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}

@@ -86,8 +86,6 @@ export interface GosolidMiddleware {
 }
 
 declare module "@lunarhue/gosolid" {
-  // oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type
   interface ServerCapabilities extends GosolidCapabilities {}
-  // oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type
   interface ServerMiddleware extends GosolidMiddleware {}
 }
