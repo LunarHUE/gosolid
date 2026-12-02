@@ -181,6 +181,33 @@ describe("createServerEntry", () => {
     ]);
   });
 
+  it("escapes markup in loader data and the head title through the real SSR stream", async () => {
+    const evil = "</script><script>alert(1)</script><!--<x>";
+    const titled: RouteModule = {
+      default: (props: { readonly data: { readonly summary: { data(): Machine | undefined } } }) => <h1 class="hostname">{props.data.summary.data()?.hostname}</h1>,
+      route: { data: { summary: cap("machine.get", { id: param("id") }) }, head: { title: evil } },
+    };
+    const table: readonly ClientRoute[] = [{ id: "/machines/[id]", path: "/machines/{id}", page: titled }];
+    const h = host({ id: "m1", hostname: evil });
+    createServerEntry({ routes: table, assets, host: h.host })(request("/machines/m1"));
+    const html = await h.html;
+    // The only script elements are the ones the page means to have: the
+    // hydration script, the entry, and Solid's serialized data.
+    expect(html).not.toContain("<script>alert(1)");
+    expect(html).not.toContain("<!--<x>");
+    expect(html).not.toMatch(/<\/script><script>alert/);
+    expect(html).toMatch(/<title[^>]*>&lt;\/script>&lt;script>alert\(1\)&lt;\/script>&lt;!--&lt;x><\/title>/);
+    expect(html).toMatch(/<h1[^>]*class="hostname"[^>]*>&lt;\/script>&lt;script>alert\(1\)&lt;\/script>&lt;!--&lt;x><\/h1>/);
+    // Inside a <script>, every "<" is escaped, so nothing can close it or
+    // open a comment.
+    const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(([, body]) => body ?? "");
+    for (const body of scripts) expect(body).not.toMatch(/<\/script|<!--/i);
+    const data = scripts.filter((body) => body.includes("alert(1)"));
+    expect(data.length).toBeGreaterThan(0);
+    for (const body of data) expect(body).not.toContain("<");
+    expect([...html.matchAll(/<script/g)].length).toBe([...html.matchAll(/<\/script>/g)].length);
+  });
+
   it("renders the app's own root and app", async () => {
     const h = host();
     createServerEntry({ routes, assets: { ...assets, scripts: ["/@vite/client"] }, root: Root, app: App, host: h.host })(request("/machines/m1"));
