@@ -52,11 +52,12 @@ type App struct {
 	// routes holds the active *Matcher, nil without a routes.json. The dev
 	// reloader swaps it.
 	routes atomic.Pointer[Matcher]
-	// rt holds the active Runtime. The dev reloader swaps it.
+	// rt holds the Runtime set with WithRuntime, or built from the build's
+	// ssr.js. Dev mode with a factory keeps its own per route (see devRuntimes).
 	rt atomic.Pointer[runtimeSlot]
 	// factory builds runtimes from an SSR bundle (see WithRuntimeFactory).
 	factory RuntimeFactory
-	// swapMu orders runtime swaps with Close. closed is set by Close.
+	// swapMu guards closed, which Close sets.
 	swapMu sync.Mutex
 	closed bool
 	// dev is non-nil when a dev proxy is set.
@@ -143,11 +144,12 @@ type RuntimeFactory func(RuntimeConfig) (Runtime, error)
 // wins and fn is never called.
 //
 // In dev mode (see [WithDevProxy]) New doesn't call fn. The App calls it
-// with the dev server's live bundle before the first render, and again
-// each time the bundle changes: it swaps the new Runtime in and closes the
-// old one once its renders finish.
+// with the dev server's live bundle for the routes a page shows, the first
+// time a page with those routes renders, and again after the bundle
+// changes. It closes the Runtimes of an older bundle once their renders
+// finish.
 //
-// The App owns every Runtime fn returns. [App.Close] closes the active one.
+// The App owns every Runtime fn returns. [App.Close] closes the ones in use.
 func WithRuntimeFactory(fn RuntimeFactory) Option {
 	return func(a *App) { a.factory = fn }
 }
@@ -346,8 +348,8 @@ func (a *App) Logger() *slog.Logger {
 	return a.logger
 }
 
-// Close closes the Runtime the App built with its [WithRuntimeFactory] and
-// waits for renders on it to finish. Page requests after Close get 503.
+// Close closes the Runtimes the App built with its [WithRuntimeFactory] and
+// waits for renders on them to finish. Page requests after Close get 503.
 // A Runtime set with [WithRuntime] is left open. Close is safe to call more
 // than once, and on a nil App.
 func (a *App) Close() error {
@@ -362,7 +364,11 @@ func (a *App) Close() error {
 	a.closed = true
 	old := a.rt.Swap(nil)
 	a.swapMu.Unlock()
-	return old.retire()
+	err := old.retire()
+	if a.dev != nil {
+		err = errors.Join(err, a.dev.closeRuntimes())
+	}
+	return err
 }
 
 // matcher returns the active route matcher, nil when the app has no

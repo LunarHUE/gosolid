@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -25,13 +24,16 @@ const (
 	// matching If-None-Match with 304, and its ETag should change whenever
 	// either the routes or the SSR bundle changes.
 	DevRoutesPath = DevInternalPrefix + "routes.json"
-	// DevSSRPath serves the live SSR bundle.
+	// DevSSRPath serves the live SSR bundle. With one or more route query
+	// parameters, each a route ID, it holds only those routes and the
+	// not-found route.
 	DevSSRPath = DevInternalPrefix + "ssr.js"
 	// DevServerReadyPath takes a POST when the Go server starts, so Vite
 	// can tell open tabs to refetch their data.
 	DevServerReadyPath = DevInternalPrefix + "server-ready"
 	// HeaderSSRRev carries the SSR bundle's revision on DevRoutesPath
-	// responses. A new value makes the App fetch DevSSRPath.
+	// responses. A new value makes the App fetch DevSSRPath again for each
+	// set of routes it renders.
 	HeaderSSRRev = "X-GoSolid-SSR-Rev"
 )
 
@@ -52,9 +54,13 @@ const (
 // In dev mode the App forwards Vite's client paths (/@vite/, /@fs/, /@id/,
 // /src/, /node_modules/, /_client/) and Vite's HMR WebSocket to the dev
 // server. Before each page render or /_data request it refetches the
-// route manifest from /__gosolid/routes.json, and with
-// [WithRuntimeFactory] also the SSR bundle, so route and SSR edits apply
-// without restarting Go. [New] also posts to /__gosolid/server-ready once.
+// route manifest from /__gosolid/routes.json, so route and SSR edits apply
+// without restarting Go. With [WithRuntimeFactory], a page render then
+// uses a Runtime built from /__gosolid/ssr.js?route=<id> for just the
+// routes it shows, plus the not-found route. Each set of routes gets its
+// own Runtime the first time it renders after a change, so an edit costs
+// one small bundle, not the whole app. [New] also posts to
+// /__gosolid/server-ready once.
 // The build [WithDist] sets is ignored, since it may be stale or missing.
 //
 // A render that fails in dev mode answers 500 with an HTML page that shows
@@ -81,8 +87,9 @@ func WithDevProxy(rawURL string) Option {
 }
 
 // SSRReadyMessage is the message of the record dev mode logs each time it
-// builds a Runtime from a new SSR bundle, with the route count and the
-// build time in milliseconds as "routes" and "ms".
+// builds a Runtime from a new SSR bundle, with the IDs of the routes it
+// was built for, space-separated, as "route", their count as "routes", and
+// the build time in milliseconds as "ms".
 const SSRReadyMessage = "ssr ready"
 
 // devServer is the App's view of the Vite dev server.
@@ -98,8 +105,9 @@ type devServer struct {
 	etag     string        // ETag of the last routes.json taken
 	routes   []byte        // body of the last routes.json taken
 	ssrRev   string        // revision of the SSR bundle in use
-	builtRT  bool          // whether the factory has built a runtime
 	lastErr  string        // last sync error logged, to avoid repeats
+
+	rts devRuntimes // with a factory, a Runtime per set of routes
 }
 
 // start finishes setup once every option has run.
@@ -191,11 +199,11 @@ func (a *App) timedDevSync(ctx context.Context, t *requestTrace) {
 	t.update(func(ev *RequestEvent) { ev.Compile = d })
 }
 
-// devSync brings the route manifest, and the runtime when a factory is set,
-// up to date with the dev server. Requests that arrive while a sync runs
-// wait for it instead of starting their own. Failures are logged and leave
-// the current manifest and runtime in place. Without a dev proxy it does
-// nothing.
+// devSync brings the route manifest up to date with the dev server, and
+// when a factory is set retires the Runtimes of an older SSR revision.
+// Requests that arrive while a sync runs wait for it instead of starting
+// their own. Failures are logged and leave the current manifest and
+// Runtimes in place. Without a dev proxy it does nothing.
 func (a *App) devSync(ctx context.Context) {
 	d := a.dev
 	if d == nil {
@@ -215,8 +223,8 @@ func (a *App) devSync(ctx context.Context) {
 	d.mu.Unlock()
 
 	// One client hanging up shouldn't cancel a sync others wait on. The
-	// client bounds each fetch, and a sync makes at most two.
-	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*devFetchTimeout)
+	// client bounds the fetch.
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), devFetchTimeout)
 	err := d.sync(sctx)
 	cancel()
 
@@ -266,42 +274,15 @@ func (d *devServer) sync(ctx context.Context) error {
 		return nil
 	}
 	// A 304 may leave the revision out; that means unchanged too.
-	rev := hdr.Get(HeaderSSRRev)
-	if d.builtRT && (rev == "" || rev == d.ssrRev) {
-		return nil
+	if rev := hdr.Get(HeaderSSRRev); rev != "" && rev != d.ssrRev {
+		d.ssrRev = rev
+		d.advance(rev)
 	}
-	bundle, status, _, err := d.get(ctx, DevSSRPath, "")
-	if err != nil {
-		return err
-	}
-	if status != http.StatusOK {
-		return fmt.Errorf("%s: status %d", DevSSRPath, status)
-	}
-	start := time.Now()
-	rt, err := d.factory(RuntimeConfig{Bundle: bundle, Logger: d.app.logger})
-	if err != nil {
-		// A browser global read while the bundle loads fails here, not in a render.
-		if hint := browserGlobalHint(err); hint != "" {
-			return fmt.Errorf("%s: build runtime: %w (hint: %s)", DevSSRPath, err, hint)
-		}
-		return fmt.Errorf("%s: build runtime: %w", DevSSRPath, err)
-	}
-	if rt == nil {
-		return fmt.Errorf("%s: the runtime factory returned no runtime", DevSSRPath)
-	}
-	d.app.swapRuntime(rt)
-	routes := 0
-	if mx := d.app.matcher(); mx != nil {
-		routes = mx.routeCount()
-	}
-	d.app.logger.LogAttrs(ctx, slog.LevelInfo, SSRReadyMessage, slog.Int("routes", routes), slog.Float64("ms", ms(time.Since(start))))
-	d.ssrRev = rev
-	d.builtRT = true
 	return nil
 }
 
 // get fetches path from the dev server, sending If-None-Match when etag is
-// set, and returns the body of a 200.
+// set, and returns the body of a 200, or the first 4 KiB of any other.
 func (d *devServer) get(ctx context.Context, path, etag string) ([]byte, int, http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.url(path), http.NoBody)
 	if err != nil {
@@ -316,8 +297,8 @@ func (d *devServer) get(ctx context.Context, path, etag string) ([]byte, int, ht
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		return nil, resp.StatusCode, resp.Header, nil
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return b, resp.StatusCode, resp.Header, nil
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, devMaxBody+1))
 	if err != nil {
