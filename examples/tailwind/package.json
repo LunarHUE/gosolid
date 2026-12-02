@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "bun run --cwd ../.. build && vite build",
-    "build:app": "go run github.com/lunarhue/gosolid/go/cmd/gosolid gen && vite build && go build -o bin/server .",
+    "build:app": "go run github.com/lunarhue/gosolid/go/cmd/gosolid gen && vite build && go build -o bin/server . && go build -tags gosolid_dev -o bin/dev-server .",
     "dev": "bun run --cwd ../.. build && vite",
     "start": "./bin/server",
     "typecheck": "tsc -p tsconfig.json"

@@ -75,9 +75,13 @@ jobs:
           go-version-file: go/go.mod
           cache-dependency-path: go/go.mod
       - if: steps.setup.outputs.docs-only != 'true'
-        run: go vet ./...
+        run: go vet ./... && go vet -tags gosolid_dev ./...
+      # Production builds leave dev mode out; the Vite plugin's dev binary
+      # has it. Test both.
       - if: steps.setup.outputs.docs-only != 'true'
         run: go test -race ./...
+      - if: steps.setup.outputs.docs-only != 'true'
+        run: go test -tags gosolid_dev -race ./...
       # Under ulimit -s unlimited glibc gives new threads a 2 MiB stack, no
       # bigger than the default MaxStackSizeBytes. Deep recursion must still
       # throw a RangeError there instead of crashing the process.
@@ -96,6 +100,12 @@ jobs:
           version: v2.15.0
           working-directory: go
           args: ./...
+      - if: steps.setup.outputs.docs-only != 'true'
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          working-directory: go
+          args: --build-tags=gosolid_dev ./...
 
   e2e:
     runs-on: ubuntu-latest

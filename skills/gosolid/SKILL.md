@@ -15,7 +15,7 @@ This file says how the pieces fit and where to look. It does not list the API. R
 4. `gosolid gen` reads the Go `app.Handle` / `app.Use` calls and writes `.gosolid/capabilities.gen.d.ts`, so `cap("name", input)` is typed from the Go structs.
 5. The Go binary embeds `dist/`. On a page request it runs the route's middleware, runs the loaders the route declares, and renders `ssr.js` in QuickJS, streaming slow loaders in later.
 6. Solid hydrates `#app` in the browser. Client navigations fetch `/_data?path=...`, an NDJSON stream of `match`, `context`, `data`, then `done`, `redirect` or `status` frames.
-7. In dev, Vite serves the browser and `/__gosolid/*`, and the Go server (`WithDevProxy`) reloads `routes.json` and `ssr.js` from it.
+7. In dev, Vite serves the browser and `/__gosolid/*`, and the Go server (`WithDevProxy`) reloads `routes.json` and `ssr.js` from it. Dev mode exists only in binaries built with `-tags gosolid_dev`, which the Vite plugin passes. A production binary given a non-empty `GOSOLID_DEV` fails at `gosolid.New` (GS818).
 
 Go is the only backend. Pages never fetch their own data. They declare it, and Go loads it.
 

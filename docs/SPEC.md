@@ -251,7 +251,7 @@ Instead of hardcoding peeks into core:
 ### Core Rule: Vite in Front in Dev, Go in Front in Production
 In production the browser talks only to Go's port. In dev, with `gosolid({ go: { ... } })` in `vite.config.ts`, the browser opens Vite's port. Vite serves its own paths (`/@vite/`, `/@fs/`, `/@id/`, `/src/`, `/node_modules/`, `/_client/`, `/__gosolid/`) and proxies everything else to Go with the `Host` header kept, so cookies, `SameSite`, `/api/*`, `/graphql`, `/_data` and Go `Middleware` behave as they do on Go's port. The two path sets are disjoint, so requests can't loop.
 
-Vite starts Go with `GOSOLID_DEV` set to its own address, which Go passes to `gosolid.WithDevProxy(...)`:
+Vite starts Go with `GOSOLID_DEV` set to its own address, which Go passes to `gosolid.WithDevProxy(...)`. Dev mode is compiled in only with `-tags gosolid_dev`, which the plugin passes to `go build`. A production build without the tag has no dev proxy, no `routes.json`/`ssr.js` fetcher and no `/@fs/` forwarder: `WithDevProxy("")` does nothing there, and any other value makes `gosolid.New` fail (GS818). With the tag, `New` rejects a dev server URL whose host isn't loopback (GS819), and the proxy drops `Cookie` and `Authorization` before forwarding to Vite.
 - **Client HMR (~30–50 ms, zero Go restart):** Vite serves client modules and its HMR WebSocket directly.
 - **SSR & route hot-reload (~50–100 ms, zero Go restart):** `@lunarhue/gosolid-vite` serves live `/__gosolid/routes.json` and `/__gosolid/ssr.js` (incrementally rebuilt with Rolldown) with an invalidation signal. `gosolid.App` swaps its in-memory `RouteManifest` and recycles its `quickjs-ng` pool (~15 ms), keeping dev/prod QuickJS parity without a Node-side loader RPC bridge.
 - **Go hot-reload (~2 s via isolated `quickjs/clib`):** Vite rebuilds and restarts Go on `.go` changes. Once its listener is bound, the app calls `app.NotifyDevServerReady(ctx)`, which posts `POST <GOSOLID_DEV>/__gosolid/server-ready` once, so Vite broadcasts a `gosolid:server-restarted` HMR event to refresh active `/_data` loaders in open tabs, whatever restarted the Go binary.
@@ -268,6 +268,7 @@ gosolid({
     pkg: "./cmd/api",         // package to build, relative to dir (default ".")
     addr: "127.0.0.1:8080",   // where Go listens and Vite proxies (default "127.0.0.1:8080")
     args: ["--addr", "127.0.0.1:8080"],
+    tags: ["sqlite"],         // more build tags; always built with gosolid_dev, and -tags in GOFLAGS are kept
     watch: ["templates/**/*.tmpl"], // more files that rebuild, besides every non-test .go file
     gen: true,                // gosolid gen before each build; { pkg, out } picks the package or file; a string runs that shell command; false skips it
     external: undefined,      // URL of a Go server you run yourself; GOSOLID_GO_SERVER overrides it
@@ -277,7 +278,7 @@ gosolid({
 
 Once Vite is listening, the plugin:
 - runs `gosolid gen` (from the `PATH`, or `go run github.com/lunarhue/gosolid/go/cmd/gosolid gen`) into `.gosolid/capabilities.gen.d.ts`;
-- builds the package to `<dir>/.gosolid/tmp/server` and starts it with `GOSOLID_DEV=http://127.0.0.1:<Vite's bound port>` and `GOSOLID_LOG_FORMAT=json`, printing its log lines through Vite's logger;
+- builds the package with `-tags=gosolid_dev,<go.tags>` to `<dir>/.gosolid/tmp/server` and starts it with `GOSOLID_DEV=http://127.0.0.1:<Vite's bound port>` and `GOSOLID_LOG_FORMAT=json`, printing its log lines through Vite's logger;
 - watches `**/*.go` under `dir` (not `*_test.go`, `.git`, `node_modules`, `.gosolid` or `dist`) plus `go.watch` with Vite's watcher, and on a change runs gen, builds, sends the old server SIGTERM (SIGKILL after 5 s) and starts the new one. A failed build is logged and the old server keeps running;
 - stops the Go server when Vite closes or gets SIGINT or SIGTERM;
 - proxies every path outside Vite's own (above) to `addr`, or to `external`.
@@ -286,7 +287,7 @@ Production builds don't use the `go` option: `gosolid gen && vite build && go bu
 
 ### Supported Dev Topologies
 1. **Supervised (`vite` with `go` set):** Vite runs codegen, builds and restarts your Go binary on `*.go` edits (~2 s), and proxies app requests to it.
-2. **Bring-your-own Go runner / debugger:** Set `go.external` or `GOSOLID_GO_SERVER=http://127.0.0.1:8080` and start your Go server yourself (`air`, `wgo`, `ws run`, Delve, etc.) with `GOSOLID_DEV` pointing at Vite. Vite still proxies to it and runs codegen; it doesn't build or start Go. Without the `go` option at all, Go is in front and proxies Vite's paths, and you run `gosolid gen` from your watcher's pre-build hook or `gosolid gen --watch`.
+2. **Bring-your-own Go runner / debugger:** Set `go.external` or `GOSOLID_GO_SERVER=http://127.0.0.1:8080` and start your Go server yourself (`air`, `wgo`, `ws run`, Delve, etc.), built with `-tags gosolid_dev` and with `GOSOLID_DEV` pointing at Vite. Vite still proxies to it and runs codegen; it doesn't build or start Go. Without the `go` option at all, Go is in front and proxies Vite's paths, and you run `gosolid gen` from your watcher's pre-build hook or `gosolid gen --watch`.
 3. **Remote upstream backend (e.g. local Go web server + remote lab VM / controller):** Keep shared GoSolid registration in a reusable package wired to a `Backend` interface. In dev, a lightweight `cmd/web-dev` entrypoint injects an HTTP-backed `RemoteBackend` (forwarding cookies/GraphQL to the lab VM) and reverse-proxies `/graphql` (`@live` SSE) + `/auth/*`; in production/ISO builds, `cmd/controller` injects `InProcessBackend` for direct in-process Go calls with zero network hop.
 
 ---
