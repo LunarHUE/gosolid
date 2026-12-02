@@ -1,5 +1,0 @@
----
-"@lunarhue/gosolid-vite": minor
----
-
-Generate what an app used to write by hand. `virtual:gosolid/routes` exports the route table from the routes folder, `not-found.tsx` and `error.tsx` included, with lazy imports in the browser and static ones in the server bundle, and is regenerated when a route is added or removed in dev. When `src/entry-client.tsx` or `src/entry-server.tsx` doesn't exist and the routes folder does, the plugin builds `virtual:gosolid/entry-client.tsx` or `virtual:gosolid/entry-server.tsx`, which render `src/app.tsx` inside the router and `src/root.tsx` as the document when those exist. `vite build` builds the client before the server bundle, which reads `dist/client/.vite/manifest.json` through `virtual:gosolid/assets` to link the hashed entry, its CSS and modulepreload hints, so apps drop the fixed `client.js` entry name. The plugin sets `base` to `/_client/` for builds unless the config sets one. `environmentsConfig` now takes the entry ids (`AppEntries`) instead of which entries exist (`PresentEntries`).
