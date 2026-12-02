@@ -199,7 +199,7 @@ describe("createGoDev", () => {
     const binary = join("/app", SERVER_BINARY);
     expect(log.filter((line) => !line.startsWith("info"))).toEqual([
       "run gosolid gen --pkg . --out /app/web/src/capabilities.gen.ts",
-      `run go build -o ${binary} .`,
+      `run go build -ldflags=-s -w -o ${binary} .`,
       `start ${binary} --addr 127.0.0.1:8080`,
     ]);
     expect(started[0]?.cmd).toMatchObject({ cwd: "/app", env: { GOSOLID_DEV: "http://127.0.0.1:5174", GOSOLID_LOG_FORMAT: "json" } });
@@ -207,10 +207,22 @@ describe("createGoDev", () => {
     expect(started[0]?.stopped).toBe(true);
   });
 
+  it("links the dev binary without symbols or DWARF", async () => {
+    const { deps } = fakeDeps();
+    const run = vi.spyOn(deps, "run");
+    const dev = createGoDev(options(), deps);
+    dev.trigger();
+    await dev.idle();
+    const build = run.mock.calls.map(([cmd]) => cmd).find((cmd) => cmd.command === "go" && cmd.args[0] === "build");
+    // One argument, so no shell splits "-s -w".
+    expect(build?.args.slice(0, 2)).toEqual(["build", "-ldflags=-s -w"]);
+    await dev.close();
+  });
+
   it("falls back to go run, a custom command, or no codegen", async () => {
     expect(await firstCommand(true, false)).toBe("run go run github.com/lunarhue/gosolid/go/cmd/gosolid gen --pkg cmd/api --out /app/web/src/capabilities.gen.ts");
     expect(await firstCommand("make gen", true)).toBe("run make gen");
-    expect(await firstCommand(false, true)).toBe(`run go build -o ${join("/app", SERVER_BINARY)} ./cmd/api`);
+    expect(await firstCommand(false, true)).toBe(`run go build -ldflags=-s -w -o ${join("/app", SERVER_BINARY)} ./cmd/api`);
   });
 
   it("rebuilds and swaps the server on a change", async () => {
@@ -225,7 +237,7 @@ describe("createGoDev", () => {
     await dev.idle();
     expect(log.filter((line) => !line.startsWith("info"))).toEqual([
       "run gosolid gen --pkg . --out /app/web/src/capabilities.gen.ts",
-      `run go build -o ${join("/app", SERVER_BINARY)} .`,
+      `run go build -ldflags=-s -w -o ${join("/app", SERVER_BINARY)} .`,
       "stop 0",
       `start ${join("/app", SERVER_BINARY)} --addr 127.0.0.1:8080`,
     ]);
