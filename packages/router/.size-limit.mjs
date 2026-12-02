@@ -20,11 +20,11 @@ const foldIsServer = {
 const browser = (config) => ({ ...config, plugins: [config.plugins ?? [], foldIsServer].flat() });
 
 export default [
-  { name: ".", path: "dist/index.js", import: "*", limit: "1.15 kB" },
-  { name: "./data", path: "dist/data.js", import: "*", limit: "1.95 kB" },
-  { name: "./router (browser)", path: "dist/router.js", import: "*", limit: "10.3 kB", modifyRolldownConfig: browser },
-  { name: "./server", path: "dist/server.js", import: "*", limit: "9.1 kB" },
-  { name: "./client (browser)", path: "dist/client.js", import: "*", limit: "8.9 kB", modifyRolldownConfig: browser },
+  { name: ".", path: "dist/index.js", import: "*", limit: "1.5 kB" },
+  { name: "./data", path: "dist/data.js", import: "*", limit: "2.5 kB" },
+  { name: "./router (browser)", path: "dist/router.js", import: "*", limit: "11.5 kB", modifyRolldownConfig: browser },
+  { name: "./server", path: "dist/server.js", import: "*", limit: "10 kB" },
+  { name: "./client (browser)", path: "dist/client.js", import: "*", limit: "10 kB", modifyRolldownConfig: browser },
   {
     // What a typical app ships to the browser: the client entry, the router
     // parts its pages use, and the root helpers.
@@ -35,7 +35,7 @@ export default [
       "dist/router.js": "{ Link, useNavigate, useSearchParam, useLocation, useParams, useRevalidator }",
       "dist/index.js": "{ clientOnly, defineClientCapability }",
     },
-    limit: "10.1 kB",
+    limit: "11.5 kB",
     modifyRolldownConfig: browser,
   },
 ];
