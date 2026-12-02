@@ -227,6 +227,13 @@ int qjs_pump(qjs_engine *e, char **err) {
     enter(e);
     int ran = 0;
     for (;;) {
+        // Promise machinery turns a thrown interrupt into a rejection, so
+        // a job chain that keeps catching it would never drain. Stop
+        // between jobs instead.
+        if (__atomic_load_n(&e->interrupt, __ATOMIC_RELAXED)) {
+            *err = dup_str("interrupted");
+            return -1;
+        }
         JSContext *jctx;
         int rc = JS_ExecutePendingJob(e->rt, &jctx);
         if (rc == 0) return ran;

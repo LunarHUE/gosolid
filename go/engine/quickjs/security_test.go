@@ -23,6 +23,10 @@ const routes = {
     __hostWrite("n=" + globalThis.n);
   },
   "/spin": () => { while (true) {} },
+  "/job-spin": () => {
+    const spin = () => new Promise(() => { for (;;) {} }).catch(() => {}).then(spin);
+    return spin();
+  },
   "/oom": () => { new Array(1e8).fill("x"); },
   "/recurse": () => { const f = () => f() + 1; f(); },
   "/depth": () => {
@@ -110,18 +114,24 @@ func TestDefaultLimits(t *testing.T) {
 	}
 }
 
+// /job-spin spins in a promise executor, where the interrupt becomes a
+// rejection the bundle catches before it queues the next spin.
 func TestInfiniteLoopTimesOut(t *testing.T) {
-	rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{RenderTimeout: 100 * time.Millisecond}})
-	warm(t, rt)
-	start := time.Now()
-	err := rt.Render(context.Background(), req("/spin"), noLoader, io.Discard)
-	if !errors.Is(err, quickjs.ErrRenderTimeout) || !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("err = %v, want ErrRenderTimeout", err)
+	for _, url := range []string{"/spin", "/job-spin"} {
+		t.Run(url, func(t *testing.T) {
+			rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{RenderTimeout: 100 * time.Millisecond}})
+			warm(t, rt)
+			start := time.Now()
+			err := rt.Render(context.Background(), req(url), noLoader, io.Discard)
+			if !errors.Is(err, quickjs.ErrRenderTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("err = %v, want ErrRenderTimeout", err)
+			}
+			if el := time.Since(start); el > time.Second {
+				t.Errorf("loop ran %v past a 100ms timeout", el)
+			}
+			wantReplaced(t, rt)
+		})
 	}
-	if el := time.Since(start); el > 2*time.Second {
-		t.Errorf("loop ran %v past a 100ms timeout", el)
-	}
-	wantReplaced(t, rt)
 }
 
 // The render timeout also bounds loaders, through their context.
