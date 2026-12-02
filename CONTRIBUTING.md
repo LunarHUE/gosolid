@@ -131,6 +131,22 @@ To see what would ship without publishing, pack into an empty folder:
 bun run release:pack --out-dir /tmp/gosolid-pack --dry-run
 ```
 
+`@lunarhue/gosolid-cli` gets its binary from six platform packages,
+`@lunarhue/gosolid-cli-<os>-<cpu>`, that aren't in the workspace.
+`bun run release` cross-compiles `go/cmd/gosolid` into them with
+`bun run release:cli` and publishes each before Changesets publishes the CLI,
+so the CLI never points at a missing version. They take the CLI's version,
+which the fixed group keeps in step with the other packages, and
+`bun run version` pins the CLI's `optionalDependencies` to it. To check them
+without publishing:
+
+```sh
+bun run release:cli --out-dir /tmp/gosolid-cli --dry-run
+```
+
+`--binaries <dir>` packs prebuilt binaries from `<dir>/<goos>_<goarch>/`
+instead of building.
+
 ### Go
 
 The module lives in a subdirectory, so its tags carry the `go/` prefix. Tag
@@ -141,7 +157,12 @@ git tag go/v0.1.0
 git push origin go/v0.1.0
 ```
 
-`go get github.com/lunarhue/gosolid/go@v0.1.0` then resolves it. Until 1.0,
+`go get github.com/lunarhue/gosolid/go@v0.1.0` then resolves it. The tag also
+runs `.github/workflows/go-release.yml`, which builds the `gosolid` CLI for
+Linux, macOS and Windows on x64 and arm64 and attaches the archives and
+`checksums.txt` to a GitHub release named after the tag. A tag with a `-`,
+such as `go/v0.2.0-rc.1`, makes a prerelease. Run the workflow by hand from
+the Actions tab to build the archives without releasing them. Until 1.0,
 bump the minor for a breaking change and the patch for anything else. A tag
 is permanent once the Go module proxy has seen it, so never move or reuse one.
 
