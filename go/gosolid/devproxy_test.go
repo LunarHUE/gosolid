@@ -305,14 +305,21 @@ func TestDevServerReadyPing(t *testing.T) {
 	vite := httptest.NewServer(mv)
 	defer vite.Close()
 
+	// New leaves the ping to the caller, who knows when the listener is
+	// bound, so Vite hears about each start once and never too early.
 	app := mustNew(t, gosolid.WithDevProxy(vite.URL))
 	select {
 	case <-ready:
-	case <-time.After(5 * time.Second):
-		t.Fatal("no POST /__gosolid/server-ready after New")
+		t.Fatal("New posted /__gosolid/server-ready before the server was listening")
+	case <-time.After(200 * time.Millisecond):
 	}
 	if err := app.NotifyDevServerReady(t.Context()); err != nil {
 		t.Errorf("NotifyDevServerReady: %v", err)
+	}
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no POST /__gosolid/server-ready after NotifyDevServerReady")
 	}
 	if err := mustNew(t).NotifyDevServerReady(t.Context()); err != nil {
 		t.Errorf("without dev proxy: %v", err)
