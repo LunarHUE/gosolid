@@ -21,6 +21,14 @@ export interface GoGoSolidOptions {
   /** Arguments for the Go server. */
   readonly args?: readonly string[];
   /**
+   * More Go build tags for the dev server binary, as a list or a
+   * comma-separated string. The plugin always builds with `gosolid_dev`,
+   * which compiles in the dev proxy, and adds these and any `-tags` in
+   * `GOFLAGS` to it, since a `-tags` flag on the command line would
+   * otherwise replace the one in `GOFLAGS`.
+   */
+  readonly tags?: readonly string[] | string;
+  /**
    * More files whose changes rebuild the server, as globs or folders
    * relative to `dir`, such as `templates/**\/*.tmpl`. Every `.go` file under
    * `dir` other than tests is always watched.
@@ -98,6 +106,8 @@ export interface ResolvedGoOptions {
   readonly pkg: string;
   readonly addr: string;
   readonly args: readonly string[];
+  /** Build tags besides `gosolid_dev`: those in `GOFLAGS`, then the `tags` option. */
+  readonly tags: readonly string[];
   readonly watch: readonly string[];
   readonly external: string | undefined;
   readonly gen: boolean | string | GoGenOptions;
@@ -111,10 +121,25 @@ export function resolveGoOptions(root: string, options: GoGoSolidOptions = {}, e
     pkg: options.pkg ?? ".",
     addr: options.addr ?? "127.0.0.1:8080",
     args: options.args ?? [],
+    tags: [...new Set([...goflagsTags(env.GOFLAGS), ...splitTags(options.tags)])].filter((tag) => tag !== DEV_TAG),
     watch: options.watch ?? [],
     external: external === undefined || external === "" ? undefined : withScheme(external),
     gen: options.gen ?? true,
   };
+}
+
+const splitTags = (tags: readonly string[] | string | undefined): string[] =>
+  (typeof tags === "string" ? [tags] : (tags ?? [])).flatMap((tag) => tag.split(/[\s,]+/)).filter((tag) => tag !== "");
+
+/** The build tags a `-tags` or `--tags` flag in `GOFLAGS` sets. */
+function goflagsTags(goflags: string | undefined): string[] {
+  const fields = (goflags ?? "").split(/\s+/);
+  const out: string[] = [];
+  for (const [i, field] of fields.entries()) {
+    const m = /^--?tags(?:=(.*))?$/.exec(field);
+    if (m !== null) out.push(...splitTags(m[1] ?? fields[i + 1]));
+  }
+  return out;
 }
 
 const withScheme = (target: string): string => (target.includes("://") ? target : `http://${target}`);
@@ -136,6 +161,14 @@ export const CAPABILITIES_FILE = "capabilities.gen.d.ts";
 
 /** The binary the supervisor builds, relative to `dir`. */
 export const SERVER_BINARY = join(".gosolid", "tmp", process.platform === "win32" ? "server.exe" : "server");
+
+/** The build tag that compiles the dev proxy into the Go server. */
+export const DEV_TAG = "gosolid_dev";
+
+/** The `-tags` flag the dev server binary is built with: `gosolid_dev` and the user's tags. */
+export function devTagsFlag(go: Pick<ResolvedGoOptions, "tags">): string {
+  return `-tags=${[DEV_TAG, ...go.tags].join(",")}`;
+}
 
 /** The linker flags the dev server binary is built with: no symbol table, no DWARF. */
 export const DEV_LDFLAGS = "-ldflags=-s -w";
@@ -270,8 +303,9 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
       // go build reports a folder it can't write to.
     }
     // A dev binary needs no symbol table or DWARF, and leaving them out
-    // makes the link step close to twice as fast.
-    if ((await step("build", { command: "go", args: ["build", DEV_LDFLAGS, "-o", binary, pkgTarget(go.pkg)], cwd: go.dir })) === undefined) {
+    // makes the link step close to twice as fast. Without gosolid_dev the
+    // binary has no dev proxy and fails on GOSOLID_DEV.
+    if ((await step("build", { command: "go", args: ["build", devTagsFlag(go), DEV_LDFLAGS, "-o", binary, pkgTarget(go.pkg)], cwd: go.dir })) === undefined) {
       deps.info(line("○", server === undefined ? "waiting for a change to try again" : "the previous server keeps running"));
       return 0;
     }
