@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { gosolid } from "./index.js";
 import {
   createGoSolidLogger,
+  formatBlock,
   formatBrowserLog,
   formatGoLine,
   formatDone,
@@ -189,10 +190,28 @@ describe("formatGoLine other records", () => {
     expect(text("2026/12/01 05:06:42.123456 hello from log.Printf")).toBe("  go    LOG   hello from log.Printf");
   });
 
-  it("passes panics and compiler errors through untouched", () => {
-    for (const line of ["panic: oops", "goroutine 1 [running]:", "./main.go:12:2: undefined: foo", "[1,2]"]) {
-      expect(formatGoLine(line, plain({ color: true }))).toEqual({ level: "info", text: line });
+  it("puts plain stdout lines under the go badge with a dim gutter", () => {
+    for (const line of ["hello from fmt.Println", "./main.go:12:2: undefined: foo", "[1,2]"]) {
+      expect(formatGoLine(line, plain())).toEqual({ level: "info", text: `  go    │ ${line}` });
     }
+    expect(formatGoLine("hi", plain({ color: true }))?.text).toBe("  \u001B[34mgo\u001B[0m    \u001B[2m│\u001B[0m hi");
+  });
+
+  it("logs plain stderr lines, such as a bind failure or a panic, as errors with a red gutter", () => {
+    expect(formatGoLine("peek-graphql: listen tcp 127.0.0.1:8080: bind: address already in use", plain(), "stderr")).toEqual({
+      level: "error",
+      text: "  go    │ peek-graphql: listen tcp 127.0.0.1:8080: bind: address already in use",
+    });
+    const panic = ["panic: oops", "", "goroutine 1 [running]:", "main.main()", "\t/app/main.go:12 +0x1d"];
+    expect(panic.filter((line) => line !== "").map((line) => formatGoLine(line, plain(), "stderr")?.text)).toEqual([
+      "  go    │ panic: oops",
+      "  go    │ goroutine 1 [running]:",
+      "  go    │ main.main()",
+      "  go    │     /app/main.go:12 +0x1d",
+    ]);
+    expect(formatGoLine("panic: oops", plain({ color: true }), "stderr")?.text).toBe("  \u001B[34mgo\u001B[0m    \u001B[31m│\u001B[0m panic: oops");
+    // JSON records keep their own level whichever stream they come on.
+    expect(formatGoLine(`{"level":"INFO","msg":"up"}`, plain(), "stderr")).toEqual({ level: "info", text: "  go    INFO  up" });
   });
 });
 
@@ -217,9 +236,32 @@ describe("formatEvent, formatDone and formatMs", () => {
     expect(formatDone("vite", "ready", 567, { color: false })).toBe("  vite  ✓ ready in 567ms");
     expect(formatEvent("go", "○", "building .gosolid/tmp/server...", { color: false })).toBe("  go    ○ building .gosolid/tmp/server...");
     expect(formatDone("go", "gen unchanged", 18, { color: false })).toBe("  go    ✓ gen unchanged in 18ms");
-    expect(formatEvent("go", "✗", "build failed", { color: true })).toBe("  \u001B[34mgo\u001B[0m    \u001B[31m✗\u001B[0m build failed");
+    expect(formatEvent("go", "✗", "build failed", { color: true })).toBe("  \u001B[34mgo\u001B[0m    \u001B[31m✗\u001B[0m \u001B[31mbuild failed\u001B[0m");
+    expect(formatEvent("go", "✓", "ready", { color: true })).toBe("  \u001B[34mgo\u001B[0m    \u001B[32m✓\u001B[0m ready");
     expect(formatMs(0.4)).toBe("0ms");
     expect(formatMs(1534)).toBe("1.5s");
+  });
+});
+
+describe("formatBlock", () => {
+  it("indents each line to the mark column behind a gutter", () => {
+    const output = "# example.com/app\r\n./main.go:3:2: undefined: foo\n\n\t./main.go:4:1: too many errors\n\n";
+    expect(formatBlock(output, "error", { color: false })).toBe(
+      "\n        │ # example.com/app\n        │ ./main.go:3:2: undefined: foo\n        │\n        │     ./main.go:4:1: too many errors",
+    );
+    expect(formatEvent("go", "✗", "build failed", { color: false }) + formatBlock("./main.go:3:2: undefined: foo", "error", { color: false })).toBe(
+      "  go    ✗ build failed\n        │ ./main.go:3:2: undefined: foo",
+    );
+  });
+
+  it("paints the gutter, not the text: red for errors, dim otherwise", () => {
+    expect(formatBlock("./main.go:3:2: x", "error", { color: true })).toBe("\n        \u001B[31m│\u001B[0m ./main.go:3:2: x");
+    expect(formatBlock("made it", "info", { color: true })).toBe("\n        \u001B[2m│\u001B[0m made it");
+  });
+
+  it("returns nothing for empty output", () => {
+    expect(formatBlock("", "error", { color: false })).toBe("");
+    expect(formatBlock("\n  \n", "info", { color: false })).toBe("");
   });
 });
 

@@ -233,7 +233,10 @@ The plugin prints Vite, the Go supervisor, the Go server's `slog` records, JS `c
 
   go    ○ rebuilding (app.go)...
   go    ✓ gen unchanged in 18ms
-  go    ✓ restarted in 2.0s
+  go    ✗ gosolid[GS409]: build failed (exit 1)
+        │ # example.com/app
+        │ ./app.go:42:9: undefined: machineID
+  go    ○ the previous server keeps running
 ```
 
 The Go server should log through `slog`. The plugin reads the JSON records it asks for with `GOSOLID_LOG_FORMAT=json`, and also Go's plain `2026/12/01 05:06:42 INFO msg k=v` format, so `slog` calls made before `slog.SetDefault` still get the `go` badge. Records with `source=ssr`, which the QuickJS engine adds to console output, get the `ssr` badge.
@@ -247,7 +250,7 @@ The Go server should log through `slog`. The plugin reads the JSON records it as
 | `detailed`  | Every middleware and every loader.                            |
 | `off`       | The status and total time only.                               |
 
-Requests for `/_client/`, `/@vite/`, `/@fs/`, `/@id/`, `/src/` and `/node_modules/` stay hidden unless `log.assets` is `true`. Go output that isn't a log record, such as a panic, prints as it is, and a failed build prints the compiler's output under `go    ✗ build failed`. Color follows the terminal and `NO_COLOR`. Unless the app sets its own `customLogger`, the plugin also restyles Vite's startup and HMR lines to match and hides the module runner's `(ssr) connected.` message.
+Requests for `/_client/`, `/@vite/`, `/@fs/`, `/@id/`, `/src/` and `/node_modules/` stay hidden unless `log.assets` is `true`. Go output that isn't a log record, such as a panic or `listen tcp 127.0.0.1:8080: bind: address already in use`, gets the `go` badge and a `│` gutter, red and logged as an error when it comes on stderr. A failed `go build`, `gosolid gen` or custom `go.gen` command prints its output under the red `✗` line in a red gutter, with `file:line:col` left whole so the terminal can link it. A custom `go.gen` command's output on success goes under its `✓` line in a dim gutter. Color follows the terminal and `NO_COLOR`. Unless the app sets its own `customLogger`, the plugin also restyles Vite's startup and HMR lines to match and hides the module runner's `(ssr) connected.` message.
 
 ```ts
 gosolid({ go: {}, log: { timings: "detailed", assets: true } });

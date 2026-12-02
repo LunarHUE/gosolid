@@ -187,7 +187,7 @@ describe("createGoDev", () => {
     const dev = createGoDev(options({ gen: "make gen" }), deps);
     dev.trigger();
     await dev.idle();
-    expect(log.find((line) => line.includes("codegen"))).toMatch(/^info {3}go {4}✓ codegen in \d+ms\nmade it$/);
+    expect(log.find((line) => line.includes("codegen"))).toMatch(/^info {3}go {4}✓ codegen in \d+ms\n {8}│ made it$/);
     await dev.close();
   });
 
@@ -235,6 +235,18 @@ describe("createGoDev", () => {
     await dev.close();
   });
 
+  it("indents a failed gen's output under the header in a gutter", async () => {
+    const { deps, log } = fakeDeps();
+    const failing: GoDevDeps = { ...deps, run: () => Promise.resolve({ code: 1, output: "gosolid gen: analyze ./webui:\n\twebui/app.go:12:3: undefined: Foo\n" }) };
+    const dev = createGoDev(options({ gen: { pkg: "./webui" } }), failing);
+    dev.trigger();
+    await dev.idle();
+    expect(log.find((line) => line.startsWith("error"))).toBe(
+      "error   go    ✗ gosolid[GS409]: gen failed (exit 1)\n        │ gosolid gen: analyze ./webui:\n        │     webui/app.go:12:3: undefined: Foo",
+    );
+    await dev.close();
+  });
+
   it("falls back to go run, a custom command, or no codegen", async () => {
     expect(await firstCommand(true, false)).toBe("run go run github.com/lunarhue/gosolid/go/cmd/gosolid gen --pkg cmd/api --out /app/web/.gosolid/capabilities.gen.d.ts");
     expect(await firstCommand("make gen", true)).toBe("run make gen");
@@ -271,7 +283,7 @@ describe("createGoDev", () => {
     log.length = 0;
     dev.trigger();
     await dev.idle();
-    expect(log.slice(-2)).toEqual(["error   go    ✗ gosolid[GS409]: build failed (exit 1)\n./main.go:3:2: undefined: foo", "info   go    ○ the previous server keeps running"]);
+    expect(log.slice(-2)).toEqual(["error   go    ✗ gosolid[GS409]: build failed (exit 1)\n        │ ./main.go:3:2: undefined: foo", "info   go    ○ the previous server keeps running"]);
     expect(started).toHaveLength(1);
     expect(started[0]?.stopped).toBe(false);
 
@@ -385,11 +397,19 @@ describe.skipIf(process.platform === "win32")("nodeGoDeps", () => {
     expect(await proc.exited).toBeNull();
   });
 
+  it("logs the server's plain stderr as errors under the go badge", async () => {
+    const errors: string[] = [];
+    const deps = nodeGoDeps({ ...quiet, error: (line) => errors.push(line) }, undefined, { timings: "summary", assets: false, browser: true, color: false });
+    const proc = deps.start({ command: "sh", args: ["-c", "echo 'app: listen tcp 127.0.0.1:8080: bind: address already in use' >&2; exit 1"], cwd: tmpdir() });
+    expect(await proc.exited).toBe(1);
+    await vi.waitFor(() => expect(errors).toEqual(["  go    │ app: listen tcp 127.0.0.1:8080: bind: address already in use"]));
+  });
+
   it("kills a server that ignores SIGTERM after the timeout", async () => {
     const lines: string[] = [];
     const deps = nodeGoDeps({ ...quiet, info: (line) => lines.push(line) });
     const proc = deps.start({ command: "sh", args: ["-c", `trap '' TERM; echo ready; while :; do sleep 1; done`], cwd: tmpdir() });
-    await vi.waitFor(() => expect(lines).toEqual(["ready"]));
+    await vi.waitFor(() => expect(lines).toEqual(["  go    │ ready"]));
     const before = Date.now();
     await proc.stop(200);
     expect(Date.now() - before).toBeGreaterThanOrEqual(150);

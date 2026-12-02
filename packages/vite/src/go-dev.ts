@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ViteDevServer } from "vite";
 import { codegenWatch, createCodegenRunner, type CodegenRunner } from "./dev.js";
-import { formatDone, formatEvent, formatGoLine, formatMs, resolveLogOptions, type LogMark, type ResolvedLogOptions } from "./logger.js";
+import { formatBlock, formatDone, formatEvent, formatGoLine, formatMs, resolveLogOptions, type GoStream, type LogMark, type ResolvedLogOptions } from "./logger.js";
 
 /** How the dev server builds, runs and restarts the Go server. */
 export interface GoGoSolidOptions {
@@ -218,13 +218,12 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
       : { command: "go", args: ["run", "github.com/lunarhue/gosolid/go/cmd/gosolid", ...flags], cwd: go.dir };
   };
 
-  /** Runs cmd, and on failure logs a red header with its output below, untouched. */
+  /** Runs cmd, and on failure logs a red header with its output below in a red gutter. */
   const step = async (name: string, cmd: GoCommand): Promise<RunResult | undefined> => {
     try {
       const result = await deps.run(cmd);
       if (result.code === 0) return result;
-      const output = result.output.trimEnd();
-      deps.error(line("✗", `gosolid[GS409]: ${name} failed (exit ${result.code})`) + (output === "" ? "" : `\n${output}`));
+      deps.error(line("✗", `gosolid[GS409]: ${name} failed (exit ${result.code})`) + formatBlock(result.output, "error", log));
     } catch (error) {
       deps.error(line("✗", `gosolid[GS409]: ${name} failed: ${error instanceof Error ? error.message : String(error)}`));
     }
@@ -239,8 +238,7 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
     if (result === undefined) return;
     const ms = performance.now() - started;
     if (builtin === undefined) {
-      const output = result.output.trimEnd();
-      deps.info(formatDone("go", "codegen", ms, log) + (output === "" ? "" : `\n${output}`));
+      deps.info(formatDone("go", "codegen", ms, log) + formatBlock(result.output, "info", log));
       return;
     }
     // gosolid gen prints "unchanged <file>" or "wrote <file>".
@@ -356,14 +354,18 @@ const env = (cmd: GoCommand): NodeJS.ProcessEnv => ({ ...process.env, ...cmd.env
 /**
  * Runs commands and the Go server as child processes, logging through
  * `log`. A command's output is captured, not printed. The server's output
- * goes line by line to `render`, which by default formats it with
- * `formatGoLine` and logs it through `log`.
+ * goes line by line to `render`, with the stream it came from, which by
+ * default formats it with `formatGoLine` and logs it through `log`.
  */
-export function nodeGoDeps(log: Pick<GoDevDeps, Level>, render?: (line: string) => void, options: ResolvedLogOptions = resolveLogOptions()): GoDevDeps {
+export function nodeGoDeps(
+  log: Pick<GoDevDeps, Level>,
+  render?: (line: string, stream: GoStream) => void,
+  options: ResolvedLogOptions = resolveLogOptions(),
+): GoDevDeps {
   const show =
     render ??
-    ((line: string) => {
-      const out = formatGoLine(line, options);
+    ((line: string, stream: GoStream) => {
+      const out = formatGoLine(line, options, stream);
       if (out !== undefined) log[out.level](out.text);
     });
   return {
@@ -383,8 +385,8 @@ export function nodeGoDeps(log: Pick<GoDevDeps, Level>, render?: (line: string) 
       }),
     start(cmd) {
       const child = spawn(cmd.command, [...cmd.args], { cwd: cmd.cwd, env: env(cmd), detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
-      forwardLines(child.stdout, show);
-      forwardLines(child.stderr, show);
+      forwardLines(child.stdout, (line) => show(line, "stdout"));
+      forwardLines(child.stderr, (line) => show(line, "stderr"));
       const exited = new Promise<number | null>((done) => {
         child.on("error", (err) => {
           log.error(formatEvent("go", "✗", `gosolid[GS411]: starting the server failed: ${err.message}`, options));
