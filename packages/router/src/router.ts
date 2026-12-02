@@ -620,6 +620,15 @@ function retryFailed(data: unknown): void {
 // view that stays on the route keeps the level mounted.
 const boundaries = new WeakMap<object, WeakMap<object, Component<Record<string, unknown>>>>();
 
+/**
+ * Whether `error` is the engine running out of stack: a RangeError in
+ * quickjs-ng and V8, an InternalError in older QuickJS and SpiderMonkey.
+ */
+export function isStackOverflow(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return /^(Maximum call stack size exceeded|stack overflow|too much recursion)/i.test(error.message) && (error.name === "RangeError" || error.name === "InternalError");
+}
+
 function withBoundary(component: unknown, error: unknown): unknown {
   if (typeof component !== "function" || typeof error !== "function") return component;
   let byError = boundaries.get(component);
@@ -631,8 +640,13 @@ function withBoundary(component: unknown, error: unknown): unknown {
   if (wrapped === undefined) {
     wrapped = (props) =>
       createComponent(Errored, {
-        fallback: (err, reset) =>
-          renderDynamic({
+        // On the server a stack overflow is the engine's limit, not the
+        // route's error: it fails the render, so Go answers 500 instead of
+        // a 200 page showing error.tsx.
+        fallback: (err, reset) => {
+          const caught = err();
+          if (isServer && isStackOverflow(caught)) throw caught;
+          return renderDynamic({
             component: error,
             get error() {
               return err();
@@ -644,7 +658,8 @@ function withBoundary(component: unknown, error: unknown): unknown {
             get params() {
               return props["params"];
             },
-          }),
+          });
+        },
         get children() {
           return renderDynamic(merge(props, { component }));
         },

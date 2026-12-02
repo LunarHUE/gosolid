@@ -39,7 +39,8 @@ const (
 var devProxyPrefixes = []string{"/@vite/", "/@fs/", "/@id/", "/src/", "/node_modules/", ClientPrefix}
 
 const (
-	devFetchTimeout = 5 * time.Second
+	// A cold ssr.js build on a large app can take several seconds.
+	devFetchTimeout = 30 * time.Second
 	devPingTimeout  = 2 * time.Second
 	devMaxBody      = 64 << 20
 )
@@ -213,8 +214,9 @@ func (a *App) devSync(ctx context.Context) {
 	d.inflight = ch
 	d.mu.Unlock()
 
-	// One client hanging up shouldn't cancel a sync others wait on.
-	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), devFetchTimeout)
+	// One client hanging up shouldn't cancel a sync others wait on. The
+	// client bounds each fetch, and a sync makes at most two.
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*devFetchTimeout)
 	err := d.sync(sctx)
 	cancel()
 

@@ -42,7 +42,9 @@ type Limits struct {
 	// allocate. An allocation past it throws an out-of-memory error in JS.
 	MemoryLimitBytes uint64
 	// MaxStackSizeBytes caps the C stack one engine's JS may use. Deeper
-	// recursion throws a RangeError instead of overflowing the thread.
+	// recursion throws a RangeError instead of overflowing the thread. The
+	// 2 MiB default fits a route nested 64 layouts deep; it must stay under
+	// the OS thread's stack, which is 8 MiB on glibc Linux.
 	MaxStackSizeBytes uint64
 	// RenderTimeout bounds one render, loaders included. Past it, running
 	// JS is interrupted and Render returns [ErrRenderTimeout].
@@ -67,7 +69,7 @@ type Limits struct {
 func DefaultLimits() Limits {
 	return Limits{
 		MemoryLimitBytes:          32 << 20,
-		MaxStackSizeBytes:         512 << 10,
+		MaxStackSizeBytes:         2 << 20,
 		RenderTimeout:             5 * time.Second,
 		MaxOutputBytes:            4 << 20,
 		MaxTimersPerRender:        256,

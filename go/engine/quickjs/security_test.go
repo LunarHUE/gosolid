@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,12 @@ const routes = {
   "/spin": () => { while (true) {} },
   "/oom": () => { new Array(1e8).fill("x"); },
   "/recurse": () => { const f = () => f() + 1; f(); },
+  "/depth": () => {
+    let depth = 0;
+    const f = (n) => { depth = n; return f(n + 1) + 1; };
+    try { f(0); } catch (e) { if (!(e instanceof RangeError)) throw e; }
+    __hostWrite(String(depth));
+  },
   "/flood": () => { for (;;) __hostWrite("x".repeat(1024)); },
   "/flood-catch": () => { for (;;) { try { __hostWrite("x".repeat(1024)); } catch {} } },
   "/timers": () => { for (;;) setTimeout(() => {}, 1000); },
@@ -89,7 +96,7 @@ func wantReplaced(t *testing.T, rt *quickjs.Runtime) {
 func TestDefaultLimits(t *testing.T) {
 	want := quickjs.Limits{
 		MemoryLimitBytes:          32 << 20,
-		MaxStackSizeBytes:         512 << 10,
+		MaxStackSizeBytes:         2 << 20,
 		RenderTimeout:             5 * time.Second,
 		MaxOutputBytes:            4 << 20,
 		MaxTimersPerRender:        256,
@@ -146,6 +153,38 @@ func TestStackOverflow(t *testing.T) {
 		t.Fatalf("err = %v, want a stack overflow", err)
 	}
 	wantReplaced(t, rt)
+}
+
+// A smaller MaxStackSizeBytes still stops runaway recursion.
+func TestStackOverflowCustomLimit(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{MaxStackSizeBytes: 256 << 10}})
+	warm(t, rt)
+	err := rt.Render(context.Background(), req("/recurse"), noLoader, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "stack") {
+		t.Fatalf("err = %v, want a stack overflow", err)
+	}
+	wantReplaced(t, rt)
+}
+
+// The 2 MiB default allows about four times the recursion 512 KiB did.
+func TestDefaultStackDepth(t *testing.T) {
+	depth := func(limit uint64) int {
+		t.Helper()
+		rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{MaxStackSizeBytes: limit}})
+		var out strings.Builder
+		if err := rt.Render(context.Background(), req("/depth"), noLoader, &out); err != nil {
+			t.Fatalf("/depth with %d bytes: %v", limit, err)
+		}
+		n, err := strconv.Atoi(out.String())
+		if err != nil {
+			t.Fatalf("/depth wrote %q", out.String())
+		}
+		return n
+	}
+	small, def := depth(512<<10), depth(0)
+	if def < 3*small {
+		t.Errorf("default stack depth %d, want at least 3x the %d of 512 KiB", def, small)
+	}
 }
 
 // countWriter counts bytes and drops them.

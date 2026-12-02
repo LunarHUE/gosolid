@@ -4,9 +4,16 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { createBuilder, defaultClientConditions, type InlineConfig } from "vite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { environmentsConfig, keepGitkeep, resolveBuildOptions } from "./build.js";
 import { gosolid, type GoSolidPluginOptions } from "./index.js";
+import { writeRouteTypes } from "./typegen.js";
+
+// Counts writeRouteTypes calls while keeping what it does.
+vi.mock("./typegen.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./typegen.js")>();
+  return { ...actual, writeRouteTypes: vi.fn<typeof actual.writeRouteTypes>(actual.writeRouteTypes) };
+});
 
 describe("resolveBuildOptions", () => {
   it("fills in defaults", () => {
@@ -63,6 +70,10 @@ async function build(dir: string, options: GoSolidPluginOptions = {}, config: In
   await builder.buildApp();
 }
 
+// A route module that takes ms to load.
+const slow = (ms: number, role: string): string =>
+  `await new Promise((done) => setTimeout(done, ${ms}));\nexport const route = { meta: { auth: { role: "${role}" } } };\nexport default () => null;\n`;
+
 describe("vite build", () => {
   let root: string | undefined;
   afterEach(() => {
@@ -118,6 +129,32 @@ describe("vite build", () => {
     // The entry and one chunk per route.
     expect(client.filter((file) => file.endsWith(".js"))).toHaveLength(3);
     expect(existsSync(join(dir, "dist/client/.vite/manifest.json"))).toBe(true);
+  });
+
+  it("lists routes in scan order however long each module takes to load", async () => {
+    // Earlier routes load slower, so the imports finish in reverse.
+    const names = ["p1", "p2", "p3", "p4", "p5", "p6"];
+    const pages = Object.fromEntries(names.map((name, i) => [`src/routes/${name}/page.ts`, slow((names.length - i) * 15, name)]));
+    const dir = app({ ...files, ...pages });
+    await build(dir);
+    const manifest: unknown = JSON.parse(readFileSync(join(dir, "dist/routes.json"), "utf8"));
+    expect(manifest).toMatchObject({
+      routes: [{ id: "/" }, { id: "/about" }, ...names.map((name) => ({ id: `/${name}`, meta: { auth: { role: name } } }))],
+    });
+
+    // A second build writes the same bytes.
+    const first = readFileSync(join(dir, "dist/routes.json"), "utf8");
+    await build(dir);
+    expect(readFileSync(join(dir, "dist/routes.json"), "utf8")).toBe(first);
+  });
+
+  it("writes route types once per build, not in the routes.json server", async () => {
+    const dir = app(files);
+    vi.mocked(writeRouteTypes).mockClear();
+    await build(dir);
+    // The client and ssr builds see the same routes; the internal server writes nothing.
+    expect(vi.mocked(writeRouteTypes)).toHaveBeenCalledTimes(1);
+    expect(existsSync(join(dir, ".gosolid/routes.gen.d.ts"))).toBe(true);
   });
 
   it("fails when the server bundle imports a Node built-in", async () => {

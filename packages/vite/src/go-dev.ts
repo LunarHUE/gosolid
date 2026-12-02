@@ -124,6 +124,9 @@ export function devUrlFor(address: AddressInfo): string {
 /** The binary the supervisor builds, relative to `dir`. */
 export const SERVER_BINARY = join(".gosolid", "tmp", process.platform === "win32" ? "server.exe" : "server");
 
+/** The linker flags the dev server binary is built with: no symbol table, no DWARF. */
+export const DEV_LDFLAGS = "-ldflags=-s -w";
+
 /** How long the old server gets to exit after SIGTERM before it is killed, in milliseconds. */
 export const STOP_TIMEOUT = 5000;
 
@@ -252,7 +255,9 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
     } catch {
       // go build reports a folder it can't write to.
     }
-    if ((await step("build", { command: "go", args: ["build", "-o", binary, pkgTarget(go.pkg)], cwd: go.dir })) === undefined) {
+    // A dev binary needs no symbol table or DWARF, and leaving them out
+    // makes the link step close to twice as fast.
+    if ((await step("build", { command: "go", args: ["build", DEV_LDFLAGS, "-o", binary, pkgTarget(go.pkg)], cwd: go.dir })) === undefined) {
       deps.info(line("○", server === undefined ? "waiting for a change to try again" : "the previous server keeps running"));
       return 0;
     }

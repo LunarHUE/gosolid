@@ -3,7 +3,18 @@ import { createComponent, createContext, Loading, Show, useContext } from "solid
 import { describe, expect, it, vi } from "vitest";
 import { cap, param, type DataRead } from "./index.js";
 import { HydrationApp } from "./fixtures/hydration-app.js";
-import { createMemoryHistory, createSharedDataCache, Link, RouterProvider, RouterView, usePreload, type ClientRoute, type RouteModule } from "./router.js";
+import {
+  createMemoryHistory,
+  createSharedDataCache,
+  isStackOverflow,
+  Link,
+  RouterProvider,
+  RouterView,
+  usePreload,
+  type ClientRoute,
+  type RouteErrorProps,
+  type RouteModule,
+} from "./router.js";
 
 const Theme = createContext("light");
 
@@ -44,6 +55,46 @@ const routes: readonly ClientRoute[] = [
     page: page(MachinePage, { data: { summary: cap("machine.get", { id: param("id") }) } }),
   },
 ];
+
+// Error boundary routes: an error.tsx and a page that throws `error`.
+const catcher: RouteModule = { default: (props: RouteErrorProps) => `caught ${props.error instanceof Error ? props.error.message : "?"}` };
+const crashing = (error: Error): ClientRoute => ({
+  id: "/",
+  path: "/{$}",
+  errors: [catcher],
+  page: {
+    default: () => {
+      throw error;
+    },
+  },
+});
+const render = (route: ClientRoute): string =>
+  renderToString(() => (
+    <RouterProvider routes={[route]} cache={createSharedDataCache({ fetch: vi.fn<(url: string) => Promise<Response>>() })}>
+      <RouterView history={createMemoryHistory(["/"])} />
+    </RouterProvider>
+  ));
+
+describe("error boundaries on the server", () => {
+  it("renders error.tsx for a route's own error", () => {
+    expect(render(crashing(new Error("boom")))).toContain("caught boom");
+  });
+
+  it("fails the render on a stack overflow instead of rendering error.tsx", () => {
+    const overflow = new RangeError("Maximum call stack size exceeded");
+    expect(() => render(crashing(overflow))).toThrow("Maximum call stack size exceeded");
+  });
+
+  it("tells a stack overflow from other errors", () => {
+    expect(isStackOverflow(new RangeError("Maximum call stack size exceeded"))).toBe(true);
+    const internal = new Error("stack overflow");
+    internal.name = "InternalError";
+    expect(isStackOverflow(internal)).toBe(true);
+    expect(isStackOverflow(new RangeError("Invalid array length"))).toBe(false);
+    expect(isStackOverflow(new Error("Maximum call stack size exceeded"))).toBe(false);
+    expect(isStackOverflow("Maximum call stack size exceeded")).toBe(false);
+  });
+});
 
 describe("router on the server", () => {
   it("renders the layout chain and page from seeded data, without fetching", () => {
