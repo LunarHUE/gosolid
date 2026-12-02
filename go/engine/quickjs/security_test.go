@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"runtime/pprof"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -266,6 +268,62 @@ func TestPoolBusy(t *testing.T) {
 	}
 	if got := count(t, rt); got != "n=1" {
 		t.Errorf("after the slow render: %q", got)
+	}
+}
+
+// Callers waiting for an engine must not each hold an OS thread. A render
+// that locked its goroutine to a thread before acquiring an engine kept one
+// thread blocked per waiter, so a burst of requests on a busy pool spawned
+// a thread for each.
+func TestPoolWaitersDontSpawnThreads(t *testing.T) {
+	const waiters = 200
+	rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{PoolAcquireTimeout: 30 * time.Second}})
+	started, unblock := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	loader := func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
+		once.Do(func() { close(started) })
+		select {
+		case <-unblock:
+			return true, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	first := make(chan error, 1)
+	go func() {
+		var b strings.Builder
+		first <- rt.Render(context.Background(), req("/slow"), loader, &b)
+	}()
+	<-started
+
+	threads := pprof.Lookup("threadcreate")
+	before := threads.Count()
+	var wg sync.WaitGroup
+	errs := make(chan error, waiters)
+	for range waiters {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs <- rt.Render(context.Background(), req("/count"), noLoader, io.Discard)
+		}()
+	}
+	// Let the waiters reach acquire and block there.
+	time.Sleep(300 * time.Millisecond)
+	grown := threads.Count() - before
+
+	close(unblock)
+	if err := <-first; err != nil {
+		t.Fatalf("slow render: %v", err)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("waiting render: %v", err)
+		}
+	}
+	if grown > waiters/4 {
+		t.Errorf("%d waiters on a busy pool created %d OS threads", waiters, grown)
 	}
 }
 

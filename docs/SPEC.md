@@ -47,7 +47,7 @@ flowchart LR
 2. Go resolves views via `ResolveViews` (default: single `"page"` view) and matches each view against embedded `routes.json`.
 3. Go executes the merged `meta` middleware chain (`root → layouts → page`) **natively in Go**. Denied requests immediately return `302` or `403` without waking QuickJS.
 4. Go kicks off declared `data` capabilities in parallel goroutines (zero waterfall).
-5. Go acquires a pooled `quickjs-ng` engine, pins the OS thread (`LockOSThread` + `JS_UpdateStackTop`), and calls Solid 2.0 `renderToStream` (`hydratable: true`):
+5. Go acquires a pooled `quickjs-ng` engine, refreshes the engine's stack top on every C entry (`JS_UpdateStackTop`, no `LockOSThread`), and calls Solid 2.0 `renderToStream` (`hydratable: true`):
    - **Chunk 0** flushes immediately (`<head>`, `<HydrationScript/>`, layout shell, inline pending states or fast-resolved data).
    - As each Go goroutine resolves, Go settles the corresponding JS Promise → Solid flushes HTML fragments + native `$R[...]` hydration data payloads straight to `http.ResponseWriter` (`Flush()`).
 6. Browser loads the hashed client entry under `/_client/assets/` (immutable), along with the route's chunks, which `<link rel="modulepreload">` tags in the streamed `<head>` start fetching at once, hydrates in place with **zero re-fetch**, and takes over as an SPA.

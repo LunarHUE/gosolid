@@ -208,9 +208,11 @@ func (r *Runtime) gate(ctx context.Context) func(string) bool {
 	}
 }
 
-// Render implements [gosolid.Runtime]. The goroutine stays on one OS
-// thread for the whole render, since QuickJS checks stack depth against
-// the thread's stack.
+// Render implements [gosolid.Runtime]. It doesn't lock the goroutine to
+// an OS thread: the bridge re-reads the stack top at every entry into C,
+// and a goroutine can't change threads during a cgo call. A locked
+// goroutine waiting for an engine would hold a thread of its own, so a
+// burst of waiters would spawn one thread each.
 //
 // Render waits at most [Limits.PoolAcquireTimeout] for an engine, then
 // returns [ErrPoolBusy]. The render itself, loaders included, gets
@@ -237,9 +239,6 @@ func (r *Runtime) Render(ctx context.Context, req gosolid.RenderRequest, loader 
 	if err != nil {
 		return err
 	}
-
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
 
 	w, err := r.acquire(ctx)
 	if err != nil {
