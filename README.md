@@ -170,14 +170,38 @@ on x64 and arm64 to its
 ## Deploying
 
 The server is one cgo binary, since it links quickjs-ng. Build it on the same
-libc as the image it runs in. [examples/basic/Dockerfile](examples/basic/Dockerfile)
-is a reference: it runs `gosolid gen` and `vite build`, compiles the server
-with `CGO_ENABLED=1` on `golang:1.26-bookworm`, and copies it into
-`gcr.io/distroless/cc-debian12` as a non-root user on port 8080.
+libc as the image it runs in (for example, `golang:1.26-bookworm` into
+`gcr.io/distroless/cc-debian12:nonroot`):
 
-```sh
-docker build -f examples/basic/Dockerfile -t gosolid-basic .
-docker run --rm -p 8080:8080 gosolid-basic
+```dockerfile
+# syntax=docker/dockerfile:1
+
+FROM node:24-bookworm-slim AS node
+FROM oven/bun:1.4.2 AS web
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN --mount=type=cache,target=/root/.bun/install/cache \
+    bun install --frozen-lockfile
+COPY . .
+RUN bun x vite build
+
+FROM golang:1.26-bookworm AS server
+WORKDIR /app
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
+COPY . .
+COPY --from=web /app/dist dist
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    --mount=type=cache,target=/go/pkg/mod \
+    CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o /out/server .
+
+FROM gcr.io/distroless/cc-debian12:nonroot
+COPY --from=server /out/server /app/server
+USER nonroot:nonroot
+EXPOSE 8080
+ENTRYPOINT ["/app/server", "--addr", "0.0.0.0:8080"]
 ```
 
 Pass `--addr 0.0.0.0:8080` (or your server's equivalent) in a container. The
