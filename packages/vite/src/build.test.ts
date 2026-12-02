@@ -12,7 +12,7 @@ import { writeRouteTypes } from "./typegen.js";
 // Counts writeRouteTypes calls while keeping what it does.
 vi.mock("./typegen.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./typegen.js")>();
-  return { ...actual, writeRouteTypes: vi.fn(actual.writeRouteTypes) };
+  return { ...actual, writeRouteTypes: vi.fn<typeof actual.writeRouteTypes>(actual.writeRouteTypes) };
 });
 
 describe("resolveBuildOptions", () => {

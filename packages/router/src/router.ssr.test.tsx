@@ -56,25 +56,26 @@ const routes: readonly ClientRoute[] = [
   },
 ];
 
-describe("error boundaries on the server", () => {
-  const catcher: RouteModule = { default: (props: RouteErrorProps) => `caught ${props.error instanceof Error ? props.error.message : "?"}` };
-  const crashing = (error: Error): ClientRoute => ({
-    id: "/",
-    path: "/{$}",
-    errors: [catcher],
-    page: {
-      default: () => {
-        throw error;
-      },
+// Error boundary routes: an error.tsx and a page that throws `error`.
+const catcher: RouteModule = { default: (props: RouteErrorProps) => `caught ${props.error instanceof Error ? props.error.message : "?"}` };
+const crashing = (error: Error): ClientRoute => ({
+  id: "/",
+  path: "/{$}",
+  errors: [catcher],
+  page: {
+    default: () => {
+      throw error;
     },
-  });
-  const render = (route: ClientRoute): string =>
-    renderToString(() => (
-      <RouterProvider routes={[route]} cache={createSharedDataCache({ fetch: vi.fn<(url: string) => Promise<Response>>() })}>
-        <RouterView history={createMemoryHistory(["/"])} />
-      </RouterProvider>
-    ));
+  },
+});
+const render = (route: ClientRoute): string =>
+  renderToString(() => (
+    <RouterProvider routes={[route]} cache={createSharedDataCache({ fetch: vi.fn<(url: string) => Promise<Response>>() })}>
+      <RouterView history={createMemoryHistory(["/"])} />
+    </RouterProvider>
+  ));
 
+describe("error boundaries on the server", () => {
   it("renders error.tsx for a route's own error", () => {
     expect(render(crashing(new Error("boom")))).toContain("caught boom");
   });
