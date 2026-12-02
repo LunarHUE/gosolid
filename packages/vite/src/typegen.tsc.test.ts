@@ -1,6 +1,6 @@
 // Writes route types for a small app and runs tsc over pages that import
 // `./$types`, so the generated declarations are checked against the real
-// @lunarhue/solidgo types.
+// @lunarhue/gosolid types.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -15,14 +15,14 @@ const tsc = join(packageDir, "..", "..", "node_modules", ".bin", "tsc");
 const app: Readonly<Record<string, string>> = {
   "registries.ts": `
 export interface Viewer { readonly email: string }
-declare module "@lunarhue/solidgo" {
+declare module "@lunarhue/gosolid" {
   interface ServerCapabilities {
     "machine.get": { input: { id: string }; output: { hostname: string } };
     "machine.list": { input: { q: string; page?: string; limit: number }; output: { hostname: string }[] };
     "org.list": { input: { tab?: string }; output: { name: string }[] };
   }
   interface ServerMiddleware {
-    // Shaped like a rule-narrowed entry from solidgo gen.
+    // Shaped like a rule-narrowed entry from gosolid gen.
     auth:
       | { rule: { session: "optional" }; context: { viewer: Viewer | null } }
       | { rule: { session: "required" }; context: { viewer: Viewer } };
@@ -30,7 +30,7 @@ declare module "@lunarhue/solidgo" {
 }
 `,
   // Stand in for solid-js and @solidjs/web, with what the generated types
-  // and clientOnly() in @lunarhue/solidgo use.
+  // and clientOnly() in @lunarhue/gosolid use.
   "solid-js.d.ts": `export declare namespace JSX { type Element = string | null }
 export type Component<P = {}> = (props: P) => JSX.Element;
 export type ComponentProps<T> = T extends Component<infer P> ? P : never;
@@ -48,7 +48,7 @@ import type { LayoutProps } from "./$types";
 export default (props: LayoutProps) => props.children;
 `,
   "src/routes/(authed)/layout.ts": `
-import { cap, defineRoute, query } from "@lunarhue/solidgo";
+import { cap, defineRoute, query } from "@lunarhue/gosolid";
 import type { LayoutProps } from "./$types";
 export const route = defineRoute({
   meta: { auth: { session: "required" } },
@@ -67,7 +67,7 @@ export default (props: LayoutProps) => {
 };
 `,
   "src/routes/(authed)/machines/page.ts": `
-import { cap, defineRoute, query } from "@lunarhue/solidgo";
+import { cap, defineRoute, query } from "@lunarhue/gosolid";
 import type { PageProps } from "./$types";
 export const route = defineRoute({
   data: { list: cap("machine.list", { q: query("q"), page: query("page"), limit: 20 }) },
@@ -81,7 +81,7 @@ export default (props: PageProps) => {
 };
 `,
   "src/routes/(authed)/machines/bad.ts": `
-import { cap, defineRoute, query } from "@lunarhue/solidgo";
+import { cap, defineRoute, query } from "@lunarhue/gosolid";
 // @ts-expect-error limit is a number, so a query param can't fill it
 export const bad = cap("machine.list", { q: "x", limit: query("limit") });
 // @ts-expect-error a meta tag with a name needs content
@@ -91,7 +91,7 @@ export const badRule = defineRoute({ meta: { auth: { session: "sometimes" } } })
 `,
   "src/routes/(authed)/machines/[id]/page.ts": `
 import * as v from "valibot";
-import { cap, defineRoute, param } from "@lunarhue/solidgo";
+import { cap, defineRoute, param } from "@lunarhue/gosolid";
 import type { PageProps } from "./$types";
 export const route = defineRoute({
   data: { summary: cap("machine.get", { id: param("id") }) },
@@ -147,7 +147,7 @@ export default (props: PageProps) => {
 };
 `,
   "src/routes/(public)/layout.ts": `
-import { defineRoute } from "@lunarhue/solidgo";
+import { defineRoute } from "@lunarhue/gosolid";
 import type { Viewer } from "../../../registries";
 import type { LayoutProps } from "./$types";
 export const route = defineRoute({ meta: { auth: { session: "optional" } } });
@@ -159,7 +159,7 @@ export default (props: LayoutProps) => {
 };
 `,
   "src/routes/(public)/account/page.ts": `
-import { defineRoute } from "@lunarhue/solidgo";
+import { defineRoute } from "@lunarhue/gosolid";
 import type { PageProps } from "./$types";
 // The page's rule wins over its layout's.
 export const route = defineRoute({ meta: { auth: { session: "required" } } });
@@ -169,7 +169,7 @@ export default (props: PageProps) => {
 };
 `,
   "src/registry.ts": `
-import type { RouteRegistry } from "@lunarhue/solidgo";
+import type { RouteRegistry } from "@lunarhue/gosolid";
 export const id: RouteRegistry["/machines/[id]"]["params"] = { id: "m1" };
 export const tab: RouteRegistry["/machines/[id]"]["search"]["tab"] = "logs";
 export const none: RouteRegistry["/login"]["params"] = {};
@@ -182,7 +182,7 @@ export type Nope = RouteRegistry["/nope"];
 `,
 };
 
-// Inside the package, so the app resolves valibot and @lunarhue/solidgo from
+// Inside the package, so the app resolves valibot and @lunarhue/gosolid from
 // the package's own node_modules.
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
@@ -209,14 +209,14 @@ it("generates types that tsc accepts, with context from the layout chain and eac
         noEmit: true,
         types: [],
         customConditions: ["@lunarhue/source"],
-        rootDirs: ["src/routes", ".solidgo/types"],
+        rootDirs: ["src/routes", ".gosolid/types"],
         paths: { "solid-js": ["./solid-js.d.ts"], "@solidjs/web": ["./solid-web.d.ts"] },
       },
       // tsc skips dot-folders when it expands include, so the registry is named.
-      include: ["registries.ts", "src", ".solidgo/routes.gen.d.ts"],
+      include: ["registries.ts", "src", ".gosolid/routes.gen.d.ts"],
     }),
   );
-  writeRouteTypes(root, scanRoutes("src/routes", { root }), { routesDir: "src/routes", generatedDir: ".solidgo" });
+  writeRouteTypes(root, scanRoutes("src/routes", { root }), { routesDir: "src/routes", generatedDir: ".gosolid" });
 
   let output = "";
   try {

@@ -43,7 +43,7 @@ describe("routesModule with page.client", () => {
 
   it("wraps the page in clientOnly for the browser", () => {
     const code = routesModule(client, path, true);
-    expect(code).toContain(`import { clientOnly as __clientOnly } from "@lunarhue/solidgo";`);
+    expect(code).toContain(`import { clientOnly as __clientOnly } from "@lunarhue/gosolid";`);
     expect(code).toContain(
       `const m2 = () => import("/app/src/routes/term/page.client.tsx").then(async (m) => { const page = __clientOnly(() => Promise.resolve(m)); await page.preload(); return { ...m, default: page, data: undefined }; });`,
     );
@@ -64,12 +64,12 @@ describe("routesModule with page.client", () => {
 
 describe("entry modules", () => {
   it("hydrates with the routes and app.tsx, and the dev modules in dev", () => {
-    expect(entryClientModule({ app: "/app/src/app.tsx" }, ["virtual:solidgo/dev-styles", "virtual:solidgo/dev-console"])).toBe(
+    expect(entryClientModule({ app: "/app/src/app.tsx" }, ["virtual:gosolid/dev-styles", "virtual:gosolid/dev-console"])).toBe(
       [
-        `import "virtual:solidgo/dev-styles";`,
-        `import "virtual:solidgo/dev-console";`,
-        `import { hydrateApp } from "@lunarhue/solidgo/client";`,
-        `import { routes } from "virtual:solidgo/routes";`,
+        `import "virtual:gosolid/dev-styles";`,
+        `import "virtual:gosolid/dev-console";`,
+        `import { hydrateApp } from "@lunarhue/gosolid/client";`,
+        `import { routes } from "virtual:gosolid/routes";`,
         `import App from "/app/src/app.tsx";`,
         `hydrateApp({ routes, app: App, hot: import.meta.hot });`,
         "",
@@ -88,7 +88,7 @@ describe("entry modules", () => {
 
 describe("assets", () => {
   const manifest: ViteManifest = {
-    "virtual:solidgo/entry-client.tsx": { file: "assets/entry-client-a1.js", isEntry: true, imports: ["_web-b2.js"], css: ["assets/entry-c3.css"] },
+    "virtual:gosolid/entry-client.tsx": { file: "assets/entry-client-a1.js", isEntry: true, imports: ["_web-b2.js"], css: ["assets/entry-c3.css"] },
     "_web-b2.js": { file: "assets/web-b2.js" },
     "_shared-d4.js": { file: "assets/shared-d4.js", imports: ["_web-b2.js"] },
     "src/routes/layout.tsx": { file: "assets/layout-e5.js", imports: ["_web-b2.js"] },
@@ -116,8 +116,8 @@ describe("assets", () => {
       css: ["/src/app.css?direct"],
       routes: { "/": { css: ["/src/a.css?direct"] } },
     });
-    expect(devAssets("/@id/__x00__virtual:solidgo/entry-client.tsx")).toEqual({
-      entry: "/@id/__x00__virtual:solidgo/entry-client.tsx",
+    expect(devAssets("/@id/__x00__virtual:gosolid/entry-client.tsx")).toEqual({
+      entry: "/@id/__x00__virtual:gosolid/entry-client.tsx",
       scripts: ["/@vite/client"],
       css: [],
       modulepreload: [],
@@ -154,15 +154,15 @@ const graph = (imports: Record<string, string[]>, server: string[] = []): DevSty
 
 describe("devStyles", () => {
   const routes = routesFromFiles(["layout.tsx", "page.tsx", "about/page.tsx", "term/page.client.tsx"], "src/routes");
-  const entry = "\0virtual:solidgo/entry-server.tsx";
+  const entry = "\0virtual:gosolid/entry-server.tsx";
 
   it("splits the entry's stylesheets from each route's, in import order", () => {
     const styles = devStyles(
       graph({
-        [entry]: ["/app/src/root.tsx", "\0virtual:solidgo/routes", "/app/src/app.tsx"],
+        [entry]: ["/app/src/root.tsx", "\0virtual:gosolid/routes", "/app/src/app.tsx"],
         "/app/src/app.tsx": ["/app/src/app.css", "/app/src/nav.tsx", "/app/src/inline.css?inline", "/app/src/raw.css?raw"],
         "/app/src/nav.tsx": ["/app/src/nav.css"],
-        "\0virtual:solidgo/routes": ["/app/src/routes/layout.tsx", "/app/src/routes/page.tsx", "/app/src/routes/about/page.tsx"],
+        "\0virtual:gosolid/routes": ["/app/src/routes/layout.tsx", "/app/src/routes/page.tsx", "/app/src/routes/about/page.tsx"],
         "/app/src/routes/layout.tsx": ["/app/src/nav.tsx", "/app/src/routes/layout.css"],
         "/app/src/routes/page.tsx": [],
         "/app/src/routes/about/page.tsx": ["/app/src/routes/about/about.css", "/app/src/app.css"],

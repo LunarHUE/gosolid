@@ -22,13 +22,13 @@ export interface BuildOptions {
   /**
    * The server entry, bundled into `<outDir>/ssr.js`. Defaults to
    * `src/entry-server.tsx`. While that file doesn't exist and the routes
-   * folder does, the plugin's `virtual:solidgo/entry-server.tsx` is used.
+   * folder does, the plugin's `virtual:gosolid/entry-server.tsx` is used.
    */
   readonly ssrEntry?: string;
   /**
    * The browser entry, built into `<outDir>/client/`. Defaults to
    * `src/entry-client.tsx`. While that file doesn't exist and the routes
-   * folder does, the plugin's `virtual:solidgo/entry-client.tsx` is used.
+   * folder does, the plugin's `virtual:gosolid/entry-client.tsx` is used.
    */
   readonly clientEntry?: string;
 }
@@ -43,7 +43,7 @@ export interface ResolvedBuildOptions {
 /** The server bundle's file name inside `outDir`. */
 export const SSR_FILE = "ssr.js";
 /** The global the server bundle's exports, if it has any, are assigned to. */
-export const SSR_GLOBAL = "__solidgo_ssr";
+export const SSR_GLOBAL = "__gosolid_ssr";
 /** The route table's file name inside `outDir`. */
 export const ROUTES_FILE = "routes.json";
 /** The client build's folder inside `outDir`. */
@@ -61,7 +61,7 @@ export const GITKEEP = ".gitkeep";
 export function keepGitkeep(dirs: readonly string[]): Plugin {
   let kept = new Map<string, Buffer>();
   return {
-    name: "lunarhue:solidgo-gitkeep",
+    name: "lunarhue:gosolid-gitkeep",
     buildStart() {
       const { root, build } = this.environment.config;
       kept = new Map();
@@ -96,7 +96,7 @@ export interface AppEntries {
 }
 
 /**
- * The `environments` config for a SolidGo app. The client build is ES modules
+ * The `environments` config for a GoSolid app. The client build is ES modules
  * in `<outDir>/client/`, split per dynamic import, with a Vite manifest. The
  * `ssr` build is one IIFE at `<outDir>/ssr.js` for quickjs-ng: every
  * dependency is bundled, nothing resolves to a Node built-in, packages resolve
@@ -152,7 +152,7 @@ export function environmentsConfig(options: ResolvedBuildOptions, entries: AppEn
 
 // The plugin adds this marker to the Vite instances it starts for itself, so
 // its own hooks know to skip dev endpoints and routes.json there.
-const internalName = "lunarhue:solidgo-internal";
+const internalName = "lunarhue:gosolid-internal";
 const internalMarker: Plugin = { name: internalName };
 
 /** Whether `config` belongs to a Vite instance the plugin started for itself. */
@@ -161,7 +161,7 @@ export const isInternal = (config: ResolvedConfig): boolean => config.plugins.so
 // The dev server's ssr.js builder carries this marker too, so the plugin
 // knows that build is for dev: it keeps base at "/" and points the page at
 // Vite's modules instead of a client build.
-const devBundleName = "lunarhue:solidgo-dev-bundle";
+const devBundleName = "lunarhue:gosolid-dev-bundle";
 const devBundleMarker: Plugin = { name: devBundleName };
 
 /** Whether `plugins`, as a Vite config lists them, include the dev ssr.js builder's marker. */
@@ -202,7 +202,7 @@ export async function loadRouteManifest(server: ViteDevServer, scanned: ScannedR
   if (scanned === undefined) return { version: 1, routes: [] };
   const environment = server.environments.ssr;
   if (environment === undefined || !isRunnableDevEnvironment(environment)) {
-    throw new Error("solidgo[SG401]: the dev server's ssr environment can't run modules, so routes.json can't read meta and data.");
+    throw new Error("gosolid[GS401]: the dev server's ssr environment can't run modules, so routes.json can't read meta and data.");
   }
   const loaded = new Map<string, RouteModuleExports>();
   for (const module of routeModules(scanned)) {
@@ -255,7 +255,7 @@ export function createSsrBundler(config: ResolvedConfig): SsrBundler {
         throw error;
       }
       const environment = ready.environments.ssr;
-      if (environment === undefined) throw new Error("solidgo[SG402]: the app has no ssr environment to bundle.");
+      if (environment === undefined) throw new Error("gosolid[GS402]: the app has no ssr environment to bundle.");
       const result = await ready.build(environment);
       const outputs = Array.isArray(result) ? result : [result];
       for (const output of outputs) {
@@ -264,7 +264,7 @@ export function createSsrBundler(config: ResolvedConfig): SsrBundler {
           if (file.type === "chunk" && file.fileName === SSR_FILE) return file.code;
         }
       }
-      throw new Error(`solidgo[SG403]: the ssr build produced no ${SSR_FILE}.`);
+      throw new Error(`gosolid[GS403]: the ssr build produced no ${SSR_FILE}.`);
     },
   };
 }

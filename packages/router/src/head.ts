@@ -8,7 +8,7 @@
 import type { HeadDescriptor, HeadLink, HeadMeta } from "./index.js";
 
 /** Marks the `<meta>` and `<link>` tags the router wrote. */
-export const MANAGED_ATTR = "data-solidgo-head";
+export const MANAGED_ATTR = "data-gosolid-head";
 
 type Tag = { tag: "title" | "meta" | "link"; props: Attributes };
 

@@ -1,28 +1,28 @@
-# @lunarhue/solidgo-vite
+# @lunarhue/gosolid-vite
 
-The Vite 8 plugin for SolidGo apps.
+The Vite 8 plugin for GoSolid apps.
 
-This is a pre-0.1 release, and the API can still change. On `buildStart` the plugin scans the routes folder, fails the build if two routes conflict, and writes route types to `.solidgo/`. The dev server rewrites them when you add or remove a route file or folder. It generates the route table and both entries, so an app is its routes folder and nothing else: `vite build` writes the browser build, the QuickJS server bundle and `routes.json`, and the dev server serves the last two live to Go.
+This is a pre-0.1 release, and the API can still change. On `buildStart` the plugin scans the routes folder, fails the build if two routes conflict, and writes route types to `.gosolid/`. The dev server rewrites them when you add or remove a route file or folder. It generates the route table and both entries, so an app is its routes folder and nothing else: `vite build` writes the browser build, the QuickJS server bundle and `routes.json`, and the dev server serves the last two live to Go.
 
 ```sh
-bun add -D @lunarhue/solidgo-vite vite
+bun add -D @lunarhue/gosolid-vite vite
 ```
 
 ```ts
 // vite.config.ts
 import solid from "@solidjs/vite-plugin";
-import { solidgo } from "@lunarhue/solidgo-vite";
+import { gosolid } from "@lunarhue/gosolid-vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [solidgo(), solid({ ssr: true })],
+  plugins: [gosolid(), solid({ ssr: true })],
 });
 ```
 
 | Option         | Default                | What it sets                                     |
 | -------------- | ---------------------- | ------------------------------------------------ |
 | `routesDir`    | `src/routes`           | The folder of file routes, relative to the root. |
-| `generatedDir` | `.solidgo`             | Where generated route types go.                  |
+| `generatedDir` | `.gosolid`             | Where generated route types go.                  |
 | `outDir`       | `dist`                 | The build output folder.                         |
 | `ssrEntry`     | `src/entry-server.tsx` | The server entry, bundled into `ssr.js`. A generated one when the file doesn't exist. |
 | `clientEntry`  | `src/entry-client.tsx` | The browser entry. A generated one when the file doesn't exist. |
@@ -51,17 +51,17 @@ While the routes folder exists, the plugin serves these, so the app writes no ro
 
 | Module                              | What it exports                                                                                                     |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `virtual:solidgo/routes`            | `routes`: every route with its id, Go pattern, layouts, `error.tsx` modules and page, `not-found` included. The browser imports each module lazily, so each is its own chunk; the server bundle imports them all statically. |
-| `virtual:solidgo/assets`            | The page's URLs for `@lunarhue/solidgo/server`: the hashed entry, its CSS, and the chunks the entry and each route import, read from `dist/client/.vite/manifest.json`. In dev, `/@vite/client`, the entry Vite serves, and each imported stylesheet as `<path>?direct`. |
-| `virtual:solidgo/entry-client.tsx`  | The browser entry, used when `clientEntry` doesn't exist. It calls `hydrateApp()` from `@lunarhue/solidgo/client`. |
-| `virtual:solidgo/entry-server.tsx`  | The server entry, used when `ssrEntry` doesn't exist. It calls `createServerEntry()` from `@lunarhue/solidgo/server`. |
+| `virtual:gosolid/routes`            | `routes`: every route with its id, Go pattern, layouts, `error.tsx` modules and page, `not-found` included. The browser imports each module lazily, so each is its own chunk; the server bundle imports them all statically. |
+| `virtual:gosolid/assets`            | The page's URLs for `@lunarhue/gosolid/server`: the hashed entry, its CSS, and the chunks the entry and each route import, read from `dist/client/.vite/manifest.json`. In dev, `/@vite/client`, the entry Vite serves, and each imported stylesheet as `<path>?direct`. |
+| `virtual:gosolid/entry-client.tsx`  | The browser entry, used when `clientEntry` doesn't exist. It calls `hydrateApp()` from `@lunarhue/gosolid/client`. |
+| `virtual:gosolid/entry-server.tsx`  | The server entry, used when `ssrEntry` doesn't exist. It calls `createServerEntry()` from `@lunarhue/gosolid/server`. |
 
 Two optional files beside the routes folder shape the generated entries:
 
 | File           | What it does                                                                                                                 |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `src/app.tsx`  | Its default export renders inside `<RouterProvider>` on both sides, in place of a lone `<RouterView />`. It takes no props; use `useRouter()`. |
-| `src/root.tsx` | Its default export renders the document: `<html>`, `<head>` with `<Head />`, and `<body>` with `<Outlet />` and `<Scripts />` from `@lunarhue/solidgo/server`. |
+| `src/root.tsx` | Its default export renders the document: `<html>`, `<head>` with `<Head />`, and `<body>` with `<Outlet />` and `<Scripts />` from `@lunarhue/gosolid/server`. |
 
 Adding or removing a route, `app.tsx` or `root.tsx` in dev reloads the browser with the new modules.
 
@@ -69,8 +69,8 @@ To own an entry, write `src/entry-client.tsx` or `src/entry-server.tsx`; the plu
 
 ```ts
 // src/entry-client.tsx
-import { hydrateApp } from "@lunarhue/solidgo/client";
-import { routes } from "virtual:solidgo/routes";
+import { hydrateApp } from "@lunarhue/gosolid/client";
+import { routes } from "virtual:gosolid/routes";
 import App from "./app.tsx";
 
 void hydrateApp({ routes, app: App, hot: import.meta.hot });
@@ -82,9 +82,9 @@ The plugin writes these, and rewrites a file only when its content changes, so `
 
 | File                                   | What it holds                                                                                          |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `.solidgo/routes.gen.d.ts`             | Every page route in `RouteRegistry`, keyed by id (`"/machines/[id]"`), with its `params` and `search`. |
-| `.solidgo/types/<folder>/$types.d.ts`  | `PageProps`, `LayoutProps`, `NotFoundProps` or `ErrorProps` for the files in that folder of `src/routes`. |
-| `.solidgo/context.gen.d.ts`            | `InferContext`, re-exported from `@lunarhue/solidgo`, which the `$types` files use.                    |
+| `.gosolid/routes.gen.d.ts`             | Every page route in `RouteRegistry`, keyed by id (`"/machines/[id]"`), with its `params` and `search`. |
+| `.gosolid/types/<folder>/$types.d.ts`  | `PageProps`, `LayoutProps`, `NotFoundProps` or `ErrorProps` for the files in that folder of `src/routes`. |
+| `.gosolid/context.gen.d.ts`            | `InferContext`, re-exported from `@lunarhue/gosolid`, which the `$types` files use.                    |
 
 A page's `data` holds reads of the keys in its own `route.data`, and a layout's `data` those of its own: `LayoutProps["data"]` is `InferData<typeof Layout>`. In `routes.json` a layout's keys sit in the data of every route under it as `$layout[i].key`, `i` being the layout's index in `layouts`, so they never collide with the page's keys or another layout's. Keys starting with `$` are otherwise reserved, and the build fails on one.
 
@@ -95,9 +95,9 @@ Point `tsconfig.json` at them. `rootDirs` lets `./$types` in a route file resolv
 ```jsonc
 {
   "compilerOptions": {
-    "rootDirs": ["src/routes", ".solidgo/types"]
+    "rootDirs": ["src/routes", ".gosolid/types"]
   },
-  "include": ["src", ".solidgo/routes.gen.d.ts"]
+  "include": ["src", ".gosolid/routes.gen.d.ts"]
 }
 ```
 
@@ -110,10 +110,10 @@ export default function MachinePage(props: PageProps) {
 }
 ```
 
-Besides `solidgo` and its option types, the package exports only `scanRoutes`, `buildRouteManifest`, `serializeRouteManifest`, `generateRouteTypes` and `writeRouteTypes`, with their types, for tools that need the route table without a Vite build:
+Besides `gosolid` and its option types, the package exports only `scanRoutes`, `buildRouteManifest`, `serializeRouteManifest`, `generateRouteTypes` and `writeRouteTypes`, with their types, for tools that need the route table without a Vite build:
 
 ```ts
-import { buildRouteManifest, scanRoutes, serializeRouteManifest } from "@lunarhue/solidgo-vite";
+import { buildRouteManifest, scanRoutes, serializeRouteManifest } from "@lunarhue/gosolid-vite";
 
 const manifest = buildRouteManifest(scanRoutes("src/routes"), (module) => loaded.get(module));
 writeFileSync("dist/routes.json", serializeRouteManifest(manifest));
@@ -147,7 +147,7 @@ QuickJS has no DOM. The plugin keeps browser code out of `ssr.js`, and server co
 `import type` crosses either way. There are three ways to use a browser-only module from code both sides run:
 
 ```tsx
-import { clientOnly } from "@lunarhue/solidgo";
+import { clientOnly } from "@lunarhue/gosolid";
 import { isServer } from "@solidjs/web";
 
 // A component: the server and the hydrating client render the fallback, then the browser loads it.
@@ -166,31 +166,31 @@ In the server bundle the plugin removes the loader from each `clientOnly()` call
 
 The server bundle's pages link the hashed entry with `<script type="module">`, its CSS with `<link rel="stylesheet">`, and every chunk the entry and the matched route's layouts and page import with `<link rel="modulepreload">`, so a cold cache fetches them side by side. Go serves everything under `assets/` as immutable.
 
-In dev, the page links each stylesheet the browser will load, as `<path>?direct`, which Vite answers with the compiled CSS, so a full reload paints styled. The plugin reads the list from the dev `ssr.js` build's module graph: what the entry, `src/app.tsx` and the components they import bring in, then what each route's layouts, error modules and page add. Like a production build it leaves out stylesheets that `src/root.tsx`, the server entry and `*.server` modules import themselves, and `?inline`, `?raw` and `?url` imports. A `page.client.tsx` isn't in `ssr.js`, so its own stylesheets load with it in the browser. The client entry imports `virtual:solidgo/dev-styles` first, which removes each `?direct` link once Vite has injected its `<style>` for the same file, so CSS hot updates aren't shadowed by the copy the server rendered.
+In dev, the page links each stylesheet the browser will load, as `<path>?direct`, which Vite answers with the compiled CSS, so a full reload paints styled. The plugin reads the list from the dev `ssr.js` build's module graph: what the entry, `src/app.tsx` and the components they import bring in, then what each route's layouts, error modules and page add. Like a production build it leaves out stylesheets that `src/root.tsx`, the server entry and `*.server` modules import themselves, and `?inline`, `?raw` and `?url` imports. A `page.client.tsx` isn't in `ssr.js`, so its own stylesheets load with it in the browser. The client entry imports `virtual:gosolid/dev-styles` first, which removes each `?direct` link once Vite has injected its `<style>` for the same file, so CSS hot updates aren't shadowed by the copy the server rendered.
 
 Without a server entry or a routes folder the plugin leaves the build config alone.
 
 ## Dev endpoints
 
-Go's dev mode (`SOLIDGO_DEV=http://127.0.0.1:5173`) reads these from the Vite dev server:
+Go's dev mode (`GOSOLID_DEV=http://127.0.0.1:5173`) reads these from the Vite dev server:
 
 | Endpoint                          | What it does                                                                                               |
 | --------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `GET /__solidgo/routes.json`      | The live route table.                                                                                      |
-| `GET /__solidgo/ssr.js`           | The server bundle, built the same way as `dist/ssr.js`. 404 while there is neither an `ssrEntry` nor a routes folder. |
-| `POST /__solidgo/server-ready`    | Sends browsers the `solidgo:server-restarted` HMR event, with `{ timestamp }`, and answers 204.            |
+| `GET /__gosolid/routes.json`      | The live route table.                                                                                      |
+| `GET /__gosolid/ssr.js`           | The server bundle, built the same way as `dist/ssr.js`. 404 while there is neither an `ssrEntry` nor a routes folder. |
+| `POST /__gosolid/server-ready`    | Sends browsers the `gosolid:server-restarted` HMR event, with `{ timestamp }`, and answers 204.            |
 
-Every change to a file Vite watches, apart from `generatedDir` and `outDir`, starts a new revision. Both GET endpoints send it as `X-SolidGo-SSR-Rev` and as the `ETag`, and answer 304 when `If-None-Match` names the current one. The bundle is built on the first request after a change, not on every save.
+Every change to a file Vite watches, apart from `generatedDir` and `outDir`, starts a new revision. Both GET endpoints send it as `X-GoSolid-SSR-Rev` and as the `ETag`, and answer 304 when `If-None-Match` names the current one. The bundle is built on the first request after a change, not on every save.
 
 ## The Go server in dev
 
 With the `go` option, `vite` runs the whole dev loop:
 
 ```ts
-solidgo({ go: { pkg: "./cmd/web", args: ["--addr", "127.0.0.1:8080"] } });
+gosolid({ go: { pkg: "./cmd/web", args: ["--addr", "127.0.0.1:8080"] } });
 ```
 
-Once Vite is listening, the dev server runs `solidgo gen` into `src/capabilities.gen.ts`, builds the package to `.solidgo/tmp/server` and starts it with `SOLIDGO_DEV` set to Vite's bound address and `SOLIDGO_LOG_FORMAT=json`. Go's log lines come out through Vite's logger (see [Dev logging](#dev-logging)). When a watched file changes it does all three again, sends the old server SIGTERM (SIGKILL after 5 seconds) and starts the new one. A failed build is logged and the old server keeps running. The server stops when Vite closes or gets SIGINT or SIGTERM. Every request Vite doesn't serve itself is proxied to Go, so open Vite's port.
+Once Vite is listening, the dev server runs `gosolid gen` into `src/capabilities.gen.ts`, builds the package to `.gosolid/tmp/server` and starts it with `GOSOLID_DEV` set to Vite's bound address and `GOSOLID_LOG_FORMAT=json`. Go's log lines come out through Vite's logger (see [Dev logging](#dev-logging)). When a watched file changes it does all three again, sends the old server SIGTERM (SIGKILL after 5 seconds) and starts the new one. A failed build is logged and the old server keeps running. The server stops when Vite closes or gets SIGINT or SIGTERM. Every request Vite doesn't serve itself is proxied to Go, so open Vite's port.
 
 | `go` option | Default          | What it sets                                                                                                   |
 | ----------- | ---------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -198,11 +198,11 @@ Once Vite is listening, the dev server runs `solidgo gen` into `src/capabilities
 | `pkg`       | `.`              | The package to build, relative to `dir`.                                                                       |
 | `addr`      | `127.0.0.1:8080` | Where Go listens, and so where Vite proxies. The plugin doesn't pass it to Go: use `args` if your server takes a flag. |
 | `args`      | none             | Arguments for the Go server.                                                                                   |
-| `watch`     | none             | More globs (`**`, `*`, `?`, `{a,b}`) or folders, relative to `dir`, that rebuild. Every `.go` file under `dir` is watched already, apart from `*_test.go` and anything under `.git`, `node_modules`, `.solidgo` or `dist`. |
-| `gen`       | `true`           | `true` runs `solidgo gen` from the `PATH`, or through `go run` when it isn't there. A string runs that shell command from the Vite root instead. `false` skips codegen. |
+| `watch`     | none             | More globs (`**`, `*`, `?`, `{a,b}`) or folders, relative to `dir`, that rebuild. Every `.go` file under `dir` is watched already, apart from `*_test.go` and anything under `.git`, `node_modules`, `.gosolid` or `dist`. |
+| `gen`       | `true`           | `true` runs `gosolid gen` from the `PATH`, or through `go run` when it isn't there. A string runs that shell command from the Vite root instead. `false` skips codegen. |
 | `external`  | none             | The URL of a Go server you run yourself, under Delve or `air`. Vite proxies to it and runs codegen, but doesn't build or start Go. |
 
-`SOLIDGO_GO_SERVER=http://127.0.0.1:8080 vite` does what `external` does without touching the config, and turns the proxy on even when `go` isn't set. Start that server with `SOLIDGO_DEV` pointing at Vite.
+`GOSOLID_GO_SERVER=http://127.0.0.1:8080 vite` does what `external` does without touching the config, and turns the proxy on even when `go` isn't set. Start that server with `GOSOLID_DEV` pointing at Vite.
 
 The `go` option needs Vite's own HTTP server, so it does nothing in middleware mode apart from the proxy.
 
@@ -214,7 +214,7 @@ The plugin prints Vite, the Go supervisor, the Go server's `slog` records, JS `c
 
 ```text
   vite  ✓ ready in 567ms
-  go    ○ building .solidgo/tmp/server...
+  go    ○ building .gosolid/tmp/server...
   go    ✓ gen src/capabilities.gen.ts in 614ms
   go    ✓ ready in 2.1s  (http://127.0.0.1:8080)
   go    INFO  listening  addr=http://127.0.0.1:8080 build=dev
@@ -232,9 +232,9 @@ The plugin prints Vite, the Go supervisor, the Go server's `slog` records, JS `c
   go    ✓ restarted in 2.0s
 ```
 
-The Go server should log through `slog`. The plugin reads the JSON records it asks for with `SOLIDGO_LOG_FORMAT=json`, and also Go's plain `2026/12/01 05:06:42 INFO msg k=v` format, so `slog` calls made before `slog.SetDefault` still get the `go` badge. Records with `source=ssr`, which the QuickJS engine adds to console output, get the `ssr` badge.
+The Go server should log through `slog`. The plugin reads the JSON records it asks for with `GOSOLID_LOG_FORMAT=json`, and also Go's plain `2026/12/01 05:06:42 INFO msg k=v` format, so `slog` calls made before `slog.SetDefault` still get the `go` badge. Records with `source=ssr`, which the QuickJS engine adds to console output, get the `ssr` badge.
 
-`log.timings` sets how much timing a request line shows, and `SOLIDGO_LOG_TIMINGS` overrides it:
+`log.timings` sets how much timing a request line shows, and `GOSOLID_LOG_TIMINGS` overrides it:
 
 | `timings`   | Shows                                                         |
 | ----------- | ------------------------------------------------------------- |
@@ -246,12 +246,12 @@ The Go server should log through `slog`. The plugin reads the JSON records it as
 Requests for `/_client/`, `/@vite/`, `/@fs/`, `/@id/`, `/src/` and `/node_modules/` stay hidden unless `log.assets` is `true`. Go output that isn't a log record, such as a panic, prints as it is, and a failed build prints the compiler's output under `go    ✗ build failed`. Color follows the terminal and `NO_COLOR`. Unless the app sets its own `customLogger`, the plugin also restyles Vite's startup and HMR lines to match and hides the module runner's `(ssr) connected.` message.
 
 ```ts
-solidgo({ go: {}, log: { timings: "detailed", assets: true } });
+gosolid({ go: {}, log: { timings: "detailed", assets: true } });
 ```
 
 ### Browser console
 
-In `vite` dev, the browser's console shows up in the terminal under the `web` badge. The plugin adds `import "virtual:solidgo/dev-console"` to the top of the client entry, generated or your own, so it also works on pages Go renders. That module wraps `console.log`, `info`, `warn` and `error`, and listens for uncaught errors and unhandled rejections. Each call still reaches DevTools as before, and a copy goes to the dev server over Vite's HMR socket as the `solidgo:client-log` event. Errors arrive with their stack. Objects are sent as JSON three levels deep, with cycles marked `[Circular]`, and a message longer than 8000 characters is cut.
+In `vite` dev, the browser's console shows up in the terminal under the `web` badge. The plugin adds `import "virtual:gosolid/dev-console"` to the top of the client entry, generated or your own, so it also works on pages Go renders. That module wraps `console.log`, `info`, `warn` and `error`, and listens for uncaught errors and unhandled rejections. Each call still reaches DevTools as before, and a copy goes to the dev server over Vite's HMR socket as the `gosolid:client-log` event. Errors arrive with their stack. Objects are sent as JSON three levels deep, with cycles marked `[Circular]`, and a message longer than 8000 characters is cut.
 
 | `log.browser` | Forwards                                                            |
 | ------------- | ------------------------------------------------------------------- |
@@ -262,5 +262,5 @@ In `vite` dev, the browser's console shows up in the terminal under the `web` ba
 `vite build` never adds the module, so production bundles don't change.
 
 ```ts
-solidgo({ log: { browser: "errors" } });
+gosolid({ log: { browser: "errors" } });
 ```

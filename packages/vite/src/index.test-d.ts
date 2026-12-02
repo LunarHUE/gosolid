@@ -1,15 +1,15 @@
-import type * as contract from "@lunarhue/solidgo";
+import type * as contract from "@lunarhue/gosolid";
 import type { Plugin, PluginOption } from "vite";
 import { describe, expectTypeOf, it } from "vitest";
-import { solidgo, type RouteManifest, type ScannedRoutes, type SolidGoPluginApi } from "./index.js";
+import { gosolid, type RouteManifest, type ScannedRoutes, type GoSolidPluginApi } from "./index.js";
 
-describe("solidgo", () => {
+describe("gosolid", () => {
   it("is a Vite plugin that fits in a plugins array", () => {
-    expectTypeOf(solidgo()).toEqualTypeOf<Plugin<SolidGoPluginApi>>();
-    expectTypeOf(solidgo({ routesDir: "app/routes" })).toExtend<PluginOption>();
-    expectTypeOf<SolidGoPluginApi["routes"]>().returns.toEqualTypeOf<ScannedRoutes | undefined>();
+    expectTypeOf(gosolid()).toEqualTypeOf<Plugin<GoSolidPluginApi>>();
+    expectTypeOf(gosolid({ routesDir: "app/routes" })).toExtend<PluginOption>();
+    expectTypeOf<GoSolidPluginApi["routes"]>().returns.toEqualTypeOf<ScannedRoutes | undefined>();
     // @ts-expect-error routesDir is a string
-    solidgo({ routesDir: 1 });
+    gosolid({ routesDir: 1 });
   });
 });
 

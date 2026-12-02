@@ -1,4 +1,4 @@
-// The `@lunarhue/solidgo/router` entry: `<RouterProvider>`, `<RouterView>`,
+// The `@lunarhue/gosolid/router` entry: `<RouterProvider>`, `<RouterView>`,
 // `<Link>`, `useNavigate()`, `usePreload()`, `useSearchParam()`, the hooks that
 // read a view's location, params, navigation, status and revalidation state,
 // and `matchRoutes()` and `preloadRoutes()` for route tables.
@@ -129,8 +129,8 @@ export interface ClientRoute {
 
 /** The events of Vite's `import.meta.hot` the router listens to. */
 export interface HotEvents {
-  on(event: "solidgo:server-restarted", listener: () => void): void;
-  off?(event: "solidgo:server-restarted", listener: () => void): void;
+  on(event: "gosolid:server-restarted", listener: () => void): void;
+  off?(event: "gosolid:server-restarted", listener: () => void): void;
 }
 
 /** A route matched against a pathname. */
@@ -277,7 +277,7 @@ export function useView(): ViewHandle | null {
 /** Props of `<RouterProvider>`. */
 export interface RouterProviderProps {
   /**
-   * Every route, as `virtual:solidgo/routes` exports them. A route with the id
+   * Every route, as `virtual:gosolid/routes` exports them. A route with the id
    * `not-found` is never matched by path; a view shows it when nothing else
    * matches.
    */
@@ -317,8 +317,8 @@ export interface RouterProviderProps {
 // Keys of the values a server render hands the client through Solid's
 // hydration channel (getHydrationWriter on the server, takeHydrationValue on
 // the client).
-const CONTEXT_KEY = "solidgo:context";
-const dataKey = (path: string): string => `solidgo:data:${path}`;
+const CONTEXT_KEY = "gosolid:context";
+const dataKey = (path: string): string => `gosolid:data:${path}`;
 
 type Context = { readonly [name: string]: unknown };
 
@@ -464,8 +464,8 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
   const hot = untrack(() => props.hot);
   if (hot !== undefined && !isServer) {
     const restarted = (): void => cache.refresh();
-    hot.on("solidgo:server-restarted", restarted);
-    onCleanup(() => hot.off?.("solidgo:server-restarted", restarted));
+    hot.on("gosolid:server-restarted", restarted);
+    onCleanup(() => hot.off?.("gosolid:server-restarted", restarted));
   }
 
   return createComponent(RouterContext, {
@@ -557,7 +557,7 @@ function searchObject(search: string): Record<string, string | string[]> {
 // Runs a Standard Schema synchronously.
 function validate(schema: StandardSchemaV1, value: unknown): StandardSchemaV1.Result<unknown> {
   const result = schema["~standard"].validate(value);
-  if (result instanceof Promise) throw new TypeError("solidgo[SG508]: search schema must be sync");
+  if (result instanceof Promise) throw new TypeError("gosolid[GS508]: search schema must be sync");
   return result;
 }
 
@@ -659,7 +659,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const router = useRouter() as InternalRouter;
   const given = untrack(() => props.history) ?? router.history;
-  if (given === undefined) throw new Error("solidgo[SG509]: <RouterView> needs a history");
+  if (given === undefined) throw new Error("gosolid[GS509]: <RouterView> needs a history");
   const history: RouterHistory = given;
   const name = untrack(() => props.name) ?? "page";
   let navId = 0;
@@ -1056,7 +1056,7 @@ export type Navigate = <const Route extends RouteId>(route: Route, ...args: Href
 
 function targetView(router: Router, nearest: ViewHandle | null, name: string | undefined): ViewHandle {
   const view = name === undefined ? (nearest ?? router.view()) : router.view(name);
-  if (view === undefined) throw new Error(`solidgo[SG510]: no <RouterView>${name === undefined ? "" : ` named ${name}`} to navigate`);
+  if (view === undefined) throw new Error(`gosolid[GS510]: no <RouterView>${name === undefined ? "" : ` named ${name}`} to navigate`);
   return view;
 }
 

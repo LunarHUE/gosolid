@@ -1,5 +1,5 @@
 {
-  description = "solidgo development environment";
+  description = "gosolid development environment";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -40,7 +40,7 @@
           # work for any @playwright/test version without coupling to nixpkgs revisions.
           e2e =
             (pkgs.buildFHSEnv {
-              name = "solidgo-e2e";
+              name = "gosolid-e2e";
               targetPkgs =
                 p:
                 basePackages

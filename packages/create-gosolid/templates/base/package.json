@@ -1,0 +1,23 @@
+{
+  "name": "gosolid-app",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "go run github.com/lunarhue/gosolid/go/cmd/gosolid gen && vite build && go build -o bin/server .",
+    "start": "./bin/server",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@lunarhue/gosolid": "workspace:*",
+    "@solidjs/web": "catalog:",
+    "solid-js": "catalog:"
+  },
+  "devDependencies": {
+    "@lunarhue/gosolid-vite": "workspace:*",
+    "@solidjs/vite-plugin": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}

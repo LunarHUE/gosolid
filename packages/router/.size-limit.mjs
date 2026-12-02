@@ -6,7 +6,7 @@
 
 /** Rewrites `import { isServer } from "@solidjs/web"` in dist/ to a local `false`. */
 const foldIsServer = {
-  name: "solidgo:fold-is-server",
+  name: "gosolid:fold-is-server",
   transform(code) {
     return code.replace(/import \{([^}]*)\} from "@solidjs\/web";/, (statement, specifiers) => {
       const names = specifiers.split(",").map((name) => name.trim());

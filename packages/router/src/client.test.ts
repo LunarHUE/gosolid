@@ -52,7 +52,7 @@ describe("hydrateApp", () => {
     const fetch = vi.fn<(url: string) => Promise<Response>>(async () => ndjson([{ type: "redirect", location: "/login?next=%2Fmachines%2Fm1" }]));
     vi.stubGlobal("fetch", fetch);
     let restart: (() => void) | undefined;
-    const hot = { on: (_event: "solidgo:server-restarted", listener: () => void) => void (restart = listener) };
+    const hot = { on: (_event: "gosolid:server-restarted", listener: () => void) => void (restart = listener) };
     const onRedirect = vi.fn<(location: string, path: string) => void>();
     const onStatus = vi.fn<(status: number, path: string) => void>();
 

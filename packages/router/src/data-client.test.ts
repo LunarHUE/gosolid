@@ -307,7 +307,7 @@ describe("createDataClient", () => {
     expect(summary.status()).toBe("error");
     expect(summary.data()).toBeUndefined();
     expect(summary.error()).toBeInstanceOf(DataLoadError);
-    expect(summary.error()).toMatchObject({ code: "not_found", message: "solidgo[SG601]: Machine not found" });
+    expect(summary.error()).toMatchObject({ code: "not_found", message: "gosolid[GS601]: Machine not found" });
 
     summary.retry();
     flush();

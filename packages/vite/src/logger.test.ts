@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createBuilder, createServer, type Logger } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { solidgo } from "./index.js";
+import { gosolid } from "./index.js";
 import {
-  createSolidGoLogger,
+  createGoSolidLogger,
   formatBrowserLog,
   formatGoLine,
   formatDone,
@@ -206,8 +206,8 @@ describe("resolveLogOptions", () => {
       color: false,
     });
     expect(resolveLogOptions({ browser: false }, {}, false).browser).toBe(false);
-    expect(resolveLogOptions({ timings: "detailed" }, { SOLIDGO_LOG_TIMINGS: "off" }, true).timings).toBe("off");
-    expect(resolveLogOptions({ timings: "render" }, { SOLIDGO_LOG_TIMINGS: "bogus" }, true).timings).toBe("render");
+    expect(resolveLogOptions({ timings: "detailed" }, { GOSOLID_LOG_TIMINGS: "off" }, true).timings).toBe("off");
+    expect(resolveLogOptions({ timings: "render" }, { GOSOLID_LOG_TIMINGS: "bogus" }, true).timings).toBe("render");
     expect(resolveLogOptions({}, { NO_COLOR: "1" }, true).color).toBe(false);
   });
 });
@@ -215,7 +215,7 @@ describe("resolveLogOptions", () => {
 describe("formatEvent, formatDone and formatMs", () => {
   it("aligns every source badge to four characters", () => {
     expect(formatDone("vite", "ready", 567, { color: false })).toBe("  vite  ✓ ready in 567ms");
-    expect(formatEvent("go", "○", "building .solidgo/tmp/server...", { color: false })).toBe("  go    ○ building .solidgo/tmp/server...");
+    expect(formatEvent("go", "○", "building .gosolid/tmp/server...", { color: false })).toBe("  go    ○ building .gosolid/tmp/server...");
     expect(formatDone("go", "gen unchanged", 18, { color: false })).toBe("  go    ✓ gen unchanged in 18ms");
     expect(formatEvent("go", "✗", "build failed", { color: true })).toBe("  \u001B[34mgo\u001B[0m    \u001B[31m✗\u001B[0m build failed");
     expect(formatMs(0.4)).toBe("0ms");
@@ -309,10 +309,10 @@ function recordingLogger(): { logger: Logger; lines: string[] } {
   return { logger, lines };
 }
 
-describe("createSolidGoLogger", () => {
+describe("createGoSolidLogger", () => {
   it("drops the module runner's connected message", () => {
     const { logger, lines } = recordingLogger();
-    const wrapped = createSolidGoLogger(logger, { color: false });
+    const wrapped = createGoSolidLogger(logger, { color: false });
     wrapped.info("connected.", { timestamp: true, environment: "(ssr)" });
     wrapped.info("connected.");
     wrapped.info("page reload src/app.tsx", { timestamp: true, environment: "(client)" });
@@ -324,7 +324,7 @@ describe("createSolidGoLogger", () => {
   it("is what the plugin installs unless the app has its own", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     try {
-      const server = await createServer({ root: tmpdir(), configFile: false, plugins: [solidgo()], server: { middlewareMode: true, ws: false } });
+      const server = await createServer({ root: tmpdir(), configFile: false, plugins: [gosolid()], server: { middlewareMode: true, ws: false } });
       server.config.logger.info("connected.", { environment: "(ssr)" });
       server.config.logger.info("hello");
       expect(log.mock.calls.map((call) => String(call[0]))).toEqual(["hello"]);
@@ -333,7 +333,7 @@ describe("createSolidGoLogger", () => {
       log.mockRestore();
     }
     const { logger } = recordingLogger();
-    const server = await createServer({ root: tmpdir(), configFile: false, customLogger: logger, plugins: [solidgo()], server: { middlewareMode: true, ws: false } });
+    const server = await createServer({ root: tmpdir(), configFile: false, customLogger: logger, plugins: [gosolid()], server: { middlewareMode: true, ws: false } });
     expect(server.config.logger).toBe(logger);
     await server.close();
   });
@@ -347,7 +347,7 @@ describe("ssr build warnings", () => {
   });
 
   it("builds an entry with exports without MISSING_NAME_OPTION_FOR_IIFE_EXPORT", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "solidgo-logger-"));
+    const dir = mkdtempSync(join(tmpdir(), "gosolid-logger-"));
     root = dir;
     const files = {
       "src/entry-server.ts": `export const version = 1;\n(globalThis as Record<string, unknown>).__render = () => "ok";\n`,
@@ -358,7 +358,7 @@ describe("ssr build warnings", () => {
       writeFileSync(join(dir, file), content);
     }
     const { logger, lines } = recordingLogger();
-    const builder = await createBuilder({ root: dir, configFile: false, customLogger: logger, plugins: [solidgo({ ssrEntry: "src/entry-server.ts", clientEntry: "src/entry-client.ts" })] });
+    const builder = await createBuilder({ root: dir, configFile: false, customLogger: logger, plugins: [gosolid({ ssrEntry: "src/entry-server.ts", clientEntry: "src/entry-client.ts" })] });
     await builder.buildApp();
     expect(existsSync(join(dir, "dist/ssr.js"))).toBe(true);
     expect(lines.filter((line) => line.includes("MISSING_NAME_OPTION_FOR_IIFE_EXPORT"))).toEqual([]);

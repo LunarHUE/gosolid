@@ -26,8 +26,8 @@ import {
   stripClientOnlyLoaders,
 } from "./boundaries.js";
 import { DEV_CONSOLE_ID, DEV_STYLES_ID, devConsoleModule, devStylesModule, goServerProxy, installBrowserLog, installDevEndpoints } from "./dev.js";
-import { goTarget, installGoDev, resolveGoOptions, type SolidGoGoOptions } from "./go-dev.js";
-import { createSolidGoLogger, formatEvent, resolveLogOptions, type SolidGoLogOptions } from "./logger.js";
+import { goTarget, installGoDev, resolveGoOptions, type GoSolidGoOptions } from "./go-dev.js";
+import { createGoSolidLogger, formatEvent, resolveLogOptions, type GoSolidLogOptions } from "./logger.js";
 import { serializeRouteManifest } from "./manifest.js";
 import { scanRoutes, type ScannedRoutes } from "./routes.js";
 import { writeRouteTypes } from "./typegen.js";
@@ -68,41 +68,41 @@ export {
 } from "./manifest.js";
 export { scanRoutes, type ScanRoutesOptions, type ScannedRoute, type ScannedRoutes } from "./routes.js";
 export type { BuildOptions, ResolvedBuildOptions } from "./build.js";
-export type { SolidGoGoOptions } from "./go-dev.js";
-export type { SolidGoLogOptions } from "./logger.js";
+export type { GoSolidGoOptions } from "./go-dev.js";
+export type { GoSolidLogOptions } from "./logger.js";
 export { generateRouteTypes, writeRouteTypes, type GeneratedFile, type TypegenOptions, type WriteRouteTypesResult } from "./typegen.js";
 
-/** Settings for the SolidGo Vite plugin. */
-export interface SolidGoPluginOptions extends BuildOptions {
+/** Settings for the GoSolid Vite plugin. */
+export interface GoSolidPluginOptions extends BuildOptions {
   /** The folder of file routes, relative to the Vite root. Defaults to `src/routes`. */
   readonly routesDir?: string;
-  /** Where generated route types go, relative to the Vite root. Defaults to `.solidgo`. */
+  /** Where generated route types go, relative to the Vite root. Defaults to `.gosolid`. */
   readonly generatedDir?: string;
   /**
-   * Runs the Go server from `vite`. The dev server runs `solidgo gen`, builds
-   * the Go package and starts it with `SOLIDGO_DEV` pointing at Vite, then
+   * Runs the Go server from `vite`. The dev server runs `gosolid gen`, builds
+   * the Go package and starts it with `GOSOLID_DEV` pointing at Vite, then
    * does it again when a `.go` file changes. Every request Vite doesn't serve
    * itself (pages, `/_data`, your API) is proxied to Go, so the app is opened
-   * on Vite's port. Set `external`, or `SOLIDGO_GO_SERVER`, to run Go
-   * yourself. Off unless set, or unless `SOLIDGO_GO_SERVER` is.
+   * on Vite's port. Set `external`, or `GOSOLID_GO_SERVER`, to run Go
+   * yourself. Off unless set, or unless `GOSOLID_GO_SERVER` is.
    */
-  readonly go?: SolidGoGoOptions;
+  readonly go?: GoSolidGoOptions;
   /**
    * What the dev server prints: request timing detail
-   * (`SOLIDGO_LOG_TIMINGS` wins over it), whether asset requests show, and
+   * (`GOSOLID_LOG_TIMINGS` wins over it), whether asset requests show, and
    * whether the browser's console is forwarded to the terminal.
    */
-  readonly log?: SolidGoLogOptions;
+  readonly log?: GoSolidLogOptions;
 }
 
 /** The options with every default filled in. */
-export interface ResolvedSolidGoOptions {
+export interface ResolvedGoSolidOptions {
   readonly routesDir: string;
   readonly generatedDir: string;
 }
 
 /** What the plugin exposes on `api` to other plugins. */
-export interface SolidGoPluginApi extends ResolvedSolidGoOptions {
+export interface GoSolidPluginApi extends ResolvedGoSolidOptions {
   /** The routes `buildStart` scanned, or undefined before it runs or when the routes folder doesn't exist. */
   readonly routes: () => ScannedRoutes | undefined;
   /** Where the client and server builds read from and write to. */
@@ -110,10 +110,10 @@ export interface SolidGoPluginApi extends ResolvedSolidGoOptions {
 }
 
 /** Fills in the defaults for any option left out. */
-export function resolveOptions(options: SolidGoPluginOptions = {}): ResolvedSolidGoOptions {
+export function resolveOptions(options: GoSolidPluginOptions = {}): ResolvedGoSolidOptions {
   return {
     routesDir: options.routesDir ?? "src/routes",
-    generatedDir: options.generatedDir ?? ".solidgo",
+    generatedDir: options.generatedDir ?? ".gosolid",
   };
 }
 
@@ -127,17 +127,17 @@ async function buildApp(builder: ViteBuilder): Promise<void> {
 }
 
 /**
- * The SolidGo Vite plugin. On `buildStart` it scans the routes folder, if
+ * The GoSolid Vite plugin. On `buildStart` it scans the routes folder, if
  * there is one, fails the build on a route conflict, and writes route types
  * to `generatedDir`. The dev server writes them again when a file or folder
  * under the routes folder is added or removed. Other plugins read the scan
  * through `api.routes()`.
  *
- * It serves `virtual:solidgo/routes`, the route table, and
- * `virtual:solidgo/assets`, the URLs of the client build. While the routes
+ * It serves `virtual:gosolid/routes`, the route table, and
+ * `virtual:gosolid/assets`, the URLs of the client build. While the routes
  * folder exists, an app without `src/entry-client.tsx` or
- * `src/entry-server.tsx` gets `virtual:solidgo/entry-client.tsx` and
- * `virtual:solidgo/entry-server.tsx` instead, which render `src/root.tsx`
+ * `src/entry-server.tsx` gets `virtual:gosolid/entry-client.tsx` and
+ * `virtual:gosolid/entry-server.tsx` instead, which render `src/root.tsx`
  * and `src/app.tsx` when those exist. `vite build` then builds `/_client/`
  * as its base unless the config sets one.
  *
@@ -145,10 +145,10 @@ async function buildApp(builder: ViteBuilder): Promise<void> {
  * `<outDir>/client/` first, then `<outDir>/ssr.js` for quickjs-ng, which
  * links the hashed files the client build wrote, along with
  * `<outDir>/routes.json`. The dev server serves the same two files, live, at
- * `/__solidgo/routes.json` and `/__solidgo/ssr.js`, and takes
- * `POST /__solidgo/server-ready` from Go.
+ * `/__gosolid/routes.json` and `/__gosolid/ssr.js`, and takes
+ * `POST /__gosolid/server-ready` from Go.
  */
-export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPluginApi> {
+export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPluginApi> {
   const resolved = resolveOptions(options);
   const build = resolveBuildOptions(options);
   let root = ".";
@@ -164,7 +164,7 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
   // Whether this is `vite` itself, which links stylesheets as ?direct until Vite injects them.
   let serving = false;
   const devStylesId = `\0${DEV_STYLES_ID}`;
-  const goEnabled = (): boolean => options.go !== undefined || Boolean(process.env.SOLIDGO_GO_SERVER);
+  const goEnabled = (): boolean => options.go !== undefined || Boolean(process.env.GOSOLID_GO_SERVER);
   const scan = (): ScannedRoutes | undefined =>
     existsSync(resolve(root, resolved.routesDir)) ? scanRoutes(resolved.routesDir, { root }) : undefined;
   // root.tsx and app.tsx sit beside the routes folder: src/ by default.
@@ -186,7 +186,7 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
   const clientUrl = (): string =>
     entries.client === ENTRY_CLIENT_ID ? devUrl(ENTRY_CLIENT_ID) : `/${posix.normalize(normalizePath(entries.client ?? build.clientEntry))}`;
   return {
-    name: "lunarhue:solidgo",
+    name: "lunarhue:gosolid",
     enforce: "pre",
     api: { ...resolved, build, routes: () => scanned },
     config(config, env) {
@@ -208,7 +208,7 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
         // Drops Vite chatter the plugin causes and restyles Vite's lines to match the Go log; an app's own logger stays as it is.
         ...(config.customLogger === undefined
           ? {
-              customLogger: createSolidGoLogger(
+              customLogger: createGoSolidLogger(
                 createLogger(config.logLevel, config.clearScreen === undefined ? {} : { allowClearScreen: config.clearScreen }),
                 resolveLogOptions(options.log),
               ),
@@ -252,7 +252,7 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
       const found = id.startsWith("node:") ? null : await this.resolve(id, importer, { skipSelf: true });
       if (found !== null && !found.external) return found;
       const from = importer === undefined ? "" : ` from ${relative(root, importer)}`;
-      return this.error(`solidgo[SG103]: the server bundle imports the Node built-in "${id}"${from}, which QuickJS doesn't have.`);
+      return this.error(`gosolid[GS103]: the server bundle imports the Node built-in "${id}"${from}, which QuickJS doesn't have.`);
     },
     load(id) {
       if (id === devConsoleId) return devConsole === false ? undefined : devConsoleModule(devConsole);
@@ -376,4 +376,4 @@ export function solidgo(options: SolidGoPluginOptions = {}): Plugin<SolidGoPlugi
   };
 }
 
-export default solidgo;
+export default gosolid;

@@ -8,7 +8,7 @@ import {
   type RouteEntry,
   type RouteManifest,
   type QueryRef,
-} from "@lunarhue/solidgo";
+} from "@lunarhue/gosolid";
 import * as v from "valibot";
 import { describe, expect, it } from "vitest";
 import { buildRouteManifest, serializeRouteManifest, type RouteModuleExports } from "./manifest.js";

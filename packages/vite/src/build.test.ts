@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 import { createBuilder, defaultClientConditions, type InlineConfig } from "vite";
 import { afterEach, describe, expect, it } from "vitest";
 import { environmentsConfig, keepGitkeep, resolveBuildOptions } from "./build.js";
-import { solidgo, type SolidGoPluginOptions } from "./index.js";
+import { gosolid, type GoSolidPluginOptions } from "./index.js";
 
 describe("resolveBuildOptions", () => {
   it("fills in defaults", () => {
@@ -15,7 +15,7 @@ describe("resolveBuildOptions", () => {
   });
 
   it("is on the plugin api", () => {
-    expect(solidgo({ ssrEntry: "web/server.tsx" }).api?.build.ssrEntry).toBe("web/server.tsx");
+    expect(gosolid({ ssrEntry: "web/server.tsx" }).api?.build.ssrEntry).toBe("web/server.tsx");
   });
 });
 
@@ -32,9 +32,9 @@ describe("environmentsConfig", () => {
   });
 
   it("builds the virtual entries when the app has none of its own", () => {
-    const { client, ssr } = environmentsConfig(options, { client: "virtual:solidgo/entry-client.tsx", ssr: "virtual:solidgo/entry-server.tsx" });
-    expect(client?.build?.rolldownOptions?.input).toBe("virtual:solidgo/entry-client.tsx");
-    expect(ssr?.build?.rolldownOptions?.input).toBe("virtual:solidgo/entry-server.tsx");
+    const { client, ssr } = environmentsConfig(options, { client: "virtual:gosolid/entry-client.tsx", ssr: "virtual:gosolid/entry-server.tsx" });
+    expect(client?.build?.rolldownOptions?.input).toBe("virtual:gosolid/entry-client.tsx");
+    expect(ssr?.build?.rolldownOptions?.input).toBe("virtual:gosolid/entry-server.tsx");
   });
 
   it("builds ssr.js as one self-contained IIFE for QuickJS", () => {
@@ -57,8 +57,8 @@ describe("environmentsConfig", () => {
   });
 });
 
-async function build(dir: string, options: SolidGoPluginOptions = {}, config: InlineConfig = {}): Promise<void> {
-  const plugin = solidgo({ ssrEntry: "src/entry-server.ts", clientEntry: "src/entry-client.ts", ...options });
+async function build(dir: string, options: GoSolidPluginOptions = {}, config: InlineConfig = {}): Promise<void> {
+  const plugin = gosolid({ ssrEntry: "src/entry-server.ts", clientEntry: "src/entry-client.ts", ...options });
   const builder = await createBuilder({ root: dir, configFile: false, logLevel: "silent", plugins: [plugin], ...config });
   await builder.buildApp();
 }
@@ -71,7 +71,7 @@ describe("vite build", () => {
   });
 
   const app = (files: Record<string, string>): string => {
-    const dir = mkdtempSync(join(tmpdir(), "solidgo-build-"));
+    const dir = mkdtempSync(join(tmpdir(), "gosolid-build-"));
     for (const [file, content] of Object.entries(files)) {
       mkdirSync(dirname(join(dir, file)), { recursive: true });
       writeFileSync(join(dir, file), content);
@@ -180,7 +180,7 @@ describe("client/server boundaries", () => {
     root = undefined;
   });
 
-  // Inside the package, so the app resolves @solidjs/web and @lunarhue/solidgo
+  // Inside the package, so the app resolves @solidjs/web and @lunarhue/gosolid
   // from the package's own node_modules, the router from source.
   const packageDir = fileURLToPath(new URL("..", import.meta.url));
   const source: InlineConfig = {
@@ -190,7 +190,7 @@ describe("client/server boundaries", () => {
     },
   };
   const app = (files: Record<string, string>, inPackage = false): string => {
-    const dir = mkdtempSync(inPackage ? join(packageDir, ".build-boundaries-") : join(tmpdir(), "solidgo-build-"));
+    const dir = mkdtempSync(inPackage ? join(packageDir, ".build-boundaries-") : join(tmpdir(), "gosolid-build-"));
     for (const [file, content] of Object.entries(files)) {
       mkdirSync(dirname(join(dir, file)), { recursive: true });
       writeFileSync(join(dir, file), content);
@@ -205,7 +205,7 @@ describe("client/server boundaries", () => {
       "src/entry-client.ts": `console.log("client");\n`,
     });
     await expect(build(dir)).rejects.toThrow(
-      "solidgo[SG101]: the server bundle imports the browser-only module src/widget.client.ts from src/entry-server.ts. Load it with clientOnly",
+      "gosolid[GS101]: the server bundle imports the browser-only module src/widget.client.ts from src/entry-server.ts. Load it with clientOnly",
     );
   });
 
@@ -215,7 +215,7 @@ describe("client/server boundaries", () => {
       "src/entry-server.ts": render(`() => "ok"`),
       "src/entry-client.ts": `import { secret } from "./db.server";\nconsole.log(secret);\n`,
     });
-    await expect(build(dir)).rejects.toThrow("solidgo[SG102]: the browser build imports the server-only module src/db.server.ts from src/entry-client.ts.");
+    await expect(build(dir)).rejects.toThrow("gosolid[GS102]: the browser build imports the server-only module src/db.server.ts from src/entry-client.ts.");
   });
 
   it("fails when the browser build imports src/root.tsx", async () => {
@@ -224,7 +224,7 @@ describe("client/server boundaries", () => {
       "src/entry-server.ts": render(`() => "ok"`),
       "src/entry-client.ts": `import Root from "./root";\nconsole.log(Root);\n`,
     });
-    await expect(build(dir)).rejects.toThrow("solidgo[SG102]: the browser build imports the server-only module src/root.tsx from src/entry-client.ts.");
+    await expect(build(dir)).rejects.toThrow("gosolid[GS102]: the browser build imports the server-only module src/root.tsx from src/entry-client.ts.");
   });
 
   it("lets import type cross either way", async () => {
@@ -262,7 +262,7 @@ describe("client/server boundaries", () => {
       "src/entry-server.ts": render(`async () => (await import("./widget.client.ts")).name`),
       "src/entry-client.ts": `console.log("client");\n`,
     });
-    await expect(build(dir)).rejects.toThrow("solidgo[SG101]: the server bundle imports the browser-only module src/widget.client.ts.");
+    await expect(build(dir)).rejects.toThrow("gosolid[GS101]: the server bundle imports the browser-only module src/widget.client.ts.");
   });
 
   it("keeps a clientOnly() loader's module out of ssr.js", async () => {
@@ -270,12 +270,12 @@ describe("client/server boundaries", () => {
       {
         "src/widget.client.ts": widget,
         "src/entry-server.ts": [
-          `import { clientOnly } from "@lunarhue/solidgo";`,
+          `import { clientOnly } from "@lunarhue/gosolid";`,
           `const Widget = clientOnly(() => import("./widget.client.ts"));`,
           render(`() => typeof Widget.preload`),
         ].join("\n"),
         "src/entry-client.ts": [
-          `import { clientOnly } from "@lunarhue/solidgo";`,
+          `import { clientOnly } from "@lunarhue/gosolid";`,
           `export const Widget = clientOnly(() => import("./widget.client.ts"));`,
         ].join("\n"),
       },
@@ -293,10 +293,10 @@ describe("client/server boundaries", () => {
         "src/routes/page.ts": `export default () => "home";\n`,
         "src/routes/terminal/page.client.ts": `export const route = { meta: { auth: "ignored" } };\n${widget}`,
         "src/entry-server.ts": [
-          `import { routes } from "virtual:solidgo/routes";`,
+          `import { routes } from "virtual:gosolid/routes";`,
           render(`() => routes.map((route) => route.id).join(",")`),
         ].join("\n"),
-        "src/entry-client.ts": `import { routes } from "virtual:solidgo/routes";\nconsole.log(routes);\n`,
+        "src/entry-client.ts": `import { routes } from "virtual:gosolid/routes";\nconsole.log(routes);\n`,
       },
       true,
     );

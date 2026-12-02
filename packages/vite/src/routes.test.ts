@@ -145,7 +145,7 @@ describe("routesFromFiles", () => {
 describe("routesFromFiles errors", () => {
   it("refuses page.tsx and page.client.tsx in one folder", () => {
     expect(() => scan("a/page.tsx", "a/page.client.tsx")).toThrow(
-      "solidgo[SG202]: src/routes/a/page.tsx and src/routes/a/page.client.tsx are both the page of one folder. Keep page.tsx for a page the server renders, or page.client.tsx for one only the browser renders.",
+      "gosolid[GS202]: src/routes/a/page.tsx and src/routes/a/page.client.tsx are both the page of one folder. Keep page.tsx for a page the server renders, or page.client.tsx for one only the browser renders.",
     );
     expect(() => scan("a/page.client.ts", "a/page.client.tsx")).toThrow("are both the page of one folder. Keep one.");
   });
@@ -228,7 +228,7 @@ describe("scanRoutes", () => {
   });
 
   const app = (...files: string[]): string => {
-    const dir = mkdtempSync(join(tmpdir(), "solidgo-routes-"));
+    const dir = mkdtempSync(join(tmpdir(), "gosolid-routes-"));
     for (const file of files) {
       const path = join(dir, file);
       mkdirSync(dirname(path), { recursive: true });

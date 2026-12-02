@@ -1,5 +1,5 @@
 // Copies the repo-root skills/ and ERRORS.md into this package so they ship
-// in the tarball at node_modules/@lunarhue/solidgo/. The repo root keeps the
+// in the tarball at node_modules/@lunarhue/gosolid/. The repo root keeps the
 // only tracked copy; these are gitignored here.
 import { cpSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";

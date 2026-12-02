@@ -201,13 +201,13 @@ function userMeta(): HTMLMetaElement {
 
 /** The router's `<link>` tags, as `rel=href`. */
 function managedLinks(): string[] {
-  return Array.from(document.head.querySelectorAll("link[data-solidgo-head]"), (link) => `${link.getAttribute("rel")}=${link.getAttribute("href")}`);
+  return Array.from(document.head.querySelectorAll("link[data-gosolid-head]"), (link) => `${link.getAttribute("rel")}=${link.getAttribute("href")}`);
 }
 
 /** The router's `<meta>` tags, as `name=content`. */
 function managed(): string[] {
   return Array.from(
-    document.head.querySelectorAll("meta[data-solidgo-head]"),
+    document.head.querySelectorAll("meta[data-gosolid-head]"),
     (meta) => `${meta.getAttribute("name") ?? meta.getAttribute("property")}=${meta.getAttribute("content")}`,
   );
 }

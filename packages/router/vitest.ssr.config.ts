@@ -10,7 +10,7 @@ export default {
   plugins: [solid({ solid: { hydratable: true } })],
   test: {
     ...config.test,
-    name: "@lunarhue/solidgo ssr",
+    name: "@lunarhue/gosolid ssr",
     environment: "node",
     include: ["src/**/*.ssr.test.tsx"],
     typecheck: { enabled: false },

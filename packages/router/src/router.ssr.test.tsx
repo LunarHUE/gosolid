@@ -169,7 +169,7 @@ describe("head and hydration on the server", () => {
     const { head } = renderApp(() => <RouterView history={createMemoryHistory(["/machines/m1"])} />);
     expect(head).toMatch(/<title[^>]*>m1\.lab<\/title>/);
     expect(head).toMatch(/<meta name="author" content="app">/);
-    expect(head).toMatch(/<meta[^>]*name="description"[^>]*content="A &lt;machine>"[^>]*data-solidgo-head/);
+    expect(head).toMatch(/<meta[^>]*name="description"[^>]*content="A &lt;machine>"[^>]*data-gosolid-head/);
   });
 
   it("lets the page view own <head> when a peek renders beside it", () => {
@@ -187,16 +187,16 @@ describe("head and hydration on the server", () => {
 
   it("sends the context and each fully loaded path's data to the client", () => {
     const { html } = renderApp(() => <RouterView history={createMemoryHistory(["/machines/m1"])} />);
-    expect(html).toContain("solidgo:context");
+    expect(html).toContain("gosolid:context");
     expect(html).toContain("ada");
-    expect(html).toContain("solidgo:data:/machines/m1");
+    expect(html).toContain("gosolid:data:/machines/m1");
     expect(html).toContain("m1.lab");
   });
 
   it("sends nothing for a path whose data is still missing", () => {
     const cache = createSharedDataCache({ fetch: vi.fn<(url: string) => Promise<Response>>() });
     const { html } = renderApp(() => <RouterView history={createMemoryHistory(["/machines/m2"])} />, cache);
-    expect(html).not.toContain("solidgo:data:");
+    expect(html).not.toContain("gosolid:data:");
   });
 });
 
@@ -293,7 +293,7 @@ describe("streaming data on the server", () => {
     const html = await done;
     expect(text(html)).toContain("cpu 42");
     // The handoff went out as a promise and settled with every key.
-    expect(html).toContain("solidgo:data:/machines/m1");
+    expect(html).toContain("gosolid:data:/machines/m1");
     expect(html).toMatch(/summary:\$R\[\d+\],metrics:\$R\[\d+\]=\{cpu:42\}/);
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -307,7 +307,7 @@ describe("streaming data on the server", () => {
     const html = await streamApp(cache).done;
     expect(html).toContain("m1.lab");
     expect(text(html)).toContain("no metrics");
-    expect(html).toContain("solidgo:data:/machines/m1");
+    expect(html).toContain("gosolid:data:/machines/m1");
   });
 });
 
@@ -359,8 +359,8 @@ describe("layout heads and active links on the server", () => {
     ));
     const head = html.slice(0, html.indexOf("</head>"));
     expect(head).toMatch(/<title[^>]*>m1 \| Acme<\/title>/);
-    expect(head).toMatch(/<link[^>]*rel="icon"[^>]*href="\/favicon.svg"[^>]*data-solidgo-head/);
-    expect(head).toMatch(/<link[^>]*rel="canonical"[^>]*href="https:\/\/acme.test\/machines\/m1"[^>]*data-solidgo-head/);
+    expect(head).toMatch(/<link[^>]*rel="icon"[^>]*href="\/favicon.svg"[^>]*data-gosolid-head/);
+    expect(head).toMatch(/<link[^>]*rel="canonical"[^>]*href="https:\/\/acme.test\/machines\/m1"[^>]*data-gosolid-head/);
     const m1 = /<a[^>]*id="m1"[^>]*>/.exec(html)?.[0] ?? "";
     expect(m1).toContain('aria-current="page"');
     expect(m1).toContain("data-active");

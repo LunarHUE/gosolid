@@ -1,4 +1,4 @@
-// The `@lunarhue/solidgo/server` entry: what the server bundle needs to
+// The `@lunarhue/gosolid/server` entry: what the server bundle needs to
 // answer Go's QuickJS runtime. `createServerEntry()` installs `__render`,
 // which starts each view's loaders, streams the page with `renderToStream`
 // and hands the HTML back to Go. `<Head>`, `<Outlet>` and `<Scripts>` are the
@@ -23,7 +23,7 @@ export interface RouteAssets {
 }
 
 /**
- * The browser build as the page links it, which `virtual:solidgo/assets`
+ * The browser build as the page links it, which `virtual:gosolid/assets`
  * exports. A production build reads it from the client build's Vite
  * manifest; dev points at Vite's own modules.
  */
@@ -66,9 +66,9 @@ export interface ServerHost {
 
 /** Settings for `createServerEntry`. */
 export interface ServerEntryOptions {
-  /** The route table, as `virtual:solidgo/routes` exports it. */
+  /** The route table, as `virtual:gosolid/routes` exports it. */
   readonly routes: readonly ClientRoute[];
-  /** The browser build, as `virtual:solidgo/assets` exports it. */
+  /** The browser build, as `virtual:gosolid/assets` exports it. */
   readonly assets: ClientAssets;
   /**
    * The document: `src/root.tsx`'s default export, which renders `<html>`
@@ -97,7 +97,7 @@ const DocumentContext = createContext<DocumentState | undefined>(undefined);
 
 function useDocument(part: string): DocumentState {
   const doc = useContext(DocumentContext);
-  if (doc === undefined) throw new Error(`solidgo[SG507]: <${part}> must be inside createServerEntry's document`);
+  if (doc === undefined) throw new Error(`gosolid[GS507]: <${part}> must be inside createServerEntry's document`);
   return doc;
 }
 
@@ -110,7 +110,7 @@ function el(tag: string, props: Record<string, unknown>): JSX.Element {
 const unique = (items: readonly string[]): string[] => [...new Set(items)];
 
 /**
- * The tags SolidGo needs in `<head>`: charset, viewport, the build ID the
+ * The tags GoSolid needs in `<head>`: charset, viewport, the build ID the
  * client checks `/_data` answers against, Solid's hydration script, the
  * stylesheets of the entry and the route, and a `<link rel="modulepreload">`
  * for each chunk the page will import, so the browser fetches them side by

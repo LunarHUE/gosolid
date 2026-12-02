@@ -1,16 +1,16 @@
 {
-  "name": "@lunarhue/solidgo-vite",
+  "name": "@lunarhue/gosolid-vite",
   "license": "MIT",
   "version": "0.1.0",
-  "description": "The Vite plugin that builds SolidGo apps: file routes, routes.json and route types.",
+  "description": "The Vite plugin that builds GoSolid apps: file routes, routes.json and route types.",
   "keywords": ["vite", "vite-plugin", "solid", "solid-js", "router", "go"],
-  "homepage": "https://github.com/LunarHUE/solidgo#readme",
-  "bugs": "https://github.com/LunarHUE/solidgo/issues",
+  "homepage": "https://github.com/LunarHUE/gosolid#readme",
+  "bugs": "https://github.com/LunarHUE/gosolid/issues",
   "type": "module",
   "sideEffects": false,
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/LunarHUE/solidgo.git",
+    "url": "git+https://github.com/LunarHUE/gosolid.git",
     "directory": "packages/vite"
   },
   "files": [
@@ -30,7 +30,7 @@
     "vite": "^8.0.0"
   },
   "devDependencies": {
-    "@lunarhue/solidgo": "workspace:*",
+    "@lunarhue/gosolid": "workspace:*",
     "@solidjs/web": "catalog:",
     "@types/node": "catalog:",
     "solid-js": "catalog:",
