@@ -1,15 +1,16 @@
-import { cap, defineData } from "@lunarhue/solidgo";
+import { cap, defineRoute } from "@lunarhue/solidgo";
 import { Card } from "@solidgo-app/ui";
 import type { PageProps } from "./$types";
 
-// Go runs the site.info loader from app.go before the page renders, on the
-// server for the first load and through /_data after that.
-export const data = defineData({
-  site: cap("site.info", {}),
-});
-
-export const head = (props: PageProps) => ({
-  title: props.data.site.data()?.name ?? "solidgo-app",
+export const route = defineRoute({
+  // Go runs the site.info loader from app.go before the page renders, on the
+  // server for the first load and through /_data after that.
+  data: {
+    site: cap("site.info", {}),
+  },
+  head: ({ data }) => ({
+    title: data.site.data()?.name ?? "solidgo-app",
+  }),
 });
 
 export default function HomePage(props: PageProps) {

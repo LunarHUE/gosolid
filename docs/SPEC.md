@@ -177,31 +177,31 @@ Scans `src/routes/` with first-class **route groups** (`(authed)/`, `(auth)/`, `
 
 ## 5. TypeScript Authoring API (`@lunarhue/solidgo`)
 
-### Route File (Plain Next.js-style Exports)
+### Route File (one `route` export)
 ```tsx
 // src/routes/(authed)/machines/[id]/page.tsx
 import { Show } from "solid-js";
 import * as v from "valibot";
-import { cap, defineData, defineMeta, param } from "@lunarhue/solidgo";
+import { cap, defineRoute, param } from "@lunarhue/solidgo";
 import { gql } from "@/lib/gql";
 import { MachineQuery } from "@/gql/machine";
 import type { PageProps } from "./$types";
 
-export const meta = defineMeta({
-  peek: { surface: "peek" }, // AppMeta (TS-only module augmentation)
-});
-
-export const search = v.object({
-  tab: v.optional(v.picklist(["overview", "metrics", "logs"]), "overview"),
-});
-
-export const data = defineData({
-  summary: cap("machine.get", { id: param("id") }),
-  detail: gql(MachineQuery, { id: param("id") }),
-});
-
-export const head = (props: PageProps) => ({
-  title: props.data.detail.data()?.hostname ?? "Machine",
+export const route = defineRoute({
+  meta: {
+    peek: { surface: "peek" }, // AppMeta (TS-only module augmentation)
+  },
+  search: v.object({
+    tab: v.optional(v.picklist(["overview", "metrics", "logs"]), "overview"),
+  }),
+  data: {
+    summary: cap("machine.get", { id: param("id") }),
+    detail: gql(MachineQuery, { id: param("id") }),
+  },
+  // data and search are typed from the keys above.
+  head: ({ data, search }) => ({
+    title: `${data.detail.data()?.hostname ?? "Machine"} (${search().tab})`,
+  }),
 });
 
 export default function MachinePage(props: PageProps) {
@@ -222,7 +222,7 @@ export default function MachinePage(props: PageProps) {
 ```
 
 ### Navigation, Search & Client Capabilities
-- **Typed `<Link>`, `href()`, `navigate()`:** keyed off `RouteRegistry`; required `params` enforced at compile time; `search` validated against the target route's `search` schema if exported.
+- **Typed `<Link>`, `href()`, `navigate()`:** keyed off `RouteRegistry`; required `params` enforced at compile time; `search` validated against the target route's `route.search` schema if it has one.
 - **Component-local search params:** `useSearchParam("q", schema)` works anywhere inside a view without hoisting every filter to the route file.
 - **Client capability hooks:**
   ```ts
@@ -326,7 +326,7 @@ SolidGo eliminates the root cause of React2Shell-class RCEs structurally (no cli
 | **Rapid-click races** | Monotonic `navId` + `AbortController` per navigation; aborts previous `/_data` stream (cancelling Go goroutines) and drops stale chunks. |
 | **Intent preloading** | `<Link preload="intent">` prefetches route chunk + short-TTL `/_data` on pointer-enter/focus. |
 | **Scroll & focus** | Scroll positions keyed by history `__idx` (restored on Back/Forward, top/`#hash` on forward, untouched on peek open/close); `onNavigate` hook for focus announcements. |
-| **`<head>` management** | `export const head` renders into `<head>` on SSR and patches `document.title` + managed `<meta>` on SPA & peek transitions. |
+| **`<head>` management** | `route.head` renders into `<head>` on SSR and patches `document.title` + managed `<meta>` on SPA & peek transitions. |
 | **SSR security** | Escape `<`, `>`, `&`, `\u2028`, `\u2029` in all streamed `<script>` JSON; `__hostReset` between pooled renders; optional fresh-context-per-request mode. |
 
 ---

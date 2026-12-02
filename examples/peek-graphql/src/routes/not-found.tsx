@@ -1,4 +1,8 @@
-export const head = () => ({ title: "Not found" });
+import { defineRoute } from "@lunarhue/solidgo";
+
+export const route = defineRoute({
+  head: { title: "Not found" },
+});
 
 export default function NotFoundPage() {
   return (

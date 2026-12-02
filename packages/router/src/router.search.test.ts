@@ -69,14 +69,16 @@ const listPage: RouteModule = {
     createComponent(FilterReader, { id: "second" }),
     createComponent(FilterButtons, {}),
   ],
-  search: v.object({ tab: v.optional(v.picklist(["a", "b"]), "a"), q: v.optional(v.string(), "") }),
-  head: (props: ListProps) => ({
-    title: `List ${props.search().tab}`,
-    meta: [
-      { name: "description", content: `Tab ${props.search().tab}` },
-      { property: "og:title", content: "List" },
-    ],
-  }),
+  route: {
+    search: v.object({ tab: v.optional(v.picklist(["a", "b"]), "a"), q: v.optional(v.string(), "") }),
+    head: (props: ListProps) => ({
+      title: `List ${props.search().tab}`,
+      meta: [
+        { name: "description", content: `Tab ${props.search().tab}` },
+        { property: "og:title", content: "List" },
+      ],
+    }),
+  },
 };
 
 interface PagerSearch {
@@ -112,25 +114,29 @@ const pagerPage: RouteModule = {
         return `${props.search().page}|${props.search().sort}`;
       },
     }),
-  search: pagerSchema,
+  route: { search: pagerSchema },
 };
 
 const brandLayout: RouteModule = {
   default: (props: { readonly children: JSX.Element }) => props.children,
-  head: () => ({
-    titleTemplate: "%s | Acme",
-    meta: [{ name: "description", content: "Acme" }],
-    links: [{ rel: "stylesheet", href: "/brand.css" }],
-  }),
+  route: {
+    head: {
+      titleTemplate: "%s | Acme",
+      meta: [{ name: "description", content: "Acme" }],
+      links: [{ rel: "stylesheet", href: "/brand.css" }],
+    },
+  },
 };
 
 const docsPage = (name: string): RouteModule => ({
   default: () => el("p", { class: "doc", children: name }),
-  head: () => ({
-    title: name,
-    meta: [{ name: "description", content: `About ${name}` }],
-    links: [{ rel: "canonical", href: `https://acme.test/docs/${name}` }],
-  }),
+  route: {
+    head: () => ({
+      title: name,
+      meta: [{ name: "description", content: `About ${name}` }],
+      links: [{ rel: "canonical", href: `https://acme.test/docs/${name}` }],
+    }),
+  },
 });
 
 const routes: readonly ClientRoute[] = [

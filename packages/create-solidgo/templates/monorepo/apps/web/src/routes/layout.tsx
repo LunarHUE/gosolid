@@ -1,7 +1,7 @@
 import { Link } from "@lunarhue/solidgo/router";
 import type { LayoutProps } from "./$types";
 
-// Wraps every page. Add Go middleware with defineMeta to run it on each one.
+// Wraps every page. Add Go middleware with defineRoute({ meta }) to run it on each one.
 export default function RootLayout(props: LayoutProps) {
   return (
     <div>

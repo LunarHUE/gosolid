@@ -1,15 +1,16 @@
-import { defineData } from "@lunarhue/solidgo";
+import { defineRoute } from "@lunarhue/solidgo";
 import { For, Show } from "solid-js";
 import { gql, useQuery } from "../graphql.ts";
 import { PeekLink } from "../peek-link.tsx";
 import { FleetQuery } from "../queries.ts";
 import type { PageProps } from "./$types";
 
-export const data = defineData({
-  fleet: gql(FleetQuery),
+export const route = defineRoute({
+  data: {
+    fleet: gql(FleetQuery),
+  },
+  head: { title: "Fleet" },
 });
-
-export const head = () => ({ title: "Fleet" });
 
 export default function FleetPage(props: PageProps) {
   const fleet = useQuery(FleetQuery, props.data.fleet);

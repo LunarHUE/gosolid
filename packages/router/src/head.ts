@@ -1,33 +1,19 @@
-// `<head>` tags from the `head` exports of a route's layouts and page. On the
+// `<head>` tags from the `head` of a route's layouts and page. On the
 // server the router hands them to Solid's useHead, which writes them into the
 // document's `<head>`. On the client it patches `document.title` and the
 // `<meta>` and `<link>` tags it owns, which carry MANAGED_ATTR, so tags the app
 // wrote itself are never touched.
 //
 // No Solid here: router.ts does the wiring.
-
-/** One `<meta>` tag, as its attributes: `{ name: "description", content: "..." }`. */
-export type HeadMeta = { readonly [attribute: string]: string };
-
-/** One `<link>` tag, as its attributes: `{ rel: "canonical", href: "https://..." }`. */
-export type HeadLink = { readonly rel: string; readonly href: string; readonly [attribute: string]: string };
-
-/** What a route's `head` export returns. */
-export interface HeadDescriptor {
-  readonly title?: string;
-  /**
-   * Wraps the titles of the routes nested inside this one: `"%s | Acme"`, or a
-   * function of the title. A layout sets it, and its pages give only `title`.
-   */
-  readonly titleTemplate?: string | ((title: string) => string);
-  readonly meta?: readonly HeadMeta[];
-  readonly links?: readonly HeadLink[];
-}
+import type { HeadDescriptor, HeadLink, HeadMeta } from "./index.js";
 
 /** Marks the `<meta>` and `<link>` tags the router wrote. */
 export const MANAGED_ATTR = "data-solidgo-head";
 
-type Tag = { tag: "title" | "meta" | "link"; props: Record<string, string> };
+type Tag = { tag: "title" | "meta" | "link"; props: Attributes };
+
+/** A tag's attributes, as name to value. */
+type Attributes = { readonly [name: string]: string };
 
 function applyTemplate(template: HeadDescriptor["titleTemplate"], title: string): string {
   if (template === undefined) return title;
@@ -35,7 +21,7 @@ function applyTemplate(template: HeadDescriptor["titleTemplate"], title: string)
 }
 
 // A tag nested deeper replaces one with the same key.
-function metaKey(meta: HeadMeta): string | undefined {
+function metaKey(meta: Attributes): string | undefined {
   const name = meta["name"] ?? meta["property"] ?? meta["http-equiv"];
   if (name !== undefined) return `n:${name}`;
   return meta["charset"] === undefined ? undefined : "charset";
@@ -91,11 +77,11 @@ export function headTags(head: HeadDescriptor | undefined): Tag[] {
   return tags;
 }
 
-function signature(attributes: { readonly [name: string]: string }): string {
+function signature(attributes: Attributes): string {
   return JSON.stringify(Object.entries(attributes).filter(([name]) => name !== MANAGED_ATTR));
 }
 
-function append(doc: Document, tag: "meta" | "link", attributes: { readonly [name: string]: string }): void {
+function append(doc: Document, tag: "meta" | "link", attributes: Attributes): void {
   const node = doc.createElement(tag);
   for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
   node.setAttribute(MANAGED_ATTR, "");

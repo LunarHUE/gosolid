@@ -3,7 +3,7 @@
 import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, flush, merge, type Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cap, defineData, param, type DataRead } from "./index.js";
+import { cap, defineRoute, param, type DataRead } from "./index.js";
 import {
   createMemoryHistory,
   createSharedDataCache,
@@ -111,14 +111,14 @@ function MachinePage(props: { readonly data: { readonly summary: DataRead<{ read
   });
 }
 
-const machineData = defineData({ summary: cap("machine.get", { id: param("id") }) });
+const machineRoute = defineRoute({ data: { summary: cap("machine.get", { id: param("id") }) } });
 const blank = { default: () => el("p", { children: "blank" }) };
 
 const routes: readonly ClientRoute[] = [
   { id: "/", path: "/{$}", layouts: [layout], page: blank },
   { id: "/docs/[...path]", path: "/docs/{path...}", layouts: [layout], page: blank },
   { id: "/login", path: "/login", layouts: [layout], page: blank },
-  { id: "/machines/[id]", path: "/machines/{id}", layouts: [layout], page: { default: MachinePage, data: machineData } },
+  { id: "/machines/[id]", path: "/machines/{id}", layouts: [layout], page: { default: MachinePage, route: machineRoute } },
 ];
 
 function mount(page: RouterHistory, fetch: (url: string) => Promise<Response>, slow?: () => Promise<void>) {
@@ -128,7 +128,7 @@ function mount(page: RouterHistory, fetch: (url: string) => Promise<Response>, s
     slow === undefined
       ? routes
       : routes.map((route) =>
-          route.id === "/machines/[id]" ? { ...route, page: async () => slow().then(() => ({ default: MachinePage, data: machineData })) } : route,
+          route.id === "/machines/[id]" ? { ...route, page: async () => slow().then(() => ({ default: MachinePage, route: machineRoute })) } : route,
         );
   const dispose = render(
     () =>

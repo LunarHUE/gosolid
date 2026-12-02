@@ -5,7 +5,7 @@
 // `__typename` and an `id` that comes in, from any view and any query, is
 // merged into one entry per entity. Reads go through `live()`, so when the
 // peek polls m1's cpu the background list's row for m1 moves too.
-import { cap, defineClientCapability, type DataRead, type JsonValue, type ParamRef, type SearchRef } from "@lunarhue/solidgo";
+import { cap, defineClientCapability, type DataRead, type JsonValue, type ParamRef, type QueryRef } from "@lunarhue/solidgo";
 import { isServer } from "@solidjs/web";
 import { createSignal, runWithOwner, type Signal } from "solid-js";
 
@@ -20,7 +20,7 @@ export interface Document<Result> {
 export const graphql = <Result>(query: string): Document<Result> => ({ query });
 
 /** A route `data` entry that runs `document`. Variables are strings, so `param()` and `search()` can fill them. */
-export function gql<Result>(document: Document<Result>, variables: { readonly [name: string]: string | ParamRef | SearchRef } = {}) {
+export function gql<Result>(document: Document<Result>, variables: { readonly [name: string]: string | ParamRef | QueryRef } = {}) {
   return cap("graphql", { ...variables, query: document.query });
 }
 

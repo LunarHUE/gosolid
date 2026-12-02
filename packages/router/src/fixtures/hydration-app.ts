@@ -4,7 +4,7 @@
 // code and allocate the same hydration ids.
 import { Dynamic, type JSX } from "@solidjs/web";
 import { createComponent, merge, type Component } from "solid-js";
-import { cap, defineData, param, type DataRead } from "../index.js";
+import { cap, defineRoute, param, type DataRead } from "../index.js";
 import { createMemoryHistory, RouterProvider, RouterView, type ClientRoute, type SharedDataCache } from "../router.js";
 
 interface MachineProps {
@@ -36,8 +36,10 @@ export const routes: readonly ClientRoute[] = [
     path: "/machines/{id}",
     page: {
       default: MachinePage,
-      data: defineData({ summary: cap("machine.get", { id: param("id") }) }),
-      head: (props: MachineProps) => ({ title: props.data.summary.data()?.hostname ?? "Machine" }),
+      route: defineRoute({
+        data: { summary: cap("machine.get", { id: param("id") }) },
+        head: ({ data }) => ({ title: data.summary.data()?.hostname ?? "Machine" }),
+      }),
     },
   },
 ];

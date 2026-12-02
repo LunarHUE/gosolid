@@ -1,4 +1,4 @@
-import { defineData, defineMeta, param } from "@lunarhue/solidgo";
+import { defineRoute, param } from "@lunarhue/solidgo";
 import { useLocation, useRouter } from "@lunarhue/solidgo/router";
 import { createEffect, createSignal, For, Show, useContext } from "solid-js";
 import { gql, useQuery } from "../../../graphql.ts";
@@ -7,13 +7,13 @@ import { PeekLink } from "../../../peek-link.tsx";
 import { MachineQuery } from "../../../queries.ts";
 import type { PageProps } from "./$types";
 
-export const meta = defineMeta({ peek: { width: "md", title: "Machine" } });
-
-export const data = defineData({
-  machine: gql(MachineQuery, { id: param("id") }),
+export const route = defineRoute({
+  meta: { peek: { width: "md", title: "Machine" } },
+  data: {
+    machine: gql(MachineQuery, { id: param("id") }),
+  },
+  head: ({ params }) => ({ title: `Machine ${params.id}` }),
 });
-
-export const head = (props: PageProps) => ({ title: `Machine ${props.params.id}` });
 
 // Polls the machine while switched on. Each poll is a /_data load of this
 // path; the adapter merges what comes back into its cache, so every view

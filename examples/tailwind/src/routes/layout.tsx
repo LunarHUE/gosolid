@@ -1,11 +1,13 @@
-import { cap, defineData } from "@lunarhue/solidgo";
+import { cap, defineRoute } from "@lunarhue/solidgo";
 import { Link } from "@lunarhue/solidgo/router";
 import type { LayoutProps } from "./$types";
 
-// Loaded with the first page, then kept: moving between pages asks /_data
-// to skip this layout.
-export const data = defineData({
-  workspace: cap("workspace.info", {}),
+export const route = defineRoute({
+  // Loaded with the first page, then kept: moving between pages asks /_data
+  // to skip this layout.
+  data: {
+    workspace: cap("workspace.info", {}),
+  },
 });
 
 const nav = "rounded-md px-3 py-1.5 text-sm font-medium transition-colors";

@@ -1,6 +1,9 @@
+import { defineRoute } from "@lunarhue/solidgo";
 import { Link } from "@lunarhue/solidgo/router";
 
-export const head = () => ({ title: "Not found" });
+export const route = defineRoute({
+  head: { title: "Not found" },
+});
 
 // Go answers 404 with this page when no route matches.
 export default function NotFoundPage() {

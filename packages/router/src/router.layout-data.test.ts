@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Layout data: each layout reads its own keys, sibling routes under the same
-// layout reuse them, and search() params key the data cache.
+// layout reuse them, and query() params key the data cache.
 import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, flush, merge, type Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -78,7 +78,11 @@ const orgLayout: RouteModule = {
         ];
       },
     }),
-  data: { org: { capability: "org.get", input: { id: { $param: "org" } } } },
+  route: {
+    data: { org: { capability: "org.get", input: { id: { $param: "org" } } } },
+    // A layout's head reads the layout's own keys, not the page's.
+    head: (props: { readonly data: { readonly org?: DataRead<string> } }) => ({ title: `${props.data.org?.data() ?? "-"} [${keys(props.data)}]` }),
+  },
 };
 
 const machines: RouteModule = {
@@ -88,7 +92,7 @@ const machines: RouteModule = {
         return `${props.data.list.data() ?? props.data.list.status()} [${keys(props.data)}]`;
       },
     }),
-  data: { list: { capability: "machine.list", input: { org: { $param: "org" }, page: { $search: "page" } } } },
+  route: { data: { list: { capability: "machine.list", input: { org: { $param: "org" }, page: { $search: "page" } } } } },
 };
 
 const settings: RouteModule = {
@@ -158,6 +162,7 @@ describe("layout data", () => {
     expect(app.heading()).toBe("org o1 #1");
     expect(app.layoutKeys()).toBe("org");
     expect(app.page()).toBe("o1 page 1 [list]");
+    expect(document.title).toBe("org o1 #1 [org]");
     app.dispose();
   });
 
@@ -238,7 +243,7 @@ describe("not-found", () => {
             return [el("h1", { get children() { return props.data.site.data() ?? props.data.site.status(); } }), props.children];
           },
         }),
-      data: { site: { capability: "site.info", input: {} } },
+      route: { data: { site: { capability: "site.info", input: {} } } },
     };
     const table: readonly ClientRoute[] = [
       { id: "/", path: "/", layouts: [site], page: { default: () => el("p", { children: "home" }) } },
@@ -265,7 +270,7 @@ describe("not-found", () => {
   });
 });
 
-describe("search() params", () => {
+describe("query() params", () => {
   it("loads the data again when a param it reads changes, and only then", async () => {
     const app = mount("/orgs/o1/machines?page=1&status=on");
     await settle();

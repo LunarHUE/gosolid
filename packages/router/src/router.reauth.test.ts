@@ -6,7 +6,7 @@
 import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, flush, merge, type Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cap, defineData, param, type DataRead } from "./index.js";
+import { cap, defineRoute, param, type DataRead } from "./index.js";
 import {
   createMemoryHistory,
   createSharedDataCache,
@@ -58,7 +58,7 @@ const routes: readonly ClientRoute[] = [
   {
     id: "/machines/[id]",
     path: "/machines/{id}",
-    page: { default: MachinePage, data: defineData({ summary: cap("machine.get", { id: param("id") }) }) },
+    page: { default: MachinePage, route: defineRoute({ data: { summary: cap("machine.get", { id: param("id") }) } }) },
   },
 ];
 

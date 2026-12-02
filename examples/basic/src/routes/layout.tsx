@@ -1,11 +1,13 @@
-import { defineMeta } from "@lunarhue/solidgo";
+import { defineRoute } from "@lunarhue/solidgo";
 import { Link } from "@lunarhue/solidgo/router";
 import { Show } from "solid-js";
 import type { LayoutProps } from "./$types";
 
-// Every page runs Go's auth middleware. Here it only looks the viewer up;
-// the (authed) group asks for more.
-export const meta = defineMeta({ auth: { session: "optional" } });
+export const route = defineRoute({
+  // Every page runs Go's auth middleware. Here it only looks the viewer up;
+  // the (authed) group asks for more.
+  meta: { auth: { session: "optional" } },
+});
 
 export default function RootLayout(props: LayoutProps) {
   return (

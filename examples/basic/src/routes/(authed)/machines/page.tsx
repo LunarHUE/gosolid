@@ -1,19 +1,19 @@
-import { cap, defineData } from "@lunarhue/solidgo";
+import { cap, defineRoute } from "@lunarhue/solidgo";
 import { Link, useSearchParam } from "@lunarhue/solidgo/router";
 import { For } from "solid-js";
 import * as v from "valibot";
 import type { PageProps } from "./$types";
 
-export const data = defineData({
-  machines: cap("machine.list", {}),
+export const route = defineRoute({
+  // The route's own query: which machines to list. A bad value reads as "all".
+  search: v.object({
+    status: v.optional(v.picklist(["all", "online", "offline"]), "all"),
+  }),
+  data: {
+    machines: cap("machine.list", {}),
+  },
+  head: { title: "Machines" },
 });
-
-// The route's own query: which machines to list. A bad value reads as "all".
-export const search = v.object({
-  status: v.optional(v.picklist(["all", "online", "offline"]), "all"),
-});
-
-export const head = () => ({ title: "Machines" });
 
 // A filter only this component reads, kept in ?q= without a route export.
 function useNameFilter() {

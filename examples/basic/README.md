@@ -28,10 +28,10 @@ Sign in as `ada`, an admin, or `bob`, who isn't.
 | `main.go` | `//go:embed all:dist` passed to `WithDist`, the QuickJS runtime factory, `SOLIDGO_DEV`, the logger, and the login form's handler mounted next to the app. |
 | `app.go` | The `auth` middleware and the loaders. `solidgo gen` reads it to write `src/capabilities.gen.ts`. |
 | `src/routes/layout.tsx` | Runs `auth` with `session: "optional"` for every page, so the header knows who is signed in. |
-| `src/routes/(public)/` | `/` with a fast loader and a `head` export, and `/login`. |
+| `src/routes/(public)/` | `/` with a fast loader and a `head` that reads it, and `/login`. |
 | `src/routes/(authed)/layout.tsx` | `session: "required"`: a cold load without a session gets a 302 to `/login`, an SPA navigation a redirect frame. |
 | `src/routes/(authed)/admin/page.tsx` | `session: "admin"`: bob gets 403, as a response on a cold load and as a status frame on an SPA navigation. |
-| `src/routes/(authed)/machines/page.tsx` | A Valibot `search` schema for `?status=` and a `useSearchParam("q")` filter. |
+| `src/routes/(authed)/machines/page.tsx` | A Valibot `route.search` schema for `?status=` and a `useSearchParam("q")` filter. |
 | `src/routes/(authed)/machines/[id]/page.tsx` | A fast loader the shell waits for and a slow one inside `<Loading>`, which streams after the shell. |
 | `src/routes/(authed)/settings/page.tsx` | `guardLeave` while the form has unsaved changes. |
 | `src/routes/not-found.tsx` | The page Go answers 404 with when no route matches. |

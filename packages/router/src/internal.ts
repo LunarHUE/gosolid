@@ -1,22 +1,22 @@
 // Pieces the router, the server entry and the client entry share. Not part
 // of any published entry.
-import type { DataDescriptor, JsonValue, ParamRef, SearchRef } from "./index.js";
+import type { DataDescriptor, JsonValue, ParamRef, QueryRef } from "./index.js";
 import { formatQuery, parseQuery } from "./query.js";
 
 /** The `<meta name>` the server writes its build ID into, for the client's `/_data` skew check. */
 export const BUILD_ID_META = "solidgo-build-id";
 
-/** A route's or layout's `data` export. */
+/** A route's or layout's `route.data`. */
 export type Descriptors = { readonly [key: string]: DataDescriptor };
 
 type InputValue = DataDescriptor["input"][string];
 
 const isParamRef = (value: InputValue): value is ParamRef => typeof value === "object" && value !== null && "$param" in value;
-const isSearchRef = (value: InputValue): value is SearchRef => typeof value === "object" && value !== null && "$search" in value;
+const isQueryRef = (value: InputValue): value is QueryRef => typeof value === "object" && value !== null && "$search" in value;
 
 /**
  * A capability's input with each `param()` replaced by the matched param and
- * each `search()` by the first value of that query param in `search`, or
+ * each `query()` by the first value of that query param in `search`, or
  * `""` without one, as Go binds them.
  */
 export function resolveInput(descriptor: DataDescriptor, params: { readonly [name: string]: string }, search = ""): JsonValue {
@@ -24,7 +24,7 @@ export function resolveInput(descriptor: DataDescriptor, params: { readonly [nam
   const input: Record<string, JsonValue> = {};
   for (const [key, value] of Object.entries(descriptor.input)) {
     if (isParamRef(value)) input[key] = params[value.$param] ?? "";
-    else if (isSearchRef(value)) input[key] = query.find(([name]) => name === value.$search)?.[1] ?? "";
+    else if (isQueryRef(value)) input[key] = query.find(([name]) => name === value.$search)?.[1] ?? "";
     else input[key] = value;
   }
   return input;
@@ -50,7 +50,7 @@ export function routeData(page: Descriptors | undefined, layouts: readonly (Desc
 export function dataSearch(data: Descriptors, search: string): string {
   const names = new Set<string>();
   for (const descriptor of Object.values(data)) {
-    for (const value of Object.values(descriptor.input)) if (isSearchRef(value)) names.add(value.$search);
+    for (const value of Object.values(descriptor.input)) if (isQueryRef(value)) names.add(value.$search);
   }
   if (names.size === 0) return "";
   const pairs = parseQuery(search).filter(([name]) => names.has(name));

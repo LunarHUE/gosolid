@@ -1,17 +1,17 @@
-import { defineData, defineMeta, param } from "@lunarhue/solidgo";
+import { defineRoute, param } from "@lunarhue/solidgo";
 import { Show } from "solid-js";
 import { gql, useQuery } from "../../../graphql.ts";
 import { PeekLink } from "../../../peek-link.tsx";
 import { AlertQuery } from "../../../queries.ts";
 import type { PageProps } from "./$types";
 
-export const meta = defineMeta({ peek: { width: "sm", title: "Alert" } });
-
-export const data = defineData({
-  alert: gql(AlertQuery, { id: param("id") }),
+export const route = defineRoute({
+  meta: { peek: { width: "sm", title: "Alert" } },
+  data: {
+    alert: gql(AlertQuery, { id: param("id") }),
+  },
+  head: ({ params }) => ({ title: `Alert ${params.id}` }),
 });
-
-export const head = (props: PageProps) => ({ title: `Alert ${props.params.id}` });
 
 export default function AlertPage(props: PageProps) {
   const result = useQuery(AlertQuery, props.data.alert);

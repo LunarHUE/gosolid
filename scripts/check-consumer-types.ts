@@ -33,10 +33,10 @@ import {
   cap,
   clientOnly,
   defineClientCapability,
-  defineData,
-  defineMeta,
+  defineRoute,
   href,
   param,
+  query,
   type DataRead,
   type DataStreamFrame,
   type InferContext,
@@ -89,12 +89,18 @@ declare module "@lunarhue/solidgo" {
   }
 }
 
-export const meta = defineMeta({ auth: { session: "required" }, peek: { surface: "peek" } });
-export const data = defineData({ summary: cap("machine.get", { id: param("id") }) });
-export const search = v.object({ tab: v.optional(v.picklist(["overview", "logs"]), "overview") });
+export const route = defineRoute({
+  meta: { auth: { session: "required" }, peek: { surface: "peek" } },
+  search: v.object({ tab: v.optional(v.picklist(["overview", "logs"]), "overview") }),
+  data: { summary: cap("machine.get", { id: param("id") }), byTab: cap("machine.get", { id: query("tab") }) },
+  head: ({ data, search, context }) => ({
+    title: \`\${data.summary.data()?.hostname ?? "Machine"} \${search().tab} \${context.auth.viewer.email}\`,
+    meta: [{ name: "description", content: "A machine" }, { property: "og:type", content: "website" }],
+  }),
+});
 
-export type PageData = InferData<{ data: typeof data }>;
-export type PageSearch = InferSearch<{ search: typeof search }>;
+export type PageData = InferData<{ route: typeof route }>;
+export type PageSearch = InferSearch<{ route: typeof route }>;
 export const hostname = (read: DataRead<Machine>) => read.data()?.hostname;
 export const done: DataStreamFrame = { type: "done" };
 export const manifest: RouteManifest = { version: 1, routes: [] };
@@ -102,7 +108,7 @@ export const client = createDataClient({ buildId: "b1", fetch: globalThis.fetch 
 export const summary = client.createDataRead<Machine>("summary");
 export const isStreamError = (error: unknown) => error instanceof DataStreamError;
 export const page = () => withChunkSkewFallback(() => import("./index.js"), "/machines/m1");
-export type PageContext = InferContext<[{ meta: typeof meta }]>;
+export type PageContext = InferContext<[{ route: typeof route }]>;
 export const url = href("/machines/[id]", { params: { id: "m1" }, search: { tab: "logs" } });
 export const Widget = (props: { readonly label: string }): JSX.Element => props.label;
 export const LazyWidget = clientOnly(() => Promise.resolve({ default: Widget }));

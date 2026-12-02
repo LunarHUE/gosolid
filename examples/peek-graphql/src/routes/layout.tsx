@@ -1,7 +1,10 @@
+import { defineRoute } from "@lunarhue/solidgo";
 import { Link } from "@lunarhue/solidgo/router";
 import type { LayoutProps } from "./$types";
 
-export const head = () => ({ titleTemplate: "%s | peek-graphql" });
+export const route = defineRoute({
+  head: { titleTemplate: "%s | peek-graphql" },
+});
 
 // Wraps the page view only: peeks render with skipLayout, inside their drawer.
 export default function RootLayout(props: LayoutProps) {

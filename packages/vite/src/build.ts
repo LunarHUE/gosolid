@@ -191,10 +191,10 @@ const routeModules = (scanned: ScannedRoutes): string[] => [
   ...new Set(scanned.routes.flatMap((route) => [...route.layouts, ...(route.clientOnly === true ? [] : [route.module])])),
 ];
 
-const exportsOf = (module: Record<string, unknown>): RouteModuleExports => ({ meta: module.meta, data: module.data });
+const exportsOf = (module: Record<string, unknown>): RouteModuleExports => ({ route: module.route, meta: module.meta, data: module.data });
 
 /**
- * Builds routes.json, reading each route module's `meta` and `data` through
+ * Builds routes.json, reading each route module's `route.meta` and `route.data` through
  * the server's `ssr` environment, so the modules go through the app's own
  * plugins.
  */

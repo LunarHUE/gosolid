@@ -1,17 +1,18 @@
-import { cap, defineData, param } from "@lunarhue/solidgo";
+import { cap, defineRoute, param } from "@lunarhue/solidgo";
 import { Link } from "@lunarhue/solidgo/router";
 import { For, Loading, Show } from "solid-js";
 import { LocalTime } from "../../../components/local-time";
 import { StatusBadge } from "../../../components/status-badge";
 import type { PageProps } from "./$types";
 
-export const data = defineData({
-  item: cap("item.get", { id: param("id") }),
-  // Most of a second: the shell streams without waiting for it.
-  activity: cap("item.activity", { id: param("id") }),
+export const route = defineRoute({
+  data: {
+    item: cap("item.get", { id: param("id") }),
+    // Most of a second: the shell streams without waiting for it.
+    activity: cap("item.activity", { id: param("id") }),
+  },
+  head: ({ data }) => ({ title: data.item.data()?.name ?? "Project" }),
 });
-
-export const head = (props: PageProps) => ({ title: props.data.item.data()?.name ?? "Project" });
 
 export default function ItemPage(props: PageProps) {
   // An unknown id fails item.get with not_found. Throwing it hands the page

@@ -86,9 +86,9 @@ The plugin writes these, and rewrites a file only when its content changes, so `
 | `.solidgo/types/<folder>/$types.d.ts`  | `PageProps`, `LayoutProps`, `NotFoundProps` or `ErrorProps` for the files in that folder of `src/routes`. |
 | `.solidgo/context.gen.d.ts`            | `InferContext`, re-exported from `@lunarhue/solidgo`, which the `$types` files use.                    |
 
-A page's `data` holds reads of its own `data` export's keys, and a layout's `data` those of its own: `LayoutProps["data"]` is `InferData<typeof Layout>`. In `routes.json` a layout's keys sit in the data of every route under it as `$layout[i].key`, `i` being the layout's index in `layouts`, so they never collide with the page's keys or another layout's. Keys starting with `$` are otherwise reserved, and the build fails on one.
+A page's `data` holds reads of the keys in its own `route.data`, and a layout's `data` those of its own: `LayoutProps["data"]` is `InferData<typeof Layout>`. In `routes.json` a layout's keys sit in the data of every route under it as `$layout[i].key`, `i` being the layout's index in `layouts`, so they never collide with the page's keys or another layout's. Keys starting with `$` are otherwise reserved, and the build fails on one.
 
-A page's `context` has one key per middleware named in the `meta` of the page or any layout above it, typed from `ServerMiddleware`. A page with no `auth` layout above it has no `props.context.auth`, and reading it is a compile error. When a route goes away, its `$types.d.ts` goes too.
+A page's `context` has one key per middleware named in the `route.meta` of the page or any layout above it, typed from `ServerMiddleware`. A page with no `auth` layout above it has no `props.context.auth`, and reading it is a compile error. When a route goes away, its `$types.d.ts` goes too.
 
 Point `tsconfig.json` at them. `rootDirs` lets `./$types` in a route file resolve to the generated file. tsc skips dot-folders when it expands `include`, so name the registry file:
 
@@ -121,7 +121,7 @@ writeFileSync("dist/routes.json", serializeRouteManifest(manifest));
 
 `generateRouteTypes(scanned, options)` returns the route type files as `{ path, content }` without writing anything, and `writeRouteTypes(root, scanned, options)` writes them the way the plugin does.
 
-The second argument of `buildRouteManifest` returns a page's or layout's `meta` and `data` exports. A route's `meta` merges its layouts' `meta`, outermost first, then its own.
+The second argument of `buildRouteManifest` returns a page's or layout's exports, and it reads `route.meta` and `route.data` from them. A route's `meta` merges its layouts' `meta`, outermost first, then its own. A module that still exports `meta` or `data` on its own fails the build with a pointer to `defineRoute`.
 
 ## Builds
 
@@ -133,7 +133,7 @@ With a server entry, `vite build` builds the client first and then the server bu
 | `dist/ssr.js`         | One IIFE with every dependency inlined, ES2023, for quickjs-ng. It sets `globalThis.__render`. |
 | `dist/routes.json`    | The route table Go embeds, with each route's merged `meta` and its `data` descriptors.        |
 
-The server bundle resolves packages with the `worker` condition, which is where Solid keeps its server build. QuickJS has no Node APIs, so an import of a Node built-in such as `node:fs` fails the build. To read `meta` and `data`, the build runs each route module once in a short-lived Vite dev server.
+The server bundle resolves packages with the `worker` condition, which is where Solid keeps its server build. QuickJS has no Node APIs, so an import of a Node built-in such as `node:fs` fails the build. To read `route.meta` and `route.data`, the build runs each route module once in a short-lived Vite dev server.
 
 ## Client and server modules
 

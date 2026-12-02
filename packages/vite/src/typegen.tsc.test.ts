@@ -48,10 +48,17 @@ import type { LayoutProps } from "./$types";
 export default (props: LayoutProps) => props.children;
 `,
   "src/routes/(authed)/layout.ts": `
-import { cap, defineData, defineMeta, search } from "@lunarhue/solidgo";
+import { cap, defineRoute, query } from "@lunarhue/solidgo";
 import type { LayoutProps } from "./$types";
-export const meta = defineMeta({ auth: { session: "required" } });
-export const data = defineData({ orgs: cap("org.list", { tab: search("tab") }) });
+export const route = defineRoute({
+  meta: { auth: { session: "required" } },
+  data: { orgs: cap("org.list", { tab: query("tab") }) },
+  head: ({ data, context }) => {
+    // @ts-expect-error the head reads the layout's own keys, not the page's
+    void data.summary;
+    return { title: data.orgs.data()?.[0]?.name ?? context.auth.viewer.email };
+  },
+});
 export default (props: LayoutProps) => {
   const names: string[] | undefined = props.data.orgs.data()?.map((org) => org.name);
   // @ts-expect-error the page's keys belong to the page
@@ -60,9 +67,12 @@ export default (props: LayoutProps) => {
 };
 `,
   "src/routes/(authed)/machines/page.ts": `
-import { cap, defineData, search } from "@lunarhue/solidgo";
+import { cap, defineRoute, query } from "@lunarhue/solidgo";
 import type { PageProps } from "./$types";
-export const data = defineData({ list: cap("machine.list", { q: search("q"), page: search("page"), limit: 20 }) });
+export const route = defineRoute({
+  data: { list: cap("machine.list", { q: query("q"), page: query("page"), limit: 20 }) },
+  head: { title: "Machines", meta: [{ name: "description", content: "Every machine" }] },
+});
 export default (props: PageProps) => {
   const hostnames: string[] | undefined = props.data.list.data()?.map((machine) => machine.hostname);
   // @ts-expect-error the layout's keys belong to the layout
@@ -71,16 +81,26 @@ export default (props: PageProps) => {
 };
 `,
   "src/routes/(authed)/machines/bad.ts": `
-import { cap, search } from "@lunarhue/solidgo";
-// @ts-expect-error limit is a number, so a search param can't fill it
-export const bad = cap("machine.list", { q: "x", limit: search("limit") });
+import { cap, defineRoute, query } from "@lunarhue/solidgo";
+// @ts-expect-error limit is a number, so a query param can't fill it
+export const bad = cap("machine.list", { q: "x", limit: query("limit") });
+// @ts-expect-error a meta tag with a name needs content
+export const noContent = defineRoute({ head: { meta: [{ name: "description" }] } });
+// @ts-expect-error not a session rule
+export const badRule = defineRoute({ meta: { auth: { session: "sometimes" } } });
 `,
   "src/routes/(authed)/machines/[id]/page.ts": `
 import * as v from "valibot";
-import { cap, defineData, param } from "@lunarhue/solidgo";
+import { cap, defineRoute, param } from "@lunarhue/solidgo";
 import type { PageProps } from "./$types";
-export const data = defineData({ summary: cap("machine.get", { id: param("id") }) });
-export const search = v.object({ tab: v.optional(v.picklist(["overview", "logs"]), "overview") });
+export const route = defineRoute({
+  data: { summary: cap("machine.get", { id: param("id") }) },
+  search: v.object({ tab: v.optional(v.picklist(["overview", "logs"]), "overview") }),
+  head: ({ data, search }) => {
+    const tab: "overview" | "logs" = search().tab;
+    return { title: \`\${data.summary.data()?.hostname ?? "Machine"} \${tab}\` };
+  },
+});
 export default (props: PageProps) => {
   const email: string = props.context.auth.viewer.email;
   const id: string = props.params.id;
@@ -127,10 +147,10 @@ export default (props: PageProps) => {
 };
 `,
   "src/routes/(public)/layout.ts": `
-import { defineMeta } from "@lunarhue/solidgo";
+import { defineRoute } from "@lunarhue/solidgo";
 import type { Viewer } from "../../../registries";
 import type { LayoutProps } from "./$types";
-export const meta = defineMeta({ auth: { session: "optional" } });
+export const route = defineRoute({ meta: { auth: { session: "optional" } } });
 export default (props: LayoutProps) => {
   const viewer: Viewer | null = props.context.auth.viewer;
   // @ts-expect-error the optional rule leaves the viewer nullable
@@ -139,10 +159,10 @@ export default (props: LayoutProps) => {
 };
 `,
   "src/routes/(public)/account/page.ts": `
-import { defineMeta } from "@lunarhue/solidgo";
+import { defineRoute } from "@lunarhue/solidgo";
 import type { PageProps } from "./$types";
 // The page's rule wins over its layout's.
-export const meta = defineMeta({ auth: { session: "required" } });
+export const route = defineRoute({ meta: { auth: { session: "required" } } });
 export default (props: PageProps) => {
   const email: string = props.context.auth.viewer.email;
   return email;

@@ -1,14 +1,15 @@
-import { cap, defineData } from "@lunarhue/solidgo";
+import { cap, defineRoute } from "@lunarhue/solidgo";
 import { Link } from "@lunarhue/solidgo/router";
 import type { PageProps } from "./$types";
 
-export const data = defineData({
-  site: cap("site.info", {}),
-});
-
-export const head = (props: PageProps) => ({
-  title: props.data.site.data()?.name ?? "SolidGo basic",
-  meta: [{ name: "description", content: "The smallest SolidGo app." }],
+export const route = defineRoute({
+  data: {
+    site: cap("site.info", {}),
+  },
+  head: ({ data }) => ({
+    title: data.site.data()?.name ?? "SolidGo basic",
+    meta: [{ name: "description", content: "The smallest SolidGo app." }],
+  }),
 });
 
 export default function HomePage(props: PageProps) {

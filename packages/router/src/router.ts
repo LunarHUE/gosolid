@@ -30,9 +30,9 @@ import { createSharedDataCache, type DataCacheEntry, type SharedDataCache } from
 import { getClientCapability } from "./capabilities.js";
 import type { DataLoadResult } from "./data-client.js";
 import type { HistoryLocation, RouterHistory } from "./history.js";
-import { applyHead, headTags, mergeHeads, type HeadDescriptor } from "./head.js";
+import { applyHead, headTags, mergeHeads } from "./head.js";
 import { appendSearch, buildHref, type HrefArgs, type HrefOptions, type RouteId, type UntypedHrefOptions } from "./href.js";
-import type { DataDescriptor, DataRead, JsonValue, StandardSchemaV1 } from "./index.js";
+import type { DataDescriptor, DataRead, HeadDescriptor, JsonValue, StandardSchemaV1 } from "./index.js";
 import { dataSearch, layoutData, layoutKey, resolveInput, routeData, type Descriptors, type LayoutData } from "./internal.js";
 import { matchRoutes, notFoundRoute } from "./match.js";
 import { formatQuery, parseQuery, resolvePath } from "./query.js";
@@ -63,29 +63,39 @@ export {
   type SharedDataCache,
   type SharedDataCacheOptions,
 } from "./cache.js";
-export { MANAGED_ATTR, type HeadDescriptor, type HeadLink, type HeadMeta } from "./head.js";
+export { MANAGED_ATTR } from "./head.js";
+export type { HeadDescriptor, HeadLink, HeadMeta } from "./index.js";
 export { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type MatchableRoute } from "./match.js";
 
 // ---------------------------------------------------------------------------
 // Route definitions.
 // ---------------------------------------------------------------------------
 
+/** A page's or layout's `route`, as the router reads it. `defineRoute` returns one. */
+export interface RouteConfig {
+  /** Middleware rules. Only Go and the Vite plugin read them. */
+  readonly meta?: unknown;
+  /**
+   * The keys a page gets reads of as `data`. A layout gets reads of its own
+   * keys, apart from the page's.
+   */
+  readonly data?: { readonly [key: string]: DataDescriptor };
+  /** The page's query schema. A layout's is not read. */
+  readonly search?: StandardSchemaV1;
+  /**
+   * Title, `titleTemplate`, `<meta>` and `<link>` tags, or a function of the
+   * level's params, search, data and context that returns them. Layouts and
+   * page merge, outermost first.
+   */
+  readonly head?: HeadDescriptor | ((args: never) => HeadDescriptor);
+}
+
 /** What a route's page or layout file exports, as the router reads it. */
 export interface RouteModule {
   /** The page or layout component. */
   readonly default: (props: never) => JSX.Element;
-  /**
-   * The `data` export. A page gets reads of its keys as `data`, and so does a
-   * layout of its own, apart from the page's.
-   */
-  readonly data?: { readonly [key: string]: DataDescriptor };
-  /** The page's `search` schema. */
-  readonly search?: StandardSchemaV1;
-  /**
-   * The `head` export: title, `titleTemplate`, `<meta>` and `<link>` tags, from
-   * the same props as the page. Layouts and page merge, outermost first.
-   */
-  readonly head?: (props: never) => HeadDescriptor;
+  /** The `route` export. */
+  readonly route?: RouteConfig;
 }
 
 /** A module, or a function that imports it on first use. */
@@ -113,7 +123,7 @@ export interface ClientRoute {
    * level for every error module. Where two share a level, the nearest wins.
    */
   readonly errorLevels?: readonly number[];
-  /** The page's data keys. Defaults to the page module's `data` export. */
+  /** The page's data keys. Defaults to the page module's `route.data`. */
   readonly data?: { readonly [key: string]: DataDescriptor };
 }
 
@@ -336,8 +346,8 @@ function plan(
   search: string,
 ): DataPlan {
   if (!modules.every(isModule)) return { path: pathname + search };
-  const layouts = modules.slice(0, -1).map((module) => module.data);
-  const data = routeData(route.data ?? modules.at(-1)?.data, layouts);
+  const layouts = modules.slice(0, -1).map((module) => module.route?.data);
+  const data = routeData(route.data ?? modules.at(-1)?.route?.data, layouts);
   return { path: pathname + dataSearch(data, search), layouts: layoutData(layouts, params, search) };
 }
 
@@ -419,7 +429,7 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
       const loaded = await Promise.all(loading.map(async (module) => module));
       if (entry === undefined) return;
       // Capability caches warm with the preloaded values, as they do for a view.
-      const data = routeData(found.route.data ?? loaded.at(-1)?.data, loaded.slice(0, -1).map((module) => module.data));
+      const data = routeData(found.route.data ?? loaded.at(-1)?.route?.data, loaded.slice(0, -1).map((module) => module.route?.data));
       const stop = hydrateEntry(entry, data, found.params, search);
       if (stop === undefined) return;
       if (entry.result === undefined) stop();
@@ -501,7 +511,7 @@ export interface RouterViewProps {
   /** Leave the route's layouts out: all of them for true, or the outermost n for a number. */
   readonly skipLayout?: boolean | number;
   /**
-   * Whether the page's `head` export sets the document's title and `<meta>`.
+   * Whether the page's `route.head` sets the document's title and `<meta>`.
    * Defaults to true without `skipLayout`, so a peek leaves the page's head alone.
    */
   readonly head?: boolean;
@@ -659,7 +669,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
 
   // Every key of the view's route, its layouts' as `$layout[i].key`.
   const descriptors = (state: ViewState): Descriptors =>
-    routeData(state.route?.data ?? state.page?.data, state.layouts.map((layout) => layout.data));
+    routeData(state.route?.data ?? state.page?.route?.data, state.layouts.map((layout) => layout.route?.data));
 
   const hydrateFrom = (state: ViewState): (() => void) | undefined =>
     state.entry === undefined ? undefined : hydrateEntry(state.entry, descriptors(state), state.params, state.location.search);
@@ -860,7 +870,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     return [...layouts.slice(skip), page];
   });
 
-  const search = createMemo(() => parseSearch(state().page?.search, state().location.search));
+  const search = createMemo(() => parseSearch(state().page?.route?.search, state().location.search));
 
   // The reads of one level's keys: the page's, or the layout's at `level`.
   const reads = (now: ViewState, data: Descriptors | undefined, at?: number): Record<string, DataRead<unknown>> => {
@@ -879,8 +889,12 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   // One memo for every level, so the owner tree matches between server and client.
   const data = createMemo(() => {
     const now = state();
-    return { page: reads(now, now.route?.data ?? now.page?.data), layouts: now.layouts.map((layout, at) => reads(now, layout.data, at)) };
+    return { page: reads(now, now.route?.data ?? now.page?.route?.data), layouts: now.layouts.map((layout, at) => reads(now, layout.route?.data, at)) };
   });
+
+  // A layout reads its own keys; the page, and a status in its place, the page's.
+  const levelData = (at: number): Record<string, DataRead<unknown>> | undefined =>
+    at < state().layouts.length ? data().layouts[at] : data().page;
 
   // What the page and its `head` get. `search` is an accessor.
   const pageProps = {
@@ -901,9 +915,12 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     const head = createMemo((): HeadDescriptor | undefined | null => {
       const now = state();
       if (now.status === "loading") return null;
-      // The props type is the route's own; the router builds them for any route.
-      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-      const heads = modules().map((module) => module.head?.(pageProps as never));
+      const heads = modules().map((module, i) => {
+        const own = module.route?.head;
+        // The args type is the route's own; the router builds them for any route.
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+        return typeof own === "function" ? own({ ...pageProps, data: levelData(skipped() + i) } as never) : own;
+      });
       const code = now.httpStatus;
       if (code !== undefined) heads.push({ title: String(code) });
       return mergeHeads(heads);
@@ -956,10 +973,8 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         get component() {
           return components()[index];
         },
-        // A layout reads its own keys; the page, and a status in its place, the page's.
         get data() {
-          const at = skipped() + index;
-          return at < state().layouts.length ? data().layouts[at] : data().page;
+          return levelData(skipped() + index);
         },
         get children() {
           return index + 1 < components().length ? level(index + 1) : undefined;

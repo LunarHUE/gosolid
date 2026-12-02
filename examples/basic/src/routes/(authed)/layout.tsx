@@ -1,9 +1,11 @@
-import { defineMeta } from "@lunarhue/solidgo";
+import { defineRoute } from "@lunarhue/solidgo";
 import type { LayoutProps } from "./$types";
 
-// Every route in this group needs a session: without one, a cold load gets
-// a 302 and an SPA navigation a redirect frame, both to /login.
-export const meta = defineMeta({ auth: { session: "required" } });
+export const route = defineRoute({
+  // Every route in this group needs a session: without one, a cold load gets
+  // a 302 and an SPA navigation a redirect frame, both to /login.
+  meta: { auth: { session: "required" } },
+});
 
 export default function AuthedLayout(props: LayoutProps) {
   // Non-null here: the "required" rule narrows the viewer's type.
