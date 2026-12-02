@@ -4,11 +4,11 @@ import (
 	"context"
 	"os"
 
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 func main() {
-	app, _ := solidgo.New()
+	app, _ := gosolid.New()
 	name := os.Getenv("NAME")
-	app.Handle(name, solidgo.NewLoaderNoInput(func(context.Context) (int, error) { return 0, nil }))
+	app.Handle(name, gosolid.NewLoaderNoInput(func(context.Context) (int, error) { return 0, nil }))
 }

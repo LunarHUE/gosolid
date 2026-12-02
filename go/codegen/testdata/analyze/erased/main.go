@@ -3,13 +3,13 @@ package main
 import (
 	"context"
 
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 func main() {
-	app, _ := solidgo.New()
-	var e solidgo.Endpoint = solidgo.NewLoaderNoInput(func(context.Context) (int, error) { return 0, nil })
+	app, _ := gosolid.New()
+	var e gosolid.Endpoint = gosolid.NewLoaderNoInput(func(context.Context) (int, error) { return 0, nil })
 	app.Handle("count", e)
-	app.Handle("count", solidgo.NewLoaderNoInput(func(context.Context) (int, error) { return 0, nil }))
-	app.Handle("count", solidgo.NewLoaderNoInput(func(context.Context) (int, error) { return 0, nil }))
+	app.Handle("count", gosolid.NewLoaderNoInput(func(context.Context) (int, error) { return 0, nil }))
+	app.Handle("count", gosolid.NewLoaderNoInput(func(context.Context) (int, error) { return 0, nil }))
 }

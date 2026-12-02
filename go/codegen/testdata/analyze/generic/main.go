@@ -3,18 +3,18 @@ package main
 import (
 	"context"
 
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
-func register[T any](app *solidgo.App) {
-	app.Handle("value", solidgo.NewLoaderNoInput(func(context.Context) (T, error) {
+func register[T any](app *gosolid.App) {
+	app.Handle("value", gosolid.NewLoaderNoInput(func(context.Context) (T, error) {
 		var v T
 		return v, nil
 	}))
 }
 
 func main() {
-	app, _ := solidgo.New()
+	app, _ := gosolid.New()
 	register[int](app)
-	app.Handle("events", solidgo.NewLoaderNoInput(func(context.Context) (chan int, error) { return nil, nil }))
+	app.Handle("events", gosolid.NewLoaderNoInput(func(context.Context) (chan int, error) { return nil, nil }))
 }

@@ -4,8 +4,8 @@
 //
 // Functions that return int return 0 (or a count) on success and -1 on
 // failure. On failure *err holds a malloc'd message the caller frees.
-#ifndef SOLIDGO_QJS_BRIDGE_H
-#define SOLIDGO_QJS_BRIDGE_H
+#ifndef GOSOLID_QJS_BRIDGE_H
+#define GOSOLID_QJS_BRIDGE_H
 
 #include <stddef.h>
 #include <stdint.h>

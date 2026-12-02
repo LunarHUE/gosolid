@@ -15,7 +15,7 @@ import (
 
 	// Links the quickjs-ng amalgamation. It's a separate package so the
 	// build cache keeps its object file when only this package changes.
-	_ "github.com/lunarhue/solidgo/go/engine/quickjs/clib"
+	_ "github.com/lunarhue/gosolid/go/engine/quickjs/clib"
 )
 
 // engineConfig holds the per-engine C-level ceilings. Zero fields take

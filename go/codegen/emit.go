@@ -17,8 +17,8 @@ import (
 // The top-level interfaces the module augmentation extends. Go types
 // can't take these names.
 const (
-	capabilitiesIdent = "SolidgoCapabilities"
-	middlewareIdent   = "SolidgoMiddleware"
+	capabilitiesIdent = "GosolidCapabilities"
+	middlewareIdent   = "GosolidMiddleware"
 )
 
 // emptyInterfaceLint silences oxlint on the interfaces that are empty by
@@ -31,11 +31,11 @@ const emptyInterfaceLint = "// oxlint-disable-next-line typescript/no-empty-inte
 // Every exported Go struct with fields becomes an exported interface with
 // its Go doc comment, named after the Go type. When two such types share a
 // name, the later one in (name, package path) order takes its package name
-// as a prefix, then a number. SolidgoCapabilities and SolidgoMiddleware
+// as a prefix, then a number. GosolidCapabilities and GosolidMiddleware
 // list the endpoints, and a module augmentation makes ServerCapabilities
-// and ServerMiddleware in @lunarhue/solidgo extend them. The augmentation
+// and ServerMiddleware in @lunarhue/gosolid extend them. The augmentation
 // refers only to those two names, so a Go type whose name matches
-// something @lunarhue/solidgo exports can't shadow it.
+// something @lunarhue/gosolid exports can't shadow it.
 //
 // A middleware whose context has nonnull fields becomes a union with one
 // member per value of the rule field it narrows on, so InferContext can
@@ -69,7 +69,7 @@ func EmitSchema(s Schema) []byte {
 	}
 	b.WriteString("}\n\n")
 
-	b.WriteString(`declare module "@lunarhue/solidgo" {` + "\n")
+	b.WriteString(`declare module "@lunarhue/gosolid" {` + "\n")
 	b.WriteString("  " + emptyInterfaceLint)
 	b.WriteString("  interface ServerCapabilities extends " + capabilitiesIdent + " {}\n")
 	b.WriteString("  " + emptyInterfaceLint)

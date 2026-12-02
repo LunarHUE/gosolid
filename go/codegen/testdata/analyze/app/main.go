@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/lunarhue/solidgo/go/codegen/testdata/analyze/models"
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/go/codegen/testdata/analyze/models"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 // Base holds fields every record has.
@@ -52,14 +52,14 @@ type MachineInput struct {
 // AuthRule is what routes put under meta.auth.
 type AuthRule struct {
 	// Session says whether the route needs a signed-in viewer.
-	Session string `json:"session" solidgo:"enum=required|optional|admin"`
+	Session string `json:"session" gosolid:"enum=required|optional|admin"`
 }
 
 // AuthCtx is what the auth middleware hands to loaders.
 type AuthCtx struct {
-	Viewer *models.Viewer `json:"viewer" solidgo:"nonnull=session:required|admin"`
+	Viewer *models.Viewer `json:"viewer" gosolid:"nonnull=session:required|admin"`
 	// Roles are set for admins.
-	Roles []string `json:"roles,omitempty" solidgo:"nonnull=session:admin"`
+	Roles []string `json:"roles,omitempty" gosolid:"nonnull=session:admin"`
 }
 
 // TenantRule picks how a route resolves its tenant.
@@ -75,25 +75,25 @@ type TenantCtx struct {
 const graphqlName = "graphql"
 
 type server struct {
-	auth    *solidgo.Middleware[AuthRule, AuthCtx]
-	machine *solidgo.Loader[MachineInput, Machine]
+	auth    *gosolid.Middleware[AuthRule, AuthCtx]
+	machine *gosolid.Loader[MachineInput, Machine]
 }
 
 func newServer() *server {
 	return &server{
-		auth: solidgo.NewMiddleware(func(context.Context, *http.Request, AuthRule) (AuthCtx, error) {
+		auth: gosolid.NewMiddleware(func(context.Context, *http.Request, AuthRule) (AuthCtx, error) {
 			return AuthCtx{}, nil
 		}),
-		machine: solidgo.NewLoader(func(context.Context, MachineInput) (Machine, error) {
+		machine: gosolid.NewLoader(func(context.Context, MachineInput) (Machine, error) {
 			return Machine{internal: "x"}, nil
 		}),
 	}
 }
 
-func (s *server) register(app *solidgo.App) {
+func (s *server) register(app *gosolid.App) {
 	app.Handle("machine.get", s.machine)
-	app.Handle("fleet.ids", solidgo.NewLoaderNoInput(func(context.Context) ([]string, error) { return nil, nil }))
-	gql := solidgo.NewCapability(func(context.Context, struct {
+	app.Handle("fleet.ids", gosolid.NewLoaderNoInput(func(context.Context) ([]string, error) { return nil, nil }))
+	gql := gosolid.NewCapability(func(context.Context, struct {
 		// Query is the GraphQL document.
 		Query     string         `json:"query"`
 		Variables map[string]any `json:"variables,omitempty"`
@@ -102,13 +102,13 @@ func (s *server) register(app *solidgo.App) {
 	})
 	app.Handle(graphqlName, gql)
 	app.Use("auth", s.auth)
-	app.Use("tenant", solidgo.NewMiddleware(func(context.Context, *http.Request, TenantRule) (TenantCtx, error) {
+	app.Use("tenant", gosolid.NewMiddleware(func(context.Context, *http.Request, TenantRule) (TenantCtx, error) {
 		return TenantCtx{}, nil
 	}))
 }
 
 func main() {
-	app, err := solidgo.New()
+	app, err := gosolid.New()
 	if err != nil {
 		panic(err)
 	}

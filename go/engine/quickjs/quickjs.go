@@ -1,4 +1,4 @@
-// Package quickjs is the default [solidgo.Runtime]: it renders the Solid
+// Package quickjs is the default [gosolid.Runtime]: it renders the Solid
 // server bundle (dist/ssr.js) inside pooled quickjs-ng engines.
 //
 // Each engine runs prelude.js, then the bundle, which must define
@@ -7,7 +7,7 @@
 // loaders finish, fires timers, and streams every __hostWrite chunk to the
 // response, flushing after each one.
 //
-// The package needs cgo; package solidgo does not.
+// The package needs cgo; package gosolid does not.
 package quickjs
 
 import (
@@ -23,8 +23,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lunarhue/solidgo/go/engine/quickjs/clib"
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/go/engine/quickjs/clib"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 //go:embed prelude.js
@@ -86,18 +86,18 @@ type Runtime struct {
 	closed bool
 }
 
-var _ solidgo.Runtime = (*Runtime)(nil)
+var _ gosolid.Runtime = (*Runtime)(nil)
 
-// Factory returns a [solidgo.RuntimeFactory] that builds a Runtime from cfg
-// and the bundle the App hands it, for [solidgo.WithRuntimeFactory]:
+// Factory returns a [gosolid.RuntimeFactory] that builds a Runtime from cfg
+// and the bundle the App hands it, for [gosolid.WithRuntimeFactory]:
 //
-//	solidgo.WithRuntimeFactory(quickjs.Factory(quickjs.Config{}))
+//	gosolid.WithRuntimeFactory(quickjs.Factory(quickjs.Config{}))
 //
 // The factory ignores cfg.Bundle and cfg.Bytecode, since the App supplies
 // the bundle: the build's ssr.js, or the dev server's in dev mode. When
 // cfg.Logger is nil, JS console output goes to the App's logger.
-func Factory(cfg Config) solidgo.RuntimeFactory {
-	return func(rc solidgo.RuntimeConfig) (solidgo.Runtime, error) {
+func Factory(cfg Config) gosolid.RuntimeFactory {
+	return func(rc gosolid.RuntimeConfig) (gosolid.Runtime, error) {
 		c := cfg
 		c.Bundle = rc.Bundle
 		c.Bytecode = nil
@@ -208,7 +208,7 @@ func (r *Runtime) gate(ctx context.Context) func(string) bool {
 	}
 }
 
-// Render implements [solidgo.Runtime]. The goroutine stays on one OS
+// Render implements [gosolid.Runtime]. The goroutine stays on one OS
 // thread for the whole render, since QuickJS checks stack depth against
 // the thread's stack.
 //
@@ -220,7 +220,7 @@ func (r *Runtime) gate(ctx context.Context) func(string) bool {
 // clean __hostReset, and a heap under [Limits.HeapRecycleWatermarkBytes].
 // Any error, including ctx ending or a limit, destroys it, and the pool
 // makes a new one on demand.
-func (r *Runtime) Render(ctx context.Context, req solidgo.RenderRequest, loader solidgo.LoaderFunc, out io.Writer) error {
+func (r *Runtime) Render(ctx context.Context, req gosolid.RenderRequest, loader gosolid.LoaderFunc, out io.Writer) error {
 	if r.isClosed() {
 		return ErrClosed
 	}
@@ -312,7 +312,7 @@ func (r *Runtime) recycle(w *worker) (bool, error) {
 type renderArg struct {
 	URL      string                `json:"url"`
 	BuildID  string                `json:"buildId"`
-	Views    []solidgo.ViewRequest `json:"views"`
+	Views    []gosolid.ViewRequest `json:"views"`
 	Contexts []map[string]any      `json:"contexts,omitempty"`
 }
 
@@ -364,7 +364,7 @@ func (r *Runtime) discard(w *worker) {
 	r.slot <- struct{}{}
 }
 
-// Close implements [solidgo.Runtime]. It frees idle engines; engines in
+// Close implements [gosolid.Runtime]. It frees idle engines; engines in
 // use are freed when their render ends. It is safe to call more than once.
 func (r *Runtime) Close() error {
 	r.mu.Lock()

@@ -1,0 +1,268 @@
+package gosolid_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/lunarhue/gosolid/go/gosolid"
+)
+
+func TestLayoutDataKey(t *testing.T) {
+	if got := gosolid.LayoutDataKey(2, "orgs"); got != "$layout[2].orgs" {
+		t.Errorf("LayoutDataKey = %q", got)
+	}
+}
+
+func TestManifestLayoutDataAndSearchRefs(t *testing.T) {
+	entry := func(data string) string {
+		return `{"version":1,"routes":[{"id":"r","path":"/r","params":[],"module":"m","layouts":["a","b"],"meta":{},"data":` + data + `}]}`
+	}
+	for _, good := range []string{
+		`{"$layout[0].orgs":{"capability":"org.list"},"$layout[1].orgs":{"capability":"org.list"},"orgs":{"capability":"org.list"}}`,
+		`{"list":{"capability":"machine.list","input":{"page":{"$search":"page"},"q":{"$search":"q"}}}}`,
+		`{"$layout[1].n":{"capability":"n","input":{"tab":{"$search":"tab"}}}}`,
+	} {
+		if _, err := gosolid.ParseRouteManifest([]byte(entry(good))); err != nil {
+			t.Errorf("%s: %v", good, err)
+		}
+	}
+	for _, bad := range []string{
+		`{"$layout[2].orgs":{"capability":"org.list"}}`,
+		`{"$layout[01].orgs":{"capability":"org.list"}}`,
+		`{"$layout[-1].orgs":{"capability":"org.list"}}`,
+		`{"$layout[0].":{"capability":"org.list"}}`,
+		`{"$layout[0]orgs":{"capability":"org.list"}}`,
+		`{"$orgs":{"capability":"org.list"}}`,
+		`{"list":{"capability":"machine.list","input":{"page":{"$search":""}}}}`,
+		`{"list":{"capability":"machine.list","input":{"page":{"$search":3}}}}`,
+	} {
+		if _, err := gosolid.ParseRouteManifest([]byte(entry(bad))); err == nil {
+			t.Errorf("%s: want error", bad)
+		}
+	}
+}
+
+func TestMatchQueryBindsSearch(t *testing.T) {
+	r := route("list", "/machines")
+	r.Layouts = []string{"root"}
+	r.Data = map[string]gosolid.DataDescriptor{
+		"list":            {Capability: "machine.list", Input: json.RawMessage(`{"page":{"$search":"page"},"q":{"$search":"q"},"n":[{"$search":"page"}]}`)},
+		"$layout[0].orgs": {Capability: "org.list"},
+	}
+	nf := route(gosolid.NotFoundRouteID, "/404")
+	nf.Data = map[string]gosolid.DataDescriptor{"q": {Capability: "search", Input: json.RawMessage(`{"q":{"$search":"q"}}`)}}
+	mx := mustMatcher(t, manifest(r, nf))
+
+	m, ok, err := mx.MatchQuery("/machines", url.Values{"page": {"2", "3"}})
+	if err != nil || !ok {
+		t.Fatalf("MatchQuery = %v %v", ok, err)
+	}
+	if len(m.Data) != 2 || m.Data[0].Key != "$layout[0].orgs" || m.Data[1].Key != "list" {
+		t.Fatalf("Data = %+v", m.Data)
+	}
+	if got := string(m.Data[1].Input); got != `{"n":["2"],"page":"2","q":""}` {
+		t.Errorf("bound input = %s", got)
+	}
+
+	m, _, _ = mx.Match("/machines")
+	if got := string(m.Data[1].Input); got != `{"n":[""],"page":"","q":""}` {
+		t.Errorf("Match input = %s", got)
+	}
+
+	nfm, ok := mx.NotFoundQuery(url.Values{"q": {"lost"}})
+	if !ok || string(nfm.Data[0].Input) != `{"q":"lost"}` {
+		t.Errorf("NotFoundQuery = %v %+v", ok, nfm.Data)
+	}
+	if nfm, _ = mx.NotFound(); string(nfm.Data[0].Input) != `{"q":""}` {
+		t.Errorf("NotFound = %+v", nfm.Data)
+	}
+}
+
+const layoutRoutes = `{"version":1,"routes":[
+  {"id":"members","path":"/orgs/{org}/members","params":["org"],"module":"m","layouts":["root","org"],"meta":{"auth":{"session":"required"}},
+   "data":{"$layout[1].org":{"capability":"org.get","input":{"id":{"$param":"org"}}},
+           "list":{"capability":"members.list","input":{"org":{"$param":"org"},"page":{"$search":"page"}}}}},
+  {"id":"not-found","path":"/404","params":[],"module":"nf","layouts":[],"meta":{},
+   "data":{"q":{"capability":"echo","input":{"v":{"$search":"q"}}}}}
+]}`
+
+type echoInput struct {
+	V string `json:"v"`
+}
+
+type membersInput struct {
+	Org  string `json:"org"`
+	Page string `json:"page"`
+}
+
+type orgInput struct {
+	ID string `json:"id"`
+}
+
+// newLayoutApp serves layoutRoutes. The org.get and members.list loaders
+// each wait for the other to start, so a stream that runs them one after
+// the other times out instead of finishing.
+func newLayoutApp(t *testing.T, seen *string) *gosolid.App {
+	t.Helper()
+	var logs bytes.Buffer
+	app := mustNew(t,
+		gosolid.WithBuildID(""),
+		gosolid.WithLimits(gosolid.Limits{DataTimeout: 2 * time.Second}),
+		gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(layoutRoutes)}}),
+		gosolid.WithLogger(gosolid.LoggerConfig{Handler: slog.NewTextHandler(&logs, nil)}),
+	)
+	var started sync.WaitGroup
+	started.Add(2)
+	both := make(chan struct{})
+	go func() {
+		started.Wait()
+		close(both)
+	}()
+	wait := func(ctx context.Context) error {
+		started.Done()
+		select {
+		case <-both:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	app.Handle("org.get", gosolid.NewLoader(func(ctx context.Context, in orgInput) (string, error) {
+		return "org " + in.ID, wait(ctx)
+	}))
+	app.Handle("members.list", gosolid.NewLoader(func(ctx context.Context, in membersInput) (string, error) {
+		return in.Org + " page " + in.Page, wait(ctx)
+	}))
+	app.Handle("echo", gosolid.NewLoader(func(_ context.Context, in echoInput) (string, error) { return in.V, nil }))
+	app.Use("auth", gosolid.NewMiddleware(func(_ context.Context, r *http.Request, _ authRule) (struct{}, error) {
+		*seen = r.URL.RequestURI()
+		return struct{}{}, nil
+	}))
+	return app
+}
+
+func TestDataLayoutAndSearch(t *testing.T) {
+	var seen string
+	app := newLayoutApp(t, &seen)
+	m, err := gosolid.ParseRouteManifest([]byte(layoutRoutes))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := dataGet(t, app, "/orgs/o1/members?page=2&status=online", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	got := dataByKey(checkStream(t, m, rec.Body.String()))
+	if f := got["$layout[1].org"]; f.OK == nil || !*f.OK || string(f.Data) != `"org o1"` {
+		t.Errorf("layout frame = %+v", f)
+	}
+	if f := got["list"]; f.OK == nil || !*f.OK || string(f.Data) != `"o1 page 2"` {
+		t.Errorf("page frame = %+v", f)
+	}
+	if seen != "/orgs/o1/members?page=2&status=online" {
+		t.Errorf("middleware saw %q", seen)
+	}
+}
+
+func TestDataSkipLayouts(t *testing.T) {
+	var seen string
+	app := mustNew(t,
+		gosolid.WithBuildID(""),
+		gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(layoutRoutes)}}),
+	)
+	var orgCalls int
+	app.Handle("org.get", gosolid.NewLoader(func(_ context.Context, in orgInput) (string, error) {
+		orgCalls++
+		return in.ID, nil
+	}))
+	app.Handle("members.list", gosolid.NewLoader(func(_ context.Context, in membersInput) (string, error) { return in.Page, nil }))
+	app.Use("auth", gosolid.NewMiddleware(func(_ context.Context, r *http.Request, _ authRule) (struct{}, error) {
+		seen = r.URL.RequestURI()
+		return struct{}{}, nil
+	}))
+
+	rec := serve(t, app, http.MethodGet, "/_data?path="+url.QueryEscape("/orgs/o1/members?page=3")+"&skip=1")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	frames, err := gosolid.ParseDataStream(strings.NewReader(rec.Body.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := dataByKey(frames)
+	if _, ok := got["$layout[1].org"]; ok || orgCalls != 0 {
+		t.Errorf("skipped layout ran: %+v, %d calls", got, orgCalls)
+	}
+	if f := got["list"]; string(f.Data) != `"3"` {
+		t.Errorf("page frame = %+v", f)
+	}
+	if seen != "/orgs/o1/members?page=3" {
+		t.Errorf("middleware saw %q", seen)
+	}
+
+	// A level the route doesn't have skips nothing.
+	rec = serve(t, app, http.MethodGet, "/_data?path=/orgs/o1/members&skip=0,7")
+	if frames, err = gosolid.ParseDataStream(strings.NewReader(rec.Body.String())); err != nil || len(dataByKey(frames)) != 2 {
+		t.Errorf("skip=0,7 = %v %s", err, rec.Body.String())
+	}
+
+	for _, target := range []string{
+		"/_data?path=/orgs/o1/members&skip=x",
+		"/_data?path=/orgs/o1/members&skip=-1",
+		"/_data?path=/orgs/o1/members&skip=01",
+		"/_data?path=/orgs/o1/members&skip=1,",
+		"/_data?path=/orgs/o1/members&skip=0&skip=1",
+		"/_data?path=" + url.QueryEscape("/orgs/o1/members?a#b"),
+		"/_data?path=" + url.QueryEscape("/orgs/o1/members?a=\n"),
+		"/_data?path=" + url.QueryEscape("/orgs/o1/members?a=%zz"),
+		"/_data?path=" + url.QueryEscape("/orgs/../members?page=1"),
+		"/_data?path=" + url.QueryEscape("/orgs/o1/members?"+strings.Repeat("a=1&", 200)),
+	} {
+		if rec := serve(t, app, http.MethodGet, target); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "bad_path") {
+			t.Errorf("%s = %d %s", target, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestDataNotFoundSearch(t *testing.T) {
+	var seen string
+	app := newLayoutApp(t, &seen)
+	rec := dataGet(t, app, "/nowhere?q=lost", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status %d", rec.Code)
+	}
+	frames, err := gosolid.ParseDataStream(strings.NewReader(rec.Body.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := dataByKey(frames)["q"]; string(f.Data) != `"lost"` {
+		t.Errorf("not-found frame = %+v", f)
+	}
+}
+
+func TestRenderAllowsLayoutCapabilities(t *testing.T) {
+	rt := &scriptRuntime{calls: []string{"org.get", "members.list", "echo"}}
+	app := mustNew(t, gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(layoutRoutes)}}), gosolid.WithRuntime(rt), gosolid.WithBuildID("b7"))
+	// scriptRuntime sends {"id":"m1"} to every capability.
+	app.Handle("org.get", gosolid.NewLoader(func(context.Context, orgInput) (string, error) { return "org", nil }))
+	app.Handle("members.list", gosolid.NewLoader(func(context.Context, orgInput) (string, error) { return "list", nil }))
+	app.Handle("echo", gosolid.NewLoader(func(context.Context, orgInput) (string, error) { return "echo", nil }))
+	app.Use("auth", gosolid.NewMiddleware(func(context.Context, *http.Request, authRule) (struct{}, error) { return struct{}{}, nil }))
+	rec := serve(t, app, http.MethodGet, "/orgs/o1/members?page=2")
+	if want := `org.get="org";members.list="list";echo=undeclared;`; rec.Code != http.StatusOK || rec.Body.String() != want {
+		t.Errorf("render = %d %q, want %q", rec.Code, rec.Body.String(), want)
+	}
+	if rt.got.URL != "/orgs/o1/members?page=2" {
+		t.Errorf("RenderRequest.URL = %q", rt.got.URL)
+	}
+}

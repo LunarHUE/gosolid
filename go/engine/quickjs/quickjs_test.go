@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lunarhue/solidgo/go/engine/quickjs"
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/go/engine/quickjs"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 // testBundle stands in for dist/ssr.js. __render picks a scenario by URL.
@@ -77,8 +77,8 @@ globalThis.__render = (req) => {
 };
 `
 
-func req(url string) solidgo.RenderRequest {
-	return solidgo.RenderRequest{URL: url, Views: []solidgo.ViewRequest{{Name: solidgo.DefaultView, Path: url}}}
+func req(url string) gosolid.RenderRequest {
+	return gosolid.RenderRequest{URL: url, Views: []gosolid.ViewRequest{{Name: gosolid.DefaultView, Path: url}}}
 }
 
 var page = req("/count")
@@ -103,7 +103,7 @@ func newRuntime(t *testing.T, cfg quickjs.Config) *quickjs.Runtime {
 	return rt
 }
 
-func render(t *testing.T, rt *quickjs.Runtime, url string, loader solidgo.LoaderFunc) string {
+func render(t *testing.T, rt *quickjs.Runtime, url string, loader gosolid.LoaderFunc) string {
 	t.Helper()
 	var b strings.Builder
 	if err := rt.Render(context.Background(), req(url), loader, &b); err != nil {
@@ -125,7 +125,7 @@ func TestNew(t *testing.T) {
 	if _, err := quickjs.New(quickjs.Config{Bundle: []byte("throw new Error('at load')")}); err == nil || !strings.Contains(err.Error(), "at load") {
 		t.Errorf("bundle that throws: err = %v", err)
 	}
-	// solidgo's dev hint matches this text, so it must not drift.
+	// gosolid's dev hint matches this text, so it must not drift.
 	if _, err := quickjs.New(quickjs.Config{Bundle: []byte("window.location.href")}); err == nil || !strings.Contains(err.Error(), "ReferenceError: window is not defined") {
 		t.Errorf("bundle that reads window: err = %v", err)
 	}
@@ -159,7 +159,7 @@ func TestBytecode(t *testing.T) {
 func TestRenderValidation(t *testing.T) {
 	rt := newRuntime(t, quickjs.Config{})
 	ctx := context.Background()
-	if err := rt.Render(ctx, solidgo.RenderRequest{URL: "/"}, noLoader, io.Discard); err == nil {
+	if err := rt.Render(ctx, gosolid.RenderRequest{URL: "/"}, noLoader, io.Discard); err == nil {
 		t.Error("no views: want error")
 	}
 	if err := rt.Render(ctx, page, nil, io.Discard); err == nil {
@@ -179,7 +179,7 @@ func TestRenderRequest(t *testing.T) {
 	rt := newRuntime(t, quickjs.Config{})
 	r := req("/request")
 	r.BuildID = "b7"
-	r.Views = append(r.Views, solidgo.ViewRequest{Name: "peek", Path: "/m/1"})
+	r.Views = append(r.Views, gosolid.ViewRequest{Name: "peek", Path: "/m/1"})
 	var b strings.Builder
 	if err := rt.Render(context.Background(), r, noLoader, &b); err != nil {
 		t.Fatal(err)

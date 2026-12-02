@@ -8,12 +8,12 @@ import (
 	"strings"
 )
 
-// applySolidgoTag reads a solidgo struct tag into f, whose Type and
+// applyGosolidTag reads a gosolid struct tag into f, whose Type and
 // Quoted are already set. The tag holds comma-separated options:
 //
 //	enum=a|b       the string field only takes the values a and b
 //	nonnull=k:a|b  the context field is set and not null when rule field k is a or b
-func applySolidgoTag(f *Field, tag string) error {
+func applyGosolidTag(f *Field, tag string) error {
 	if tag == "" {
 		return nil
 	}
@@ -21,34 +21,34 @@ func applySolidgoTag(f *Field, tag string) error {
 	for opt := range strings.SplitSeq(tag, ",") {
 		key, val, ok := strings.Cut(opt, "=")
 		if !ok {
-			return fmt.Errorf("solidgo tag option %q is not key=value", opt)
+			return fmt.Errorf("gosolid tag option %q is not key=value", opt)
 		}
 		if seen[key] {
-			return fmt.Errorf("solidgo tag repeats %s", key)
+			return fmt.Errorf("gosolid tag repeats %s", key)
 		}
 		seen[key] = true
 		switch key {
 		case "enum":
 			if f.Type == nil || f.Type.Kind != TypeString || f.Quoted {
-				return errors.New("solidgo enum applies only to string fields")
+				return errors.New("gosolid enum applies only to string fields")
 			}
 			vals, err := tagValues(val)
 			if err != nil {
-				return fmt.Errorf("solidgo enum: %w", err)
+				return fmt.Errorf("gosolid enum: %w", err)
 			}
 			f.Enum = vals
 		case "nonnull":
 			rule, list, ok := strings.Cut(val, ":")
 			if !ok || rule == "" {
-				return fmt.Errorf("solidgo nonnull %q is not field:value|value", val)
+				return fmt.Errorf("gosolid nonnull %q is not field:value|value", val)
 			}
 			vals, err := tagValues(list)
 			if err != nil {
-				return fmt.Errorf("solidgo nonnull: %w", err)
+				return fmt.Errorf("gosolid nonnull: %w", err)
 			}
 			f.NonNullWhen = &Narrowing{RuleField: rule, Values: vals}
 		default:
-			return fmt.Errorf("unknown solidgo tag option %q", key)
+			return fmt.Errorf("unknown gosolid tag option %q", key)
 		}
 	}
 	return nil
@@ -68,7 +68,7 @@ func tagValues(s string) ([]string, error) {
 	return vals, nil
 }
 
-// validate checks the solidgo tags that only make sense in context: a
+// validate checks the gosolid tags that only make sense in context: a
 // nonnull field must be a top-level field of a middleware context, and its
 // rule field must be a required enum that lists every value it names.
 func validate(s Schema) error {
@@ -83,7 +83,7 @@ func validate(s Schema) error {
 	for _, c := range s.Capabilities {
 		for _, t := range []*Type{c.Input, c.Output} {
 			eachField(t, "", func(path string, _ Field) {
-				report(c.Pos, "capability %q: field %s: solidgo nonnull applies only to middleware context fields", c.Name, path)
+				report(c.Pos, "capability %q: field %s: gosolid nonnull applies only to middleware context fields", c.Name, path)
 			})
 		}
 	}
@@ -92,18 +92,18 @@ func validate(s Schema) error {
 			report(m.Pos, "middleware %q: "+format, append([]any{m.Name}, args...)...)
 		}
 		eachField(m.Rule, "", func(path string, _ Field) {
-			bad("rule field %s: solidgo nonnull applies only to context fields", path)
+			bad("rule field %s: gosolid nonnull applies only to context fields", path)
 		})
 		if m.Context == nil || m.Context.Kind != TypeObject {
 			eachField(m.Context, "", func(path string, _ Field) {
-				bad("context field %s: solidgo nonnull applies only to top-level fields of a struct context", path)
+				bad("context field %s: gosolid nonnull applies only to top-level fields of a struct context", path)
 			})
 			continue
 		}
 		discriminant := ""
 		for _, f := range m.Context.Fields {
 			eachField(f.Type, f.Name, func(path string, _ Field) {
-				bad("context field %s: solidgo nonnull applies only to top-level context fields", path)
+				bad("context field %s: gosolid nonnull applies only to top-level context fields", path)
 			})
 			n := f.NonNullWhen
 			if n == nil {
@@ -115,14 +115,14 @@ func validate(s Schema) error {
 			}
 			discriminant = n.RuleField
 			if !f.Optional && !nullable(f.Type) {
-				bad("context field %s is never null or missing, so solidgo nonnull does nothing", f.Name)
+				bad("context field %s is never null or missing, so gosolid nonnull does nothing", f.Name)
 			}
 			rf, ok := ruleField(m.Rule, n.RuleField)
 			switch {
 			case !ok:
 				bad("context field %s narrows on rule field %s, which the rule does not have", f.Name, n.RuleField)
 			case len(rf.Enum) == 0:
-				bad("context field %s narrows on rule field %s, which needs a solidgo enum tag", f.Name, n.RuleField)
+				bad("context field %s narrows on rule field %s, which needs a gosolid enum tag", f.Name, n.RuleField)
 			case rf.Optional:
 				bad("context field %s narrows on rule field %s, which must not be omitempty", f.Name, n.RuleField)
 			default:

@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 // worker is a pooled engine with the prelude and bundle loaded. st points
@@ -76,7 +76,7 @@ type renderState struct {
 	ctx     context.Context // for loaders; canceled when the render ends
 	cancel  context.CancelFunc
 	allowed func(name string) bool
-	loader  solidgo.LoaderFunc
+	loader  gosolid.LoaderFunc
 	log     *slog.Logger
 	out     io.Writer
 	flusher http.Flusher
@@ -96,7 +96,7 @@ type renderState struct {
 	limitErr error // ErrOutputLimit or ErrTimerLimit
 }
 
-func newRenderState(ctx context.Context, allowed func(string) bool, loader solidgo.LoaderFunc, out io.Writer, log *slog.Logger, limits Limits) *renderState {
+func newRenderState(ctx context.Context, allowed func(string) bool, loader gosolid.LoaderFunc, out io.Writer, log *slog.Logger, limits Limits) *renderState {
 	lctx, cancel := context.WithCancel(ctx)
 	st := &renderState{
 		ctx:       lctx,
@@ -309,7 +309,7 @@ func (w *worker) hostFetch(arg string) (string, error) {
 	}
 	if !st.allowed(call.Name) {
 		st.log.Warn("quickjs: __goFetch of a capability not allowed for this render", "capability", call.Name)
-		return "", errors.New(string(solidgo.ErrCodeForbidden))
+		return "", errors.New(string(gosolid.ErrCodeForbidden))
 	}
 	st.inflight++
 	ctx, loader, results, log := st.ctx, st.loader, st.results, st.log
@@ -321,7 +321,7 @@ func (w *worker) hostFetch(arg string) (string, error) {
 		}
 		if err != nil {
 			code := errorCode(err)
-			if code != solidgo.ErrCodeTimeout || ctx.Err() == nil {
+			if code != gosolid.ErrCodeTimeout || ctx.Err() == nil {
 				log.Error("quickjs: loader failed", "capability", call.Name, "code", code, "err", err)
 			}
 			res.payload = []byte(code)
@@ -336,7 +336,7 @@ func (w *worker) hostFetch(arg string) (string, error) {
 	return "", nil
 }
 
-func callLoader(ctx context.Context, loader solidgo.LoaderFunc, name string, input json.RawMessage) (v any, err error) {
+func callLoader(ctx context.Context, loader gosolid.LoaderFunc, name string, input json.RawMessage) (v any, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("loader %q panicked: %v", name, p)
@@ -346,14 +346,14 @@ func callLoader(ctx context.Context, loader solidgo.LoaderFunc, name string, inp
 }
 
 // errorCode maps a loader error to the code the page sees.
-func errorCode(err error) solidgo.ErrorCode {
+func errorCode(err error) gosolid.ErrorCode {
 	switch {
-	case errors.Is(err, solidgo.ErrUnknownCapability):
-		return solidgo.ErrCodeNotFound
+	case errors.Is(err, gosolid.ErrUnknownCapability):
+		return gosolid.ErrCodeNotFound
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
-		return solidgo.ErrCodeTimeout
+		return gosolid.ErrCodeTimeout
 	}
-	return solidgo.ErrCodeLoaderFailed
+	return gosolid.ErrCodeLoaderFailed
 }
 
 func (w *worker) hostTimer(arg string) (string, error) {

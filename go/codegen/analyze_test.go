@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lunarhue/solidgo/go/codegen"
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/go/codegen"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 func analyze(t *testing.T, name string) (codegen.Schema, error) {
@@ -188,7 +188,7 @@ func TestAnalyzeErrors(t *testing.T) {
 			filepath.Join("dynname", "main.go") + ":13:13: capability name must be a constant string",
 		}},
 		{"erased", []string{
-			filepath.Join("erased", "main.go") + `:12:22: capability "count": the argument has static type solidgo.Endpoint`,
+			filepath.Join("erased", "main.go") + `:12:22: capability "count": the argument has static type gosolid.Endpoint`,
 			filepath.Join("erased", "main.go") + `:14:13: capability "count" is already registered at `,
 		}},
 		{"badtag", []string{
@@ -225,7 +225,7 @@ func TestSchemaOf(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(s.Capabilities) != 3 || s.Capabilities[2].Kind != solidgo.KindLoader {
+	if len(s.Capabilities) != 3 || s.Capabilities[2].Kind != gosolid.KindLoader {
 		t.Fatalf("capabilities = %+v", s.Capabilities)
 	}
 	out := s.Capabilities[2].Output
