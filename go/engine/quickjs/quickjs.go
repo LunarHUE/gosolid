@@ -78,6 +78,7 @@ type Runtime struct {
 	log     *slog.Logger
 	limits  Limits
 	fresh   bool
+	reset   string // the global recycle calls; tests swap it
 
 	idle chan *worker
 	slot chan struct{} // one token per engine that may still be created
@@ -138,6 +139,7 @@ func New(cfg Config) (*Runtime, error) {
 		log:    cfg.Logger,
 		limits: cfg.Limits.withDefaults(),
 		fresh:  cfg.FreshContextPerRequest,
+		reset:  "__hostReset",
 		idle:   make(chan *worker, cfg.PoolSize),
 		slot:   make(chan struct{}, cfg.PoolSize),
 	}
@@ -220,6 +222,7 @@ func (r *Runtime) gate(ctx context.Context) func(string) bool {
 //
 // An engine goes back to the pool only after a render that succeeded, a
 // clean __hostReset, and a heap under [Limits.HeapRecycleWatermarkBytes].
+// The reset counts against RenderTimeout too.
 // Any error, including ctx ending or a limit, destroys it, and the pool
 // makes a new one on demand.
 func (r *Runtime) Render(ctx context.Context, req gosolid.RenderRequest, loader gosolid.LoaderFunc, out io.Writer) error {
@@ -240,37 +243,57 @@ func (r *Runtime) Render(ctx context.Context, req gosolid.RenderRequest, loader 
 		return err
 	}
 
+	gate := r.gate(ctx)
 	w, err := r.acquire(ctx)
 	if err != nil {
 		return err
 	}
+	// Until settled is set, this owns the engine: a panic unwinding out of
+	// the render or the reset frees it and returns its pool slot instead
+	// of leaking both.
+	var (
+		stop    func() bool
+		fired   = make(chan struct{})
+		settled bool
+	)
+	defer func() {
+		if settled {
+			return
+		}
+		if stop != nil && !stop() {
+			<-fired
+		}
+		r.discard(w)
+	}()
 	rctx, cancel := context.WithTimeoutCause(ctx, r.limits.RenderTimeout, ErrRenderTimeout)
 	defer cancel()
-	fired := make(chan struct{})
-	stop := context.AfterFunc(rctx, func() {
+	// The watchdog stays armed through the reset, so a reset that never
+	// returns can't hold the engine past RenderTimeout either.
+	stop = context.AfterFunc(rctx, func() {
 		w.e.interrupt()
 		close(fired)
 	})
-	st := newRenderState(rctx, r.gate(ctx), loader, out, r.log, r.limits)
+	st := newRenderState(rctx, gate, loader, out, r.log, r.limits)
 	err = w.render(rctx, arg, st)
-	if !stop() {
+	reuse := false
+	if err == nil {
+		reuse, err = r.recycle(w)
+	}
+	timedOut := !stop()
+	if timedOut {
 		// The interrupt ran or is running; wait so it can't touch a freed
 		// engine.
 		<-fired
-		if err == nil {
-			err = context.Cause(rctx)
-		}
 	}
-	if err == nil {
-		reuse, err := r.recycle(w)
-		if reuse {
-			r.release(w)
-		} else {
-			r.discard(w)
-		}
-		return err
+	settled = true
+	if reuse && !timedOut {
+		r.release(w)
+	} else {
+		r.discard(w)
 	}
-	r.discard(w)
+	if err == nil && !timedOut {
+		return nil
+	}
 	switch {
 	case st.limitErr != nil:
 		return st.limitErr
@@ -290,7 +313,7 @@ func (r *Runtime) recycle(w *worker) (bool, error) {
 	if r.fresh {
 		return false, nil
 	}
-	if err := w.e.call("__hostReset", []byte("[]")); err != nil {
+	if err := w.e.call(r.reset, []byte("[]")); err != nil {
 		return false, fmt.Errorf("quickjs: reset engine: %w", err)
 	}
 	if w.e.heapSize() <= r.limits.HeapRecycleWatermarkBytes {

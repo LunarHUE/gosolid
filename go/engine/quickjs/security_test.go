@@ -425,6 +425,28 @@ func TestPoolWaitersDontSpawnThreads(t *testing.T) {
 	}
 }
 
+// doneBomb panics the first time anything waits on it.
+type doneBomb struct{ context.Context }
+
+func (doneBomb) Done() <-chan struct{} { panic("boom") }
+
+// A panic that unwinds through Render after it took an engine frees the
+// engine and its pool slot. A leaked slot would leave the one-engine pool
+// answering ErrPoolBusy forever.
+func TestPanicReleasesPoolSlot(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{PoolAcquireTimeout: 200 * time.Millisecond}})
+	warm(t, rt)
+	func() {
+		defer func() {
+			if p := recover(); p != "boom" {
+				t.Fatalf("recovered %v, want the context's panic", p)
+			}
+		}()
+		_ = rt.Render(doneBomb{context.Background()}, req("/count"), noLoader, io.Discard)
+	}()
+	wantReplaced(t, rt)
+}
+
 func TestFrozenIntrinsics(t *testing.T) {
 	rt := hostileRuntime(t, quickjs.Config{})
 	for _, url := range []string{"/pollute-strict", "/replace-method"} {
