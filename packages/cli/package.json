@@ -1,7 +1,7 @@
 {
   "name": "@lunarhue/gosolid-cli",
   "license": "MIT",
-  "version": "0.2.0",
+  "version": "0.1.0",
   "description": "The gosolid CLI as an npm package: runs the prebuilt Go binary for your platform.",
   "keywords": ["solid", "solid-js", "go", "cli", "codegen"],
   "homepage": "https://github.com/LunarHUE/gosolid#readme",
@@ -27,12 +27,12 @@
     "node": ">=20"
   },
   "optionalDependencies": {
-    "@lunarhue/gosolid-cli-darwin-arm64": "0.2.0",
-    "@lunarhue/gosolid-cli-darwin-x64": "0.2.0",
-    "@lunarhue/gosolid-cli-linux-arm64": "0.2.0",
-    "@lunarhue/gosolid-cli-linux-x64": "0.2.0",
-    "@lunarhue/gosolid-cli-win32-arm64": "0.2.0",
-    "@lunarhue/gosolid-cli-win32-x64": "0.2.0"
+    "@lunarhue/gosolid-cli-darwin-arm64": "0.1.0",
+    "@lunarhue/gosolid-cli-darwin-x64": "0.1.0",
+    "@lunarhue/gosolid-cli-linux-arm64": "0.1.0",
+    "@lunarhue/gosolid-cli-linux-x64": "0.1.0",
+    "@lunarhue/gosolid-cli-win32-arm64": "0.1.0",
+    "@lunarhue/gosolid-cli-win32-x64": "0.1.0"
   },
   "devDependencies": {
     "@types/node": "catalog:"
