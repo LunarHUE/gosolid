@@ -9,51 +9,65 @@
 #
 # Docker reads Dockerfile.dockerignore next to this file for that context.
 #
-# For your own app, drop the repo paths: copy the app into /app, install with
-# `bun install --frozen-lockfile`, and skip the package build step. The stages
-# stay the same.
+# For a standalone app, this collapses to 3 stages (`web` and `server` run in
+# parallel under BuildKit):
+#   1. web: COPY package.json bun.lock ./ -> bun install --frozen-lockfile -> COPY . . -> vite build
+#   2. server: golang:1.26-bookworm -> COPY go.mod go.sum ./ -> go mod download -> COPY . . ->
+#      COPY --from=web /app/dist dist -> CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o /out/server .
+#   3. runtime: gcr.io/distroless/cc-debian12:nonroot -> COPY --from=server /out/server /app/server
+#
+# `gosolid gen` is types-only and not needed for `vite build` (run `tsc` in CI).
 
 ARG GO_VERSION=1.26
 ARG BUN_VERSION=1.4.2
 ARG NODE_VERSION=24
 
-# 1. Go toolchain and module. gosolid gen reads the app's Go registrations with
-#    `go list -export`, which compiles the cgo quickjs-ng engine, so it runs
-#    here, where gcc is, and hands its output to the frontend stage.
-FROM golang:${GO_VERSION}-bookworm AS go
-WORKDIR /src
-COPY go/ go/
-COPY examples/basic/go.mod examples/basic/*.go examples/basic/
-WORKDIR /src/examples/basic
-# dist/ must exist for //go:embed; the real build replaces it in stage 3.
-RUN --mount=type=cache,target=/root/.cache/go-build \
-    --mount=type=cache,target=/go/pkg/mod \
-    mkdir -p dist && touch dist/.gitkeep && \
-    go run github.com/lunarhue/gosolid/go/cmd/gosolid gen
-
-# 2. Frontend. Builds the workspace packages the example imports, then
-#    `vite build` writes routes.json, ssr.js and client/ to dist/.
+# 1. Frontend. Installs dependencies before copying sources so `bun install`
+#    stays cached across code edits, then builds the workspace packages and
+#    runs `vite build` to emit dist/ (routes.json, ssr.js, client/).
 FROM node:${NODE_VERSION}-bookworm-slim AS node
 FROM oven/bun:${BUN_VERSION} AS web
 # tsdown, tsc and vite run on Node.
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 WORKDIR /src
-COPY . .
+COPY package.json bun.lock ./
+COPY packages/router/package.json packages/router/
+COPY packages/vite/package.json packages/vite/
+COPY packages/cli/package.json packages/cli/
+COPY packages/create-gosolid/package.json packages/create-gosolid/
+COPY packages/create-gosolid/templates/base/package.json packages/create-gosolid/templates/base/
+COPY packages/create-gosolid/templates/monorepo/apps/web/package.json packages/create-gosolid/templates/monorepo/apps/web/
+COPY packages/create-gosolid/templates/monorepo/packages/ui/package.json packages/create-gosolid/templates/monorepo/packages/ui/
+COPY examples/basic/package.json examples/basic/
+COPY examples/peek-graphql/package.json examples/peek-graphql/
+COPY examples/tailwind/package.json examples/tailwind/
+COPY e2e/package.json e2e/
+COPY scripts/package.json scripts/
 RUN --mount=type=cache,target=/root/.bun/install/cache \
     bun install --frozen-lockfile
-COPY --from=go /src/examples/basic/.gosolid/capabilities.gen.d.ts examples/basic/.gosolid/
+COPY tsconfig.base.json ./
+COPY packages/router packages/router
+COPY packages/vite packages/vite
+COPY skills skills
+COPY ERRORS.md ./
 RUN bun run --filter @lunarhue/gosolid --filter @lunarhue/gosolid-vite build
+COPY examples/basic examples/basic
 WORKDIR /src/examples/basic
 RUN bun x vite build
 
-# 3. Server. CGO_ENABLED=1 links quickjs-ng into the binary, which embeds dist/.
-FROM go AS server
+# 2. Server. Runs in parallel with `web` up until `COPY --from=web`.
+#    CGO_ENABLED=1 links quickjs-ng into the binary, which embeds dist/.
+FROM golang:${GO_VERSION}-bookworm AS server
+WORKDIR /src
+COPY go/ go/
+COPY examples/basic/go.mod examples/basic/*.go examples/basic/
+WORKDIR /src/examples/basic
 COPY --from=web /src/examples/basic/dist/ dist/
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o /out/server .
 
-# 4. Runtime. cc-debian12 has glibc and libgcc for the cgo engine, CA
+# 3. Runtime. cc-debian12 has glibc and libgcc for the cgo engine, CA
 #    certificates and a nonroot user. Bookworm on both sides keeps glibc in step.
 FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=server /out/server /app/server
