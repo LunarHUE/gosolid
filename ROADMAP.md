@@ -11,7 +11,7 @@ GoSolid follows a milestone roadmap leading to an **API freeze at `0.7.0`** and 
 - [x] Sane `size-limit` headroom margins (real tree-shaking/bloat regression guards rather than tight byte tripwires)
 - [x] Build & dev performance fixes: dev 503 fix, parallel `routes.json`, `-ldflags=-s -w`, 2 MiB QuickJS stack, minified prod `dist/ssr.js`, on-demand per-route dev SSR — `#102`, `#104`, `#105`
 - [x] Distribution & CLI packaging: Nix flake package, cross-platform GitHub Release binaries, multi-stage Docker recipe, `@lunarhue/gosolid-cli` npm wrapper — `#101`
-- [ ] Pre-release DX polish (`.gosolid/capabilities.gen.d.ts`, `go.gen` object config, clean dev error logs & restart proxy fix) — `#110`
+- [x] Pre-release DX polish (`.gosolid/capabilities.gen.d.ts`, `go.gen` object config, clean dev error logs & restart proxy fix) — `#110`
 - [ ] First published npm packages (`0.1.0`) and Go module tag (`go/v0.1.0`)
 
 ### `0.2.0` — Topologies & Prod Proxying
