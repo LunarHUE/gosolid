@@ -1,13 +1,13 @@
 import { readFileSync } from "node:fs";
 import {
   param,
-  search,
+  query,
   type DataDescriptor,
   type JsonValue,
   type ParamRef,
   type RouteEntry,
   type RouteManifest,
-  type SearchRef,
+  type QueryRef,
 } from "@lunarhue/solidgo";
 import * as v from "valibot";
 import { describe, expect, it } from "vitest";
@@ -20,7 +20,7 @@ const json: v.GenericSchema<JsonValue> = v.lazy(() =>
   v.union([v.string(), v.number(), v.boolean(), v.null(), v.array(json), v.record(v.string(), json)]),
 );
 const paramRef: v.GenericSchema<ParamRef> = v.strictObject({ $param: v.string() });
-const searchRef: v.GenericSchema<SearchRef> = v.strictObject({ $search: v.pipe(v.string(), v.nonEmpty()) });
+const searchRef: v.GenericSchema<QueryRef> = v.strictObject({ $search: v.pipe(v.string(), v.nonEmpty()) });
 const dataKey = v.pipe(
   v.string(),
   v.nonEmpty(),
@@ -43,20 +43,27 @@ const manifestSchema: v.GenericSchema<RouteManifest> = v.strictObject({ version:
 
 const contract: unknown = JSON.parse(readFileSync(new URL("../../../contract/routes.json", import.meta.url), "utf8"));
 
-const modules = (entries: Readonly<Record<string, RouteModuleExports>>) => (module: string) => entries[module];
+// Each entry is a module's `route`, as defineRoute returns it.
+type Route = { readonly meta?: unknown; readonly data?: unknown };
+const modules =
+  (entries: Readonly<Record<string, Route>>) =>
+  (module: string): RouteModuleExports | undefined => {
+    const route = entries[module];
+    return route === undefined ? undefined : { route };
+  };
 
 const appFiles = ["page.tsx", "layout.tsx", "(authed)/layout.tsx", "(authed)/machines/[id]/page.tsx", "(authed)/orgs/layout.tsx", "(authed)/orgs/page.tsx"];
 const appModules = modules({
   "src/routes/(authed)/layout.tsx": { meta: { auth: { session: "required" } } },
   "src/routes/(authed)/machines/[id]/page.tsx": { data: { summary: { capability: "machine.get", input: { id: param("id") } } } },
   "src/routes/(authed)/orgs/layout.tsx": { data: { orgs: { capability: "org.list", input: {} } } },
-  "src/routes/(authed)/orgs/page.tsx": { data: { members: { capability: "org.members", input: { page: search("page") } } } },
+  "src/routes/(authed)/orgs/page.tsx": { data: { members: { capability: "org.members", input: { page: query("page") } } } },
 });
 
 const withoutIds = (m: RouteManifest) => m.routes.map((route) => ({ ...route, id: "" }));
 
-const build = (files: string[], exports: RouteModuleExports, module = "src/routes/page.tsx") =>
-  buildRouteManifest(routesFromFiles(files, "src/routes"), modules({ [module]: exports }));
+const build = (files: string[], route: Route, module = "src/routes/page.tsx") =>
+  buildRouteManifest(routesFromFiles(files, "src/routes"), modules({ [module]: route }));
 
 describe("buildRouteManifest", () => {
   it("emits the contract's routes.json, ids aside", () => {
@@ -107,7 +114,7 @@ describe("buildRouteManifest", () => {
       scanned,
       modules({
         "src/routes/layout.tsx": { data: { viewer: { capability: "viewer.get", input: {} } } },
-        "src/routes/[org]/layout.tsx": { data: { viewer: { capability: "org.get", input: { id: param("org"), tab: search("tab") } } } },
+        "src/routes/[org]/layout.tsx": { data: { viewer: { capability: "org.get", input: { id: param("org"), tab: query("tab") } } } },
         "src/routes/[org]/page.tsx": { data: { fleet: { capability: "fleet.list", input: { limit: 20, tags: ["a"], nested: { x: null } } } } },
       }),
     );
@@ -124,7 +131,7 @@ describe("buildRouteManifest", () => {
     const read: string[] = [];
     const manifest = buildRouteManifest(scanned, (module) => {
       read.push(module);
-      return module.endsWith("layout.tsx") ? { meta: { auth: { session: "required" } } } : { meta: { auth: "nope" }, data: { x: 1 } };
+      return module.endsWith("layout.tsx") ? { route: { meta: { auth: { session: "required" } } } } : { route: { meta: { auth: "nope" }, data: { x: 1 } } };
     });
     expect(read).toEqual(["src/routes/(authed)/layout.tsx"]);
     expect(manifest.routes[0]).toMatchObject({ id: "/terminal", meta: { auth: { session: "required" } }, data: {} });
@@ -171,7 +178,7 @@ describe("buildRouteManifest errors", () => {
       'src/routes/page.tsx: data.$x: keys starting with "$" are reserved.',
     );
     expect(() => build(["page.tsx"], { data: { x: { capability: "x.get", input: { q: { $search: "" } } } } })).toThrow(
-      "data.x.input.q reads a search param with an empty name",
+      "data.x.input.q reads a query param with an empty name",
     );
   });
 
@@ -195,9 +202,18 @@ describe("buildRouteManifest errors", () => {
   });
 
   it("refuses malformed exports", () => {
-    expect(() => build(["page.tsx"], { meta: [] })).toThrow("export meta must be a plain object");
-    expect(() => build(["page.tsx"], { data: "x" })).toThrow("export data must be a plain object");
+    expect(() => build(["page.tsx"], { meta: [] })).toThrow("route.meta must be a plain object");
+    expect(() => build(["page.tsx"], { data: "x" })).toThrow("route.data must be a plain object");
     expect(() => build(["page.tsx"], { data: { x: { capability: "x.get" } } })).toThrow("data.x must be { capability, input }");
     expect(() => build(["page.tsx"], { data: { "": { capability: "x.get", input: {} } } })).toThrow("data has an empty key");
+  });
+
+  it("refuses a route that isn't a plain object, and the old meta and data exports", () => {
+    const scanned = routesFromFiles(["page.tsx"], "src/routes");
+    expect(() => buildRouteManifest(scanned, () => ({ route: [] }))).toThrow("src/routes/page.tsx: export route must be a plain object");
+    expect(() => buildRouteManifest(scanned, () => ({ meta: { auth: { session: "required" } } }))).toThrow(
+      "src/routes/page.tsx: move export meta into export const route = defineRoute({ meta })",
+    );
+    expect(() => buildRouteManifest(scanned, () => ({ route: {}, data: {} }))).toThrow("move export data into");
   });
 });

@@ -42,7 +42,7 @@ function write(dir: string, file: string, content: string): string {
   return path;
 }
 
-const page = (role: string): string => `export const meta = { auth: { role: ${JSON.stringify(role)} } };\nexport default () => null;\n`;
+const page = (role: string): string => `export const route = { meta: { auth: { role: ${JSON.stringify(role)} } } };\nexport default () => null;\n`;
 const entry = (text: string): string => `Object.assign(globalThis, { render: () => ${JSON.stringify(text)} });\n`;
 
 // The assets the dev server bundle hands createServerEntry.
@@ -193,7 +193,7 @@ describe("dev endpoints", () => {
   it("lets a route import a *.client module dynamically, and never reads page.client", async () => {
     const app = await start({
       "src/routes/widget.client.ts": `export default () => window.location.href;\n`,
-      "src/routes/layout.ts": `export const meta = { auth: { role: "user" } };\nexport const load = () => import("./widget.client");\nexport default () => null;\n`,
+      "src/routes/layout.ts": `export const route = { meta: { auth: { role: "user" } } };\nexport const load = () => import("./widget.client");\nexport default () => null;\n`,
       "src/routes/term/page.client.ts": `throw new Error("page.client ran on the server");\n`,
     });
     const res = await fetch(app.url("/__solidgo/routes.json"));

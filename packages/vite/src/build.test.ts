@@ -81,8 +81,8 @@ describe("vite build", () => {
   };
 
   const files = {
-    "src/routes/layout.ts": `export const meta = { auth: { required: true } };\nexport default (props: { children: unknown }) => props.children;\n`,
-    "src/routes/page.ts": `export const meta = { auth: { role: "admin" } };\nexport default () => "home";\n`,
+    "src/routes/layout.ts": `export const route = { meta: { auth: { required: true } } };\nexport default (props: { children: unknown }) => props.children;\n`,
+    "src/routes/page.ts": `export const route = { meta: { auth: { role: "admin" } } };\nexport default () => "home";\n`,
     "src/routes/about/page.ts": `export default () => "about";\n`,
     "src/entry-server.ts": [
       `import home from "./routes/page.ts";`,
@@ -289,9 +289,9 @@ describe("client/server boundaries", () => {
   it("leaves page.client out of ssr.js and takes its meta from the layouts", async () => {
     const dir = app(
       {
-        "src/routes/layout.ts": `export const meta = { auth: { session: "required" } };\nexport default (props: { children: unknown }) => props.children;\n`,
+        "src/routes/layout.ts": `export const route = { meta: { auth: { session: "required" } } };\nexport default (props: { children: unknown }) => props.children;\n`,
         "src/routes/page.ts": `export default () => "home";\n`,
-        "src/routes/terminal/page.client.ts": `export const meta = { auth: "ignored" };\n${widget}`,
+        "src/routes/terminal/page.client.ts": `export const route = { meta: { auth: "ignored" } };\n${widget}`,
         "src/entry-server.ts": [
           `import { routes } from "virtual:solidgo/routes";`,
           render(`() => routes.map((route) => route.id).join(",")`),

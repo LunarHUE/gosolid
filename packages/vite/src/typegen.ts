@@ -166,8 +166,8 @@ export function generateRouteTypes(scanned: ScannedRoutes, options: TypegenOptio
     if (page !== undefined) pageType("Page", "Page", clientPage === true);
     if (notFound !== undefined) pageType("NotFound", "NotFound");
     if (layout !== undefined) {
-      // The folder's own layout is the innermost of `layouts`. Its data
-      // export gives it reads of its own keys, apart from the page's.
+      // The folder's own layout is the innermost of `layouts`. Its
+      // `route.data` gives it reads of its own keys, apart from the page's.
       lines.push(
         `\nexport type LayoutProps = {\n` +
           `  params: Params;\n` +
