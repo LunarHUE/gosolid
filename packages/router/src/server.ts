@@ -10,9 +10,9 @@ import { createComponent, createContext, merge, useContext, type Component } fro
 import { createSharedDataCache } from "./cache.js";
 import { createMemoryHistory } from "./history.js";
 import type { JsonValue } from "./index.js";
-import { BUILD_ID_META, dataSearch, resolveInput, routeData, type Descriptors } from "./internal.js";
+import { BUILD_ID_META, dataSearch, routeData, type Descriptors } from "./internal.js";
 import { matchRoutes, notFoundRoute } from "./match.js";
-import { preloadRoutes, RouterProvider, RouterView, type ClientRoute, type RouteModuleSource } from "./router.js";
+import { preloadRoute, RouterProvider, RouterView, type ClientRoute, type RouteModuleSource, type ServerRoute } from "./router.js";
 
 export { BUILD_ID_META } from "./internal.js";
 
@@ -46,6 +46,9 @@ export interface RenderView {
   readonly path: string;
 }
 
+/** The route Go matched for one view: its id, or `""` when nothing matched and there is no not-found route, and its params. */
+export type RenderRoute = ServerRoute;
+
 /** What Go passes to `__render`. */
 export interface RenderRequest {
   /** The request path and query, such as `/machines/m1?tab=logs`. */
@@ -54,6 +57,12 @@ export interface RenderRequest {
   readonly views: readonly RenderView[];
   /** The middleware context of each view, in the order of `views`. */
   readonly contexts?: readonly ({ readonly [name: string]: unknown } | null)[] | null;
+  /**
+   * The route Go matched for each view, in the order of `views`. The
+   * render shows that route and loads its data with `__goFetch(view, key)`
+   * rather than matching the path again.
+   */
+  readonly routes?: readonly RenderRoute[] | null | undefined;
 }
 
 /** The functions Go's QuickJS prelude defines, and `__render`, which the entry adds. */
@@ -61,7 +70,11 @@ export interface ServerHost {
   __render?: (req: RenderRequest) => void;
   __hostWrite(chunk: string): void;
   __hostDone(error?: unknown): void;
-  __goFetch(name: string, input: JsonValue): Promise<JsonValue>;
+  /**
+   * Loads the data that `views[view]`'s route declares under `key`. Go
+   * picks the capability and its input from its own routes.json.
+   */
+  __goFetch(view: number, key: string): Promise<JsonValue>;
 }
 
 /** Settings for `createServerEntry`. */
@@ -178,8 +191,9 @@ const dataOf = (source: RouteModuleSource | undefined): Descriptors | undefined 
 
 /**
  * Installs `__render` on the host for Go's QuickJS runtime, and returns it.
- * Each call matches the request's views, starts every loader of their
- * routes through `__goFetch` side by side, and streams the page:
+ * Each call takes the route Go matched for each view, starts every loader
+ * of those routes through `__goFetch(view, key)` side by side, and streams
+ * the page:
  * `<!DOCTYPE html>`, then the root document with the app inside
  * `<RouterProvider>`. A loader read outside `<Loading>` holds the shell
  * until its value is in; one inside streams its fragment later.
@@ -192,39 +206,57 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
 
   async function render(req: RenderRequest): Promise<void> {
     const views = req.views.length > 0 ? req.views : [{ name: "page", path: pathOf(req.url) }];
-    const paths = unique(views.map((view) => pathOf(view.path)));
+    // Go matched each view's path. Without its answer, as in a test with
+    // no routes.json, match here.
     let routes = options.routes;
-    for (const path of paths) routes = await preloadRoutes(routes, path);
-
-    // The page's and its layouts' loaders all start at once. The view on the
-    // request's own path reads the request's query; the cache key is the one
-    // the view computes, its path plus the query params the data reads.
-    const cache = createSharedDataCache();
-    for (const path of paths) {
-      // A path nothing matches renders the not-found route, inside layouts
-      // whose data loads the same way.
-      const missing = notFoundRoute(routes);
-      const found = matchRoutes(routes, path) ?? (missing === undefined ? undefined : { route: missing, params: {} });
-      if (found === undefined) continue;
-      const search = path === pathOf(req.url) ? searchOf(req.url) : "";
-      const data = routeData(found.route.data ?? dataOf(found.route.page), (found.route.layouts ?? []).map(dataOf));
-      const fetches: Record<string, Promise<JsonValue>> = {};
-      for (const [key, descriptor] of Object.entries(data)) {
-        fetches[key] = host["__goFetch"](descriptor.capability, resolveInput(descriptor, found.params, search));
-      }
-      cache.stream(path + dataSearch(data, search), fetches);
+    const targets = views.map((view, index): ClientRoute | undefined => {
+      const id = req.routes?.[index]?.id;
+      if (id !== undefined) return id === "" ? undefined : routes.find((route) => route.id === id);
+      const path = pathOf(view.path);
+      return matchRoutes(routes, path)?.route ?? notFoundRoute(routes);
+    });
+    for (const target of unique(targets.filter((t) => t !== undefined).map((t) => t.id))) {
+      routes = await preloadRoute(routes, target);
     }
 
-    const first = paths[0] ?? "/";
+    // The page's and its layouts' loaders all start at once. Each asks Go
+    // for a view's data by key; Go binds the inputs, so the view on the
+    // request's own path reads the request's query. The cache key is the
+    // one the view computes, its path plus the query params the data reads.
+    const cache = createSharedDataCache();
+    const streamed = new Set<string>();
+    for (const [index, view] of views.entries()) {
+      const id = targets[index]?.id;
+      const route = id === undefined ? undefined : routes.find((r) => r.id === id);
+      if (route === undefined) continue;
+      const path = pathOf(view.path);
+      const search = path === pathOf(req.url) ? searchOf(req.url) : "";
+      const data = routeData(route.data ?? dataOf(route.page), (route.layouts ?? []).map(dataOf));
+      const cacheKey = path + dataSearch(data, search);
+      if (streamed.has(cacheKey)) continue;
+      streamed.add(cacheKey);
+      const fetches: Record<string, Promise<JsonValue>> = {};
+      for (const key of Object.keys(data)) fetches[key] = host["__goFetch"](index, key);
+      cache.stream(cacheKey, fetches);
+    }
+
+    // Each view renders the route Go matched for its path, not one the
+    // router finds by matching again.
+    const serverRoutes = new Map<string, ServerRoute>();
+    for (const [index, view] of views.entries()) {
+      const matched = req.routes?.[index];
+      if (matched !== undefined) serverRoutes.set(pathOf(view.path), matched);
+    }
     const doc: DocumentState = {
       buildId: req.buildId,
       assets: options.assets,
-      route: (matchRoutes(routes, first)?.route ?? notFoundRoute(routes))?.id,
+      route: targets[0]?.id,
       app: () =>
         createComponent(RouterProvider, {
           routes,
           cache,
           history: createMemoryHistory([req.url]),
+          serverRoutes,
           context: req.contexts?.[0] ?? undefined,
           get children() {
             return App === undefined ? createComponent(RouterView, {}) : createComponent(App, {});

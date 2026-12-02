@@ -19,9 +19,9 @@ import (
 // concurrent use; Render may be called from many goroutines at once.
 type Runtime interface {
 	// Render writes the HTML for req to out, streaming as data settles.
-	// The runtime calls loader for each data descriptor the page reads.
+	// The runtime calls data for each data key a view's route reads.
 	// Render must return promptly once ctx is done.
-	Render(ctx context.Context, req RenderRequest, loader LoaderFunc, out io.Writer) error
+	Render(ctx context.Context, req RenderRequest, data DataFunc, out io.Writer) error
 	// Close releases engine resources. Render after Close returns an error.
 	Close() error
 }
@@ -30,6 +30,15 @@ type Runtime interface {
 // returns a JSON-encodable result. [App.Call] is the LoaderFunc an App hands
 // to its Runtime.
 type LoaderFunc func(ctx context.Context, name string, input json.RawMessage) (any, error)
+
+// DataFunc loads the data that the route of req.Views[view] declares under
+// key, such as "summary" or "$layout[0].user", and returns a JSON-encodable
+// result. The runtime names only the view and the key. Go picks the
+// capability and binds its input from its own routes.json, and runs it
+// under that view's middleware context, so nothing JS sends can change
+// which capability runs or what it gets. A key the route doesn't declare
+// fails with an error wrapping [ErrUndeclaredCapability].
+type DataFunc func(ctx context.Context, view int, key string) (any, error)
 
 // RenderRequest is everything a Runtime needs to render one response.
 type RenderRequest struct {
@@ -41,11 +50,27 @@ type RenderRequest struct {
 	// view named "page".
 	Views []ViewRequest
 	// Contexts holds one map per entry in Views, in the same order: the
-	// values the view's middlewares returned, keyed by middleware name.
+	// client values the view's middlewares returned, keyed by middleware
+	// name. Middlewares whose client type is [NoClient] aren't in it.
 	// The runtime hands each map to its view as props.context, so
 	// Contexts[i]["auth"] is props.context.auth. It is nil when the app
 	// has no routes.json.
 	Contexts []map[string]any
+	// Routes holds one entry per entry in Views, in the same order: the
+	// route Go matched for the view's path, or the not-found route. The
+	// runtime renders that route and loads its data with [DataFunc], so it
+	// never matches paths or binds inputs itself. It is nil when the app
+	// has no routes.json.
+	Routes []RenderRoute
+}
+
+// RenderRoute is the route Go matched for one view.
+type RenderRoute struct {
+	// ID is the route's ID, or "" when no route matched and the manifest
+	// has no not-found route.
+	ID string `json:"id"`
+	// Params holds the matched path params, unescaped. It is never nil.
+	Params map[string]string `json:"params"`
 }
 
 // ViewRequest names one router view and the path it shows. Apps that layer

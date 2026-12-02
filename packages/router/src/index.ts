@@ -43,7 +43,11 @@ export interface RouteRegistry {}
 // oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type
 export interface ServerCapabilities {}
 
-/** Each Go middleware by name, as `{ rule; context }`. */
+/**
+ * Each Go middleware by name, as `{ rule; context }`. `context` is the
+ * client value, C in Go's `Middleware[R, S, C]`. A middleware whose C is
+ * `NoClient` has only a `rule`, and adds nothing to `context`.
+ */
 // oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type
 export interface ServerMiddleware {}
 
@@ -460,8 +464,13 @@ export declare namespace StandardSchemaV1 {
 
 type MetaOf<Module> = RouteOf<Module> extends { readonly meta?: infer Meta } ? NonNullable<Meta> : {};
 
+/** The middlewares that send the client a context, leaving out Go's `NoClient` ones. */
+type ClientMiddleware = {
+  readonly [Name in keyof ServerMiddleware]: ServerMiddleware[Name] extends { readonly context: unknown } ? Name : never;
+}[keyof ServerMiddleware];
+
 type ChainMiddleware<Chain> = Chain extends readonly [infer Head, ...infer Rest]
-  ? Extract<keyof MetaOf<Head>, keyof ServerMiddleware> | ChainMiddleware<Rest>
+  ? Extract<keyof MetaOf<Head>, ClientMiddleware> | ChainMiddleware<Rest>
   : never;
 
 /** The rule the innermost module naming `Name` gives it. A page overrides its layouts. */

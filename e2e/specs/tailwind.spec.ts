@@ -5,7 +5,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { freePort, hasMark, hydrated, markWindow, startBinary, TAILWIND_BINARY, type StartedServer } from "../support.ts";
+import { freePort, hasMark, hydrated, markWindow, startBinary, TAILWIND_BINARY, TAILWIND_DEV_BINARY, type StartedServer } from "../support.ts";
 
 const EXAMPLE = join(import.meta.dirname, "..", "..", "examples", "tailwind");
 
@@ -127,7 +127,7 @@ test.describe("vite dev server", () => {
       stdio: "ignore",
     });
     // Go proxies Vite's own paths, so this answers once both are up.
-    go = await startBinary(TAILWIND_BINARY, goPort, "/@vite/client", { GOSOLID_DEV: base });
+    go = await startBinary(TAILWIND_DEV_BINARY, goPort, "/@vite/client", { GOSOLID_DEV: base });
     // The first page waits on the dev ssr.js build.
     const deadline = Date.now() + 60_000;
     for (;;) {

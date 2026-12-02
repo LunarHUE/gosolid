@@ -67,6 +67,11 @@ type TenantRule struct {
 	Required bool `json:"required"`
 }
 
+// AuditRule says what to record for a route.
+type AuditRule struct {
+	Action string `json:"action"`
+}
+
 // TenantCtx is the resolved tenant.
 type TenantCtx struct {
 	Slug string `json:"slug"`
@@ -74,15 +79,23 @@ type TenantCtx struct {
 
 const graphqlName = "graphql"
 
+// Session is the auth middleware's server value. Loaders read it; the
+// client never sees it, so it needs no JSON shape: the channel would fail
+// codegen if it were analyzed.
+type Session struct {
+	Token  string
+	Revoke chan struct{}
+}
+
 type server struct {
-	auth    *gosolid.Middleware[AuthRule, AuthCtx]
+	auth    *gosolid.Middleware[AuthRule, Session, AuthCtx]
 	machine *gosolid.Loader[MachineInput, Machine]
 }
 
 func newServer() *server {
 	return &server{
-		auth: gosolid.NewMiddleware(func(context.Context, *http.Request, AuthRule) (AuthCtx, error) {
-			return AuthCtx{}, nil
+		auth: gosolid.NewMiddleware(func(context.Context, *http.Request, AuthRule) (Session, AuthCtx, error) {
+			return Session{}, AuthCtx{}, nil
 		}),
 		machine: gosolid.NewLoader(func(context.Context, MachineInput) (Machine, error) {
 			return Machine{internal: "x"}, nil
@@ -102,8 +115,12 @@ func (s *server) register(app *gosolid.App) {
 	})
 	app.Handle(graphqlName, gql)
 	app.Use("auth", s.auth)
-	app.Use("tenant", gosolid.NewMiddleware(func(context.Context, *http.Request, TenantRule) (TenantCtx, error) {
-		return TenantCtx{}, nil
+	app.Use("tenant", gosolid.NewMiddleware(func(context.Context, *http.Request, TenantRule) (TenantCtx, TenantCtx, error) {
+		return TenantCtx{}, TenantCtx{}, nil
+	}))
+	// audit sends the client nothing, so it gets a rule type and no context.
+	app.Use("audit", gosolid.NewMiddleware(func(context.Context, *http.Request, AuditRule) (*Session, gosolid.NoClient, error) {
+		return nil, gosolid.NoClient{}, nil
 	}))
 }
 

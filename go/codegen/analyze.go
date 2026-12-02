@@ -154,7 +154,14 @@ func (a *analyzer) call(call *ast.CallExpr) {
 			a.schema.Capabilities = append(a.schema.Capabilities, CapabilitySchema{Name: name, Kind: gosolid.KindCapability, Input: in, Output: out, Pos: pos})
 		}
 	case "Middleware":
-		rule, ctx := arg(0, "rule"), arg(1, "context")
+		// The server value (type argument 1) never reaches the client, so
+		// it gets no TypeScript type and may be anything. A NoClient
+		// middleware gets no context type either.
+		rule := arg(0, "rule")
+		var ctx *Type
+		if !isNoClient(targs.At(2)) {
+			ctx = arg(2, "client context")
+		}
 		if ok {
 			a.schema.Middlewares = append(a.schema.Middlewares, MiddlewareSchema{Name: name, Rule: rule, Context: ctx, Pos: pos})
 		}
@@ -223,8 +230,12 @@ func gosolidInstance(t types.Type) *types.Named {
 		return nil
 	}
 	switch named.Obj().Name() {
-	case "Loader", "Middleware":
+	case "Loader":
 		if named.TypeArgs().Len() == 2 {
+			return named
+		}
+	case "Middleware":
+		if named.TypeArgs().Len() == 3 {
 			return named
 		}
 	case "Capability":
@@ -233,6 +244,11 @@ func gosolidInstance(t types.Type) *types.Named {
 		}
 	}
 	return nil
+}
+
+// isNoClient reports whether t is gosolid.NoClient, an alias of struct{}.
+func isNoClient(t types.Type) bool {
+	return types.Identical(t, types.NewStruct(nil, nil))
 }
 
 func isGosolid(obj types.Object, name string) bool {

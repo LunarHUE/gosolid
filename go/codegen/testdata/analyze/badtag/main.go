@@ -18,5 +18,5 @@ type ctx struct {
 
 func main() {
 	app, _ := gosolid.New()
-	app.Use("auth", gosolid.NewMiddleware(func(context.Context, *http.Request, rule) (ctx, error) { return ctx{}, nil }))
+	app.Use("auth", gosolid.NewMiddleware(func(context.Context, *http.Request, rule) (ctx, ctx, error) { return ctx{}, ctx{}, nil }))
 }

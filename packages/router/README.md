@@ -279,7 +279,7 @@ Read on only if you write `__render` yourself instead of calling `createServerEn
 // ssr.tsx, run by the Go server's QuickJS runtime
 globalThis.__render = async (req) => {
   const cache = createSharedDataCache();
-  cache.seed(path, await loadData(path)); // from __goFetch
+  cache.seed(path, await loadData(path)); // from __goFetch(view, key)
   const html = renderToString(() => <Document cache={cache} context={req.contexts?.[0]} />);
   __hostWrite(html);
   __hostDone();
@@ -293,7 +293,9 @@ To stream, hand the cache the loaders' promises with `cache.stream(path, { key: 
 
 ```tsx
 const cache = createSharedDataCache();
-cache.stream(path, { machine: __goFetch("machine.get", { id }), metrics: __goFetch("machine.metrics", { id }) });
+// __goFetch(view, key) loads the data req.views[view]'s route declares under key.
+// Go picks the capability and binds its input from routes.json.
+cache.stream(path, { machine: __goFetch(0, "machine"), metrics: __goFetch(0, "metrics") });
 renderToStream(() => <Document cache={cache} context={req.contexts?.[0]} />).pipe({ write: __hostWrite, end: () => __hostDone() });
 ```
 

@@ -378,8 +378,8 @@ Fix: Raise `quickjs.Config.PoolSize`, or make renders faster. The client sees `R
 Source: go/gosolid/ssr.go
 
 ## GS812 undeclared capability
-Cause: SSR called a capability the matched route's `data` doesn't declare. `errors.Is(err, gosolid.ErrUndeclaredCapability)`.
-Fix: Add the capability to the route's `export const data`, then rebuild.
+Cause: SSR asked for a data key, or a view, that the route Go matched doesn't declare. `errors.Is(err, gosolid.ErrUndeclaredCapability)`.
+Fix: Add the key to the route's `data`, then rebuild, so `routes.json` and the SSR bundle agree.
 Source: go/gosolid/ssr.go
 
 ## GS813 no runtime configured
@@ -406,6 +406,18 @@ Source: go/gosolid/router.go
 Cause: A middleware returned an error that isn't `gosolid.Redirect` or `gosolid.Status`.
 Fix: Return `gosolid.Redirect(...)` or `gosolid.Status(...)` to control the response, or fix the error the middleware wraps.
 Source: go/gosolid/capability.go
+
+## GS818 dev mode not compiled in
+Cause: `WithDevProxy` got a URL, but the binary was built without `-tags gosolid_dev`, so it has no dev proxy.
+Fix: Run the app through `vite` with the `gosolid()` plugin's `go` option, which builds with the tag, or build it yourself with `go build -tags gosolid_dev`. In production, leave `GOSOLID_DEV` unset.
+Source: go/gosolid/devoff.go
+Related: GS808
+
+## GS819 dev proxy host not loopback
+Cause: `WithDevProxy` got a URL whose host isn't `localhost`, `127.0.0.1` or `[::1]`. The Vite dev server reads local files through `/@fs/`, so it must not be reached over the network.
+Fix: Point `GOSOLID_DEV` at the dev server on a loopback address. To work on another machine, forward a local port to it.
+Source: go/gosolid/devproxy.go
+Related: GS808
 
 ## GS901 bad path
 Cause: A request path is unsafe: empty, scheme-relative, with `..`, a control character or a backslash. `errors.Is(err, gosolid.ErrBadPath)`.

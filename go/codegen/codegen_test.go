@@ -70,6 +70,11 @@ type TenantCtx struct {
 	Slug string `json:"slug"`
 }
 
+// AuditRule says what to record for a route.
+type AuditRule struct {
+	Action string `json:"action"`
+}
+
 func testApp() *gosolid.App {
 	app, err := gosolid.New()
 	if err != nil {
@@ -85,11 +90,15 @@ func testApp() *gosolid.App {
 	}) (json.RawMessage, error) {
 		return nil, nil
 	}))
-	app.Use("auth", gosolid.NewMiddleware(func(context.Context, *http.Request, AuthRule) (AuthCtx, error) {
-		return AuthCtx{}, nil
+	// The server value is never reflected, so a channel in it is fine.
+	app.Use("auth", gosolid.NewMiddleware(func(context.Context, *http.Request, AuthRule) (chan struct{}, AuthCtx, error) {
+		return nil, AuthCtx{}, nil
 	}))
-	app.Use("tenant", gosolid.NewMiddleware(func(context.Context, *http.Request, TenantRule) (TenantCtx, error) {
-		return TenantCtx{}, nil
+	app.Use("tenant", gosolid.NewMiddleware(func(context.Context, *http.Request, TenantRule) (TenantCtx, TenantCtx, error) {
+		return TenantCtx{}, TenantCtx{}, nil
+	}))
+	app.Use("audit", gosolid.NewMiddleware(func(context.Context, *http.Request, AuditRule) (string, gosolid.NoClient, error) {
+		return "", gosolid.NoClient{}, nil
 	}))
 	return app
 }
@@ -143,14 +152,16 @@ func TestGenerateEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lint := "// oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type\n"
 	want := codegen.Header + "\n" +
-		lint + "export interface GosolidCapabilities {\n}\n\n" +
-		lint + "export interface GosolidMiddleware {\n}\n\n" +
+		"export interface GosolidCapabilities {\n}\n\n" +
+		"export interface GosolidMiddleware {\n}\n\n" +
 		"declare module \"@lunarhue/gosolid\" {\n" +
-		"  " + lint + "  interface ServerCapabilities extends GosolidCapabilities {}\n" +
-		"  " + lint + "  interface ServerMiddleware extends GosolidMiddleware {}\n" +
+		"  interface ServerCapabilities extends GosolidCapabilities {}\n" +
+		"  interface ServerMiddleware extends GosolidMiddleware {}\n" +
 		"}\n"
+	if strings.Contains(string(got), "oxlint") || strings.Contains(string(got), "eslint") {
+		t.Errorf("generated code carries lint directives:\n%s", got)
+	}
 	if string(got) != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
@@ -178,7 +189,7 @@ func TestGenerateRejectsUnencodable(t *testing.T) {
 			if _, err := codegen.Generate(reg); err == nil {
 				t.Error("want error")
 			}
-			reg = fakeRegistry{mws: []gosolid.MiddlewareInfo{{Name: "m", Rule: typ, Context: typ}}}
+			reg = fakeRegistry{mws: []gosolid.MiddlewareInfo{{Name: "m", Rule: typ, Client: typ}}}
 			if _, err := codegen.Generate(reg); err == nil {
 				t.Error("want error for middleware")
 			}

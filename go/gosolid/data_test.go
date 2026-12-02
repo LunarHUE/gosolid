@@ -291,8 +291,13 @@ func TestDataMiddleware(t *testing.T) {
 			rec := dataGet(t, app, tt.path, nil)
 			checkStreamHeaders(t, rec.Header())
 			frames := checkStream(t, m, rec.Body.String())
-			if len(frames) != 2 || frames[1].Type != tt.want.Type || frames[1].Location != tt.want.Location || frames[1].Status != tt.want.Status {
-				t.Errorf("frames %+v, want match then %+v", frames, tt.want)
+			// Nothing about the route goes out before middleware lets
+			// the request through: no match frame, no ID, no params.
+			if len(frames) != 1 || frames[0].Type != tt.want.Type || frames[0].Location != tt.want.Location || frames[0].Status != tt.want.Status {
+				t.Errorf("frames %+v, want only %+v", frames, tt.want)
+			}
+			if strings.Contains(rec.Body.String(), `"match"`) || strings.Contains(rec.Body.String(), `"machine`) {
+				t.Errorf("denied stream names the route: %s", rec.Body.String())
 			}
 			if n := calls.Load(); n != 0 {
 				t.Errorf("%d loaders ran for a denied request", n)
@@ -506,13 +511,13 @@ type orgCtx struct {
 }
 
 // orgMW gives the org the route's orgId param names.
-var orgMW = gosolid.NewMiddleware(func(_ context.Context, r *http.Request, _ struct{}) (orgCtx, error) {
-	return orgCtx{Org: r.PathValue("orgId")}, nil
+var orgMW = gosolid.NewMiddleware(func(_ context.Context, r *http.Request, _ struct{}) (orgCtx, orgCtx, error) {
+	return orgCtx{Org: r.PathValue("orgId")}, orgCtx{Org: r.PathValue("orgId")}, nil
 })
 
 // oddMW returns a value encoding/json can't write.
-var oddMW = gosolid.NewMiddleware(func(context.Context, *http.Request, struct{}) (func(), error) {
-	return func() {}, nil
+var oddMW = gosolid.NewMiddleware(func(context.Context, *http.Request, struct{}) (struct{}, func(), error) {
+	return struct{}{}, func() {}, nil
 })
 
 func newContextApp(t *testing.T, logs *bytes.Buffer) (*gosolid.App, *gosolid.RouteManifest) {
@@ -588,8 +593,8 @@ func TestDataContextDenied(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			rec := dataGet(t, app, path, nil)
 			frames := checkStream(t, m, rec.Body.String())
-			if got := frameTypes(frames); got != "match,"+string(want) {
-				t.Errorf("frames %s, want match,%s", got, want)
+			if got := frameTypes(frames); got != string(want) {
+				t.Errorf("frames %s, want %s", got, want)
 			}
 			if strings.Contains(rec.Body.String(), `"context"`) {
 				t.Errorf("denied stream carries context: %s", rec.Body.String())
@@ -605,7 +610,7 @@ func TestDataContextUnencodable(t *testing.T) {
 	app, m := newContextApp(t, &logs)
 	rec := dataGet(t, app, "/odd", nil)
 	frames := checkStream(t, m, rec.Body.String())
-	if got := frameTypes(frames); got != "match,status" || frames[1].Status != http.StatusInternalServerError {
+	if got := frameTypes(frames); got != "status" || frames[0].Status != http.StatusInternalServerError {
 		t.Errorf("frames %+v", frames)
 	}
 	if !strings.Contains(logs.String(), "encode middleware context") {

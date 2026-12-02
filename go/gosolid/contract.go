@@ -286,12 +286,12 @@ func (c ErrorCode) Valid() bool { return slices.Contains(errorCodes, c) }
 //	{"type":"data","key":"detail","ok":false,"error":{"code":"timeout"}}
 //	{"type":"done"}
 //
-// The context frame carries what the route's middlewares returned, keyed by
-// middleware name. The server sends it only when the chain let the request
+// The context frame carries the client values the route's middlewares
+// returned, keyed by middleware name. The server sends it only when the chain let the request
 // through and gave at least one value. Without it the context is empty.
 //
-// When middleware denies the request, a control frame follows the match
-// frame and ends the stream instead of context, data and done:
+// When middleware denies the request, the stream is a single control
+// frame, with no match, context, data or done:
 //
 //	{"type":"redirect","location":"/auth/login?next=/machines/m1"}
 //	{"type":"status","status":403}
@@ -406,9 +406,10 @@ func safeLocation(loc string) bool {
 const maxFrameBytes = 8 << 20
 
 // ParseDataStream reads a complete /_data NDJSON stream and checks its
-// order: one match frame, then either an optional context frame, data
-// frames with distinct keys and done, or a single redirect or status frame. A stream that ends any other
-// way was cut off and is an error.
+// order: either a single redirect or status frame, when middleware denied
+// the request, or one match frame, an optional context frame, data frames
+// with distinct keys and done. A stream that ends any other way was cut
+// off and is an error.
 func ParseDataStream(r io.Reader) ([]DataStreamFrame, error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), maxFrameBytes)
@@ -437,8 +438,11 @@ func ParseDataStream(r io.Reader) ([]DataStreamFrame, error) {
 }
 
 func checkFrameOrder(frames []DataStreamFrame) error {
+	if len(frames) == 1 && isControlFrame(frames[0].Type) {
+		return nil
+	}
 	if len(frames) < 2 {
-		return errors.New("want at least a match frame and a closing frame")
+		return errors.New("want a redirect or status frame, or a match frame and a closing frame")
 	}
 	if frames[0].Type != FrameMatch {
 		return fmt.Errorf("first frame is %q, want match", frames[0].Type)
@@ -447,10 +451,7 @@ func checkFrameOrder(frames []DataStreamFrame) error {
 	switch frames[last].Type {
 	case FrameDone:
 	case FrameRedirect, FrameStatus:
-		if last != 1 {
-			return fmt.Errorf("%s frame must directly follow match", frames[last].Type)
-		}
-		return nil
+		return fmt.Errorf("%s frame must be the only frame", frames[last].Type)
 	default:
 		return errors.New("stream does not end with a done, redirect or status frame")
 	}
@@ -472,12 +473,18 @@ func checkFrameOrder(frames []DataStreamFrame) error {
 	return nil
 }
 
-// CheckStream checks a parsed stream against the manifest: the matched
-// route exists, its params are filled, and, unless middleware denied the
-// request, there is exactly one data frame per key the route declares.
+// isControlFrame reports whether t ends a stream that middleware denied.
+func isControlFrame(t FrameType) bool { return t == FrameRedirect || t == FrameStatus }
+
+// CheckStream checks a parsed stream against the manifest: unless
+// middleware denied the request, the matched route exists, its params are
+// filled, and there is exactly one data frame per key the route declares.
 func (m *RouteManifest) CheckStream(frames []DataStreamFrame) error {
 	if err := checkFrameOrder(frames); err != nil {
 		return err
+	}
+	if len(frames) == 1 {
+		return nil
 	}
 	match := frames[0]
 	r, ok := m.Route(match.Route)
@@ -493,9 +500,6 @@ func (m *RouteManifest) CheckStream(frames []DataStreamFrame) error {
 		if !slices.Contains(r.Params, p) {
 			return fmt.Errorf("match frame: route %q has no param %q", r.ID, p)
 		}
-	}
-	if t := frames[len(frames)-1].Type; t == FrameRedirect || t == FrameStatus {
-		return nil
 	}
 	got := map[string]bool{}
 	for i := 1; i < len(frames)-1; i++ {

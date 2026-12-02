@@ -14,7 +14,7 @@ import (
 	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
-// parallelRuntime calls every capability in calls at once, then writes
+// parallelRuntime loads the data of every capability in calls at once, then writes
 // "ok" once each has returned. With late set, it writes and flushes first
 // and calls the loaders after, as a <Loading> boundary would.
 type parallelRuntime struct {
@@ -23,7 +23,7 @@ type parallelRuntime struct {
 	fail  error
 }
 
-func (p *parallelRuntime) Render(ctx context.Context, _ gosolid.RenderRequest, loader gosolid.LoaderFunc, out io.Writer) error {
+func (p *parallelRuntime) Render(ctx context.Context, _ gosolid.RenderRequest, data gosolid.DataFunc, out io.Writer) error {
 	if p.late {
 		if _, err := io.WriteString(out, "shell;"); err != nil {
 			return err
@@ -33,8 +33,9 @@ func (p *parallelRuntime) Render(ctx context.Context, _ gosolid.RenderRequest, l
 		}
 	}
 	var wg sync.WaitGroup
-	for _, c := range p.calls {
-		wg.Go(func() { _, _ = loader(ctx, c, json.RawMessage(`{}`)) })
+	// responseApp declares calls[i] under the key "d<i>".
+	for i := range p.calls {
+		wg.Go(func() { _, _ = data(ctx, 0, "d"+strconv.Itoa(i)) })
 	}
 	wg.Wait()
 	if p.fail != nil {
@@ -167,14 +168,14 @@ func TestLoaderResponseHeaders(t *testing.T) {
 }
 
 func TestMiddlewareResponseHeaders(t *testing.T) {
-	auth := gosolid.NewMiddleware(func(ctx context.Context, r *http.Request, _ bool) (string, error) {
+	auth := gosolid.NewMiddleware(func(ctx context.Context, r *http.Request, _ bool) (string, string, error) {
 		h := gosolid.ResponseHeader(ctx)
 		h.Add("Set-Cookie", "session=; Max-Age=0")
 		if r.URL.Query().Get("expired") != "" {
-			return "", gosolid.Redirect("/login")
+			return "", "", gosolid.Redirect("/login")
 		}
 		h.Set("X-User", "ada")
-		return "ada", nil
+		return "ada", "ada", nil
 	})
 	rt := &parallelRuntime{}
 	app := responseApp(t, nil, rt, auth)

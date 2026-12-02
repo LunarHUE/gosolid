@@ -96,7 +96,15 @@ func findMachine(id string) (Machine, bool) {
 	return Machine{}, false
 }
 
-var auth = gosolid.NewMiddleware(func(_ context.Context, r *http.Request, rule AuthRule) (AuthCtx, error) {
+// auth hands loaders the same AuthCtx the page gets. A middleware with
+// server-only state, such as a session token, returns that as its first
+// value instead: only the second reaches the page.
+var auth = gosolid.NewMiddleware(func(_ context.Context, r *http.Request, rule AuthRule) (AuthCtx, AuthCtx, error) {
+	c, err := authorize(r, rule)
+	return c, c, err
+})
+
+func authorize(r *http.Request, rule AuthRule) (AuthCtx, error) {
 	viewer, ok := viewerOf(r)
 	if !ok && rule.Session == "optional" {
 		return AuthCtx{}, nil
@@ -109,7 +117,7 @@ var auth = gosolid.NewMiddleware(func(_ context.Context, r *http.Request, rule A
 		return AuthCtx{}, gosolid.Status(http.StatusForbidden)
 	}
 	return AuthCtx{Viewer: &viewer}, nil
-})
+}
 
 func viewerOf(r *http.Request) (Viewer, bool) {
 	c, err := r.Cookie(SessionCookie)

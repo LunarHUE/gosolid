@@ -1,2 +1,1 @@
-{"type":"match","buildId":"dev","route":"machines-detail","params":{"id":"m1"}}
 {"type":"status","status":403}

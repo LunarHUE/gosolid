@@ -27,29 +27,29 @@ globalThis.__render = (req) => {
     const out = { url: req.url, views: req.views, contexts: req.contexts ?? null };
     switch (mode % 6) {
     case 0:
-      out.data = await __goFetch("data", { url: req.url, ctx });
+      out.data = await __goFetch(0, "data");
       break;
     case 1:
       // Fire and forget: the fetch settles, if ever, after this render.
-      __goFetch("data", { url: req.url }).catch(() => {});
+      __goFetch(0, "data").catch(() => {});
       break;
     case 2:
-      out.data = await __goFetch("data", null).then(
+      out.data = await __goFetch(0, "data").then(
         (d) => JSON.parse(JSON.stringify(d)),
         (e) => ({ failed: e.code }));
       break;
     case 3: {
-      const d = await __goFetch("data", ctx);
+      const d = await __goFetch(0, "data");
       const s = __safeJSON(d) ?? "";
       for (let i = 0; i < 64; i++) __hostWrite(s);
       break;
     }
     case 4:
-      out.data = await __goFetch("forbidden", {}).then(() => "resolved", (e) => e.code);
+      out.data = await __goFetch(0, "forbidden").then(() => "resolved", (e) => e.code);
       break;
     case 5:
       setTimeout(() => {}, 1);
-      out.data = String(await __goFetch("data", req.url).catch((e) => e.code));
+      out.data = String(await __goFetch(0, "data").catch((e) => e.code));
       break;
     }
     __hostWrite("<!--json-->" + __safeJSON(out));
@@ -99,11 +99,10 @@ func FuzzQuickJSRender(f *testing.F) {
 	// One pool for every input, so state one render leaves behind meets
 	// the next.
 	rt, err := quickjs.New(quickjs.Config{
-		Bundle:              []byte(fuzzBundle),
-		PoolSize:            2,
-		Logger:              quietLogger(),
-		Limits:              limits,
-		AllowedCapabilities: []string{"data"},
+		Bundle:   []byte(fuzzBundle),
+		PoolSize: 2,
+		Logger:   quietLogger(),
+		Limits:   limits,
 	})
 	if err != nil {
 		f.Fatal(err)
@@ -121,7 +120,10 @@ func FuzzQuickJSRender(f *testing.F) {
 			Views:    []gosolid.ViewRequest{{Name: gosolid.DefaultView, Path: url}},
 			Contexts: []map[string]any{ctx},
 		}
-		loader := func(context.Context, string, json.RawMessage) (any, error) {
+		loader := func(_ context.Context, _ int, key string) (any, error) {
+			if key != "data" {
+				return nil, gosolid.ErrUndeclaredCapability
+			}
 			return json.RawMessage(data), nil
 		}
 

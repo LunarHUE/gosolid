@@ -81,14 +81,15 @@ const parseStream = (text: string): DataStreamFrame[] =>
     .filter((line) => line !== "")
     .map((line) => v.parse(frame, JSON.parse(line)));
 
-// The same order rules as ParseDataStream and CheckStream in Go: match,
-// then either an optional context frame, one data frame per route key and
-// done, or a single redirect or status frame.
+// The same order rules as ParseDataStream and CheckStream in Go: either a
+// single redirect or status frame, or match, an optional context frame, one
+// data frame per route key and done.
 const sameSet = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === new Set(a).size && a.length === b.length && a.every((item) => b.includes(item));
 
 function checkStream(frames: readonly DataStreamFrame[], routes: readonly RouteEntry[]): void {
   const [first, ...rest] = frames;
+  if ((first?.type === "redirect" || first?.type === "status") && rest.length === 0) return;
   if (first?.type !== "match") {
     throw new Error("stream does not start with match");
   }
@@ -101,10 +102,7 @@ function checkStream(frames: readonly DataStreamFrame[], routes: readonly RouteE
   }
   const last = rest.at(-1);
   if (last?.type === "redirect" || last?.type === "status") {
-    if (rest.length !== 1) {
-      throw new Error(`${last.type} frame must directly follow match`);
-    }
-    return;
+    throw new Error(`${last.type} frame must be the only frame`);
   }
   if (last?.type !== "done") {
     throw new Error("stream does not end with done, redirect or status");
@@ -128,13 +126,15 @@ describe("contract/*.ndjson", () => {
 
   it.each([
     ["no done", ["match", "summary"], "does not end with done"],
-    ["data before a redirect", ["match", "summary", "redirect"], "must directly follow match"],
+    ["data before a redirect", ["match", "summary", "redirect"], "must be the only frame"],
+    ["match before a redirect", ["match", "redirect"], "must be the only frame"],
+    ["a redirect then done", ["redirect", "done"], "does not start with match"],
     ["redirect then done", ["match", "redirect", "done"], "do not match route"],
     ["a repeated key", ["match", "summary", "summary", "done"], "do not match route"],
     ["a missing key", ["match", "done"], "do not match route"],
     ["context after data", ["match", "summary", "context", "done"], "do not match route"],
     ["two context frames", ["match", "context", "context", "summary", "done"], "do not match route"],
-    ["context before a redirect", ["match", "context", "redirect"], "must directly follow match"],
+    ["context before a redirect", ["match", "context", "redirect"], "must be the only frame"],
   ])("rejects a stream with %s", (_name, lines, message) => {
     const sample: { [line: string]: DataStreamFrame } = {
       match: { type: "match", buildId: "dev", route: "machines-detail", params: { id: "m1" } },
