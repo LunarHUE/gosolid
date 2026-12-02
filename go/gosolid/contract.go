@@ -290,8 +290,8 @@ func (c ErrorCode) Valid() bool { return slices.Contains(errorCodes, c) }
 // middleware name. The server sends it only when the chain let the request
 // through and gave at least one value. Without it the context is empty.
 //
-// When middleware denies the request, a control frame follows the match
-// frame and ends the stream instead of context, data and done:
+// When middleware denies the request, the stream is a single control
+// frame, with no match, context, data or done:
 //
 //	{"type":"redirect","location":"/auth/login?next=/machines/m1"}
 //	{"type":"status","status":403}
