@@ -21,10 +21,6 @@ const (
 	middlewareIdent   = "GosolidMiddleware"
 )
 
-// emptyInterfaceLint silences oxlint on the interfaces that are empty by
-// design.
-const emptyInterfaceLint = "// oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type\n"
-
 // EmitSchema renders s as capabilities.gen.d.ts. The output is stable: the
 // same schema always produces the same bytes.
 //
@@ -37,9 +33,15 @@ const emptyInterfaceLint = "// oxlint-disable-next-line typescript/no-empty-inte
 // refers only to those two names, so a Go type whose name matches
 // something @lunarhue/gosolid exports can't shadow it.
 //
-// A middleware whose context has nonnull fields becomes a union with one
-// member per value of the rule field it narrows on, so InferContext can
-// pick the member whose rule matches a route's meta.
+// A middleware's entry types its rule and its client context, the C in
+// Middleware[R, S, C]; its server value S stays out. A middleware whose C
+// is gosolid.NoClient gets only a rule. One whose context has nonnull
+// fields becomes a union with one member per value of the rule field it
+// narrows on, so InferContext can pick the member whose rule matches a
+// route's meta.
+//
+// The file carries no lint directives: it lives in .gosolid/, which
+// linters skip.
 func EmitSchema(s Schema) []byte {
 	e := newEmitter(s)
 	var b bytes.Buffer
@@ -51,18 +53,12 @@ func EmitSchema(s Schema) []byte {
 	}
 
 	b.WriteString("\n")
-	if len(s.Capabilities) == 0 {
-		b.WriteString(emptyInterfaceLint)
-	}
 	b.WriteString("export interface " + capabilitiesIdent + " {\n")
 	for _, c := range s.Capabilities {
 		fmt.Fprintf(&b, "  %s: {\n    kind: %s;\n    input: %s;\n    output: %s;\n  };\n",
 			jsString(c.Name), jsString(string(c.Kind)), e.typ(c.Input, 4), e.typ(c.Output, 4))
 	}
 	b.WriteString("}\n\n")
-	if len(s.Middlewares) == 0 {
-		b.WriteString(emptyInterfaceLint)
-	}
 	b.WriteString("export interface " + middlewareIdent + " {\n")
 	for _, m := range s.Middlewares {
 		fmt.Fprintf(&b, "  %s:%s;\n", jsString(m.Name), e.middleware(m))
@@ -70,9 +66,7 @@ func EmitSchema(s Schema) []byte {
 	b.WriteString("}\n\n")
 
 	b.WriteString(`declare module "@lunarhue/gosolid" {` + "\n")
-	b.WriteString("  " + emptyInterfaceLint)
 	b.WriteString("  interface ServerCapabilities extends " + capabilitiesIdent + " {}\n")
-	b.WriteString("  " + emptyInterfaceLint)
 	b.WriteString("  interface ServerMiddleware extends " + middlewareIdent + " {}\n")
 	b.WriteString("}\n")
 	return b.Bytes()
@@ -339,6 +333,9 @@ func (e *emitter) field(f Field, indent int) string {
 // middleware renders the value of one ServerMiddleware entry, starting
 // with the space or newline after the colon.
 func (e *emitter) middleware(m MiddlewareSchema) string {
+	if m.Context == nil {
+		return fmt.Sprintf(" {\n    rule: %s;\n  }", e.typ(m.Rule, 4))
+	}
 	rf, narrowed := narrowing(m)
 	if len(narrowed) == 0 {
 		return fmt.Sprintf(" {\n    rule: %s;\n    context: %s;\n  }", e.typ(m.Rule, 4), e.typ(m.Context, 4))

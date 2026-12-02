@@ -38,9 +38,15 @@ type CapabilityInfo struct {
 
 // MiddlewareInfo describes a registered middleware.
 type MiddlewareInfo struct {
-	Name    string
-	Rule    reflect.Type
-	Context reflect.Type
+	Name string
+	Rule reflect.Type
+	// Server is the type of the server-only value loaders read with
+	// [Middleware.FromContext].
+	Server reflect.Type
+	// Client is the type of the value the client sees as
+	// props.context[name], or nil when the middleware sends none
+	// ([NoClient]).
+	Client reflect.Type
 }
 
 // nameRE accepts names like "auth", "machine.get" and "fleet-summary".
@@ -58,9 +64,13 @@ type mwEntry struct {
 	// key is the context key the middleware's value goes under: the
 	// *Middleware itself, so [Middleware.FromContext] finds it.
 	key any
-	// run decodes the rule, calls the middleware and returns its context
-	// value. A redirect or status error comes back already re-checked.
-	run func(ctx context.Context, name string, r *http.Request, rule json.RawMessage, limits Limits) (any, error)
+	// run decodes the rule, calls the middleware and returns its server
+	// value and its client value. A redirect or status error comes back
+	// already re-checked.
+	run func(ctx context.Context, name string, r *http.Request, rule json.RawMessage, limits Limits) (server, client any, err error)
+	// client is false when the middleware's client type is [NoClient], so
+	// it adds nothing to the context the client sees.
+	client bool
 }
 
 // Endpoint is something [App.Handle] can register: a [*Loader] or a
@@ -163,55 +173,70 @@ type Interceptor interface {
 	interceptor() mwEntry
 }
 
+// NoClient is the client type of a middleware that sends the browser
+// nothing. Its name stays out of props.context, the /_data context frame
+// and the TypeScript types gosolid gen writes.
+type NoClient = struct{}
+
 // Middleware is a deterministic Go check (auth, RBAC, tenant) that runs
 // before any loader or render, on both SSR and /_data. R is the rule type
-// routes declare in meta; C is the context it produces.
+// routes declare in meta. S is the value it hands to loaders on the
+// server, and C the value the client sees.
 //
-// The *Middleware is also the context key for C: when the check passes,
-// downstream loaders read C with [Middleware.FromContext].
-type Middleware[R, C any] struct {
-	fn func(ctx context.Context, r *http.Request, rule R) (C, error)
+// The two are separate so server-only state (a session token, a database
+// handle, a full user record) never reaches the page by accident: only C
+// is serialized into the HTML and the /_data context frame, as
+// props.context[name], and only C gets TypeScript types. Use [NoClient] for
+// C when the client needs nothing.
+//
+// The *Middleware is also the context key for S: when the check passes,
+// downstream loaders read S with [Middleware.FromContext].
+type Middleware[R, S, C any] struct {
+	fn func(ctx context.Context, r *http.Request, rule R) (S, C, error)
 }
 
 // NewMiddleware returns a middleware that calls fn. fn lets the request
-// through by returning (c, nil). It stops the request by returning an
-// error: one made by [Redirect], [ExternalRedirect] or [Status], possibly
-// wrapped, or any other error, which fails the request. NewMiddleware
-// panics if fn is nil.
-func NewMiddleware[R, C any](fn func(ctx context.Context, r *http.Request, rule R) (C, error)) *Middleware[R, C] {
+// through by returning (server, client, nil). It stops the request by
+// returning an error: one made by [Redirect], [ExternalRedirect] or
+// [Status], possibly wrapped, or any other error, which fails the request.
+// NewMiddleware panics if fn is nil.
+func NewMiddleware[R, S, C any](fn func(ctx context.Context, r *http.Request, rule R) (server S, client C, err error)) *Middleware[R, S, C] {
 	if fn == nil {
 		panic("gosolid[GS707]: NewMiddleware: nil function")
 	}
-	return &Middleware[R, C]{fn: fn}
+	return &Middleware[R, S, C]{fn: fn}
 }
 
-// FromContext returns the context value m produced for this request, if m
-// ran and let the request through.
-func (m *Middleware[R, C]) FromContext(ctx context.Context) (C, bool) {
-	c, ok := ctx.Value(m).(C)
-	return c, ok
+// FromContext returns the server value m produced for this request, if m
+// ran and let the request through. The client value isn't in ctx.
+func (m *Middleware[R, S, C]) FromContext(ctx context.Context) (S, bool) {
+	s, ok := ctx.Value(m).(S)
+	return s, ok
 }
 
-func (m *Middleware[R, C]) interceptor() mwEntry {
+func (m *Middleware[R, S, C]) interceptor() mwEntry {
 	if m == nil || m.fn == nil {
 		panic("gosolid[GS708]: nil Middleware")
 	}
+	client := reflect.TypeFor[C]() != reflect.TypeFor[NoClient]()
+	info := MiddlewareInfo{Rule: reflect.TypeFor[R](), Server: reflect.TypeFor[S]()}
+	if client {
+		info.Client = reflect.TypeFor[C]()
+	}
 	return mwEntry{
-		info: MiddlewareInfo{
-			Rule:    reflect.TypeFor[R](),
-			Context: reflect.TypeFor[C](),
-		},
-		key: m,
-		run: func(ctx context.Context, name string, r *http.Request, raw json.RawMessage, limits Limits) (any, error) {
+		info:   info,
+		key:    m,
+		client: client,
+		run: func(ctx context.Context, name string, r *http.Request, raw json.RawMessage, limits Limits) (any, any, error) {
 			var rule R
 			if err := decodeInput(raw, &rule, limits); err != nil {
-				return nil, fmt.Errorf("%w: rule for middleware %q: %w", ErrBadInput, name, err)
+				return nil, nil, fmt.Errorf("%w: rule for middleware %q: %w", ErrBadInput, name, err)
 			}
-			c, err := m.fn(ctx, r, rule)
+			s, c, err := m.fn(ctx, r, rule)
 			if err != nil {
-				return nil, fmt.Errorf("gosolid[GS817]: middleware %q: %w", name, checkControlError(err))
+				return nil, nil, fmt.Errorf("gosolid[GS817]: middleware %q: %w", name, checkControlError(err))
 			}
-			return c, nil
+			return s, c, nil
 		},
 	}
 }

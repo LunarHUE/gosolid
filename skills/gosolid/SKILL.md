@@ -14,8 +14,8 @@ This file says how the pieces fit and where to look. It does not list the API. R
 3. `@lunarhue/gosolid-vite` scans the routes, writes `.gosolid/` route types, and on `vite build` writes `dist/routes.json`, the client assets and `ssr.js`.
 4. `gosolid gen` reads the Go `app.Handle` / `app.Use` calls and writes `.gosolid/capabilities.gen.d.ts`, so `cap("name", input)` is typed from the Go structs.
 5. The Go binary embeds `dist/`. On a page request it runs the route's middleware, runs the loaders the route declares, and renders `ssr.js` in QuickJS, streaming slow loaders in later.
-6. Solid hydrates `#app` in the browser. Client navigations fetch `/_data?path=...`, an NDJSON stream of `match`, `context`, `data`, then `done`, `redirect` or `status` frames.
-7. In dev, Vite serves the browser and `/__gosolid/*`, and the Go server (`WithDevProxy`) reloads `routes.json` and `ssr.js` from it.
+6. Solid hydrates `#app` in the browser. Client navigations fetch `/_data?path=...`, an NDJSON stream of `match`, `context`, `data`, then `done` frames, or a lone `redirect` or `status` frame when middleware denies the request.
+7. In dev, Vite serves the browser and `/__gosolid/*`, and the Go server (`WithDevProxy`) reloads `routes.json` and `ssr.js` from it. Dev mode exists only in binaries built with `-tags gosolid_dev`, which the Vite plugin passes. A production binary given a non-empty `GOSOLID_DEV` fails at `gosolid.New` (GS818).
 
 Go is the only backend. Pages never fetch their own data. They declare it, and Go loads it.
 
@@ -47,6 +47,10 @@ Each pair is the wrong way, then the right way.
 **Middleware controls the response with values, not writes.**
 - Wrong: writing to the `ResponseWriter` in a middleware, or returning a bare error to redirect.
 - Right: return `gosolid.Redirect("/login")`, `gosolid.ExternalRedirect(url)` or `gosolid.Status(403)`, wrapped or not. (GS817, GS902, GS906)
+
+**Middleware keeps server state out of the page.**
+- Wrong: returning a session token, a database handle or a full user record as the value the page gets, since `props.context` is serialized into the HTML and the `/_data` context frame.
+- Right: `gosolid.NewMiddleware(func(ctx, r, rule R) (S, C, error))`. Loaders read the server value `S` with `mw.FromContext(ctx)`; only `C` reaches `props.context` and the generated types. Use `gosolid.NoClient` for `C` when the page needs nothing.
 
 **Search schemas are sync Standard Schema.**
 - Wrong: an async refinement, or parsing `location.search` by hand. (GS508)

@@ -1,3 +1,5 @@
+//go:build gosolid_dev
+
 package gosolid_test
 
 import (
@@ -309,7 +311,7 @@ type slowRuntime struct {
 	closed  chan struct{}
 }
 
-func (s *slowRuntime) Render(_ context.Context, _ gosolid.RenderRequest, _ gosolid.LoaderFunc, out io.Writer) error {
+func (s *slowRuntime) Render(_ context.Context, _ gosolid.RenderRequest, _ gosolid.DataFunc, out io.Writer) error {
 	s.started <- struct{}{}
 	<-s.release
 	_, err := io.WriteString(out, "slow")

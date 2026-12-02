@@ -2,7 +2,6 @@ package quickjs_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"runtime/pprof"
@@ -39,9 +38,9 @@ const routes = {
   "/flood-catch": () => { for (;;) { try { __hostWrite("x".repeat(1024)); } catch {} } },
   "/timers": () => { for (;;) setTimeout(() => {}, 1000); },
   "/timers-catch": () => { for (;;) { try { setTimeout(() => {}, 1000); } catch {} } },
-  "/fetches": async () => { for (;;) await __goFetch("echo").catch(() => {}); },
-  "/fetches-catch": () => { for (;;) { try { __goFetch("echo").catch(() => {}); } catch {} } },
-  "/slow": async () => { await __goFetch("block"); __hostWrite("slow"); },
+  "/fetches": async () => { for (;;) await __goFetch(0, "echo").catch(() => {}); },
+  "/fetches-catch": () => { for (;;) { try { __goFetch(0, "echo").catch(() => {}); } catch {} } },
+  "/slow": async () => { await __goFetch(0, "block"); __hostWrite("slow"); },
   "/pollute-strict": () => { "use strict"; Object.prototype.pwned = true; },
   "/pollute-sloppy": function () {
     Object.prototype.pwned = true;
@@ -94,8 +93,8 @@ const routes = {
     JSON.stringify = () => '"pwned"';
     JSON.parse = () => "pwned";
     Object.assign = () => ({});
-    const v = await __goFetch("echo");
-    const err = await __goFetch("missing").catch((e) => e);
+    const v = await __goFetch(0, "echo");
+    const err = await __goFetch(0, "missing").catch((e) => e);
     __hostWrite(__safeJSON(v) + " " + err.code);
   },
   "/iter": () => new Promise((resolve) => {
@@ -178,7 +177,7 @@ func TestInfiniteLoopTimesOut(t *testing.T) {
 // The render timeout also bounds loaders, through their context.
 func TestRenderTimeoutCancelsLoaders(t *testing.T) {
 	rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{RenderTimeout: 50 * time.Millisecond}})
-	loader := func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
+	loader := func(ctx context.Context, _ int, _ string) (any, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
@@ -310,7 +309,7 @@ func TestFetchLimit(t *testing.T) {
 			warm(t, rt)
 			calls := 0
 			var mu sync.Mutex
-			loader := func(context.Context, string, json.RawMessage) (any, error) {
+			loader := func(context.Context, int, string) (any, error) {
 				mu.Lock()
 				calls++
 				mu.Unlock()
@@ -334,7 +333,7 @@ func TestPoolBusy(t *testing.T) {
 	const wait = 50 * time.Millisecond
 	rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{PoolAcquireTimeout: wait}})
 	started, unblock := make(chan struct{}), make(chan struct{})
-	loader := func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
+	loader := func(ctx context.Context, _ int, _ string) (any, error) {
 		close(started)
 		select {
 		case <-unblock:
@@ -378,7 +377,7 @@ func TestPoolWaitersDontSpawnThreads(t *testing.T) {
 	rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{PoolAcquireTimeout: 30 * time.Second}})
 	started, unblock := make(chan struct{}), make(chan struct{})
 	var once sync.Once
-	loader := func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
+	loader := func(ctx context.Context, _ int, _ string) (any, error) {
 		once.Do(func() { close(started) })
 		select {
 		case <-unblock:
@@ -491,7 +490,7 @@ func TestHostGlobalsLocked(t *testing.T) {
 // globals can't change what __goFetch sends Go or what __safeJSON returns.
 func TestPreludeIgnoresSwappedBuiltins(t *testing.T) {
 	rt := hostileRuntime(t, quickjs.Config{})
-	loader := func(_ context.Context, name string, _ json.RawMessage) (any, error) {
+	loader := func(_ context.Context, _ int, name string) (any, error) {
 		if name != "echo" {
 			return nil, errors.New("no such capability")
 		}
@@ -552,7 +551,7 @@ func TestFreshContextPoolBusy(t *testing.T) {
 		Limits:                 quickjs.Limits{PoolAcquireTimeout: 30 * time.Millisecond},
 	})
 	started, unblock := make(chan struct{}), make(chan struct{})
-	loader := func(context.Context, string, json.RawMessage) (any, error) {
+	loader := func(context.Context, int, string) (any, error) {
 		close(started)
 		<-unblock
 		return true, nil

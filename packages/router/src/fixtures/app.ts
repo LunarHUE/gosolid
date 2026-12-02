@@ -25,6 +25,8 @@ declare module "../index.js" {
     readonly org:
       | { readonly rule: { readonly access: "member" }; readonly context: { readonly org: string; readonly member: Viewer } }
       | { readonly rule: { readonly access: "public" }; readonly context: { readonly org: string } };
+    // A Go middleware whose client type is NoClient: a rule, no context.
+    readonly audit: { readonly rule: { readonly action: string } };
   }
 
   interface RouteRegistry {

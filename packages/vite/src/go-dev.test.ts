@@ -5,6 +5,7 @@ import { createServer } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createGoDev,
+  devTagsFlag,
   devUrlFor,
   goTarget,
   installGoDev,
@@ -76,11 +77,21 @@ describe("resolveGoOptions", () => {
       pkg: ".",
       addr: "127.0.0.1:8080",
       args: [],
+      tags: [],
       watch: [],
       external: undefined,
       gen: true,
     });
     expect(resolveGoOptions("/app/web", { dir: "../server", pkg: "cmd/api" }, {})).toMatchObject({ dir: "/app/server", pkg: "cmd/api" });
+  });
+
+  it("merges the tags option with the -tags in GOFLAGS", () => {
+    expect(resolveGoOptions("/app", { tags: ["sqlite", "gosolid_dev"] }, {}).tags).toEqual(["sqlite"]);
+    expect(resolveGoOptions("/app", { tags: "a,b c" }, {}).tags).toEqual(["a", "b", "c"]);
+    expect(resolveGoOptions("/app", { tags: ["sqlite"] }, { GOFLAGS: "-mod=mod -tags=netgo,osusergo" }).tags).toEqual(["netgo", "osusergo", "sqlite"]);
+    expect(resolveGoOptions("/app", {}, { GOFLAGS: "--tags netgo -trimpath" }).tags).toEqual(["netgo"]);
+    expect(devTagsFlag(resolveGoOptions("/app", { tags: ["sqlite"] }, { GOFLAGS: "-tags=netgo" }))).toBe("-tags=gosolid_dev,netgo,sqlite");
+    expect(devTagsFlag(go())).toBe("-tags=gosolid_dev");
   });
 
   it("lets GOSOLID_GO_SERVER override external", () => {
@@ -199,7 +210,7 @@ describe("createGoDev", () => {
     const binary = join("/app", SERVER_BINARY);
     expect(log.filter((line) => !line.startsWith("info"))).toEqual([
       "run gosolid gen --pkg . --out /app/web/.gosolid/capabilities.gen.d.ts",
-      `run go build -ldflags=-s -w -o ${binary} .`,
+      `run go build -tags=gosolid_dev -ldflags=-s -w -o ${binary} .`,
       `start ${binary} --addr 127.0.0.1:8080`,
     ]);
     expect(started[0]?.cmd).toMatchObject({ cwd: "/app", env: { GOSOLID_DEV: "http://127.0.0.1:5174", GOSOLID_LOG_FORMAT: "json" } });
@@ -215,7 +226,7 @@ describe("createGoDev", () => {
     await dev.idle();
     const build = run.mock.calls.map(([cmd]) => cmd).find((cmd) => cmd.command === "go" && cmd.args[0] === "build");
     // One argument, so no shell splits "-s -w".
-    expect(build?.args.slice(0, 2)).toEqual(["build", "-ldflags=-s -w"]);
+    expect(build?.args.slice(0, 3)).toEqual(["build", "-tags=gosolid_dev", "-ldflags=-s -w"]);
     await dev.close();
   });
 
@@ -250,7 +261,7 @@ describe("createGoDev", () => {
   it("falls back to go run, a custom command, or no codegen", async () => {
     expect(await firstCommand(true, false)).toBe("run go run github.com/lunarhue/gosolid/go/cmd/gosolid gen --pkg cmd/api --out /app/web/.gosolid/capabilities.gen.d.ts");
     expect(await firstCommand("make gen", true)).toBe("run make gen");
-    expect(await firstCommand(false, true)).toBe(`run go build -ldflags=-s -w -o ${join("/app", SERVER_BINARY)} ./cmd/api`);
+    expect(await firstCommand(false, true)).toBe(`run go build -tags=gosolid_dev -ldflags=-s -w -o ${join("/app", SERVER_BINARY)} ./cmd/api`);
   });
 
   it("rebuilds and swaps the server on a change", async () => {
@@ -265,7 +276,7 @@ describe("createGoDev", () => {
     await dev.idle();
     expect(log.filter((line) => !line.startsWith("info"))).toEqual([
       "run gosolid gen --pkg . --out /app/web/.gosolid/capabilities.gen.d.ts",
-      `run go build -ldflags=-s -w -o ${join("/app", SERVER_BINARY)} .`,
+      `run go build -tags=gosolid_dev -ldflags=-s -w -o ${join("/app", SERVER_BINARY)} .`,
       "stop 0",
       `start ${join("/app", SERVER_BINARY)} --addr 127.0.0.1:8080`,
     ]);

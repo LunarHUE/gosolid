@@ -21,12 +21,18 @@ func TestErrPoolBusyIsBusy(t *testing.T) {
 	}
 }
 
+// appRoutes declares the data hostileBundle's /slow page loads.
+const appRoutes = `{"version":1,"routes":[
+  {"id":"slow","path":"/slow","params":[],"module":"s","layouts":[],"meta":{},"data":{"block":{"capability":"block"}}},
+  {"id":"count","path":"/count","params":[],"module":"c","layouts":[],"meta":{},"data":{}}
+]}`
+
 // TestAppPoolBusy runs the pool through an App built with Factory: while
 // the only engine waits on a loader, a second page gets 503.
 func TestAppPoolBusy(t *testing.T) {
 	cfg := quickjs.Config{PoolSize: 1, Limits: quickjs.Limits{PoolAcquireTimeout: 50 * time.Millisecond}}
 	app, err := gosolid.New(
-		gosolid.WithDist(fstest.MapFS{"ssr.js": {Data: []byte(hostileBundle)}}),
+		gosolid.WithDist(fstest.MapFS{"ssr.js": {Data: []byte(hostileBundle)}, "routes.json": {Data: []byte(appRoutes)}}),
 		gosolid.WithRuntimeFactory(quickjs.Factory(cfg)),
 		gosolid.WithLogger(gosolid.LoggerConfig{Handler: slog.DiscardHandler, DisableRequestLogs: true}),
 	)

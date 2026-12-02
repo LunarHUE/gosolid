@@ -1,3 +1,5 @@
+//go:build gosolid_dev
+
 package gosolid
 
 import (
@@ -52,19 +54,19 @@ func renderRouteIDs(matches []ViewMatch) []string {
 	return slices.Compact(ids)
 }
 
-// renderRuntime returns the Runtime that renders the routes in ids and a
+// renderRuntime returns the Runtime that renders matches and a
 // func to call when the render is done. In dev mode with a
-// [RuntimeFactory] that is the Runtime for exactly those routes, built on
+// [RuntimeFactory] that is the Runtime for exactly their routes, built on
 // first use; the time spent waiting for it counts as the request's Compile
 // time. Otherwise it is the active Runtime, nil when none is set.
-func (a *App) renderRuntime(ctx context.Context, t *requestTrace, ids []string) (Runtime, func(), error) {
+func (a *App) renderRuntime(ctx context.Context, t *requestTrace, matches []ViewMatch) (Runtime, func(), error) {
 	d := a.dev
 	if d == nil || d.factory == nil {
 		rt, release := a.acquireRuntime()
 		return rt, release, nil
 	}
 	start := time.Now()
-	rt, release, err := d.runtime(ctx, ids)
+	rt, release, err := d.runtime(ctx, renderRouteIDs(matches))
 	took := time.Since(start)
 	t.update(func(ev *RequestEvent) { ev.Compile += took })
 	return rt, release, err

@@ -39,17 +39,17 @@ type authCtx struct {
 
 // authMW is the test app's "auth" middleware. Tests read its context with
 // authMW.FromContext.
-var authMW = gosolid.NewMiddleware(func(_ context.Context, r *http.Request, rule authRule) (authCtx, error) {
+var authMW = gosolid.NewMiddleware(func(_ context.Context, r *http.Request, rule authRule) (authCtx, authCtx, error) {
 	user := r.Header.Get("X-User")
 	switch {
 	case user != "":
-		return authCtx{Viewer: user}, nil
+		return authCtx{Viewer: user}, authCtx{Viewer: user}, nil
 	case rule.Session == "required":
-		return authCtx{}, fmt.Errorf("no session: %w", gosolid.Redirect("/login?next="+r.URL.Path))
+		return authCtx{}, authCtx{}, fmt.Errorf("no session: %w", gosolid.Redirect("/login?next="+r.URL.Path))
 	case rule.Session == "forbidden":
-		return authCtx{}, gosolid.Status(http.StatusForbidden)
+		return authCtx{}, authCtx{}, gosolid.Status(http.StatusForbidden)
 	default:
-		return authCtx{}, nil
+		return authCtx{}, authCtx{}, nil
 	}
 })
 
@@ -212,7 +212,9 @@ func TestFromContext(t *testing.T) {
 	}
 
 	// Each *Middleware is its own key, even with the same types.
-	other := gosolid.NewMiddleware(func(context.Context, *http.Request, authRule) (authCtx, error) { return authCtx{}, nil })
+	other := gosolid.NewMiddleware(func(context.Context, *http.Request, authRule) (authCtx, authCtx, error) {
+		return authCtx{}, authCtx{}, nil
+	})
 	if _, ok := other.FromContext(ctx); ok {
 		t.Error("another middleware's FromContext saw auth's value")
 	}
@@ -232,7 +234,7 @@ func TestMiddlewareErrors(t *testing.T) {
 	}
 	app := mustNew(t)
 	for name, err := range mws {
-		app.Use(name, gosolid.NewMiddleware(func(context.Context, *http.Request, struct{}) (int, error) { return 0, err }))
+		app.Use(name, gosolid.NewMiddleware(func(context.Context, *http.Request, struct{}) (int, int, error) { return 0, 0, err }))
 	}
 	ctx := t.Context()
 	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", http.NoBody)
@@ -306,8 +308,8 @@ func TestRegistrationPanics(t *testing.T) {
 	cases := map[string]func(){
 		"duplicate loader": func() { app.Handle("machine.get", intLoader) },
 		"duplicate middleware": func() {
-			app.Use("auth", gosolid.NewMiddleware(func(context.Context, *http.Request, struct{}) (struct{}, error) {
-				return struct{}{}, nil
+			app.Use("auth", gosolid.NewMiddleware(func(context.Context, *http.Request, struct{}) (struct{}, gosolid.NoClient, error) {
+				return struct{}{}, gosolid.NoClient{}, nil
 			}))
 		},
 		"invalid name":            func() { app.Handle("has space", intLoader) },
@@ -315,11 +317,11 @@ func TestRegistrationPanics(t *testing.T) {
 		"nil endpoint":            func() { app.Handle("nil.endpoint", nil) },
 		"nil interceptor":         func() { app.Use("nil.mw", nil) },
 		"typed nil loader":        func() { app.Handle("nil.loader", (*gosolid.Loader[struct{}, int])(nil)) },
-		"typed nil middleware":    func() { app.Use("nil.typed", (*gosolid.Middleware[struct{}, int])(nil)) },
+		"typed nil middleware":    func() { app.Use("nil.typed", (*gosolid.Middleware[struct{}, int, int])(nil)) },
 		"nil loader func":         func() { gosolid.NewLoader[struct{}, int](nil) },
 		"nil no-input func":       func() { gosolid.NewLoaderNoInput[int](nil) },
 		"nil capability func":     func() { gosolid.NewCapability[struct{}](nil) },
-		"nil middleware func":     func() { gosolid.NewMiddleware[struct{}, int](nil) },
+		"nil middleware func":     func() { gosolid.NewMiddleware[struct{}, int, int](nil) },
 	}
 	for name, fn := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -346,7 +348,7 @@ func TestIntrospection(t *testing.T) {
 		t.Errorf("machine.get types = %v -> %v", caps[1].Input, caps[1].Output)
 	}
 	mws := app.Middlewares()
-	if len(mws) != 1 || mws[0].Rule.Name() != "authRule" || mws[0].Context.Name() != "authCtx" {
+	if len(mws) != 1 || mws[0].Rule.Name() != "authRule" || mws[0].Server.Name() != "authCtx" || mws[0].Client.Name() != "authCtx" {
 		t.Errorf("Middlewares = %+v", mws)
 	}
 }
@@ -369,17 +371,31 @@ func TestViews(t *testing.T) {
 	}
 }
 
-// fakeRuntime records the request it got and writes a fixed body.
+// renderRoutes declares the "summary" data fakeRuntime loads.
+const renderRoutes = `{"version":1,"routes":[
+  {"id":"machine","path":"/machines/{id}","params":["id"],"module":"m","layouts":[],"meta":{},
+   "data":{"summary":{"capability":"machine.get","input":{"id":{"$param":"id"}}}}},
+  {"id":"home","path":"/","params":[],"module":"h","layouts":[],"meta":{},
+   "data":{"summary":{"capability":"machine.get","input":{"id":"m1"}}}}
+]}`
+
+// withRenderRoutes serves renderRoutes.
+func withRenderRoutes() gosolid.Option {
+	return gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(renderRoutes)}})
+}
+
+// fakeRuntime records the request it got and writes a fixed body after the
+// first view's "summary" data.
 type fakeRuntime struct {
 	got  gosolid.RenderRequest
 	body string
 	err  error
 }
 
-func (f *fakeRuntime) Render(ctx context.Context, req gosolid.RenderRequest, loader gosolid.LoaderFunc, out io.Writer) error {
+func (f *fakeRuntime) Render(ctx context.Context, req gosolid.RenderRequest, data gosolid.DataFunc, out io.Writer) error {
 	f.got = req
 	if f.body != "" {
-		v, err := loader(ctx, "machine.get", json.RawMessage(`{"id":"m1"}`))
+		v, err := data(ctx, 0, "summary")
 		if err != nil {
 			return err
 		}
@@ -406,7 +422,7 @@ func serve(t *testing.T, h http.Handler, method, target string) *httptest.Respon
 
 func TestHandlerRender(t *testing.T) {
 	rt := &fakeRuntime{body: "<p>"}
-	app := newTestApp(t, gosolid.WithRuntime(rt), gosolid.WithBuildID("b1"))
+	app := newTestApp(t, withRenderRoutes(), gosolid.WithRuntime(rt), gosolid.WithBuildID("b1"))
 	rec := serve(t, app, http.MethodGet, "/machines/m1?tab=logs")
 	if rec.Code != http.StatusOK || rec.Body.String() != `<p>{"id":"m1","online":true}` {
 		t.Fatalf("GET = %d %q", rec.Code, rec.Body.String())
@@ -421,6 +437,9 @@ func TestHandlerRender(t *testing.T) {
 	if rt.got.URL != want.URL || rt.got.BuildID != want.BuildID || len(rt.got.Views) != 1 || rt.got.Views[0] != want.Views[0] {
 		t.Errorf("RenderRequest = %+v", rt.got)
 	}
+	if r := rt.got.Routes; len(r) != 1 || r[0].ID != "machine" || r[0].Params["id"] != "m1" {
+		t.Errorf("RenderRequest.Routes = %+v", r)
+	}
 
 	if rec := serve(t, app, http.MethodPost, "/"); rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST = %d", rec.Code)
@@ -434,7 +453,7 @@ func TestHandlerRenderError(t *testing.T) {
 		t.Errorf("code = %d", rec.Code)
 	}
 	// Body already streaming: the status stays 200 and the body is kept.
-	app = newTestApp(t, gosolid.WithRuntime(&fakeRuntime{body: "<p>", err: errors.New("late")}))
+	app = newTestApp(t, withRenderRoutes(), gosolid.WithRuntime(&fakeRuntime{body: "<p>", err: errors.New("late")}))
 	rec := serve(t, app, http.MethodGet, "/")
 	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), "<p>") {
 		t.Errorf("late error = %d %q", rec.Code, rec.Body.String())
@@ -444,16 +463,21 @@ func TestHandlerRenderError(t *testing.T) {
 func TestRenderErrorLogged(t *testing.T) {
 	var buf bytes.Buffer
 	app := mustNew(t, gosolid.WithLogger(gosolid.LoggerConfig{Handler: slog.NewTextHandler(&buf, nil)}), gosolid.WithRuntime(&fakeRuntime{err: errors.New("engine exploded")}))
-	if rec := serve(t, app, http.MethodGet, "/x"); rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "exploded") {
+	if rec := serve(t, app, http.MethodGet, "/x?token=s3cret"); rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "exploded") {
 		t.Errorf("response = %d %q", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(buf.String(), "engine exploded") || !strings.Contains(buf.String(), "url=/x") {
+	errLine, _, _ := strings.Cut(buf.String(), "\n")
+	if !strings.Contains(errLine, "engine exploded") || !strings.Contains(errLine, "path=/x ") {
 		t.Errorf("log = %q", buf.String())
+	}
+	// The query can carry secrets, so the error log leaves it out.
+	if strings.Contains(errLine, "s3cret") {
+		t.Errorf("render error log has the query: %q", errLine)
 	}
 }
 
 func TestMountOnMux(t *testing.T) {
-	app := newTestApp(t, gosolid.WithRuntime(&fakeRuntime{body: "<p>"}), gosolid.WithBuildID("b1"))
+	app := newTestApp(t, withRenderRoutes(), gosolid.WithRuntime(&fakeRuntime{body: "<p>"}), gosolid.WithBuildID("b1"))
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
 	mux.Handle("/", app)
@@ -489,33 +513,6 @@ func TestHandlerClientAssets(t *testing.T) {
 	}
 	if rec := serve(t, h, http.MethodGet, "/_client/missing.js"); rec.Code != http.StatusNotFound {
 		t.Errorf("missing asset = %d", rec.Code)
-	}
-}
-
-func TestHandlerDevProxy(t *testing.T) {
-	vite := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, "vite:"+r.URL.Path)
-	}))
-	defer vite.Close()
-
-	srv := httptest.NewServer(mustNew(t, gosolid.WithDevProxy(vite.URL)))
-	defer srv.Close()
-
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/_client/src/app.tsx", http.NoBody)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := srv.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(body) != "vite:/_client/src/app.tsx" {
-		t.Errorf("proxied body = %q", body)
 	}
 }
 
@@ -620,9 +617,9 @@ func TestParseDataStreamShapes(t *testing.T) {
 		"failed loader":  match + `{"type":"data","key":"a","ok":false,"error":{"code":"loader_failed"}}` + "\n" + done,
 		"error message":  match + `{"type":"data","key":"a","ok":false,"error":{"code":"timeout","message":"Timed out"}}` + "\n" + done,
 		"two data lines": match + `{"type":"data","key":"a","ok":true,"data":1}` + "\n" + `{"type":"data","key":"b","ok":true,"data":2}` + "\n" + done,
-		"redirect":       match + `{"type":"redirect","location":"/auth/login?next=/a"}`,
-		"status":         match + `{"type":"status","status":403}` + "\n",
-		"status 503":     match + `{"type":"status","status":503}`,
+		"redirect":       `{"type":"redirect","location":"/auth/login?next=/a"}`,
+		"status":         `{"type":"status","status":403}` + "\n",
+		"status 503":     `{"type":"status","status":503}`,
 		"context":        match + `{"type":"context","context":{"auth":{"viewer":"ada"}}}` + "\n" + `{"type":"data","key":"a","ok":true,"data":1}` + "\n" + done,
 		"context only":   match + `{"type":"context","context":{}}` + "\n" + done,
 	}
@@ -647,6 +644,9 @@ func TestParseDataStreamShapes(t *testing.T) {
 		"starts with data":    `{"type":"data","key":"a","ok":true,"data":1}` + "\n" + done,
 		"no done":             match + `{"type":"data","key":"a","ok":true,"data":1}`,
 		"only match":          match,
+		"match then redirect": match + `{"type":"redirect","location":"/login"}`,
+		"match then status":   match + `{"type":"status","status":403}`,
+		"status then done":    `{"type":"status","status":403}` + "\n" + done,
 		"two matches":         match + match + done,
 		"repeated key":        match + `{"type":"data","key":"a","ok":true,"data":1}` + "\n" + `{"type":"data","key":"a","ok":true,"data":1}` + "\n" + done,
 		"ok without data":     match + `{"type":"data","key":"a","ok":true}` + "\n" + done,
@@ -723,9 +723,8 @@ func TestCheckStream(t *testing.T) {
 		"unknown route": {`{"type":"match","buildId":"b","route":"nope"}` + "\n" + done, false},
 		"missing param": {`{"type":"match","buildId":"b","route":"machines-detail"}` + "\n" + sum + det + done, false},
 		"extra param":   {`{"type":"match","buildId":"b","route":"machines-detail","params":{"id":"m1","x":"y"}}` + "\n" + sum + det + done, false},
-		"redirect":      {match + `{"type":"redirect","location":"/login"}`, true},
-		"status":        {match + `{"type":"status","status":403}`, true},
-		"denied nope":   {`{"type":"match","buildId":"b","route":"nope"}` + "\n" + `{"type":"status","status":403}`, false},
+		"redirect":      {`{"type":"redirect","location":"/login"}`, true},
+		"status":        {`{"type":"status","status":403}`, true},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

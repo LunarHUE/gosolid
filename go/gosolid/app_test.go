@@ -32,7 +32,7 @@ type ownedRuntime struct {
 	closes atomic.Int32
 }
 
-func (o *ownedRuntime) Render(_ context.Context, _ gosolid.RenderRequest, _ gosolid.LoaderFunc, out io.Writer) error {
+func (o *ownedRuntime) Render(_ context.Context, _ gosolid.RenderRequest, _ gosolid.DataFunc, out io.Writer) error {
 	_, err := io.WriteString(out, "bundle="+o.bundle)
 	return err
 }
@@ -103,9 +103,6 @@ func TestBuildID(t *testing.T) {
 	if got := mustNew(t, gosolid.WithDist(distFS("a")), gosolid.WithBuildID("v7")).BuildID(); got != "v7" {
 		t.Errorf("WithBuildID: BuildID = %q", got)
 	}
-	if got := mustNew(t, gosolid.WithDist(distFS("a")), gosolid.WithDevProxy("http://127.0.0.1:1")).BuildID(); got != gosolid.DevBuildID {
-		t.Errorf("dev: BuildID = %q, want %q", got, gosolid.DevBuildID)
-	}
 	if got := mustNew(t).BuildID(); got != "" {
 		t.Errorf("no build: BuildID = %q, want none", got)
 	}
@@ -129,19 +126,6 @@ func TestRuntimeFactoryErrors(t *testing.T) {
 	}
 	if _, err := gosolid.New(gosolid.WithDist(distFS("x")), gosolid.WithRuntimeFactory(func(gosolid.RuntimeConfig) (gosolid.Runtime, error) { return nil, boom })); !errors.Is(err, boom) {
 		t.Errorf("factory error not wrapped: %v", err)
-	}
-}
-
-func TestRuntimeFactoryNotCalledInDev(t *testing.T) {
-	fn, built := factory()
-	// A fresh checkout: dist/ has nothing but .gitkeep.
-	dist := fstest.MapFS{"dist/.gitkeep": {}}
-	app := mustNew(t, gosolid.WithDist(dist), gosolid.WithDevProxy("http://127.0.0.1:1"), gosolid.WithRuntimeFactory(fn))
-	if len(*built) != 0 {
-		t.Errorf("factory ran %d times in New with a dev proxy", len(*built))
-	}
-	if err := app.Close(); err != nil {
-		t.Error(err)
 	}
 }
 

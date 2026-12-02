@@ -25,9 +25,9 @@ const assets: ClientAssets = {
   routes: { "/machines/[id]": { css: [], modulepreload: ["/_client/assets/page-abc.js"] } },
 };
 
-function host(): { host: ServerHost; html: Promise<string>; fetches: [string, JsonValue][] } {
+function host(data: JsonValue = { id: "m1", hostname: "m1.lab" }): { host: ServerHost; html: Promise<string>; fetches: [number, string][] } {
   let out = "";
-  const fetches: [string, JsonValue][] = [];
+  const fetches: [number, string][] = [];
   const done: { resolve?: (html: string) => void; reject?: (error: unknown) => void } = {};
   const html = new Promise<string>((resolve, reject) => Object.assign(done, { resolve, reject }));
   return {
@@ -38,9 +38,9 @@ function host(): { host: ServerHost; html: Promise<string>; fetches: [string, Js
         out += chunk;
       },
       __hostDone: (error) => (error === undefined ? done.resolve?.(out) : done.reject?.(error)),
-      __goFetch: (name, input) => {
-        fetches.push([name, input]);
-        return Promise.resolve({ id: "m1", hostname: "m1.lab" });
+      __goFetch: (view, key) => {
+        fetches.push([view, key]);
+        return Promise.resolve(data);
       },
     },
   };
@@ -63,7 +63,7 @@ function Root(): JSX.Element {
 
 const App = (): JSX.Element => <p class="app">from app.tsx</p>;
 
-const request = (path: string): RenderRequest => ({ url: path, buildId: "b1", views: [{ name: "page", path }] });
+const request = (path: string, matched?: RenderRequest["routes"]): RenderRequest => ({ url: path, buildId: "b1", views: [{ name: "page", path }], routes: matched });
 
 describe("createServerEntry", () => {
   it("installs __render and streams a standards-mode page with preload links", async () => {
@@ -73,7 +73,7 @@ describe("createServerEntry", () => {
     render(request("/machines/m1"));
     const html = await h.html;
     expect(html.startsWith("<!DOCTYPE html><html")).toBe(true);
-    expect(h.fetches).toEqual([["machine.get", { id: "m1" }]]);
+    expect(h.fetches).toEqual([[0, "summary"]]);
     expect(html).toContain('<meta name="gosolid-build-id" content="b1"');
     expect(html).toContain('<link rel="stylesheet" href="/_client/assets/entry-abc.css"');
     for (const chunk of ["entry-client-abc.js", "web-abc.js", "page-abc.js"]) {
@@ -84,7 +84,7 @@ describe("createServerEntry", () => {
     expect(html).toMatch(/<div id="app"><main[^>]*><h1[^>]*class="hostname"[^>]*>m1\.lab<\/h1><\/main><\/div>/);
   });
 
-  it("loads each layout's data with the page's, reads the query, and gives each its own keys", async () => {
+  it("loads each layout's data with the page's by key, and caches it under the query the data reads", async () => {
     const h = host();
     const orgLayout: RouteModule = {
       default: (props: { readonly data: { readonly org: { data(): Machine | undefined } }; readonly children?: JSX.Element }) => (
@@ -102,9 +102,10 @@ describe("createServerEntry", () => {
     const table: readonly ClientRoute[] = [{ id: "/machines/[id]", path: "/machines/{id}", layouts: [layout, orgLayout], page: list }];
     createServerEntry({ routes: table, assets, host: h.host })(request("/machines/m1?q=gpu&org=o1&tab=logs"));
     const html = await h.html;
+    // Go binds the inputs; JS names only the view and the key.
     expect(h.fetches).toEqual([
-      ["machine.get", { id: "o1" }],
-      ["machine.search", { q: "gpu", page: "m1", limit: 5 }],
+      [0, "$layout[1].org"],
+      [0, "list"],
     ]);
     expect(html).toMatch(/<section[^>]*data-keys="org"[^>]*>(<!--\$-->)?m1\.lab/);
     expect(html).toMatch(/<p[^>]*class="keys"[^>]*>list<\/p>/);
@@ -137,9 +138,74 @@ describe("createServerEntry", () => {
     ];
     createServerEntry({ routes: table, assets, host: h.host })(request("/nope"));
     const html = await h.html;
-    expect(h.fetches).toEqual([["machine.get", { id: "home" }]]);
+    expect(h.fetches).toEqual([[0, "$layout[0].site"]]);
     expect(html).toMatch(/<section[^>]*class="site"[^>]*>(<!--\$-->)?m1\.lab/);
     expect(html).toContain("Nothing here.");
+  });
+
+  it("renders the route Go matched instead of matching the path itself", async () => {
+    const h = host();
+    createServerEntry({ routes, assets, host: h.host })(request("/machines/m1", [{ id: "not-found", params: {} }]));
+    const html = await h.html;
+    expect(html).toContain("Nothing here.");
+    expect(h.fetches).toEqual([]);
+
+    const none = host();
+    createServerEntry({ routes, assets, host: none.host })(request("/machines/m1", [{ id: "", params: {} }]));
+    await none.html;
+    expect(none.fetches).toEqual([]);
+  });
+
+  it("asks Go for each view's data by its index", async () => {
+    const h = host();
+    const req: RenderRequest = {
+      url: "/machines/m1",
+      buildId: "b1",
+      views: [
+        { name: "page", path: "/machines/m1" },
+        { name: "peek", path: "/machines/m2" },
+        { name: "drawer", path: "/machines/m1" },
+      ],
+      routes: [
+        { id: "/machines/[id]", params: { id: "m1" } },
+        { id: "/machines/[id]", params: { id: "m2" } },
+        { id: "/machines/[id]", params: { id: "m1" } },
+      ],
+    };
+    createServerEntry({ routes, assets, host: h.host })(req);
+    await h.html;
+    // The third view shows the first one's path, so it shares its data.
+    expect(h.fetches).toEqual([
+      [0, "summary"],
+      [1, "summary"],
+    ]);
+  });
+
+  it("escapes markup in loader data and the head title through the real SSR stream", async () => {
+    const evil = "</script><script>alert(1)</script><!--<x>";
+    const titled: RouteModule = {
+      default: (props: { readonly data: { readonly summary: { data(): Machine | undefined } } }) => <h1 class="hostname">{props.data.summary.data()?.hostname}</h1>,
+      route: { data: { summary: cap("machine.get", { id: param("id") }) }, head: { title: evil } },
+    };
+    const table: readonly ClientRoute[] = [{ id: "/machines/[id]", path: "/machines/{id}", page: titled }];
+    const h = host({ id: "m1", hostname: evil });
+    createServerEntry({ routes: table, assets, host: h.host })(request("/machines/m1"));
+    const html = await h.html;
+    // The only script elements are the ones the page means to have: the
+    // hydration script, the entry, and Solid's serialized data.
+    expect(html).not.toContain("<script>alert(1)");
+    expect(html).not.toContain("<!--<x>");
+    expect(html).not.toMatch(/<\/script><script>alert/);
+    expect(html).toMatch(/<title[^>]*>&lt;\/script>&lt;script>alert\(1\)&lt;\/script>&lt;!--&lt;x><\/title>/);
+    expect(html).toMatch(/<h1[^>]*class="hostname"[^>]*>&lt;\/script>&lt;script>alert\(1\)&lt;\/script>&lt;!--&lt;x><\/h1>/);
+    // Inside a <script>, every "<" is escaped, so nothing can close it or
+    // open a comment.
+    const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(([, body]) => body ?? "");
+    for (const body of scripts) expect(body).not.toMatch(/<\/script|<!--/i);
+    const data = scripts.filter((body) => body.includes("alert(1)"));
+    expect(data.length).toBeGreaterThan(0);
+    for (const body of data) expect(body).not.toContain("<");
+    expect([...html.matchAll(/<script/g)].length).toBe([...html.matchAll(/<\/script>/g)].length);
   });
 
   it("renders the app's own root and app", async () => {

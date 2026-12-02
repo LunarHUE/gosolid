@@ -7,12 +7,17 @@ const authed = { route: defineRoute({ meta: { auth: { session: "required" } } })
 const member = { route: defineRoute({ meta: { org: { access: "member" } } }) };
 const open = { route: defineRoute({ meta: { org: { access: "public" } } }) };
 const plain = { default: () => null };
+const audited = { route: defineRoute({ meta: { audit: { action: "read" }, auth: { session: "required" } } }) };
 
 describe("InferContext", () => {
   it("gives each middleware named in the chain its context", () => {
     expectTypeOf<InferContext<[typeof authed, typeof plain]>>().toEqualTypeOf<{ readonly auth: { readonly viewer: Viewer } }>();
     // oxlint-disable-next-line typescript/no-generated-empty-object-type
     expectTypeOf<keyof InferContext<[typeof plain]>>().toEqualTypeOf<never>();
+  });
+
+  it("leaves out a middleware that sends the client nothing", () => {
+    expectTypeOf<keyof InferContext<[typeof audited]>>().toEqualTypeOf<"auth">();
   });
 
   it("picks the member of a rule-narrowed entry the rule names", () => {

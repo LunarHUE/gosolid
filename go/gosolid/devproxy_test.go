@@ -1,3 +1,5 @@
+//go:build gosolid_dev
+
 package gosolid_test
 
 import (
@@ -14,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/lunarhue/gosolid/go/gosolid"
@@ -118,17 +121,56 @@ func TestWithDevProxyValidation(t *testing.T) {
 		t.Errorf("no dev proxy: /@vite/client = %d", rec.Code)
 	}
 
-	for url, warn := range map[string]bool{
-		"http://127.0.0.1:1":   false,
-		"http://localhost:1":   false,
-		"http://[::1]:1":       false,
-		"https://192.0.2.10:1": true,
+	for url, ok := range map[string]bool{
+		"http://127.0.0.1:1":      true,
+		"http://localhost:1":      true,
+		"http://[::1]:1":          true,
+		"https://192.0.2.10:1":    false,
+		"http://vite.example.com": false,
+		"http://0.0.0.0:5173":     false,
 	} {
-		var buf bytes.Buffer
-		mustNew(t, gosolid.WithLogger(gosolid.LoggerConfig{Handler: slog.NewTextHandler(&buf, nil)}), gosolid.WithDevProxy(url))
-		if got := strings.Contains(buf.String(), "not loopback"); got != warn {
-			t.Errorf("%s: warned=%v, want %v (log %q)", url, got, warn, buf.String())
+		_, err := gosolid.New(gosolid.WithDevProxy(url))
+		if ok && err != nil {
+			t.Errorf("%s: New = %v", url, err)
 		}
+		if !ok && (err == nil || !strings.Contains(err.Error(), "GS819")) {
+			t.Errorf("%s: New = %v, want a GS819 loopback error", url, err)
+		}
+	}
+}
+
+func TestDevProxyStripsCredentials(t *testing.T) {
+	var got http.Header
+	vite := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		_, _ = io.WriteString(w, "ok")
+	}))
+	defer vite.Close()
+	srv := httptest.NewServer(mustNew(t, gosolid.WithDevProxy(vite.URL)))
+	defer srv.Close()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/@fs/etc/hosts", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Cookie", "session=secret")
+	req.Header.Set("Authorization", "Bearer secret")
+	req.Header.Set("Accept", "text/javascript")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	for _, h := range []string{"Cookie", "Authorization"} {
+		if v := got.Get(h); v != "" {
+			t.Errorf("dev server got %s: %q", h, v)
+		}
+	}
+	if got.Get("Accept") != "text/javascript" {
+		t.Errorf("other headers dropped too: %v", got)
 	}
 }
 
@@ -138,8 +180,8 @@ type devRuntime struct {
 	closed chan struct{}
 }
 
-func (d *devRuntime) Render(ctx context.Context, req gosolid.RenderRequest, loader gosolid.LoaderFunc, out io.Writer) error {
-	v, err := loader(ctx, "cap", nil)
+func (d *devRuntime) Render(ctx context.Context, req gosolid.RenderRequest, data gosolid.DataFunc, out io.Writer) error {
+	v, err := data(ctx, 0, "d")
 	if err != nil {
 		return err
 	}
@@ -270,7 +312,7 @@ func TestDevHotReload(t *testing.T) {
 // failingRuntime fails every render with err.
 type failingRuntime struct{ err error }
 
-func (f failingRuntime) Render(context.Context, gosolid.RenderRequest, gosolid.LoaderFunc, io.Writer) error {
+func (f failingRuntime) Render(context.Context, gosolid.RenderRequest, gosolid.DataFunc, io.Writer) error {
 	return f.err
 }
 
@@ -330,5 +372,96 @@ func TestDevServerReadyPing(t *testing.T) {
 	mustNew(t, gosolid.WithDevProxy("http://127.0.0.1:1"))
 	if d := time.Since(start); d > time.Second {
 		t.Errorf("New took %v with the dev server down", d)
+	}
+}
+
+func TestRuntimeFactoryNotCalledInDev(t *testing.T) {
+	fn, built := factory()
+	// A fresh checkout: dist/ has nothing but .gitkeep.
+	dist := fstest.MapFS{"dist/.gitkeep": {}}
+	app := mustNew(t, gosolid.WithDist(dist), gosolid.WithDevProxy("http://127.0.0.1:1"), gosolid.WithRuntimeFactory(fn))
+	if len(*built) != 0 {
+		t.Errorf("factory ran %d times in New with a dev proxy", len(*built))
+	}
+	if err := app.Close(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestHandlerDevProxy(t *testing.T) {
+	vite := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "vite:"+r.URL.Path)
+	}))
+	defer vite.Close()
+
+	srv := httptest.NewServer(mustNew(t, gosolid.WithDevProxy(vite.URL)))
+	defer srv.Close()
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/_client/src/app.tsx", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != "vite:/_client/src/app.tsx" {
+		t.Errorf("proxied body = %q", body)
+	}
+}
+
+func TestDevRenderErrorPage(t *testing.T) {
+	var log strings.Builder
+	devSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == gosolid.DevRoutesPath {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, ssrRoutes)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(devSrv.Close)
+	rec := serve(t, newErrApp(t, &log, gosolid.WithDevProxy(devSrv.URL)), http.MethodGet, "/plain?q=<x>")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		"<!doctype html>",
+		`import { ErrorOverlay, createHotContext } from "/@vite/client";`,
+		gosolid.DevSourceChangedEvent,
+		"Route <code>plain</code>",
+		"quickjs: Error: bad &lt;script&gt;alert(1)&lt;/script&gt; &amp; &#34;quote&#34;",
+		"at Page (/app/src/routes/page.tsx:3:9)",
+		// The URL's query is escaped too.
+		"/plain?q=&lt;x&gt;",
+		// In the module script the error is JSON with no raw markup.
+		`"message":"quickjs: Error: bad \u003cscript\u003ealert(1)\u003c/script\u003e \u0026 \"quote\""`,
+		`"id":"plain"`,
+		`"plugin":"gosolid:ssr"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body misses %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "<script>alert(1)") || strings.Contains(body, "<x>") {
+		t.Errorf("body has unescaped input:\n%s", body)
+	}
+	if !strings.Contains(log.String(), "render failed") {
+		t.Errorf("server log misses the error: %s", log.String())
+	}
+}
+
+func TestDevBuildID(t *testing.T) {
+	if got := mustNew(t, gosolid.WithDist(distFS("a")), gosolid.WithDevProxy("http://127.0.0.1:1")).BuildID(); got != gosolid.DevBuildID {
+		t.Errorf("dev: BuildID = %q, want %q", got, gosolid.DevBuildID)
 	}
 }

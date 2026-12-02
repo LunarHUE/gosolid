@@ -38,8 +38,10 @@ func run() error {
 	addr := flag.String("addr", "127.0.0.1:8080", "address to listen on")
 	flag.Parse()
 
-	// `vite` sets GOSOLID_DEV when it starts this binary. Then the Vite dev
-	// server serves the client, routes.json and ssr.js, and dist/ is ignored.
+	// `vite` sets GOSOLID_DEV when it starts this binary, built with
+	// -tags gosolid_dev. Then the Vite dev server serves the client,
+	// routes.json and ssr.js, and dist/ is ignored. A production build
+	// has no dev mode and fails here if GOSOLID_DEV is set.
 	dev := os.Getenv("GOSOLID_DEV")
 	app, err := gosolid.New(
 		gosolid.WithDist(dist),

@@ -11,6 +11,9 @@ export const BASIC_BINARY = join(import.meta.dirname, "..", "examples", "basic",
 /** The binary `bun run build:app` writes for examples/tailwind. */
 export const TAILWIND_BINARY = join(import.meta.dirname, "..", "examples", "tailwind", "bin", process.platform === "win32" ? "server.exe" : "server");
 
+/** The same server built with -tags gosolid_dev, for the Vite dev server specs. */
+export const TAILWIND_DEV_BINARY = join(import.meta.dirname, "..", "examples", "tailwind", "bin", process.platform === "win32" ? "dev-server.exe" : "dev-server");
+
 /** The session cookie examples/basic reads. */
 export const SESSION_COOKIE = "basic_session";
 

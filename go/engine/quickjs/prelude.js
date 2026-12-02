@@ -7,7 +7,9 @@
 //
 //   __hostWrite(chunk)        write an HTML chunk to the response
 //   __hostDone(error?)        end the render, with an error on failure
-//   __goFetch(name, input)    run a Go capability; returns a Promise
+//   __goFetch(view, key)      load the data views[view]'s route declares
+//                             under key; Go picks the capability and
+//                             input. Returns a Promise
 //   __safeJSON(value)         JSON.stringify, safe to put inside <script>
 //   setTimeout, clearTimeout, setImmediate, clearImmediate, console
 //
@@ -90,17 +92,20 @@
   // The host call happens outside the Promise executor: an executor turns
   // anything it throws into a rejection, even the error that ends an
   // interrupted render.
-  define("__goFetch", (name, input) => {
+  define("__goFetch", (view, key) => {
     const id = ++seq;
     let arg;
     let failed = false;
     let refused;
     try {
-      arg = stringify({ id, name: SafeString(name), input });
+      if (typeof view !== "number" || !(view >= 0 && view % 1 === 0)) {
+        throw new TypeError("__goFetch: view must be a view index");
+      }
+      arg = stringify({ id, view, key: SafeString(key) });
       raw.Fetch(arg);
     } catch (e) {
-      // A bad input, or Go refused the call (e.g. the capability isn't
-      // allowed here).
+      // A bad view index, or Go refused the call (e.g. over the fetch
+      // limit).
       failed = true;
       refused = arg === undefined ? e : failure(e.message);
     }

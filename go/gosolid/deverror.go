@@ -1,3 +1,5 @@
+//go:build gosolid_dev
+
 package gosolid
 
 import (
@@ -5,11 +7,6 @@ import (
 	"net/http"
 	"strings"
 )
-
-// DevSourceChangedEvent is the HMR event the Vite plugin sends when a
-// watched source file changes. The dev error page reloads on it, so fixing
-// the file that broke a render brings the page back.
-const DevSourceChangedEvent = "gosolid:source-changed"
 
 // devRenderError is what the dev error page shows, in the shape Vite's
 // ErrorOverlay takes.

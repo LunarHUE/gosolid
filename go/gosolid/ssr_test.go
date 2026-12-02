@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -71,21 +72,27 @@ func TestClientAssetETag(t *testing.T) {
 	}
 }
 
-// scriptRuntime calls each capability in calls through the loader and
-// writes "<cap>=<result or error>;" for each.
+// scriptRuntime loads each data key in calls through the DataFunc and
+// writes "<call>=<result or error>;" for each. A call is a key of view 0,
+// or "<view>/<key>".
 type scriptRuntime struct {
 	calls []string
 	err   error
 	got   gosolid.RenderRequest
 }
 
-func (s *scriptRuntime) Render(ctx context.Context, req gosolid.RenderRequest, loader gosolid.LoaderFunc, out io.Writer) error {
+func (s *scriptRuntime) Render(ctx context.Context, req gosolid.RenderRequest, data gosolid.DataFunc, out io.Writer) error {
 	s.got = req
 	if s.err != nil {
 		return s.err
 	}
 	for _, c := range s.calls {
-		v, err := loader(ctx, c, json.RawMessage(`{"id":"m1"}`))
+		view, key := 0, c
+		if v, k, ok := strings.Cut(c, "/"); ok {
+			view, _ = strconv.Atoi(v)
+			key = k
+		}
+		v, err := data(ctx, view, key)
 		res := mustString(v)
 		if err != nil {
 			res = "error"
@@ -123,10 +130,10 @@ func newSSRApp(t *testing.T, routes string, rt gosolid.Runtime) *gosolid.App {
 }
 
 func TestRenderNotFound(t *testing.T) {
-	rt := &scriptRuntime{calls: []string{"graphql"}}
+	rt := &scriptRuntime{calls: []string{"q"}}
 	app := newSSRApp(t, ssrRoutes, rt)
 	rec := serve(t, app, http.MethodGet, "/nowhere")
-	if rec.Code != http.StatusNotFound || rec.Body.String() != `graphql="gql";` {
+	if rec.Code != http.StatusNotFound || rec.Body.String() != `q="gql";` {
 		t.Fatalf("unmatched = %d %q", rec.Code, rec.Body.String())
 	}
 	if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
@@ -138,16 +145,23 @@ func TestRenderNotFound(t *testing.T) {
 	if rt.got.URL != "/nowhere" {
 		t.Errorf("rendered %q", rt.got.URL)
 	}
+	if r := rt.got.Routes; len(r) != 1 || r[0].ID != gosolid.NotFoundRouteID || r[0].Params == nil {
+		t.Errorf("Routes = %+v", r)
+	}
 
 	// A peek view no route matches renders not-found without making the
 	// page a 404.
 	app.ResolveViews(func(r *http.Request) []gosolid.ViewRequest {
 		return []gosolid.ViewRequest{{Name: "page", Path: r.URL.EscapedPath()}, {Name: "peek", Path: "/nowhere"}}
 	})
-	rt.calls = []string{"machine.get", "graphql"}
+	rt.calls = []string{"m", "1/q"}
 	rec = serve(t, app, http.MethodGet, "/machines/m1")
-	if rec.Code != http.StatusOK || rec.Body.String() != `machine.get={"id":"m1","online":true};graphql="gql";` {
+	if rec.Code != http.StatusOK || rec.Body.String() != `m={"id":"m1","online":true};1/q="gql";` {
 		t.Errorf("unmatched peek = %d %q", rec.Code, rec.Body.String())
+	}
+	want := []gosolid.RenderRoute{{ID: "machine", Params: map[string]string{"id": "m1"}}, {ID: gosolid.NotFoundRouteID, Params: map[string]string{}}}
+	if got := rt.got.Routes; len(got) != 2 || got[0].ID != want[0].ID || got[0].Params["id"] != "m1" || got[1].ID != want[1].ID {
+		t.Errorf("Routes = %+v, want %+v", got, want)
 	}
 
 	// No not-found route: a plain 404 and the runtime never runs.
@@ -163,16 +177,18 @@ func TestRenderNotFound(t *testing.T) {
 	}
 }
 
-func TestRenderScopedLoader(t *testing.T) {
+func TestRenderDataByViewAndKey(t *testing.T) {
 	secretCalls := 0
-	rt := &scriptRuntime{calls: []string{"machine.get", "graphql", "nope"}}
+	rt := &scriptRuntime{calls: []string{"m", "q", "nope", "1/m", "-1/m"}}
 	app := newSSRApp(t, ssrRoutes, rt)
 	app.Handle("admin.secret", gosolid.NewLoader(func(context.Context, struct{}) (string, error) {
 		secretCalls++
 		return "secret", nil
 	}))
+	// The machine route declares only m; q belongs to the not-found route,
+	// and there is no view 1.
 	rec := serve(t, app, http.MethodGet, "/machines/m1")
-	want := `machine.get={"id":"m1","online":true};graphql=undeclared;nope=undeclared;`
+	want := `m={"id":"m1","online":true};q=undeclared;nope=undeclared;1/m=undeclared;-1/m=undeclared;`
 	if rec.Code != http.StatusOK || rec.Body.String() != want {
 		t.Errorf("machine page = %d %q", rec.Code, rec.Body.String())
 	}
@@ -209,84 +225,40 @@ func TestRenderBusy(t *testing.T) {
 	}
 }
 
-func TestRenderErrorDevAndProd(t *testing.T) {
-	jsErr := errors.New("quickjs: Error: bad <script>alert(1)</script> & \"quote\"\n    at Page (/app/src/routes/page.tsx:3:9)\n    at render (ssr.js:10:2)")
-	newApp := func(t *testing.T, log io.Writer, opts ...gosolid.Option) *gosolid.App {
-		t.Helper()
-		opts = append([]gosolid.Option{
-			gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(ssrRoutes)}}),
-			gosolid.WithRuntime(&scriptRuntime{err: jsErr}),
-			gosolid.WithLogger(gosolid.LoggerConfig{
-				Handler:            slog.NewTextHandler(log, nil),
-				DisableRequestLogs: true,
-			}),
-		}, opts...)
-		app, err := gosolid.New(opts...)
-		if err != nil {
-			t.Fatalf("gosolid.New: %v", err)
-		}
-		return app
+// errRenderJS is a JS error with markup in it, for the error page tests.
+var errRenderJS = errors.New("quickjs: Error: bad <script>alert(1)</script> & \"quote\"\n    at Page (/app/src/routes/page.tsx:3:9)\n    at render (ssr.js:10:2)")
+
+// newErrApp returns an App whose every render fails with errRenderJS.
+func newErrApp(t *testing.T, log io.Writer, opts ...gosolid.Option) *gosolid.App {
+	t.Helper()
+	opts = append([]gosolid.Option{
+		gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(ssrRoutes)}}),
+		gosolid.WithRuntime(&scriptRuntime{err: errRenderJS}),
+		gosolid.WithLogger(gosolid.LoggerConfig{
+			Handler:            slog.NewTextHandler(log, nil),
+			DisableRequestLogs: true,
+		}),
+	}, opts...)
+	app, err := gosolid.New(opts...)
+	if err != nil {
+		t.Fatalf("gosolid.New: %v", err)
 	}
+	return app
+}
 
-	t.Run("prod", func(t *testing.T) {
-		var log strings.Builder
-		rec := serve(t, newApp(t, &log), http.MethodGet, "/plain")
-		if rec.Code != http.StatusInternalServerError {
-			t.Fatalf("status = %d", rec.Code)
-		}
-		if body := rec.Body.String(); body != "Internal Server Error\n" {
-			t.Errorf("body = %q, want the opaque status text", body)
-		}
-		if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
-			t.Errorf("Content-Type = %q", ct)
-		}
-		if !strings.Contains(log.String(), "render failed") || !strings.Contains(log.String(), "alert(1)") {
-			t.Errorf("server log misses the error: %s", log.String())
-		}
-	})
-
-	t.Run("dev", func(t *testing.T) {
-		var log strings.Builder
-		devSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == gosolid.DevRoutesPath {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = io.WriteString(w, ssrRoutes)
-				return
-			}
-			w.WriteHeader(http.StatusNoContent)
-		}))
-		t.Cleanup(devSrv.Close)
-		rec := serve(t, newApp(t, &log, gosolid.WithDevProxy(devSrv.URL)), http.MethodGet, "/plain?q=<x>")
-		if rec.Code != http.StatusInternalServerError {
-			t.Fatalf("status = %d", rec.Code)
-		}
-		if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
-			t.Errorf("Content-Type = %q", ct)
-		}
-		body := rec.Body.String()
-		for _, want := range []string{
-			"<!doctype html>",
-			`import { ErrorOverlay, createHotContext } from "/@vite/client";`,
-			gosolid.DevSourceChangedEvent,
-			"Route <code>plain</code>",
-			"quickjs: Error: bad &lt;script&gt;alert(1)&lt;/script&gt; &amp; &#34;quote&#34;",
-			"at Page (/app/src/routes/page.tsx:3:9)",
-			// The URL's query is escaped too.
-			"/plain?q=&lt;x&gt;",
-			// In the module script the error is JSON with no raw markup.
-			`"message":"quickjs: Error: bad \u003cscript\u003ealert(1)\u003c/script\u003e \u0026 \"quote\""`,
-			`"id":"plain"`,
-			`"plugin":"gosolid:ssr"`,
-		} {
-			if !strings.Contains(body, want) {
-				t.Errorf("body misses %q:\n%s", want, body)
-			}
-		}
-		if strings.Contains(body, "<script>alert(1)") || strings.Contains(body, "<x>") {
-			t.Errorf("body has unescaped input:\n%s", body)
-		}
-		if !strings.Contains(log.String(), "render failed") {
-			t.Errorf("server log misses the error: %s", log.String())
-		}
-	})
+func TestRenderErrorProd(t *testing.T) {
+	var log strings.Builder
+	rec := serve(t, newErrApp(t, &log), http.MethodGet, "/plain")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if body := rec.Body.String(); body != "Internal Server Error\n" {
+		t.Errorf("body = %q, want the opaque status text", body)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	if !strings.Contains(log.String(), "render failed") || !strings.Contains(log.String(), "alert(1)") {
+		t.Errorf("server log misses the error: %s", log.String())
+	}
 }
