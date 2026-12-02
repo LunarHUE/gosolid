@@ -9,6 +9,7 @@ import {
   type Plugin,
   type PluginOption,
   type ResolvedConfig,
+  type UserConfig,
   type ViteBuilder,
   type ViteDevServer,
 } from "vite";
@@ -95,6 +96,23 @@ export interface AppEntries {
   readonly ssr?: string | undefined;
 }
 
+/** What the ssr build's `build.minify` can be set to. */
+export type SsrMinify = NonNullable<EnvironmentOptions["build"]>["minify"];
+
+/**
+ * The `minify` the plugin gives the ssr build, or undefined to leave it to
+ * the app and Vite. A production build minifies ssr.js, which Vite would
+ * leave as is for a server environment, unless the app sets `build.minify`
+ * or `environments.ssr.build.minify` itself. The dev server's ssr.js is never
+ * minified, so it rebuilds faster and its stack traces stay readable.
+ */
+export function ssrMinify(config: UserConfig, command: "build" | "serve", devBundle: boolean): SsrMinify {
+  if (devBundle) return false;
+  if (command !== "build") return undefined;
+  if (config.build?.minify !== undefined || config.environments?.ssr?.build?.minify !== undefined) return undefined;
+  return "oxc";
+}
+
 /**
  * The `environments` config for a GoSolid app. The client build is ES modules
  * in `<outDir>/client/`, split per dynamic import, with a Vite manifest. The
@@ -103,11 +121,11 @@ export interface AppEntries {
  * with the `worker` condition the way Solid's server build expects, and
  * `process.env.NODE_ENV` is replaced since QuickJS has no `process`. The
  * client build empties its folder but keeps any `.gitkeep` there or in
- * `<outDir>`. An entry
+ * `<outDir>`. `minify`, when set, becomes the ssr build's. An entry
  * left undefined leaves its environment as Vite would have it, so apps
  * without one build as before.
  */
-export function environmentsConfig(options: ResolvedBuildOptions, entries: AppEntries): Record<string, EnvironmentOptions> {
+export function environmentsConfig(options: ResolvedBuildOptions, entries: AppEntries, minify?: SsrMinify): Record<string, EnvironmentOptions> {
   const environments: Record<string, EnvironmentOptions> = {};
   if (entries.client !== undefined) {
     environments.client = {
@@ -137,6 +155,7 @@ export function environmentsConfig(options: ResolvedBuildOptions, entries: AppEn
         copyPublicDir: false,
         emitAssets: false,
         target: "es2023",
+        ...(minify === undefined ? {} : { minify }),
         rolldownOptions: {
           input: entries.ssr,
           platform: "neutral",

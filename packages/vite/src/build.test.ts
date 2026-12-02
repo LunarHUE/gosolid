@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
-import { createBuilder, defaultClientConditions, type InlineConfig } from "vite";
+import { createBuilder, defaultClientConditions, resolveConfig, type InlineConfig } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { environmentsConfig, keepGitkeep, resolveBuildOptions } from "./build.js";
+import { createSsrBundler, environmentsConfig, keepGitkeep, resolveBuildOptions, ssrMinify } from "./build.js";
 import { gosolid, type GoSolidPluginOptions } from "./index.js";
 import { writeRouteTypes } from "./typegen.js";
 
@@ -44,6 +44,11 @@ describe("environmentsConfig", () => {
     expect(ssr?.build?.rolldownOptions?.input).toBe("virtual:gosolid/entry-server.tsx");
   });
 
+  it("leaves the ssr build's minify alone unless asked", () => {
+    expect(environmentsConfig(options, { ssr: options.ssrEntry }).ssr?.build).not.toHaveProperty("minify");
+    expect(environmentsConfig(options, { ssr: options.ssrEntry }, "oxc").ssr?.build?.minify).toBe("oxc");
+  });
+
   it("builds ssr.js as one self-contained IIFE for QuickJS", () => {
     const { ssr } = environmentsConfig(options, { ssr: options.ssrEntry });
     expect(ssr).toMatchObject({
@@ -64,6 +69,27 @@ describe("environmentsConfig", () => {
   });
 });
 
+describe("ssrMinify", () => {
+  it("minifies a production build", () => {
+    expect(ssrMinify({}, "build", false)).toBe("oxc");
+  });
+
+  it("leaves an app's own build.minify alone", () => {
+    expect(ssrMinify({ build: { minify: false } }, "build", false)).toBeUndefined();
+    expect(ssrMinify({ build: { minify: "terser" } }, "build", false)).toBeUndefined();
+    expect(ssrMinify({ environments: { ssr: { build: { minify: false } } } }, "build", false)).toBeUndefined();
+  });
+
+  it("never minifies the dev server's ssr.js", () => {
+    expect(ssrMinify({}, "build", true)).toBe(false);
+    expect(ssrMinify({ build: { minify: true } }, "build", true)).toBe(false);
+  });
+
+  it("leaves the dev server itself alone", () => {
+    expect(ssrMinify({}, "serve", false)).toBeUndefined();
+  });
+});
+
 async function build(dir: string, options: GoSolidPluginOptions = {}, config: InlineConfig = {}): Promise<void> {
   const plugin = gosolid({ ssrEntry: "src/entry-server.ts", clientEntry: "src/entry-client.ts", ...options });
   const builder = await createBuilder({ root: dir, configFile: false, logLevel: "silent", plugins: [plugin], ...config });
@@ -73,6 +99,13 @@ async function build(dir: string, options: GoSolidPluginOptions = {}, config: In
 // A route module that takes ms to load.
 const slow = (ms: number, role: string): string =>
   `await new Promise((done) => setTimeout(done, ${ms}));\nexport const route = { meta: { auth: { role: "${role}" } } };\nexport default () => null;\n`;
+
+// Runs ssr.js the way QuickJS would and checks it still renders.
+function renders(ssr: string): void {
+  const context = {};
+  runInNewContext(ssr, context);
+  expect(runInNewContext(`__render("/")`, context)).toBe("page:/");
+}
 
 describe("vite build", () => {
   let root: string | undefined;
@@ -129,6 +162,44 @@ describe("vite build", () => {
     // The entry and one chunk per route.
     expect(client.filter((file) => file.endsWith(".js"))).toHaveLength(3);
     expect(existsSync(join(dir, "dist/client/.vite/manifest.json"))).toBe(true);
+  });
+
+  // An entry whose local name survives only when ssr.js isn't minified.
+  const named = {
+    ...files,
+    "src/entry-server.ts": [
+      `const g = globalThis as unknown as { __render?: (url: string) => string };`,
+      `function unminifiedLocalName(url: string): string {`,
+      `  return "page:" + url;`,
+      `}`,
+      `g.__render = unminifiedLocalName;`,
+      "",
+    ].join("\n"),
+  };
+
+  it("minifies dist/ssr.js", async () => {
+    const dir = app(named);
+    await build(dir);
+    const ssr = readFileSync(join(dir, "dist/ssr.js"), "utf8");
+    expect(ssr).not.toContain("unminifiedLocalName");
+    renders(ssr);
+  });
+
+  it("keeps dist/ssr.js as is when the app sets build.minify: false", async () => {
+    const dir = app(named);
+    await build(dir, {}, { build: { minify: false } });
+    const ssr = readFileSync(join(dir, "dist/ssr.js"), "utf8");
+    expect(ssr).toContain("unminifiedLocalName");
+    renders(ssr);
+  });
+
+  it("keeps the dev server's ssr.js unminified, even with build.minify: true", async () => {
+    const dir = app(named);
+    const plugin = gosolid({ ssrEntry: "src/entry-server.ts", clientEntry: "src/entry-client.ts" });
+    const config = await resolveConfig({ root: dir, configFile: false, logLevel: "silent", plugins: [plugin], build: { minify: true } }, "serve");
+    const ssr = await createSsrBundler(config).bundle();
+    expect(ssr).toContain("unminifiedLocalName");
+    renders(ssr);
   });
 
   it("lists routes in scan order however long each module takes to load", async () => {
