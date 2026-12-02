@@ -1,5 +1,5 @@
 import { describe, expectTypeOf, it } from "vitest";
-import type { HeadDescriptor, HeadLink, HeadMeta } from "./head.js";
+import type { HeadDescriptor, HeadLink, HeadMeta } from "./index.js";
 
 describe("HeadMeta", () => {
   it("takes each kind of meta tag", () => {

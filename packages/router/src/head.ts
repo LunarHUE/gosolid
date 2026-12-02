@@ -5,75 +5,7 @@
 // wrote itself are never touched.
 //
 // No Solid here: router.ts does the wiring.
-
-/**
- * One `<meta>` tag, as its attributes. Each shape is a real kind of `<meta>`:
- * `{ name, content }`, `{ property, content }` for Open Graph,
- * `{ "http-equiv", content }` or `{ charset }`. Common values autocomplete,
- * and any other string still passes.
- */
-export type HeadMeta =
-  | {
-      readonly name:
-        | "description"
-        | "robots"
-        | "viewport"
-        | "theme-color"
-        | "author"
-        | "twitter:card"
-        | "twitter:title"
-        | "twitter:description"
-        | "twitter:image"
-        | (string & {});
-      readonly content: string;
-      readonly media?: string;
-    }
-  | {
-      readonly property: "og:title" | "og:description" | "og:image" | "og:url" | "og:type" | "og:site_name" | (string & {});
-      readonly content: string;
-    }
-  | { readonly "http-equiv": "refresh" | "content-security-policy" | "x-ua-compatible" | (string & {}); readonly content: string }
-  | { readonly charset: "utf-8" | (string & {}) };
-
-/**
- * One `<link>` tag, as its attributes: `{ rel: "canonical", href: "https://..." }`.
- * Common `rel` values and attributes autocomplete; any other attribute is a
- * string too.
- */
-export type HeadLink = {
-  readonly rel:
-    | "canonical"
-    | "icon"
-    | "apple-touch-icon"
-    | "stylesheet"
-    | "preload"
-    | "preconnect"
-    | "dns-prefetch"
-    | "manifest"
-    | "alternate"
-    | (string & {});
-  readonly href: string;
-  readonly as?: "script" | "style" | "font" | "image" | "fetch" | "document" | (string & {});
-  readonly type?: string;
-  readonly sizes?: string;
-  readonly media?: string;
-  readonly crossorigin?: "anonymous" | "use-credentials" | "";
-  readonly hreflang?: string;
-  readonly title?: string;
-  readonly [attribute: string]: string;
-};
-
-/** A route's `head`, or what its `head` function returns. */
-export interface HeadDescriptor {
-  readonly title?: string;
-  /**
-   * Wraps the titles of the routes nested inside this one: `"%s | Acme"`, or a
-   * function of the title. A layout sets it, and its pages give only `title`.
-   */
-  readonly titleTemplate?: string | ((title: string) => string);
-  readonly meta?: readonly HeadMeta[];
-  readonly links?: readonly HeadLink[];
-}
+import type { HeadDescriptor, HeadLink, HeadMeta } from "./index.js";
 
 /** Marks the `<meta>` and `<link>` tags the router wrote. */
 export const MANAGED_ATTR = "data-solidgo-head";

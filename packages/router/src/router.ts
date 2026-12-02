@@ -30,9 +30,9 @@ import { createSharedDataCache, type DataCacheEntry, type SharedDataCache } from
 import { getClientCapability } from "./capabilities.js";
 import type { DataLoadResult } from "./data-client.js";
 import type { HistoryLocation, RouterHistory } from "./history.js";
-import { applyHead, headTags, mergeHeads, type HeadDescriptor } from "./head.js";
+import { applyHead, headTags, mergeHeads } from "./head.js";
 import { appendSearch, buildHref, type HrefArgs, type HrefOptions, type RouteId, type UntypedHrefOptions } from "./href.js";
-import type { DataDescriptor, DataRead, JsonValue, StandardSchemaV1 } from "./index.js";
+import type { DataDescriptor, DataRead, HeadDescriptor, JsonValue, StandardSchemaV1 } from "./index.js";
 import { dataSearch, layoutData, layoutKey, resolveInput, routeData, type Descriptors, type LayoutData } from "./internal.js";
 import { matchRoutes, notFoundRoute } from "./match.js";
 import { formatQuery, parseQuery, resolvePath } from "./query.js";
@@ -63,7 +63,8 @@ export {
   type SharedDataCache,
   type SharedDataCacheOptions,
 } from "./cache.js";
-export { MANAGED_ATTR, type HeadDescriptor, type HeadLink, type HeadMeta } from "./head.js";
+export { MANAGED_ATTR } from "./head.js";
+export type { HeadDescriptor, HeadLink, HeadMeta } from "./index.js";
 export { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type MatchableRoute } from "./match.js";
 
 // ---------------------------------------------------------------------------
