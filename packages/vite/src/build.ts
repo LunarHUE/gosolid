@@ -204,10 +204,11 @@ export async function loadRouteManifest(server: ViteDevServer, scanned: ScannedR
   if (environment === undefined || !isRunnableDevEnvironment(environment)) {
     throw new Error("gosolid[GS401]: the dev server's ssr environment can't run modules, so routes.json can't read meta and data.");
   }
-  const loaded = new Map<string, RouteModuleExports>();
-  for (const module of routeModules(scanned)) {
-    loaded.set(module, exportsOf(await environment.runner.import(resolve(server.config.root, module))));
-  }
+  // Import them all at once: the runner transforms each module on demand,
+  // and one at a time leaves it idle. The manifest takes routes in scan order.
+  const modules = routeModules(scanned);
+  const exports = await Promise.all(modules.map(async (module) => exportsOf(await environment.runner.import(resolve(server.config.root, module)))));
+  const loaded = new Map(modules.map((module, i) => [module, exports[i]]));
   return buildRouteManifest(scanned, (module) => loaded.get(module));
 }
 

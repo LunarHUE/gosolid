@@ -168,6 +168,8 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
   const build = resolveBuildOptions(options);
   let root = ".";
   let scanned: ScannedRoutes | undefined;
+  // The routes buildStart last wrote types for.
+  let typedRoutes: string | undefined;
   // The module each environment builds from. An ssr entry means a server
   // bundle for QuickJS.
   let entries: AppEntries = {};
@@ -329,9 +331,17 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
       const filled = fillDevAssets(code, devAssets(clientUrl(), devStyles(graph, chunk.facadeModuleId, (scanned ??= scan()), modulePath, root)));
       return filled === undefined ? undefined : { code: filled, map: null };
     },
+    // A build calls this once per environment, and the plugin's own Vite
+    // instances (the routes.json server, the dev ssr.js builder) call it
+    // too. Only the app's own instance writes types, and only when the
+    // routes differ from what it last wrote.
     buildStart() {
       scanned = scan();
-      if (scanned !== undefined) writeRouteTypes(root, scanned, resolved);
+      if (scanned === undefined || isInternal(this.environment.config)) return;
+      const key = JSON.stringify(scanned.routes);
+      if (key === typedRoutes) return;
+      writeRouteTypes(root, scanned, resolved);
+      typedRoutes = key;
     },
     // A *.client module that a dynamic import brought into the server bundle
     // and that the bundler couldn't drop.
@@ -377,6 +387,7 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
           const before = JSON.stringify(scanned?.routes);
           scanned = scanRoutes(resolved.routesDir, { root });
           writeRouteTypes(root, scanned, resolved);
+          typedRoutes = JSON.stringify(scanned.routes);
           if (JSON.stringify(scanned.routes) !== before) regenerate();
         } catch (error) {
           server.config.logger.error(formatEvent("vite", "✗", error instanceof Error ? error.message : String(error), logOptions));
