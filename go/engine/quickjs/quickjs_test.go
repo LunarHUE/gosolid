@@ -69,6 +69,7 @@ const routes = {
   "/stall": () => new Promise(() => {}),
   "/hang": async () => { __hostWrite("<p>before</p>"); await __goFetch("block"); },
   "/spin": () => { for (;;) {} },
+  "/two-chunks": async () => { __hostWrite("<p>a</p>"); await null; __hostWrite("<p>b</p>"); },
 };
 globalThis.__render = (req) => {
   const route = routes[req.url];

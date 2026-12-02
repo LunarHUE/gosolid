@@ -32,6 +32,9 @@ var (
 	// ErrTimerLimit means the bundle scheduled more than
 	// [Limits.MaxTimersPerRender] timers.
 	ErrTimerLimit = errors.New("quickjs: render timer limit exceeded")
+	// ErrFetchLimit means the bundle called __goFetch more than
+	// [Limits.MaxFetchesPerRender] times.
+	ErrFetchLimit = errors.New("quickjs: render fetch limit exceeded")
 )
 
 // Limits are the ceilings each engine and each render runs under. A zero
@@ -43,8 +46,17 @@ type Limits struct {
 	MemoryLimitBytes uint64
 	// MaxStackSizeBytes caps the C stack one engine's JS may use. Deeper
 	// recursion throws a RangeError instead of overflowing the thread. The
-	// 2 MiB default fits a route nested 64 layouts deep; it must stay under
-	// the OS thread's stack, which is 8 MiB on glibc Linux.
+	// 2 MiB default fits a route nested 64 layouts deep.
+	//
+	// The OS thread's stack sets the real ceiling, and its size depends on
+	// the platform: glibc sizes new threads from ulimit -s (8 MiB on most
+	// distributions) and falls back to 2 MiB under ulimit -s unlimited;
+	// musl gives 128 KiB. On each entry into JS the engine lowers the limit
+	// to the room left on the current thread, less a 64 KiB reserve, so a
+	// limit past it fails early with a RangeError instead of faulting. To
+	// get the full default on musl, link with a bigger thread stack:
+	//
+	//	go build -ldflags '-extldflags "-Wl,-z,stack-size=8388608"'
 	MaxStackSizeBytes uint64
 	// RenderTimeout bounds one render, loaders included. Past it, running
 	// JS is interrupted and Render returns [ErrRenderTimeout].
@@ -56,6 +68,10 @@ type Limits struct {
 	// one render may schedule in total. Past it Render returns
 	// [ErrTimerLimit].
 	MaxTimersPerRender int
+	// MaxFetchesPerRender caps how many __goFetch calls one render may
+	// make in total, refused ones included. Past it Render returns
+	// [ErrFetchLimit].
+	MaxFetchesPerRender int
 	// PoolAcquireTimeout bounds how long Render waits for an engine. Past
 	// it Render returns [ErrPoolBusy] instead of queuing.
 	PoolAcquireTimeout time.Duration
@@ -73,6 +89,7 @@ func DefaultLimits() Limits {
 		RenderTimeout:             5 * time.Second,
 		MaxOutputBytes:            4 << 20,
 		MaxTimersPerRender:        256,
+		MaxFetchesPerRender:       256,
 		PoolAcquireTimeout:        time.Second,
 		HeapRecycleWatermarkBytes: 16 << 20,
 	}
@@ -95,6 +112,9 @@ func (l Limits) withDefaults() Limits {
 	}
 	if l.MaxTimersPerRender <= 0 {
 		l.MaxTimersPerRender = d.MaxTimersPerRender
+	}
+	if l.MaxFetchesPerRender <= 0 {
+		l.MaxFetchesPerRender = d.MaxFetchesPerRender
 	}
 	if l.PoolAcquireTimeout <= 0 {
 		l.PoolAcquireTimeout = d.PoolAcquireTimeout

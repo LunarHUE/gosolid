@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"runtime/pprof"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,6 +23,10 @@ const routes = {
     __hostWrite("n=" + globalThis.n);
   },
   "/spin": () => { while (true) {} },
+  "/job-spin": () => {
+    const spin = () => new Promise(() => { for (;;) {} }).catch(() => {}).then(spin);
+    return spin();
+  },
   "/oom": () => { new Array(1e8).fill("x"); },
   "/recurse": () => { const f = () => f() + 1; f(); },
   "/depth": () => {
@@ -33,6 +39,8 @@ const routes = {
   "/flood-catch": () => { for (;;) { try { __hostWrite("x".repeat(1024)); } catch {} } },
   "/timers": () => { for (;;) setTimeout(() => {}, 1000); },
   "/timers-catch": () => { for (;;) { try { setTimeout(() => {}, 1000); } catch {} } },
+  "/fetches": async () => { for (;;) await __goFetch("echo").catch(() => {}); },
+  "/fetches-catch": () => { for (;;) { try { __goFetch("echo").catch(() => {}); } catch {} } },
   "/slow": async () => { await __goFetch("block"); __hostWrite("slow"); },
   "/pollute-strict": () => { "use strict"; Object.prototype.pwned = true; },
   "/pollute-sloppy": function () {
@@ -54,8 +62,46 @@ const routes = {
     const counts = {};
     counts["constructor"] = 1;
     counts.toString = () => "counts";
-    __hostWrite(new NotFound().name + " " + counts.constructor + " " + String(counts) + " " + new Error("e").name);
+    const refs = new Map();
+    let sets = 0;
+    const set = refs.set;
+    refs.set = (k, v) => (sets++, set.call(refs, k, v));
+    refs.set("a", 1).set("b", 2);
+    __hostWrite(new NotFound().name + " " + counts.constructor + " " + String(counts) + " " + new Error("e").name +
+      " sets=" + sets + " size=" + refs.size + " frozen=" + Object.isFrozen(Map.prototype));
   },
+  "/overwrite-host": () => {
+    "use strict";
+    const names = ["__hostSettle", "__hostFire", "__hostReset", "__hostWrite", "__hostDone",
+      "__goFetch", "__safeJSON", "setTimeout", "clearTimeout", "setImmediate", "clearImmediate",
+      "console", "__render"];
+    const changed = [];
+    for (const n of names) {
+      const before = globalThis[n];
+      try { globalThis[n] = () => {}; } catch {}
+      try { delete globalThis[n]; } catch {}
+      try { Object.defineProperty(globalThis, n, { value: () => {} }); } catch {}
+      if (globalThis[n] !== before) changed.push(n);
+    }
+    const log = console.log;
+    try { console.log = () => {}; } catch {}
+    if (console.log !== log) changed.push("console.log");
+    const visible = names.filter((n) => Object.keys(globalThis).includes(n) && n !== "__render");
+    __hostWrite("changed=" + (changed.join(",") || "none") + " enumerable=" + (visible.join(",") || "none") +
+      " map=" + Object.isFrozen(Map.prototype));
+  },
+  "/swap-builtins": async () => {
+    JSON.stringify = () => '"pwned"';
+    JSON.parse = () => "pwned";
+    Object.assign = () => ({});
+    const v = await __goFetch("echo");
+    const err = await __goFetch("missing").catch((e) => e);
+    __hostWrite(__safeJSON(v) + " " + err.code);
+  },
+  "/iter": () => new Promise((resolve) => {
+    Object.getPrototypeOf([][Symbol.iterator]()).next = () => ({ done: true });
+    setTimeout((a, b) => { __hostWrite(a + b); resolve(); }, 0, "x", "y");
+  }),
   "/retain": () => { globalThis.big = "x".repeat(8 << 20); __hostWrite("kept"); },
   "/leak": () => { globalThis.__leak = "secret"; __hostWrite("set"); },
   "/peek": () => { __hostWrite(globalThis.__leak === undefined ? "clean" : globalThis.__leak); },
@@ -100,6 +146,7 @@ func TestDefaultLimits(t *testing.T) {
 		RenderTimeout:             5 * time.Second,
 		MaxOutputBytes:            4 << 20,
 		MaxTimersPerRender:        256,
+		MaxFetchesPerRender:       256,
 		PoolAcquireTimeout:        time.Second,
 		HeapRecycleWatermarkBytes: 16 << 20,
 	}
@@ -108,18 +155,24 @@ func TestDefaultLimits(t *testing.T) {
 	}
 }
 
+// /job-spin spins in a promise executor, where the interrupt becomes a
+// rejection the bundle catches before it queues the next spin.
 func TestInfiniteLoopTimesOut(t *testing.T) {
-	rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{RenderTimeout: 100 * time.Millisecond}})
-	warm(t, rt)
-	start := time.Now()
-	err := rt.Render(context.Background(), req("/spin"), noLoader, io.Discard)
-	if !errors.Is(err, quickjs.ErrRenderTimeout) || !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("err = %v, want ErrRenderTimeout", err)
+	for _, url := range []string{"/spin", "/job-spin"} {
+		t.Run(url, func(t *testing.T) {
+			rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{RenderTimeout: 100 * time.Millisecond}})
+			warm(t, rt)
+			start := time.Now()
+			err := rt.Render(context.Background(), req(url), noLoader, io.Discard)
+			if !errors.Is(err, quickjs.ErrRenderTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("err = %v, want ErrRenderTimeout", err)
+			}
+			if el := time.Since(start); el > time.Second {
+				t.Errorf("loop ran %v past a 100ms timeout", el)
+			}
+			wantReplaced(t, rt)
+		})
 	}
-	if el := time.Since(start); el > 2*time.Second {
-		t.Errorf("loop ran %v past a 100ms timeout", el)
-	}
-	wantReplaced(t, rt)
 }
 
 // The render timeout also bounds loaders, through their context.
@@ -164,6 +217,24 @@ func TestStackOverflowCustomLimit(t *testing.T) {
 		t.Fatalf("err = %v, want a stack overflow", err)
 	}
 	wantReplaced(t, rt)
+}
+
+// A MaxStackSizeBytes bigger than the thread's stack must still end in a
+// RangeError, not a SIGSEGV past the end of the stack. Under
+// ulimit -s unlimited, glibc gives new threads 2 MiB, so even the default
+// limit is too big there; CI runs this test that way too.
+func TestStackOverflowLimitPastThreadStack(t *testing.T) {
+	for _, limit := range []uint64{0, 1 << 30} {
+		t.Run(strconv.FormatUint(limit, 10), func(t *testing.T) {
+			rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{MaxStackSizeBytes: limit}})
+			warm(t, rt)
+			err := rt.Render(context.Background(), req("/recurse"), noLoader, io.Discard)
+			if err == nil || !strings.Contains(err.Error(), "stack") {
+				t.Fatalf("err = %v, want a stack overflow", err)
+			}
+			wantReplaced(t, rt)
+		})
+	}
 }
 
 // The 2 MiB default allows about four times the recursion 512 KiB did.
@@ -230,6 +301,35 @@ func TestTimerLimit(t *testing.T) {
 	}
 }
 
+// A bundle that calls __goFetch without end fails the render, even when it
+// swallows the errors, so it can't start loaders until the timeout.
+func TestFetchLimit(t *testing.T) {
+	for _, url := range []string{"/fetches", "/fetches-catch"} {
+		t.Run(url, func(t *testing.T) {
+			rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{MaxFetchesPerRender: 16}})
+			warm(t, rt)
+			calls := 0
+			var mu sync.Mutex
+			loader := func(context.Context, string, json.RawMessage) (any, error) {
+				mu.Lock()
+				calls++
+				mu.Unlock()
+				return true, nil
+			}
+			err := rt.Render(context.Background(), req(url), loader, io.Discard)
+			if !errors.Is(err, quickjs.ErrFetchLimit) {
+				t.Fatalf("err = %v, want ErrFetchLimit", err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if calls > 16 {
+				t.Errorf("%d loader calls, over the limit of 16", calls)
+			}
+			wantReplaced(t, rt)
+		})
+	}
+}
+
 func TestPoolBusy(t *testing.T) {
 	const wait = 50 * time.Millisecond
 	rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{PoolAcquireTimeout: wait}})
@@ -269,6 +369,84 @@ func TestPoolBusy(t *testing.T) {
 	}
 }
 
+// Callers waiting for an engine must not each hold an OS thread. A render
+// that locked its goroutine to a thread before acquiring an engine kept one
+// thread blocked per waiter, so a burst of requests on a busy pool spawned
+// a thread for each.
+func TestPoolWaitersDontSpawnThreads(t *testing.T) {
+	const waiters = 200
+	rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{PoolAcquireTimeout: 30 * time.Second}})
+	started, unblock := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	loader := func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
+		once.Do(func() { close(started) })
+		select {
+		case <-unblock:
+			return true, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	first := make(chan error, 1)
+	go func() {
+		var b strings.Builder
+		first <- rt.Render(context.Background(), req("/slow"), loader, &b)
+	}()
+	<-started
+
+	threads := pprof.Lookup("threadcreate")
+	before := threads.Count()
+	var wg sync.WaitGroup
+	errs := make(chan error, waiters)
+	for range waiters {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs <- rt.Render(context.Background(), req("/count"), noLoader, io.Discard)
+		}()
+	}
+	// Let the waiters reach acquire and block there.
+	time.Sleep(300 * time.Millisecond)
+	grown := threads.Count() - before
+
+	close(unblock)
+	if err := <-first; err != nil {
+		t.Fatalf("slow render: %v", err)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("waiting render: %v", err)
+		}
+	}
+	if grown > waiters/4 {
+		t.Errorf("%d waiters on a busy pool created %d OS threads", waiters, grown)
+	}
+}
+
+// doneBomb panics the first time anything waits on it.
+type doneBomb struct{ context.Context }
+
+func (doneBomb) Done() <-chan struct{} { panic("boom") }
+
+// A panic that unwinds through Render after it took an engine frees the
+// engine and its pool slot. A leaked slot would leave the one-engine pool
+// answering ErrPoolBusy forever.
+func TestPanicReleasesPoolSlot(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{PoolAcquireTimeout: 200 * time.Millisecond}})
+	warm(t, rt)
+	func() {
+		defer func() {
+			if p := recover(); p != "boom" {
+				t.Fatalf("recovered %v, want the context's panic", p)
+			}
+		}()
+		_ = rt.Render(doneBomb{context.Background()}, req("/count"), noLoader, io.Discard)
+	}()
+	wantReplaced(t, rt)
+}
+
 func TestFrozenIntrinsics(t *testing.T) {
 	rt := hostileRuntime(t, quickjs.Config{})
 	for _, url := range []string{"/pollute-strict", "/replace-method"} {
@@ -290,8 +468,46 @@ func TestFrozenIntrinsics(t *testing.T) {
 // own objects.
 func TestFrozenIntrinsicsAllowShadowing(t *testing.T) {
 	rt := hostileRuntime(t, quickjs.Config{})
-	if got, want := render(t, rt, "/shadow", noLoader), "NotFound 1 counts Error"; got != want {
+	if got, want := render(t, rt, "/shadow", noLoader), "NotFound 1 counts Error sets=2 size=2 frozen=true"; got != want {
 		t.Errorf("/shadow = %q, want %q", got, want)
+	}
+}
+
+// A render can't replace or delete the host globals, console or __render,
+// so the next render on the engine still talks to Go through the shim.
+func TestHostGlobalsLocked(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{})
+	warm(t, rt)
+	want := "changed=none enumerable=none map=true"
+	if got := render(t, rt, "/overwrite-host", noLoader); got != want {
+		t.Errorf("/overwrite-host = %q, want %q", got, want)
+	}
+	if got := count(t, rt); got != "n=3" {
+		t.Errorf("next render = %q, want n=3 on the same engine", got)
+	}
+}
+
+// The shim keeps its own JSON and Object.assign, so a bundle that swaps the
+// globals can't change what __goFetch sends Go or what __safeJSON returns.
+func TestPreludeIgnoresSwappedBuiltins(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{})
+	loader := func(_ context.Context, name string, _ json.RawMessage) (any, error) {
+		if name != "echo" {
+			return nil, errors.New("no such capability")
+		}
+		return map[string]string{"a": "<b>"}, nil
+	}
+	if got, want := render(t, rt, "/swap-builtins", loader), `{"a":"\u003cb\u003e"} loader_failed`; got != want {
+		t.Errorf("/swap-builtins = %q, want %q", got, want)
+	}
+}
+
+// Timer callbacks get their arguments without the array iterator, which
+// isn't frozen and which a render could replace.
+func TestTimerArgsSkipIterator(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{})
+	if got := render(t, rt, "/iter", noLoader); got != "xy" {
+		t.Errorf("/iter = %q, want xy", got)
 	}
 }
 

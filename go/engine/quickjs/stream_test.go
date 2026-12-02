@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -297,15 +299,123 @@ type failWriter struct{}
 
 func (failWriter) Write([]byte) (int, error) { return 0, errors.New("client gone") }
 
-func TestWriteErrorDiscardsEngine(t *testing.T) {
+// A failed write fails the render. The write happens after the JS is done
+// with the engine, so the engine itself may go back to the pool.
+func TestWriteErrorFailsRender(t *testing.T) {
 	rt := newRuntime(t, quickjs.Config{PoolSize: 1})
 	count(t, rt)
 	err := rt.Render(context.Background(), req("/count"), noLoader, failWriter{})
 	if err == nil || !strings.Contains(err.Error(), "client gone") {
 		t.Fatalf("err = %v", err)
 	}
-	if got := count(t, rt); got != "n=1" {
+	if got := count(t, rt); got != "n=1" && got != "n=3" {
 		t.Errorf("after write error: %q", got)
+	}
+}
+
+// stallWriter blocks every write until release is closed, like a client
+// that stopped reading.
+type stallWriter struct {
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+	mu      sync.Mutex
+	b       strings.Builder
+}
+
+func (w *stallWriter) Write(p []byte) (int, error) {
+	w.once.Do(func() { close(w.entered) })
+	<-w.release
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.Write(p)
+}
+
+// A client that reads nothing doesn't hold the engine: it serves other
+// renders while the stalled response waits, well past RenderTimeout.
+func TestSlowClientReleasesEngine(t *testing.T) {
+	const timeout = 100 * time.Millisecond
+	rt := newRuntime(t, quickjs.Config{PoolSize: 1, Limits: quickjs.Limits{
+		RenderTimeout:      timeout,
+		PoolAcquireTimeout: 500 * time.Millisecond,
+	}})
+	count(t, rt)
+	w := &stallWriter{entered: make(chan struct{}), release: make(chan struct{})}
+	done := make(chan error, 1)
+	go func() { done <- rt.Render(context.Background(), req("/count"), noLoader, w) }()
+	<-w.entered
+	time.Sleep(3 * timeout)
+	if got := count(t, rt); got != "n=3" {
+		t.Errorf("render beside the stalled one = %q, want n=3 on the same engine", got)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("Render returned %v before its writes finished", err)
+	default:
+	}
+	close(w.release)
+	if err := <-done; err != nil {
+		t.Fatalf("stalled render: %v", err)
+	}
+	if got := w.b.String(); got != "n=2" {
+		t.Errorf("stalled render wrote %q", got)
+	}
+}
+
+// deadlineWriter records the write deadlines it is given.
+type deadlineWriter struct {
+	deadlines   []time.Time
+	unsupported bool
+	b           strings.Builder
+}
+
+func (w *deadlineWriter) Write(p []byte) (int, error) { return w.b.Write(p) }
+
+func (w *deadlineWriter) SetWriteDeadline(t time.Time) error {
+	w.deadlines = append(w.deadlines, t)
+	if w.unsupported {
+		return fmt.Errorf("no deadlines here: %w", http.ErrNotSupported)
+	}
+	return nil
+}
+
+// Every write gets a fresh deadline, and the last call clears it so no
+// stale deadline is left on the connection.
+func TestWriteDeadlines(t *testing.T) {
+	rt := newRuntime(t, quickjs.Config{})
+	w := &deadlineWriter{}
+	if err := rt.Render(context.Background(), req("/two-chunks"), noLoader, w); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.b.String(); got != "<p>a</p><p>b</p>" {
+		t.Errorf("wrote %q", got)
+	}
+	n := len(w.deadlines)
+	if n < 2 {
+		t.Fatalf("deadlines = %v, want one per write and a clear", w.deadlines)
+	}
+	for _, d := range w.deadlines[:n-1] {
+		if d.IsZero() {
+			t.Errorf("a write got no deadline: %v", w.deadlines)
+		}
+	}
+	if !w.deadlines[n-1].IsZero() {
+		t.Errorf("last deadline %v, want it cleared", w.deadlines[n-1])
+	}
+}
+
+// A writer that can't take deadlines is asked once and still gets the page.
+func TestWriteDeadlinesNotSupported(t *testing.T) {
+	rt := newRuntime(t, quickjs.Config{})
+	w := &deadlineWriter{unsupported: true}
+	if err := rt.Render(context.Background(), req("/two-chunks"), noLoader, w); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.b.String(); got != "<p>a</p><p>b</p>" {
+		t.Errorf("wrote %q", got)
+	}
+	if len(w.deadlines) != 1 {
+		t.Errorf("SetWriteDeadline called %d times, want 1", len(w.deadlines))
 	}
 }
 

@@ -2,6 +2,8 @@ package quickjs
 
 /*
 #cgo CFLAGS: -O2 -std=gnu11 -Wall -Wextra -I${SRCDIR}/clib
+#cgo CFLAGS: -fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2
+#cgo linux CFLAGS: -fstack-clash-protection
 #include <stdlib.h>
 #include "bridge.h"
 */
@@ -171,6 +173,21 @@ func (e *engine) register(name string, fn hostFunc) error {
 	var cerr *C.char
 	if C.qjs_register_host(e.c, cname, C.int32_t(id), &cerr) != 0 {
 		e.hosts = e.hosts[:id]
+		return takeErr(cerr)
+	}
+	return nil
+}
+
+// lockGlobal makes the global property name read-only and
+// non-configurable.
+func (e *engine) lockGlobal(name string) error {
+	if e.c == nil {
+		return errEngineClosed
+	}
+	cname := C.CString(name)
+	defer C.free(unsafe.Pointer(cname))
+	var cerr *C.char
+	if C.qjs_lock_global(e.c, cname, &cerr) != 0 {
 		return takeErr(cerr)
 	}
 	return nil

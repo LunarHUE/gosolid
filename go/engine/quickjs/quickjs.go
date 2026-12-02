@@ -4,8 +4,9 @@
 // Each engine runs prelude.js, then the bundle, which must define
 // globalThis.__render(request). Render calls it and runs an event loop
 // until the bundle calls __hostDone: it settles __goFetch promises as Go
-// loaders finish, fires timers, and streams every __hostWrite chunk to the
-// response, flushing after each one.
+// loaders finish and fires timers. A separate goroutine streams every
+// __hostWrite chunk to the response, flushing after each one, so a slow
+// client never holds an engine.
 //
 // The package needs cgo; package gosolid does not.
 package quickjs
@@ -78,6 +79,7 @@ type Runtime struct {
 	log     *slog.Logger
 	limits  Limits
 	fresh   bool
+	reset   string // the global recycle calls; tests swap it
 
 	idle chan *worker
 	slot chan struct{} // one token per engine that may still be created
@@ -138,6 +140,7 @@ func New(cfg Config) (*Runtime, error) {
 		log:    cfg.Logger,
 		limits: cfg.Limits.withDefaults(),
 		fresh:  cfg.FreshContextPerRequest,
+		reset:  "__hostReset",
 		idle:   make(chan *worker, cfg.PoolSize),
 		slot:   make(chan struct{}, cfg.PoolSize),
 	}
@@ -208,16 +211,26 @@ func (r *Runtime) gate(ctx context.Context) func(string) bool {
 	}
 }
 
-// Render implements [gosolid.Runtime]. The goroutine stays on one OS
-// thread for the whole render, since QuickJS checks stack depth against
-// the thread's stack.
+// Render implements [gosolid.Runtime]. It doesn't lock the goroutine to
+// an OS thread: the bridge re-reads the stack top at every entry into C,
+// and a goroutine can't change threads during a cgo call. A locked
+// goroutine waiting for an engine would hold a thread of its own, so a
+// burst of waiters would spawn one thread each.
 //
 // Render waits at most [Limits.PoolAcquireTimeout] for an engine, then
 // returns [ErrPoolBusy]. The render itself, loaders included, gets
 // [Limits.RenderTimeout].
 //
+// Chunks reach out from another goroutine, and Render returns once all of
+// them are written. The engine goes back to the pool as soon as the JS is
+// done, without waiting for the client. When out supports write deadlines
+// (an [http.ResponseWriter], or a writer with a SetWriteDeadline method),
+// each write gets RenderTimeout to finish, and Render clears the deadline
+// when it is done.
+//
 // An engine goes back to the pool only after a render that succeeded, a
 // clean __hostReset, and a heap under [Limits.HeapRecycleWatermarkBytes].
+// The reset counts against RenderTimeout too.
 // Any error, including ctx ending or a limit, destroys it, and the pool
 // makes a new one on demand.
 func (r *Runtime) Render(ctx context.Context, req gosolid.RenderRequest, loader gosolid.LoaderFunc, out io.Writer) error {
@@ -238,40 +251,68 @@ func (r *Runtime) Render(ctx context.Context, req gosolid.RenderRequest, loader 
 		return err
 	}
 
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-
+	gate := r.gate(ctx)
 	w, err := r.acquire(ctx)
 	if err != nil {
 		return err
 	}
+	// Until settled is set, this owns the engine: a panic unwinding out of
+	// the render or the reset frees it and returns its pool slot instead
+	// of leaking both.
+	var (
+		stop    func() bool
+		fired   = make(chan struct{})
+		o       *output
+		settled bool
+	)
+	defer func() {
+		if settled {
+			return
+		}
+		if o != nil {
+			o.close()
+		}
+		if stop != nil && !stop() {
+			<-fired
+		}
+		r.discard(w)
+	}()
 	rctx, cancel := context.WithTimeoutCause(ctx, r.limits.RenderTimeout, ErrRenderTimeout)
 	defer cancel()
-	fired := make(chan struct{})
-	stop := context.AfterFunc(rctx, func() {
+	// The watchdog stays armed through the reset, so a reset that never
+	// returns can't hold the engine past RenderTimeout either.
+	stop = context.AfterFunc(rctx, func() {
 		w.e.interrupt()
 		close(fired)
 	})
-	st := newRenderState(rctx, r.gate(ctx), loader, out, r.log, r.limits)
+	o = startOutput(ctx, out, r.limits.RenderTimeout)
+	st := newRenderState(rctx, gate, loader, o, r.log, r.limits)
 	err = w.render(rctx, arg, st)
-	if !stop() {
+	reuse := false
+	if err == nil {
+		reuse, err = r.recycle(w)
+	}
+	timedOut := !stop()
+	if timedOut {
 		// The interrupt ran or is running; wait so it can't touch a freed
 		// engine.
 		<-fired
-		if err == nil {
-			err = context.Cause(rctx)
-		}
 	}
-	if err == nil {
-		reuse, err := r.recycle(w)
-		if reuse {
-			r.release(w)
-		} else {
-			r.discard(w)
-		}
-		return err
+	settled = true
+	if reuse && !timedOut {
+		r.release(w)
+	} else {
+		r.discard(w)
 	}
-	r.discard(w)
+	// The engine is back in the pool; only this goroutine waits for the
+	// client to take the rest of the page.
+	writeErr := o.finish()
+	if err == nil && !timedOut {
+		if writeErr != nil {
+			return fmt.Errorf("quickjs: write response: %w", writeErr)
+		}
+		return nil
+	}
 	switch {
 	case st.limitErr != nil:
 		return st.limitErr
@@ -291,7 +332,7 @@ func (r *Runtime) recycle(w *worker) (bool, error) {
 	if r.fresh {
 		return false, nil
 	}
-	if err := w.e.call("__hostReset", []byte("[]")); err != nil {
+	if err := w.e.call(r.reset, []byte("[]")); err != nil {
 		return false, fmt.Errorf("quickjs: reset engine: %w", err)
 	}
 	if w.e.heapSize() <= r.limits.HeapRecycleWatermarkBytes {
