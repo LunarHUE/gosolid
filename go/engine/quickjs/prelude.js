@@ -87,28 +87,28 @@
   // The Go error itself stays on the server.
   const failure = (code) => assign(new SafeError(code), { code });
 
-  define(
-    "__goFetch",
-    (name, input) =>
-      new SafePromise((resolve, reject) => {
-        const id = ++seq;
-        let arg;
-        try {
-          arg = stringify({ id, name: SafeString(name), input });
-        } catch (e) {
-          reject(e);
-          return;
-        }
-        pending.set(id, [resolve, reject]);
-        try {
-          raw.Fetch(arg);
-        } catch (e) {
-          // Go refused the call (e.g. the capability isn't allowed here).
-          pending.delete(id);
-          reject(failure(e.message));
-        }
-      }),
-  );
+  // The host call happens outside the Promise executor: an executor turns
+  // anything it throws into a rejection, even the error that ends an
+  // interrupted render.
+  define("__goFetch", (name, input) => {
+    const id = ++seq;
+    let arg;
+    let failed = false;
+    let refused;
+    try {
+      arg = stringify({ id, name: SafeString(name), input });
+      raw.Fetch(arg);
+    } catch (e) {
+      // A bad input, or Go refused the call (e.g. the capability isn't
+      // allowed here).
+      failed = true;
+      refused = arg === undefined ? e : failure(e.message);
+    }
+    return new SafePromise((resolve, reject) => {
+      if (failed) reject(refused);
+      else pending.set(id, [resolve, reject]);
+    });
+  });
 
   define("__hostSettle", (id, ok, payload) => {
     const p = pending.get(id);

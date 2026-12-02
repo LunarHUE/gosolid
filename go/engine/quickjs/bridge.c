@@ -21,6 +21,10 @@ const char *qjs_version(void) {
     return JS_GetVersion();
 }
 
+static int interrupted(qjs_engine *e) {
+    return __atomic_load_n(&e->interrupt, __ATOMIC_RELAXED);
+}
+
 static int interrupt_cb(JSContext *ctx, void *opaque) {
     (void)ctx;
     qjs_engine *e = opaque;
@@ -239,7 +243,7 @@ int qjs_pump(qjs_engine *e, char **err) {
         // Promise machinery turns a thrown interrupt into a rejection, so
         // a job chain that keeps catching it would never drain. Stop
         // between jobs instead.
-        if (__atomic_load_n(&e->interrupt, __ATOMIC_RELAXED)) {
+        if (interrupted(e)) {
             *err = dup_str("interrupted");
             return -1;
         }
@@ -309,10 +313,23 @@ int qjs_call(qjs_engine *e, const char *fn, const char *args_json, size_t len, c
     return 0;
 }
 
+// Throws the same uncatchable error QuickJS raises for an interrupt.
+static JSValue throw_interrupted(JSContext *ctx) {
+    JS_ThrowInternalError(ctx, "interrupted");
+    JSValue exc = JS_GetException(ctx);
+    JS_SetUncatchableError(ctx, exc);
+    return JS_Throw(ctx, exc);
+}
+
 static JSValue host_call(JSContext *ctx, JSValueConst this_val, int argc,
                          JSValueConst *argv, int magic) {
     (void)this_val;
     qjs_engine *e = JS_GetContextOpaque(ctx);
+    // Once the engine is interrupted (a timeout, or a host function that
+    // broke a limit), host calls fail with an error try/catch can't stop.
+    // QuickJS only checks for interrupts every so many operations, and a
+    // loop that keeps calling the host could otherwise catch each failure.
+    if (interrupted(e)) return throw_interrupted(ctx);
     size_t n = 0;
     const char *arg = "";
     if (argc > 0 && !JS_IsUndefined(argv[0])) {
@@ -324,7 +341,9 @@ static JSValue host_call(JSContext *ctx, JSValueConst this_val, int argc,
     int rc = goHostCall(e->handle, magic, (char *)arg, n, &res, &res_len);
     if (argc > 0 && !JS_IsUndefined(argv[0])) JS_FreeCString(ctx, arg);
     JSValue v;
-    if (rc != 0) {
+    if (rc != 0 && interrupted(e)) {
+        v = throw_interrupted(ctx);
+    } else if (rc != 0) {
         v = JS_ThrowPlainError(ctx, "%s", res ? res : "host call failed");
     } else {
         v = JS_NewStringLen(ctx, res ? res : "", res_len);
