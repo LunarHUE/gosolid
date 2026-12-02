@@ -2,13 +2,12 @@ import type { JSX } from "@solidjs/web";
 import { describe, expect, it } from "vitest";
 import type { ClientRoute, RouteModule } from "./router.js";
 import { createServerEntry, Head, Outlet, Scripts, type ClientAssets, type RenderRequest, type ServerHost } from "./server.js";
-import { cap, defineData, param, search, type JsonValue } from "./index.js";
+import { cap, param, query, type JsonValue } from "./index.js";
 import type { Machine } from "./fixtures/app.js";
 
 const machine: RouteModule = {
   default: (props: { readonly data: { readonly summary: { data(): Machine | undefined } } }) => <h1 class="hostname">{props.data.summary.data()?.hostname}</h1>,
-  data: defineData({ summary: cap("machine.get", { id: param("id") }) }),
-  head: () => ({ title: "Machine" }),
+  route: { data: { summary: cap("machine.get", { id: param("id") }) }, head: { title: "Machine" } },
 };
 
 const layout: RouteModule = { default: (props: { readonly children?: JSX.Element }) => <main>{props.children}</main> };
@@ -94,11 +93,11 @@ describe("createServerEntry", () => {
           {props.children}
         </section>
       ),
-      data: defineData({ org: cap("machine.get", { id: search("org") }) }),
+      route: { data: { org: cap("machine.get", { id: query("org") }) } },
     };
     const list: RouteModule = {
       default: (props: { readonly data: { readonly [key: string]: unknown } }) => <p class="keys">{Object.keys(props.data).join(",")}</p>,
-      data: defineData({ list: cap("machine.search", { q: search("q"), page: param("id"), limit: 5 }) }),
+      route: { data: { list: cap("machine.search", { q: query("q"), page: param("id"), limit: 5 }) } },
     };
     const table: readonly ClientRoute[] = [{ id: "/machines/[id]", path: "/machines/{id}", layouts: [layout, orgLayout], page: list }];
     createServerEntry({ routes: table, assets, host: h.host })(request("/machines/m1?q=gpu&org=o1&tab=logs"));
@@ -131,7 +130,7 @@ describe("createServerEntry", () => {
           {props.children}
         </section>
       ),
-      data: defineData({ site: cap("machine.get", { id: "home" }) }),
+      route: { data: { site: cap("machine.get", { id: "home" }) } },
     };
     const table: readonly ClientRoute[] = [
       { id: "not-found", path: "/_not-found", layouts: [site], page: { default: () => <p class="missing">Nothing here.</p> } },

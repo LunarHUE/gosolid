@@ -4,10 +4,9 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 import type { Machine } from "./fixtures/app.js";
 import {
   cap,
-  defineData,
-  defineMeta,
+  defineRoute,
   param,
-  search,
+  query,
   type DataDescriptor,
   type DataErrorCode,
   type DataStreamFrame,
@@ -15,7 +14,7 @@ import {
   type ParamRef,
   type RouteEntry,
   type RouteManifest,
-  type SearchRef,
+  type QueryRef,
 } from "./index.js";
 
 const contractDir = new URL("../../../contract/", import.meta.url);
@@ -27,7 +26,7 @@ const json: v.GenericSchema<JsonValue> = v.lazy(() =>
   v.union([v.string(), v.number(), v.boolean(), v.null(), v.array(json), v.record(v.string(), json)]),
 );
 const paramRef: v.GenericSchema<ParamRef> = v.strictObject({ $param: v.string() });
-const searchRef: v.GenericSchema<SearchRef> = v.strictObject({ $search: v.pipe(v.string(), v.nonEmpty()) });
+const searchRef: v.GenericSchema<QueryRef> = v.strictObject({ $search: v.pipe(v.string(), v.nonEmpty()) });
 // A layout's keys are $layout[i].key; other $ keys are reserved.
 const dataKey = v.pipe(
   v.string(),
@@ -236,11 +235,9 @@ describe("frame schema", () => {
 });
 
 describe("authoring helpers", () => {
-  it("defineMeta and defineData return their argument", () => {
-    const meta = { auth: { session: "required" } } as const;
-    expect(defineMeta(meta)).toBe(meta);
-    const data = { list: cap("machine.list", { limit: 10 }) };
-    expect(defineData(data)).toBe(data);
+  it("defineRoute returns its argument", () => {
+    const route = { meta: { auth: { session: "required" } }, data: { list: cap("machine.list", { limit: 10 }) }, head: { title: "Machines" } } as const;
+    expect(defineRoute(route)).toBe(route);
   });
 
   it("cap and param build the descriptor routes.json holds", () => {
@@ -248,8 +245,8 @@ describe("authoring helpers", () => {
     expect(cap("machine.get", { id: "m1" })).toEqual({ capability: "machine.get", input: { id: "m1" } });
   });
 
-  it("search builds a $search ref", () => {
-    expect(cap("machine.search", { q: search("q"), limit: 5 })).toEqual({ capability: "machine.search", input: { q: { $search: "q" }, limit: 5 } });
+  it("query builds a $search ref", () => {
+    expect(cap("machine.search", { q: query("q"), limit: 5 })).toEqual({ capability: "machine.search", input: { q: { $search: "q" }, limit: 5 } });
   });
 
   it("reserves $ data keys but layout keys", () => {

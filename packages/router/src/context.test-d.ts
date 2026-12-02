@@ -1,11 +1,11 @@
 import { describe, expectTypeOf, it } from "vitest";
 import type { Viewer } from "./fixtures/app.js";
-import { defineMeta, type InferContext, type MiddlewareContext } from "./index.js";
+import { defineRoute, type InferContext, type MiddlewareContext } from "./index.js";
 
-const root = { meta: defineMeta({ auth: { session: "optional" } }) };
-const authed = { meta: defineMeta({ auth: { session: "required" } }) };
-const member = { meta: defineMeta({ org: { access: "member" } }) };
-const open = { meta: defineMeta({ org: { access: "public" } }) };
+const root = { route: defineRoute({ meta: { auth: { session: "optional" } } }) };
+const authed = { route: defineRoute({ meta: { auth: { session: "required" } } }) };
+const member = { route: defineRoute({ meta: { org: { access: "member" } } }) };
+const open = { route: defineRoute({ meta: { org: { access: "public" } } }) };
 const plain = { default: () => null };
 
 describe("InferContext", () => {

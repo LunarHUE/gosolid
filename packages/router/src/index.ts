@@ -9,6 +9,7 @@ export {
   type SearchValue,
   type UntypedHrefOptions,
 } from "./href.js";
+export type { HeadDescriptor, HeadLink, HeadMeta } from "./head.js";
 export { clientOnly, type ClientOnlyComponent, type ClientOnlyProps } from "./client-only.js";
 export {
   clearClientCapabilities,
@@ -18,6 +19,8 @@ export {
   type ClientCapabilityInput,
   type ClientCapabilityOutput,
 } from "./capabilities.js";
+
+import type { HeadDescriptor } from "./head.js";
 
 // ---------------------------------------------------------------------------
 // Registries the app fills in through module augmentation.
@@ -61,7 +64,7 @@ export interface ParamRef<Name extends string = string> {
 }
 
 /** Stands for the URL's query param `Name` in a capability's input: its first value, or `""` without one. */
-export interface SearchRef<Name extends string = string> {
+export interface QueryRef<Name extends string = string> {
   readonly $search: Name;
 }
 
@@ -72,8 +75,8 @@ export interface SearchRef<Name extends string = string> {
  */
 export interface DataDescriptor {
   readonly capability: string;
-  /** A ParamRef is replaced by the matched param and a SearchRef by the query param. Anything else is sent as it is. */
-  readonly input: { readonly [key: string]: JsonValue | ParamRef | SearchRef };
+  /** A ParamRef is replaced by the matched param and a QueryRef by the query param. Anything else is sent as it is. */
+  readonly input: { readonly [key: string]: JsonValue | ParamRef | QueryRef };
 }
 
 /** One route in routes.json. */
@@ -186,7 +189,7 @@ export type CapabilityOutput<Name extends CapabilityName> = ServerCapabilities[N
 
 /** A capability's input, where a string field, optional or not, may come from a route param or a query param instead. */
 export type BoundInput<Input> = {
-  readonly [Key in keyof Input]: Exclude<Input[Key], undefined> extends string ? Input[Key] | ParamRef | SearchRef : Input[Key];
+  readonly [Key in keyof Input]: Exclude<Input[Key], undefined> extends string ? Input[Key] | ParamRef | QueryRef : Input[Key];
 };
 
 /** A call to a capability, as declared in a route's `data`. */
@@ -199,19 +202,9 @@ export type MetaInput = AppMeta & {
   readonly [Name in keyof ServerMiddleware]?: ServerMiddleware[Name] extends { readonly rule: infer Rule } ? Rule : never;
 };
 
-/** A route's `meta` export. Returns `meta` unchanged; it only checks the type. */
-export function defineMeta<const Meta extends MetaInput>(meta: Meta): Meta {
-  return meta;
-}
-
-/** A route's `data` export. Returns `data` unchanged; it only checks the type. */
-export function defineData<const Data extends { readonly [key: string]: CapabilityRef }>(data: Data): Data {
-  return data;
-}
-
 /** Declares a call to the Go capability `name`. */
 export function cap<Name extends CapabilityName>(name: Name, input: BoundInput<CapabilityInput<Name>>): CapabilityRef<Name> {
-  // BoundInput of a JSON-shaped capability input is JSON plus ParamRefs and SearchRefs.
+  // BoundInput of a JSON-shaped capability input is JSON plus ParamRefs and QueryRefs.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   return { capability: name, input: input as DataDescriptor["input"] };
 }
@@ -223,11 +216,11 @@ export function param<const Name extends string>(name: Name): ParamRef<Name> {
 
 /**
  * Stands for the URL's query param `name` in a capability's input, so
- * `cap("machine.list", { page: search("page") })` loads `/machines?page=2`
+ * `cap("machine.list", { page: query("page") })` loads `/machines?page=2`
  * with `{ page: "2" }`. A route that reads one loads its data again when that
  * param changes; other query params stay on the client.
  */
-export function search<const Name extends string>(name: Name): SearchRef<Name> {
+export function query<const Name extends string>(name: Name): QueryRef<Name> {
   return { $search: name };
 }
 
@@ -249,15 +242,87 @@ export interface DataRead<T> {
   readonly retry: () => void;
 }
 
-/** The `data` prop a route module's `data` export gives its page. */
-export type InferData<Module> = Module extends { readonly data: infer Data }
-  ? { readonly [Key in keyof Data]: Data[Key] extends CapabilityRef<infer Name> ? DataRead<CapabilityOutput<Name>> : never }
+/** A route's `data`: data key to the capability that loads it. */
+export type DataInput = { readonly [key: string]: CapabilityRef };
+
+/** The reads a page gets for a route's `data`. */
+export type DataReads<Data> = {
+  readonly [Key in keyof Data]: Data[Key] extends CapabilityRef<infer Name> ? DataRead<CapabilityOutput<Name>> : never;
+};
+
+/** What a route without a `search` schema parses its query into. */
+export type NoSearch = { readonly [key: string]: never };
+
+/** What a route's `head` function gets: the same params, search, data and context as its component. */
+export interface HeadArgs<Data = { readonly [key: string]: DataRead<unknown> }, Search = NoSearch, Context = MiddlewareContextValue> {
+  readonly params: { readonly [name: string]: string };
+  /** The parsed query, as an accessor. */
+  readonly search: () => Search;
+  readonly data: Data;
+  /** The context of the route's own `meta`, or every middleware's when it has none. */
+  readonly context: Context;
+}
+
+/** The context of a route's own `meta`, or any middleware context when it names none. */
+type OwnContext<Meta> = [Extract<keyof Meta, keyof ServerMiddleware>] extends [never]
+  ? MiddlewareContextValue
+  : InferContext<[{ readonly route: { readonly meta: Meta } }]>;
+
+/** A route's `head`: tags as they are, or a function of the route's props. */
+export type RouteHead<Args = HeadArgs> = HeadDescriptor | ((args: Args) => HeadDescriptor);
+
+/** What `defineRoute` takes and returns. Every key is optional. */
+// oxlint-disable-next-line typescript/no-empty-object-type
+export interface RouteDefinition<Meta = {}, Search extends StandardSchemaV1 = StandardSchemaV1<unknown, NoSearch>, Data = {}> {
+  /** Middleware name to rule, plus AppMeta. Layouts give theirs to every route under them. */
+  readonly meta?: Meta;
+  /** The query schema, any Standard Schema v1. The page reads it as `props.search()`. */
+  readonly search?: Search;
+  /** Data key to the Go capability that loads it, as `cap()` returns. */
+  readonly data?: Data;
+  /** The route's `<title>`, `<meta>` and `<link>` tags. */
+  readonly head?: RouteHead<
+    HeadArgs<DataReads<Data>, StandardSchemaV1.InferOutput<Search>, OwnContext<Meta>>
+  >;
+}
+
+/**
+ * A page's or layout's route, exported as `route`:
+ *
+ *     export const route = defineRoute({
+ *       meta: { auth: { session: "required" } },
+ *       search: v.object({ tab: v.optional(v.string(), "overview") }),
+ *       data: { machine: cap("machine.get", { id: param("id") }) },
+ *       head: ({ data }) => ({ title: data.machine.data()?.hostname ?? "Machine" }),
+ *     });
+ *
+ * Returns `route` unchanged; it only checks the types. `head` gets its
+ * `data` and `search` types from the keys beside it.
+ */
+export function defineRoute<
+  // oxlint-disable-next-line typescript/no-empty-object-type
+  const Meta extends MetaInput = {},
+  Search extends StandardSchemaV1 = StandardSchemaV1<unknown, NoSearch>,
+  // oxlint-disable-next-line typescript/no-empty-object-type
+  const Data extends DataInput = {},
+>(route: RouteDefinition<Meta, Search, Data>): RouteDefinition<Meta, Search, Data> {
+  return route;
+}
+
+// oxlint-disable-next-line typescript/no-empty-object-type
+type RouteOf<Module> = Module extends { readonly route?: infer Route } ? NonNullable<Route> : {};
+
+/** The `data` prop a route module's `route.data` gives its page. */
+export type InferData<Module> = "data" extends keyof RouteOf<Module>
+  ? DataReads<NonNullable<RouteOf<Module>["data" & keyof RouteOf<Module>]>>
   : { readonly [key: string]: never };
 
-/** The parsed search params of a route module's `search` schema. */
-export type InferSearch<Module> = Module extends { readonly search: infer Schema extends StandardSchemaV1 }
-  ? StandardSchemaV1.InferOutput<Schema>
-  : { readonly [key: string]: never };
+/** The parsed search params of a route module's `route.search` schema. */
+export type InferSearch<Module> = RouteOf<Module> extends { readonly search?: infer Schema }
+  ? NonNullable<Schema> extends infer Own extends StandardSchemaV1
+    ? StandardSchemaV1.InferOutput<Own>
+    : NoSearch
+  : NoSearch;
 
 // ---------------------------------------------------------------------------
 // Standard Schema v1 (https://standardschema.dev). Search schemas may come from
@@ -317,7 +382,7 @@ export declare namespace StandardSchemaV1 {
 // Middleware context.
 // ---------------------------------------------------------------------------
 
-type MetaOf<Module> = Module extends { readonly meta: infer Meta } ? Meta : {};
+type MetaOf<Module> = RouteOf<Module> extends { readonly meta?: infer Meta } ? NonNullable<Meta> : {};
 
 type ChainMiddleware<Chain> = Chain extends readonly [infer Head, ...infer Rest]
   ? Extract<keyof MetaOf<Head>, keyof ServerMiddleware> | ChainMiddleware<Rest>
@@ -350,7 +415,7 @@ export type MiddlewareContext<Name extends keyof ServerMiddleware, Rule> = [Cont
 
 /**
  * The context a chain of route modules gets, outermost first: for each
- * middleware named in any module's `meta`, the context Go declared for the
+ * middleware named in any module's `route.meta`, the context Go declared for the
  * rule the innermost of them gives.
  */
 export type InferContext<Chain extends readonly unknown[]> = {

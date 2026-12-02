@@ -3,21 +3,21 @@ import { describe, expectTypeOf, it } from "vitest";
 import type { Machine } from "./fixtures/app.js";
 import {
   cap,
-  defineData,
-  defineMeta,
+  defineRoute,
   param,
-  search,
+  query,
   type CapabilityRef,
   type DataError,
   type DataErrorCode,
   type DataRead,
   type DataStreamFrame,
   type DataStatus,
+  type HeadDescriptor,
   type InferData,
   type InferSearch,
   type JsonValue,
   type ParamRef,
-  type SearchRef,
+  type QueryRef,
   type StandardSchemaV1,
 } from "./index.js";
 
@@ -33,35 +33,89 @@ describe("cap", () => {
     cap("machine.list", { limit: param("limit") });
   });
 
-  it("takes search params for string fields, optional ones included", () => {
-    expectTypeOf(search("page")).toEqualTypeOf<SearchRef<"page">>();
-    expectTypeOf(cap("machine.search", { q: search("q"), page: search("page"), limit: 20 })).toEqualTypeOf<
+  it("takes query params for string fields, optional ones included", () => {
+    expectTypeOf(query("page")).toEqualTypeOf<QueryRef<"page">>();
+    expectTypeOf(cap("machine.search", { q: query("q"), page: query("page"), limit: 20 })).toEqualTypeOf<
       CapabilityRef<"machine.search">
     >();
     cap("machine.search", { q: param("q"), limit: 20 });
-    cap("machine.get", { id: search("id") });
-    // @ts-expect-error limit is a number, so a search param can't fill it
-    cap("machine.search", { q: "x", limit: search("limit") });
+    cap("machine.get", { id: query("id") });
+    // @ts-expect-error limit is a number, so a query param can't fill it
+    cap("machine.search", { q: "x", limit: query("limit") });
   });
 });
 
-describe("defineMeta", () => {
-  it("checks middleware rules and AppMeta", () => {
-    expectTypeOf(defineMeta({ auth: { session: "required" }, peek: { surface: "peek" } })).toEqualTypeOf<{
-      readonly auth: { readonly session: "required" };
-      readonly peek: { readonly surface: "peek" };
-    }>();
+describe("defineRoute", () => {
+  it("keeps literal middleware rules and checks them", () => {
+    const route = defineRoute({ meta: { auth: { session: "required" }, peek: { surface: "peek" } } });
+    expectTypeOf(route.meta).toEqualTypeOf<
+      | {
+          readonly auth: { readonly session: "required" };
+          readonly peek: { readonly surface: "peek" };
+        }
+      | undefined
+    >();
     // @ts-expect-error not a session rule
-    defineMeta({ auth: { session: "sometimes" } });
+    defineRoute({ meta: { auth: { session: "sometimes" } } });
     // @ts-expect-error not a surface
-    defineMeta({ peek: { surface: "modal" } });
+    defineRoute({ meta: { peek: { surface: "modal" } } });
+  });
+
+  it("takes only capability calls as data and a Standard Schema as search", () => {
+    expectTypeOf(defineRoute({ data: { list: cap("machine.list", { limit: 5 }) } }).data).toEqualTypeOf<
+      { readonly list: CapabilityRef<"machine.list"> } | undefined
+    >();
+    // @ts-expect-error not a CapabilityRef
+    defineRoute({ data: { summary: { id: "m1" } } });
+    // @ts-expect-error not a Standard Schema
+    defineRoute({ search: { parse: () => ({}) } });
+  });
+
+  it("types head's data and search from the keys beside it", () => {
+    defineRoute({
+      search: v.object({ tab: v.optional(v.picklist(["overview", "logs"]), "overview") }),
+      data: { summary: cap("machine.get", { id: param("id") }) },
+      head: ({ data, search, params }) => {
+        expectTypeOf(data.summary).toEqualTypeOf<DataRead<Machine>>();
+        expectTypeOf(search()).toEqualTypeOf<{ tab: "overview" | "logs" }>();
+        expectTypeOf(params).toEqualTypeOf<{ readonly [name: string]: string }>();
+        return { title: data.summary.data()?.hostname ?? "Machine" };
+      },
+    });
+  });
+
+  it("types head's context from the route's own meta", () => {
+    defineRoute({
+      meta: { auth: { session: "required" } },
+      head: ({ context }) => ({ title: context.auth.viewer.email }),
+    });
+    defineRoute({
+      head: ({ context }) => {
+        expectTypeOf(context).toEqualTypeOf<{ readonly [name: string]: JsonValue }>();
+        return {};
+      },
+    });
+  });
+
+  it("takes head as tags or a function, and checks the tags", () => {
+    expectTypeOf(defineRoute({ head: { title: "Home" } }).head).toExtend<HeadDescriptor | ((args: never) => HeadDescriptor) | undefined>();
+    defineRoute({ head: { title: "Home", meta: [{ name: "description", content: "Fleet" }] } });
+    defineRoute({ head: () => ({ title: "Home" }) });
+    // @ts-expect-error a typo
+    defineRoute({ head: { titel: "Home" } });
+    // @ts-expect-error a meta tag with a name needs content
+    defineRoute({ head: { meta: [{ name: "description" }] } });
+    // @ts-expect-error head returns a HeadDescriptor
+    defineRoute({ head: () => ({ title: 1 }) });
   });
 });
 
 describe("InferData and InferSearch", () => {
   const page = {
-    data: defineData({ summary: cap("machine.get", { id: param("id") }), list: cap("machine.list", { limit: 5 }) }),
-    search: v.object({ tab: v.optional(v.picklist(["overview", "logs"]), "overview") }),
+    route: defineRoute({
+      data: { summary: cap("machine.get", { id: param("id") }), list: cap("machine.list", { limit: 5 }) },
+      search: v.object({ tab: v.optional(v.picklist(["overview", "logs"]), "overview") }),
+    }),
   };
 
   it("types each data key as a read of its capability's output", () => {
@@ -79,8 +133,16 @@ describe("InferData and InferSearch", () => {
     interface Pager {
       readonly page: number;
     }
-    expectTypeOf<InferSearch<{ search: StandardSchemaV1<{ page?: string }, Pager> }>>().toEqualTypeOf<Pager>();
-    expectTypeOf<InferSearch<{ search: { parse: () => Pager } }>>().toEqualTypeOf<{ readonly [key: string]: never }>();
+    expectTypeOf<InferSearch<{ route: { search: StandardSchemaV1<{ page?: string }, Pager> } }>>().toEqualTypeOf<Pager>();
+    expectTypeOf<InferSearch<{ route: { search: { parse: () => Pager } } }>>().toEqualTypeOf<{ readonly [key: string]: never }>();
+  });
+
+  it("gives a route without data or search no keys", () => {
+    const plain = { route: defineRoute({ head: { title: "Plain" } }) };
+    // oxlint-disable-next-line typescript/no-generated-empty-object-type
+    expectTypeOf<keyof InferData<typeof plain>>().toEqualTypeOf<never>();
+    expectTypeOf<InferSearch<typeof plain>>().toEqualTypeOf<{ readonly [key: string]: never }>();
+    expectTypeOf<InferData<{ default: () => null }>>().toEqualTypeOf<{ readonly [key: string]: never }>();
   });
 });
 

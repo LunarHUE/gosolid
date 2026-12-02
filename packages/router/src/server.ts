@@ -174,7 +174,7 @@ function DefaultRoot(): JSX.Element {
 
 const pathOf = (path: string): string => path.replace(/[?#].*$/s, "");
 const searchOf = (url: string): string => /^[^?#]*(\?[^#]*)?/s.exec(url)?.[1] ?? "";
-const dataOf = (source: RouteModuleSource | undefined): Descriptors | undefined => (typeof source === "object" ? source.data : undefined);
+const dataOf = (source: RouteModuleSource | undefined): Descriptors | undefined => (typeof source === "object" ? source.route?.data : undefined);
 
 /**
  * Installs `__render` on the host for Go's QuickJS runtime, and returns it.

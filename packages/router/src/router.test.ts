@@ -3,7 +3,7 @@ import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, createContext, Errored, flush, merge, useContext, type Component } from "solid-js";
 import * as v from "valibot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cap, clearClientCapabilities, defineClientCapability, defineData, param, type DataRead } from "./index.js";
+import { cap, clearClientCapabilities, defineClientCapability, param, type DataRead } from "./index.js";
 import {
   createMemoryHistory,
   createSharedDataCache,
@@ -21,7 +21,7 @@ import {
   type ViewStatusProps,
 } from "./router.js";
 
-const machineData = defineData({ summary: cap("machine.get", { id: param("id") }) });
+const machineData = { summary: cap("machine.get", { id: param("id") }) };
 
 function stream(id: string): Response {
   const lines = [
@@ -73,8 +73,7 @@ function MachinePage(props: MachineProps): JSX.Element {
 
 const machinePage: RouteModule = {
   default: MachinePage,
-  data: machineData,
-  search: v.object({ tab: v.optional(v.picklist(["overview", "logs"]), "overview") }),
+  route: { data: machineData, search: v.object({ tab: v.optional(v.picklist(["overview", "logs"]), "overview") }) },
 };
 
 const themeLayout: RouteModule = {
@@ -571,7 +570,7 @@ describe("generated route tables", () => {
         return Promise.resolve(new Response(lines.map((line) => `${JSON.stringify(line)}\n`).join(""), { headers: { "content-type": "application/x-ndjson" } }));
       });
       const page: RouteModule = {
-        data: machineData,
+        route: { data: machineData },
         default: (props: MachineProps) =>
           el("p", {
             get children() {

@@ -1,4 +1,4 @@
-// `<head>` tags from the `head` exports of a route's layouts and page. On the
+// `<head>` tags from the `head` of a route's layouts and page. On the
 // server the router hands them to Solid's useHead, which writes them into the
 // document's `<head>`. On the client it patches `document.title` and the
 // `<meta>` and `<link>` tags it owns, which carry MANAGED_ATTR, so tags the app
@@ -6,13 +6,64 @@
 //
 // No Solid here: router.ts does the wiring.
 
-/** One `<meta>` tag, as its attributes: `{ name: "description", content: "..." }`. */
-export type HeadMeta = { readonly [attribute: string]: string };
+/**
+ * One `<meta>` tag, as its attributes. Each shape is a real kind of `<meta>`:
+ * `{ name, content }`, `{ property, content }` for Open Graph,
+ * `{ "http-equiv", content }` or `{ charset }`. Common values autocomplete,
+ * and any other string still passes.
+ */
+export type HeadMeta =
+  | {
+      readonly name:
+        | "description"
+        | "robots"
+        | "viewport"
+        | "theme-color"
+        | "author"
+        | "twitter:card"
+        | "twitter:title"
+        | "twitter:description"
+        | "twitter:image"
+        | (string & {});
+      readonly content: string;
+      readonly media?: string;
+    }
+  | {
+      readonly property: "og:title" | "og:description" | "og:image" | "og:url" | "og:type" | "og:site_name" | (string & {});
+      readonly content: string;
+    }
+  | { readonly "http-equiv": "refresh" | "content-security-policy" | "x-ua-compatible" | (string & {}); readonly content: string }
+  | { readonly charset: "utf-8" | (string & {}) };
 
-/** One `<link>` tag, as its attributes: `{ rel: "canonical", href: "https://..." }`. */
-export type HeadLink = { readonly rel: string; readonly href: string; readonly [attribute: string]: string };
+/**
+ * One `<link>` tag, as its attributes: `{ rel: "canonical", href: "https://..." }`.
+ * Common `rel` values and attributes autocomplete; any other attribute is a
+ * string too.
+ */
+export type HeadLink = {
+  readonly rel:
+    | "canonical"
+    | "icon"
+    | "apple-touch-icon"
+    | "stylesheet"
+    | "preload"
+    | "preconnect"
+    | "dns-prefetch"
+    | "manifest"
+    | "alternate"
+    | (string & {});
+  readonly href: string;
+  readonly as?: "script" | "style" | "font" | "image" | "fetch" | "document" | (string & {});
+  readonly type?: string;
+  readonly sizes?: string;
+  readonly media?: string;
+  readonly crossorigin?: "anonymous" | "use-credentials" | "";
+  readonly hreflang?: string;
+  readonly title?: string;
+  readonly [attribute: string]: string;
+};
 
-/** What a route's `head` export returns. */
+/** A route's `head`, or what its `head` function returns. */
 export interface HeadDescriptor {
   readonly title?: string;
   /**
@@ -27,7 +78,10 @@ export interface HeadDescriptor {
 /** Marks the `<meta>` and `<link>` tags the router wrote. */
 export const MANAGED_ATTR = "data-solidgo-head";
 
-type Tag = { tag: "title" | "meta" | "link"; props: Record<string, string> };
+type Tag = { tag: "title" | "meta" | "link"; props: Attributes };
+
+/** A tag's attributes, as name to value. */
+type Attributes = { readonly [name: string]: string };
 
 function applyTemplate(template: HeadDescriptor["titleTemplate"], title: string): string {
   if (template === undefined) return title;
@@ -35,7 +89,7 @@ function applyTemplate(template: HeadDescriptor["titleTemplate"], title: string)
 }
 
 // A tag nested deeper replaces one with the same key.
-function metaKey(meta: HeadMeta): string | undefined {
+function metaKey(meta: Attributes): string | undefined {
   const name = meta["name"] ?? meta["property"] ?? meta["http-equiv"];
   if (name !== undefined) return `n:${name}`;
   return meta["charset"] === undefined ? undefined : "charset";
@@ -91,11 +145,11 @@ export function headTags(head: HeadDescriptor | undefined): Tag[] {
   return tags;
 }
 
-function signature(attributes: { readonly [name: string]: string }): string {
+function signature(attributes: Attributes): string {
   return JSON.stringify(Object.entries(attributes).filter(([name]) => name !== MANAGED_ATTR));
 }
 
-function append(doc: Document, tag: "meta" | "link", attributes: { readonly [name: string]: string }): void {
+function append(doc: Document, tag: "meta" | "link", attributes: Attributes): void {
   const node = doc.createElement(tag);
   for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
   node.setAttribute(MANAGED_ATTR, "");

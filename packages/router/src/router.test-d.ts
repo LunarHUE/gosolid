@@ -84,12 +84,13 @@ describe("useSearchParam", () => {
 });
 
 describe("RouteModule", () => {
-  it("takes a head export of title, template, meta and links", () => {
-    expectTypeOf<{ default: () => null; head: () => { title: string; meta: { name: string; content: string }[] } }>().toExtend<RouteModule>();
-    expectTypeOf<{ default: () => null; head: () => { title: number } }>().not.toExtend<RouteModule>();
-    expectTypeOf<{ default: () => null; head: () => { titleTemplate: string; links: { rel: string; href: string }[] } }>().toExtend<RouteModule>();
-    expectTypeOf<{ default: () => null; head: () => { titleTemplate: (title: string) => string } }>().toExtend<RouteModule>();
-    expectTypeOf<{ default: () => null; head: () => { links: { rel: string }[] } }>().not.toExtend<RouteModule>();
+  it("takes a route head of title, template, meta and links, as tags or a function", () => {
+    expectTypeOf<{ default: () => null; route: { head: () => { title: string; meta: { name: string; content: string }[] } } }>().toExtend<RouteModule>();
+    expectTypeOf<{ default: () => null; route: { head: { title: string } } }>().toExtend<RouteModule>();
+    expectTypeOf<{ default: () => null; route: { head: () => { title: number } } }>().not.toExtend<RouteModule>();
+    expectTypeOf<{ default: () => null; route: { head: () => { titleTemplate: string; links: { rel: string; href: string }[] } } }>().toExtend<RouteModule>();
+    expectTypeOf<{ default: () => null; route: { head: () => { titleTemplate: (title: string) => string } } }>().toExtend<RouteModule>();
+    expectTypeOf<{ default: () => null; route: { head: () => { links: { rel: string }[] } } }>().not.toExtend<RouteModule>();
     expectTypeOf<HeadDescriptor>().toEqualTypeOf<{
       readonly title?: string;
       readonly titleTemplate?: string | ((title: string) => string);
