@@ -50,9 +50,10 @@
     "size": "bun run --filter './packages/*' size",
     "e2e": "bun run --cwd examples/basic build:app && bun run --cwd examples/tailwind build:app && bun run --cwd e2e test",
     "changeset": "changeset",
-    "version": "changeset version && bun install --lockfile-only",
+    "version": "changeset version && bun scripts/build-cli-packages.ts --sync && bun install --lockfile-only",
     "release:pack": "bun run build && bun scripts/pack.ts",
-    "release": "rm -rf .release && bun run release:pack --out-dir .release && changeset publish --from-pack-dir .release"
+    "release:cli": "bun scripts/build-cli-packages.ts",
+    "release": "rm -rf .release .release-cli && bun run release:pack --out-dir .release && bun run release:cli --out-dir .release-cli --publish && changeset publish --from-pack-dir .release"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "catalog:",

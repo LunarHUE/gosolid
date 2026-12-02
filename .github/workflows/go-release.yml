@@ -1,0 +1,105 @@
+name: Go release
+
+# Pushing a go/v* tag builds the gosolid CLI for every supported platform and
+# attaches the archives to a GitHub Release for that tag. A manual run builds
+# the same archives as a workflow artifact and publishes nothing, as a dry run.
+on:
+  push:
+    tags: ["go/v*"]
+  workflow_dispatch:
+
+# Every job asks for what it needs and nothing more.
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          # A release builds from a clean slate, never from a cache a pull
+          # request could have written.
+          cache: false
+      # The CLI has no cgo, so one runner cross-compiles every platform.
+      - name: Build archives
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" = tag ]; then
+            tag="${REF_NAME#go/}"
+          else
+            tag="v0.0.0-dev.${GITHUB_SHA::7}"
+          fi
+          version="${tag#v}"
+          out="$PWD/release"
+          mkdir -p "$out"
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            os="${target%/*}"
+            arch="${target#*/}"
+            exe=gosolid
+            [ "$os" = windows ] && exe=gosolid.exe
+            stage="$RUNNER_TEMP/gosolid_${version}_${os}_${arch}"
+            mkdir -p "$stage"
+            (cd go && CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath \
+              -ldflags "-s -w -X main.version=$tag" -o "$stage/$exe" ./cmd/gosolid)
+            cp LICENSE README.md "$stage/"
+            name="$(basename "$stage")"
+            if [ "$os" = windows ]; then
+              (cd "$RUNNER_TEMP" && zip -qr "$out/$name.zip" "$name")
+            else
+              tar -czf "$out/$name.tar.gz" -C "$RUNNER_TEMP" "$name"
+            fi
+          done
+          (cd "$out" && sha256sum -- * > checksums.txt)
+          cat "$out/checksums.txt"
+      # The binary on this runner reports the tag it was built from.
+      - run: tar -xzOf release/*_linux_amd64.tar.gz --wildcards '*/gosolid' > "$RUNNER_TEMP/gosolid" && chmod +x "$RUNNER_TEMP/gosolid" && "$RUNNER_TEMP/gosolid" version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gosolid-release
+          path: release/
+          if-no-files-found: error
+
+  release:
+    needs: build
+    # Forks get a copy of this workflow; only the real repo publishes, and only
+    # for a tag.
+    if: github.repository == 'LunarHUE/gosolid' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create the release and upload its assets
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gosolid-release
+          path: release
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # A rerun after a partial upload replaces the assets already there.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" release/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            flags=()
+            # go/v0.2.0-rc.1 and the like are prereleases.
+            case "$TAG" in *-*) flags+=(--prerelease) ;; esac
+            gh release create "$TAG" release/* --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
+              --verify-tag --title "gosolid ${TAG#go/}" --generate-notes
+          fi

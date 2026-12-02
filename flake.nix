@@ -3,17 +3,61 @@
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
-  # Only a devShell. The repo pod runs `nix develop` from it and gets
-  # substituters and trusted keys from NIX_CONFIG, so there's no nixConfig here.
+  # The repo pod runs `nix develop` from the devShell and gets substituters and
+  # trusted keys from NIX_CONFIG, so there's no nixConfig here.
   outputs =
-    { nixpkgs, ... }:
+    { self, nixpkgs, ... }:
     let
       forAllSystems = nixpkgs.lib.genAttrs [
         "x86_64-linux"
         "aarch64-linux"
+        # nixpkgs-unstable dropped x86_64-darwin. Intel Macs use the release
+        # binaries or `go install`.
+        "aarch64-darwin"
       ];
     in
     {
+      # The gosolid CLI: `nix run github:LunarHUE/gosolid -- gen`. It has no cgo,
+      # so it builds the same on every system. The app servers it generates code
+      # for need cgo, but that's their build, not this one.
+      packages = forAllSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          gosolid = pkgs.buildGoModule {
+            pname = "gosolid";
+            version = "0-unstable-${self.shortRev or self.dirtyShortRev or "unknown"}";
+            # Named so it doesn't unpack to ./go, which is GOPATH in the build.
+            src = builtins.path {
+              path = ./go;
+              name = "gosolid-source";
+            };
+            subPackages = [ "cmd/gosolid" ];
+            # go.mod has no requirements, so there is nothing to vendor.
+            vendorHash = null;
+            env.CGO_ENABLED = 0;
+            # This test runs `go run` on a scratch module in a loop and times out
+            # in the sandbox. CI runs it.
+            checkFlags = [ "-skip=^TestGenWatch$" ];
+            ldflags = [
+              "-s"
+              "-w"
+              "-X main.version=${self.shortRev or self.dirtyShortRev or "devel"}"
+            ];
+            meta = {
+              description = "GoSolid CLI";
+              homepage = "https://github.com/LunarHUE/gosolid";
+              license = pkgs.lib.licenses.mit;
+              mainProgram = "gosolid";
+            };
+          };
+        in
+        {
+          inherit gosolid;
+          default = gosolid;
+        }
+      );
+
       devShells = forAllSystems (
         system:
         let
@@ -33,7 +77,9 @@
           default = pkgs.mkShell {
             packages = basePackages;
           };
-
+        }
+        # buildFHSEnv exists only on Linux.
+        // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
           # Opt-in FHS shell for running the browser e2e suite on Nix without pulling
           # Playwright deps into the default shell (Coder repo pods already provide
           # Playwright's system libraries). Using an FHS env lets `bunx playwright install`

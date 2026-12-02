@@ -150,6 +150,39 @@ command, `gosolid gen`, which writes `src/capabilities.gen.ts` from the
 package's registrations. It takes `--dir`, `--pkg`, `--out` and `--watch`, and
 reads no config file.
 
+## Installing the gosolid CLI
+
+The Vite plugin runs `gosolid gen` through `go run`, so an app needs nothing
+more. To have the binary on hand for scripts, CI or `go generate`, pick one:
+
+```sh
+go install github.com/lunarhue/gosolid/go/cmd/gosolid@latest  # Go 1.26
+nix run github:LunarHUE/gosolid -- gen                        # or nix profile install github:LunarHUE/gosolid
+bun add -d @lunarhue/gosolid-cli && bunx gosolid gen          # npm, prebuilt per platform
+```
+
+Each `go/v*` tag also attaches prebuilt archives for Linux, macOS and Windows
+on x64 and arm64 to its
+[GitHub release](https://github.com/LunarHUE/gosolid/releases), with a
+`checksums.txt`. The CLI uses no cgo, so every build is a single static file.
+`gosolid version` prints the version it was built from.
+
+## Deploying
+
+The server is one cgo binary, since it links quickjs-ng. Build it on the same
+libc as the image it runs in. [examples/basic/Dockerfile](examples/basic/Dockerfile)
+is a reference: it runs `gosolid gen` and `vite build`, compiles the server
+with `CGO_ENABLED=1` on `golang:1.26-bookworm`, and copies it into
+`gcr.io/distroless/cc-debian12` as a non-root user on port 8080.
+
+```sh
+docker build -f examples/basic/Dockerfile -t gosolid-basic .
+docker run --rm -p 8080:8080 gosolid-basic
+```
+
+Pass `--addr 0.0.0.0:8080` (or your server's equivalent) in a container. The
+default `127.0.0.1` is unreachable from outside it.
+
 ## For AI agents
 
 `@lunarhue/gosolid` ships an [Agent Skill](https://agentskills.io) and the error catalog, so a coding agent in your app can read them from `node_modules`:
@@ -175,6 +208,7 @@ Apps from `create-gosolid` have an `AGENTS.md` that points at both. To install t
 | `@lunarhue/gosolid` | `packages/router/` | Solid 2.0 client router and authoring API. ESM only. |
 | `@lunarhue/gosolid-vite` | `packages/vite/` | Vite plugin: route scanning, typegen and the SSR and client builds. ESM only. |
 | `@lunarhue/create-gosolid` | `packages/create-gosolid/` | `bun create @lunarhue/gosolid`: scaffolds a new app or monorepo. |
+| `@lunarhue/gosolid-cli` | `packages/cli/` | The `gosolid` binary from npm, through one optional dependency per platform. |
 
 ## Repo layout
 
@@ -184,7 +218,7 @@ packages/    Published npm packages
 contract/    routes.json and /_data fixtures that go test and vitest both read
 examples/    Example apps, each with its own go.mod
 e2e/         Playwright suite against compiled Go binaries
-scripts/     Repo tooling (pack, consumer types, docs-only, changeset check)
+scripts/     Repo tooling (pack, CLI packages, consumer types, docs-only, changeset check)
 docs/        Design docs
 skills/      Agent Skill shipped in @lunarhue/gosolid
 ERRORS.md    The gosolid[GSnnn] error catalog, also shipped in @lunarhue/gosolid
@@ -208,8 +242,8 @@ scripts from the repo root with `bun run <script>`:
 - `size` checks each entry against its `size-limit`. Needs `build`.
 - `e2e` builds `examples/basic` and runs the Playwright suite against its
   binary. Needs `build` and `bunx playwright install chromium`.
-- `changeset` adds a changeset. `version`, `release:pack` and `release` are for
-  maintainers.
+- `changeset` adds a changeset. `version`, `release:pack`, `release:cli` and
+  `release` are for maintainers.
 
 Go commands run inside `go/`:
 
