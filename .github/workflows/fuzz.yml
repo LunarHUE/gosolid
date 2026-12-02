@@ -1,0 +1,86 @@
+name: Fuzz
+
+on:
+  pull_request:
+    paths:
+      - "go/**"
+      - ".github/workflows/fuzz.yml"
+      - "scripts/fuzz.ts"
+  push:
+    branches: [main]
+    paths:
+      - "go/**"
+      - ".github/workflows/fuzz.yml"
+      - "scripts/fuzz.ts"
+  schedule:
+    # Nightly soak at 04:00 UTC.
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: "Duration per fuzz target (e.g. 30s, 2m)"
+        required: false
+        default: "30s"
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: fuzz-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: fuzz (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pkg: ./gosolid
+            target: FuzzParseRouteManifest
+          - pkg: ./gosolid
+            target: FuzzValidatePath
+          - pkg: ./gosolid
+            target: FuzzDataRequest
+          - pkg: ./gosolid
+            target: FuzzAssetServe
+          - pkg: ./engine/quickjs
+            target: FuzzQuickJSRender
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.mod
+      - name: Run ${{ matrix.target }}
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_FUZZTIME: ${{ inputs.fuzztime }}
+          TARGET: ${{ matrix.target }}
+          PKG: ${{ matrix.pkg }}
+        run: |
+          if [ -n "$INPUT_FUZZTIME" ]; then
+            FUZZTIME="$INPUT_FUZZTIME"
+          elif [ "$EVENT_NAME" = "schedule" ]; then
+            FUZZTIME="60s"
+          else
+            FUZZTIME="10s"
+          fi
+          go test -run=^$ -fuzz="^${TARGET}$" -fuzztime="${FUZZTIME}" "${PKG}"
+      - name: Upload crash corpus on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-corpus-${{ matrix.target }}
+          path: go/**/testdata/fuzz/**
+          if-no-files-found: ignore
+          retention-days: 14

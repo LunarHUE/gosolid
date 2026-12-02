@@ -44,6 +44,7 @@
     "typecheck": "tsc -p tsconfig.json && bun run --filter './packages/*' --filter './e2e' --filter './scripts' typecheck",
     "lint": "oxlint",
     "test": "vitest run",
+    "test:fuzz": "bun scripts/fuzz.ts",
     "check:package": "bun run --filter './packages/*' check:package",
     "check:consumer-types": "bun scripts/check-consumer-types.ts",
     "check:skills": "bun scripts/check-skills-errors.ts",
