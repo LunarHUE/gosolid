@@ -72,7 +72,7 @@ func TestGenDefaults(t *testing.T) {
 	if code != -1 {
 		t.Fatalf("exit code %d", code)
 	}
-	want := genOptions{goDir: root, pkgDir: root, out: filepath.Join(root, "src", "capabilities.gen.ts"), interval: 300 * time.Millisecond}
+	want := genOptions{goDir: root, pkgDir: root, out: filepath.Join(root, ".gosolid", "capabilities.gen.d.ts"), interval: 300 * time.Millisecond}
 	if !reflect.DeepEqual(opts, want) {
 		t.Errorf("options = %+v, want %+v", opts, want)
 	}

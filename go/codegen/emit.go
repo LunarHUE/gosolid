@@ -25,7 +25,7 @@ const (
 // design.
 const emptyInterfaceLint = "// oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type\n"
 
-// EmitSchema renders s as capabilities.gen.ts. The output is stable: the
+// EmitSchema renders s as capabilities.gen.d.ts. The output is stable: the
 // same schema always produces the same bytes.
 //
 // Every exported Go struct with fields becomes an exported interface with

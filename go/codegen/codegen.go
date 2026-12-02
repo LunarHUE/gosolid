@@ -1,5 +1,5 @@
 // Package codegen turns an app's registered capabilities and middlewares
-// into capabilities.gen.ts, the TypeScript declarations the router and the
+// into capabilities.gen.d.ts, the TypeScript declarations the router and the
 // Vite plugin type routes against.
 //
 // There are two ways in. [Generate] reflects on a running *gosolid.App.
@@ -55,7 +55,7 @@ type Registry interface {
 	Middlewares() []gosolid.MiddlewareInfo
 }
 
-// Generate returns capabilities.gen.ts for reg. The output is stable: the
+// Generate returns capabilities.gen.d.ts for reg. The output is stable: the
 // same registry always produces the same bytes.
 func Generate(reg Registry) ([]byte, error) {
 	s, err := SchemaOf(reg)

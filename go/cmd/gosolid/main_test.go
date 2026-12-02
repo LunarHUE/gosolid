@@ -17,7 +17,7 @@ func TestRun(t *testing.T) {
 		{"no args", nil, 2, "", "Usage: gosolid"},
 		{"help", []string{"help"}, 0, "Usage: gosolid", ""},
 		{"--help", []string{"--help"}, 0, "Usage: gosolid", ""},
-		{"help gen", []string{"help", "gen"}, 0, "gosolid gen: write capabilities.gen.ts", ""},
+		{"help gen", []string{"help", "gen"}, 0, "gosolid gen: write capabilities.gen.d.ts", ""},
 		{"help dev is gone", []string{"help", "dev"}, 2, "", `unknown command "dev"`},
 		{"help unknown", []string{"help", "nope"}, 2, "", `unknown command "nope"`},
 		{"help too many", []string{"help", "a", "b"}, 2, "", "usage: gosolid help"},
