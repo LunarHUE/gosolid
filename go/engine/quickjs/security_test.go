@@ -168,6 +168,24 @@ func TestStackOverflowCustomLimit(t *testing.T) {
 	wantReplaced(t, rt)
 }
 
+// A MaxStackSizeBytes bigger than the thread's stack must still end in a
+// RangeError, not a SIGSEGV past the end of the stack. Under
+// ulimit -s unlimited, glibc gives new threads 2 MiB, so even the default
+// limit is too big there; CI runs this test that way too.
+func TestStackOverflowLimitPastThreadStack(t *testing.T) {
+	for _, limit := range []uint64{0, 1 << 30} {
+		t.Run(strconv.FormatUint(limit, 10), func(t *testing.T) {
+			rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{MaxStackSizeBytes: limit}})
+			warm(t, rt)
+			err := rt.Render(context.Background(), req("/recurse"), noLoader, io.Discard)
+			if err == nil || !strings.Contains(err.Error(), "stack") {
+				t.Fatalf("err = %v, want a stack overflow", err)
+			}
+			wantReplaced(t, rt)
+		})
+	}
+}
+
 // The 2 MiB default allows about four times the recursion 512 KiB did.
 func TestDefaultStackDepth(t *testing.T) {
 	depth := func(limit uint64) int {

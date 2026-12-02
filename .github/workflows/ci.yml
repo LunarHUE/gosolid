@@ -78,6 +78,11 @@ jobs:
         run: go vet ./...
       - if: steps.setup.outputs.docs-only != 'true'
         run: go test -race ./...
+      # Under ulimit -s unlimited glibc gives new threads a 2 MiB stack, no
+      # bigger than the default MaxStackSizeBytes. Deep recursion must still
+      # throw a RangeError there instead of crashing the process.
+      - if: steps.setup.outputs.docs-only != 'true'
+        run: bash -c 'ulimit -s unlimited && go test -run TestStack ./engine/quickjs'
       # The create-gosolid templates point their go.mod at ../go.
       - if: steps.setup.outputs.docs-only != 'true'
         working-directory: packages/create-gosolid/templates/base

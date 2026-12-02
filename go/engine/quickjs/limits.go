@@ -43,8 +43,17 @@ type Limits struct {
 	MemoryLimitBytes uint64
 	// MaxStackSizeBytes caps the C stack one engine's JS may use. Deeper
 	// recursion throws a RangeError instead of overflowing the thread. The
-	// 2 MiB default fits a route nested 64 layouts deep; it must stay under
-	// the OS thread's stack, which is 8 MiB on glibc Linux.
+	// 2 MiB default fits a route nested 64 layouts deep.
+	//
+	// The OS thread's stack sets the real ceiling, and its size depends on
+	// the platform: glibc sizes new threads from ulimit -s (8 MiB on most
+	// distributions) and falls back to 2 MiB under ulimit -s unlimited;
+	// musl gives 128 KiB. On each entry into JS the engine lowers the limit
+	// to the room left on the current thread, less a 64 KiB reserve, so a
+	// limit past it fails early with a RangeError instead of faulting. To
+	// get the full default on musl, link with a bigger thread stack:
+	//
+	//	go build -ldflags '-extldflags "-Wl,-z,stack-size=8388608"'
 	MaxStackSizeBytes uint64
 	// RenderTimeout bounds one render, loaders included. Past it, running
 	// JS is interrupted and Render returns [ErrRenderTimeout].

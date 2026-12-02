@@ -1,3 +1,7 @@
+// For pthread_getattr_np.
+#define _GNU_SOURCE
+
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -9,6 +13,7 @@ struct qjs_engine {
     JSRuntime *rt;
     JSContext *ctx;
     uintptr_t handle; // cgo.Handle of the Go *engine
+    size_t max_stack; // configured JS stack limit, 0 for none
     int interrupt;    // read by QuickJS, written from any thread
 };
 
@@ -26,10 +31,60 @@ void qjs_set_interrupt(qjs_engine *e, int on) {
     __atomic_store_n(&e->interrupt, on, __ATOMIC_RELAXED);
 }
 
+// Stack kept free below the JS limit for C code QuickJS runs past its last
+// check: host calls into Go, libc, and the frame that throws the RangeError.
+#define QJS_STACK_RESERVE (64 * 1024)
+
+// The lowest usable address of this thread's stack, above the guard page,
+// or 0 when the platform doesn't say. Each thread looks it up once.
+static __thread uintptr_t stack_floor;
+static __thread int stack_floor_known;
+
+static uintptr_t thread_stack_floor(void) {
+    if (stack_floor_known) return stack_floor;
+    stack_floor_known = 1;
+#if defined(__APPLE__)
+    pthread_t self = pthread_self();
+    uintptr_t top = (uintptr_t)pthread_get_stackaddr_np(self);
+    size_t size = pthread_get_stacksize_np(self);
+    if (top > size) stack_floor = top - size;
+#elif defined(__linux__)
+    pthread_attr_t attr;
+    if (pthread_getattr_np(pthread_self(), &attr) == 0) {
+        void *addr = NULL;
+        size_t size = 0, guard = 0;
+        if (pthread_attr_getstack(&attr, &addr, &size) == 0) {
+            // glibc already leaves the guard out of the range it reports;
+            // skipping it again only costs a page or so.
+            pthread_attr_getguardsize(&attr, &guard);
+            stack_floor = (uintptr_t)addr + guard;
+        }
+        pthread_attr_destroy(&attr);
+    }
+#endif
+    return stack_floor;
+}
+
 // Goroutines move between OS threads between cgo calls, and QuickJS checks
 // stack depth against the stack top of the thread it last saw. Every entry
 // point that runs JS re-reads it, so callers needn't lock the OS thread.
+//
+// The thread's stack can be smaller than max_stack: glibc gives new threads
+// 2 MiB under ulimit -s unlimited, and musl 128 KiB. Past the end of the
+// stack, recursion would fault instead of throwing a RangeError, so the
+// limit shrinks to the room this thread has left.
 static void enter(qjs_engine *e) {
+    size_t limit = e->max_stack;
+    uintptr_t floor = thread_stack_floor();
+    char here;
+    uintptr_t sp = (uintptr_t)&here;
+    if (floor != 0 && sp > floor) {
+        size_t room = sp - floor;
+        size_t cap = room > QJS_STACK_RESERVE ? room - QJS_STACK_RESERVE : 1;
+        // 0 means no limit to QuickJS, so the smallest cap is 1 byte.
+        if (limit == 0 || limit > cap) limit = cap;
+    }
+    JS_SetMaxStackSize(e->rt, limit);
     JS_UpdateStackTop(e->rt);
 }
 
@@ -80,6 +135,7 @@ qjs_engine *qjs_new(uintptr_t handle, size_t mem_limit, size_t max_stack) {
     qjs_engine *e = calloc(1, sizeof(*e));
     if (!e) return NULL;
     e->handle = handle;
+    e->max_stack = max_stack;
     e->rt = JS_NewRuntime();
     if (!e->rt) {
         free(e);
