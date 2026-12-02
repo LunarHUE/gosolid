@@ -19,7 +19,7 @@ const NotFoundRouteID = "not-found"
 
 // ErrMissingParam means a data input refers to a param the match didn't
 // fill. Test with errors.Is.
-var ErrMissingParam = errors.New("solidgo: data input references a missing param")
+var ErrMissingParam = errors.New("solidgo[SG816]: data input references a missing param")
 
 // RouteMatch is the result of matching one path.
 type RouteMatch struct {

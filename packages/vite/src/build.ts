@@ -202,7 +202,7 @@ export async function loadRouteManifest(server: ViteDevServer, scanned: ScannedR
   if (scanned === undefined) return { version: 1, routes: [] };
   const environment = server.environments.ssr;
   if (environment === undefined || !isRunnableDevEnvironment(environment)) {
-    throw new Error("solidgo: the dev server's ssr environment can't run modules, so routes.json can't read meta and data.");
+    throw new Error("solidgo[SG401]: the dev server's ssr environment can't run modules, so routes.json can't read meta and data.");
   }
   const loaded = new Map<string, RouteModuleExports>();
   for (const module of routeModules(scanned)) {
@@ -255,7 +255,7 @@ export function createSsrBundler(config: ResolvedConfig): SsrBundler {
         throw error;
       }
       const environment = ready.environments.ssr;
-      if (environment === undefined) throw new Error("solidgo: the app has no ssr environment to bundle.");
+      if (environment === undefined) throw new Error("solidgo[SG402]: the app has no ssr environment to bundle.");
       const result = await ready.build(environment);
       const outputs = Array.isArray(result) ? result : [result];
       for (const output of outputs) {
@@ -264,7 +264,7 @@ export function createSsrBundler(config: ResolvedConfig): SsrBundler {
           if (file.type === "chunk" && file.fileName === SSR_FILE) return file.code;
         }
       }
-      throw new Error(`solidgo: the ssr build produced no ${SSR_FILE}.`);
+      throw new Error(`solidgo[SG403]: the ssr build produced no ${SSR_FILE}.`);
     },
   };
 }

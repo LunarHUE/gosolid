@@ -255,7 +255,7 @@ function collect(manifest: ViteManifest, key: string, seen: Set<string>, js: str
 export function buildAssets(manifest: ViteManifest, base: string, scanned: ScannedRoutes | undefined): ClientAssets {
   const entryKey = Object.keys(manifest).find((key) => manifest[key]?.isEntry === true);
   const entry = entryKey === undefined ? undefined : manifest[entryKey];
-  if (entryKey === undefined || entry === undefined) throw new Error("solidgo: the client build's manifest has no entry chunk.");
+  if (entryKey === undefined || entry === undefined) throw new Error("solidgo[SG404]: the client build's manifest has no entry chunk.");
   const url = (file: string): string => `${base}${file}`;
   const shared = new Set<string>();
   const js: string[] = [];
@@ -278,7 +278,7 @@ export function readManifest(file: string): ViteManifest {
   try {
     text = readFileSync(file, "utf8");
   } catch {
-    throw new Error(`solidgo: the server bundle needs the client build's manifest at ${file}. Build the client environment first; vite build does.`);
+    throw new Error(`solidgo[SG405]: the server bundle needs the client build's manifest at ${file}. Build the client environment first; vite build does.`);
   }
   // A Vite manifest is an object of chunks.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion

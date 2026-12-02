@@ -72,7 +72,7 @@ const badLiteral = /[[\]{}()%?#\s\\]/;
 
 function parseSegment(segment: string, file: string): Segment {
   const fail = (why: string): never => {
-    throw new Error(`solidgo: ${file}: folder "${segment}" ${why}.`);
+    throw new Error(`solidgo[SG201]: ${file}: folder "${segment}" ${why}.`);
   };
   if (segment.startsWith("(") || segment.endsWith(")")) {
     if (!/^\([^()[\]{}/\\]+\)$/.test(segment)) fail("is not a valid route group. Write a group as (name)");
@@ -127,11 +127,11 @@ export function routesFromFiles(files: readonly string[], routesDir: string): Sc
     const taken = folder.files[kind];
     if (taken !== undefined && kind === "page" && isClientPage(taken) !== isClientPage(file)) {
       throw new Error(
-        `solidgo: ${modulePath(taken)} and ${modulePath(file)} are both the page of one folder. Keep page.tsx for a page the server renders, or page.client.tsx for one only the browser renders.`,
+        `solidgo[SG202]: ${modulePath(taken)} and ${modulePath(file)} are both the page of one folder. Keep page.tsx for a page the server renders, or page.client.tsx for one only the browser renders.`,
       );
     }
     if (taken !== undefined) {
-      throw new Error(`solidgo: ${modulePath(taken)} and ${modulePath(file)} are both the ${kind} of one folder. Keep one.`);
+      throw new Error(`solidgo[SG203]: ${modulePath(taken)} and ${modulePath(file)} are both the ${kind} of one folder. Keep one.`);
     }
     folder.files[kind] = file;
   }
@@ -142,7 +142,7 @@ export function routesFromFiles(files: readonly string[], routesDir: string): Sc
     const segments = parts.map((part) => parseSegment(part, modulePath(folder.dir)));
     const splatAt = segments.findIndex((segment) => segment.kind === "splat");
     if (splatAt !== -1 && segments.slice(splatAt + 1).some((segment) => segment.kind !== "group")) {
-      throw new Error(`solidgo: ${modulePath(folder.dir)}: a splat [...name] must be the last segment of a route path.`);
+      throw new Error(`solidgo[SG204]: ${modulePath(folder.dir)}: a splat [...name] must be the last segment of a route path.`);
     }
 
     // The layouts and error files at or above the folder, outermost first,
@@ -164,7 +164,7 @@ export function routesFromFiles(files: readonly string[], routesDir: string): Sc
     if (notFound !== undefined) {
       if (segments.some((segment) => segment.kind !== "group")) {
         throw new Error(
-          `solidgo: ${modulePath(notFound)}: not-found goes at the top of the routes folder or in a top-level route group, since it is the fallback for every path.`,
+          `solidgo[SG205]: ${modulePath(notFound)}: not-found goes at the top of the routes folder or in a top-level route group, since it is the fallback for every path.`,
         );
       }
       routes.push({
@@ -189,7 +189,7 @@ export function routesFromFiles(files: readonly string[], routesDir: string): Sc
         continue;
       }
       if (params.includes(segment.name)) {
-        throw new Error(`solidgo: ${modulePath(page)}: the param "${segment.name}" appears twice in one route path.`);
+        throw new Error(`solidgo[SG206]: ${modulePath(page)}: the param "${segment.name}" appears twice in one route path.`);
       }
       params.push(segment.name);
       idParts.push(segment.kind === "param" ? `[${segment.name}]` : `[...${segment.name}]`);
@@ -207,7 +207,7 @@ export function routesFromFiles(files: readonly string[], routesDir: string): Sc
 
   const notFounds = routes.filter((route) => route.id === NOT_FOUND_ROUTE_ID);
   if (notFounds.length > 1) {
-    throw new Error(`solidgo: ${notFounds.map((route) => route.module).join(" and ")} are both not-found routes. Keep one.`);
+    throw new Error(`solidgo[SG207]: ${notFounds.map((route) => route.module).join(" and ")} are both not-found routes. Keep one.`);
   }
   routes.sort((a, b) => compareText(a.id, b.id) || compareText(a.module, b.module));
   checkConflicts(routes);
@@ -305,12 +305,12 @@ function checkConflicts(routes: readonly ScannedRoute[]): void {
       const rel = comparePaths(a.path, b.path);
       if (rel === "equivalent") {
         throw new Error(
-          `solidgo: ${a.module} (${a.path}) and ${b.module} (${b.path}) match the same paths. Route groups add no URL segment, and param names don't tell routes apart.`,
+          `solidgo[SG208]: ${a.module} (${a.path}) and ${b.module} (${b.path}) match the same paths. Route groups add no URL segment, and param names don't tell routes apart.`,
         );
       }
       if (rel === "overlaps") {
         throw new Error(
-          `solidgo: ${a.module} (${a.path}) and ${b.module} (${b.path}) both match some paths and neither is more specific, so net/http would refuse them.`,
+          `solidgo[SG209]: ${a.module} (${a.path}) and ${b.module} (${b.path}) both match some paths and neither is more specific, so net/http would refuse them.`,
         );
       }
     }

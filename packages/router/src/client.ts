@@ -48,7 +48,7 @@ export interface HydrateAppOptions {
  */
 export async function hydrateApp(options: HydrateAppOptions): Promise<() => void> {
   const root = options.root ?? document.getElementById("app");
-  if (root === null) throw new Error("solidgo: no #app to hydrate");
+  if (root === null) throw new Error("solidgo[SG506]: no #app to hydrate");
   const buildId = document.querySelector<HTMLMetaElement>(`meta[name="${BUILD_ID_META}"]`)?.content;
   const cache = createSharedDataCache(buildId === undefined ? {} : { buildId });
   const history = createBrowserHistory();

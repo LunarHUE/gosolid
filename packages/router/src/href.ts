@@ -42,7 +42,7 @@ export interface UntypedHrefOptions {
 
 function encodeParam(route: string, name: string, value: unknown, splat: boolean): string {
   if (typeof value !== "string" && typeof value !== "number") {
-    throw new Error(`solidgo: href("${route}") needs the param ${name}`);
+    throw new Error(`solidgo[SG505]: href("${route}") needs the param ${name}`);
   }
   const text = String(value);
   return splat ? text.split("/").map(encodeURIComponent).join("/") : encodeURIComponent(text);

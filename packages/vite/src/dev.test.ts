@@ -133,7 +133,7 @@ describe("dev endpoints", () => {
     const res = await fetch(app.url("/__solidgo/ssr.js"));
     expect(res.status).toBe(404);
     expect(res.headers.get("content-type")).toBe("application/json; charset=utf-8");
-    expect(await res.json()).toEqual({ error: "solidgo: there is no server entry at src/entry-server.ts. Create it, or set ssrEntry in solidgo()." });
+    expect(await res.json()).toEqual({ error: "solidgo[SG406]: there is no server entry at src/entry-server.ts. Create it, or set ssrEntry in solidgo()." });
   });
 
   it("bundles ssr.js and builds it again after a change", async () => {
@@ -324,7 +324,7 @@ describe("createCodegenRunner", () => {
     const onError = vi.fn<(message: string) => void>();
     const runner = createCodegenRunner({ command: "gen", cwd: "/", delay: 0, run: () => Promise.resolve(2), onError });
     runner.trigger();
-    await vi.waitFor(() => expect(onError).toHaveBeenCalledWith(`solidgo: "gen" exited with code 2.`));
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledWith(`solidgo[SG408]: "gen" exited with code 2.`));
     await runner.idle();
   });
 

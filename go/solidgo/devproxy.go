@@ -72,7 +72,7 @@ func WithDevProxy(rawURL string) Option {
 		}
 		u, err := url.Parse(rawURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			a.fail(fmt.Errorf("solidgo: WithDevProxy: want an http(s) URL, got %q", rawURL))
+			a.fail(fmt.Errorf("solidgo[SG808]: WithDevProxy: want an http(s) URL, got %q", rawURL))
 			return
 		}
 		a.dev = &devServer{target: u}
@@ -113,7 +113,7 @@ func (d *devServer) start(a *App) {
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			a.logger.WarnContext(r.Context(), "solidgo: dev proxy", "path", r.URL.Path, "err", err)
-			http.Error(w, "solidgo: dev server unreachable", http.StatusBadGateway)
+			http.Error(w, "solidgo[SG809]: dev server unreachable", http.StatusBadGateway)
 		},
 	}
 	if !isLoopbackHost(d.target.Hostname()) {
@@ -169,7 +169,7 @@ func (a *App) NotifyDevServerReady(ctx context.Context) error {
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 	_ = resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("solidgo: %s: %s", DevServerReadyPath, resp.Status)
+		return fmt.Errorf("solidgo[SG810]: %s: %s", DevServerReadyPath, resp.Status)
 	}
 	return nil
 }
