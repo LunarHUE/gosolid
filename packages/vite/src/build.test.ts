@@ -100,6 +100,13 @@ async function build(dir: string, options: GoSolidPluginOptions = {}, config: In
 const slow = (ms: number, role: string): string =>
   `await new Promise((done) => setTimeout(done, ${ms}));\nexport const route = { meta: { auth: { role: "${role}" } } };\nexport default () => null;\n`;
 
+// Runs ssr.js the way QuickJS would and checks it still renders.
+function renders(ssr: string): void {
+  const context = {};
+  runInNewContext(ssr, context);
+  expect(runInNewContext(`__render("/")`, context)).toBe("page:/");
+}
+
 describe("vite build", () => {
   let root: string | undefined;
   afterEach(() => {
@@ -168,11 +175,6 @@ describe("vite build", () => {
       `g.__render = unminifiedLocalName;`,
       "",
     ].join("\n"),
-  };
-  const renders = (ssr: string): void => {
-    const context = {};
-    runInNewContext(ssr, context);
-    expect(runInNewContext(`__render("/")`, context)).toBe("page:/");
   };
 
   it("minifies dist/ssr.js", async () => {
