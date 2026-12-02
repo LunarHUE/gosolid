@@ -1,5 +1,11 @@
 # @lunarhue/create-gosolid
 
+## 0.1.1
+
+### Patch Changes
+
+- [#117](https://github.com/LunarHUE/gosolid/pull/117) [`d4a6e96`](https://github.com/LunarHUE/gosolid/commit/d4a6e961df138848aeaa1bb02d982601542829aa) Thanks [@tristendillon](https://github.com/tristendillon)! - New apps explain that dev mode needs a `-tags gosolid_dev` build, which `vite` makes, and that a production binary fails at startup when `GOSOLID_DEV` is set.
+
 ## 0.1.0
 
 ### Minor Changes
