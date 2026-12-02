@@ -62,6 +62,11 @@ func (r *Runtime) boot() (*worker, error) {
 		e.close()
 		return nil, errors.New("quickjs: the bundle doesn't define globalThis.__render")
 	}
+	// A render can't replace __render for the renders after it.
+	if err := e.lockGlobal("__render"); err != nil {
+		e.close()
+		return nil, fmt.Errorf("lock __render: %w", err)
+	}
 	return w, nil
 }
 

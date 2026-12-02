@@ -176,6 +176,21 @@ func (e *engine) register(name string, fn hostFunc) error {
 	return nil
 }
 
+// lockGlobal makes the global property name read-only and
+// non-configurable.
+func (e *engine) lockGlobal(name string) error {
+	if e.c == nil {
+		return errEngineClosed
+	}
+	cname := C.CString(name)
+	defer C.free(unsafe.Pointer(cname))
+	var cerr *C.char
+	if C.qjs_lock_global(e.c, cname, &cerr) != 0 {
+		return takeErr(cerr)
+	}
+	return nil
+}
+
 // memoryUsed reports the bytes QuickJS has allocated for this runtime.
 func (e *engine) memoryUsed() int {
 	if e.c == nil {

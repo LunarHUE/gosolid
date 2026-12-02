@@ -55,6 +55,11 @@ int qjs_call(qjs_engine *e, const char *fn, const char *args_json, size_t len, c
 // Go side returns a string or throws an Error with its message.
 int qjs_register_host(qjs_engine *e, const char *name, int32_t id, char **err);
 
+// qjs_lock_global makes the global property name read-only and
+// non-configurable, keeping its current value. It works from C, so a script
+// that replaced Object.defineProperty can't stop it.
+int qjs_lock_global(qjs_engine *e, const char *name, char **err);
+
 // Bytes QuickJS has allocated for this runtime.
 size_t qjs_memory_used(qjs_engine *e);
 

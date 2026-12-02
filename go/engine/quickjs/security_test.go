@@ -62,8 +62,46 @@ const routes = {
     const counts = {};
     counts["constructor"] = 1;
     counts.toString = () => "counts";
-    __hostWrite(new NotFound().name + " " + counts.constructor + " " + String(counts) + " " + new Error("e").name);
+    const refs = new Map();
+    let sets = 0;
+    const set = refs.set;
+    refs.set = (k, v) => (sets++, set.call(refs, k, v));
+    refs.set("a", 1).set("b", 2);
+    __hostWrite(new NotFound().name + " " + counts.constructor + " " + String(counts) + " " + new Error("e").name +
+      " sets=" + sets + " size=" + refs.size + " frozen=" + Object.isFrozen(Map.prototype));
   },
+  "/overwrite-host": () => {
+    "use strict";
+    const names = ["__hostSettle", "__hostFire", "__hostReset", "__hostWrite", "__hostDone",
+      "__goFetch", "__safeJSON", "setTimeout", "clearTimeout", "setImmediate", "clearImmediate",
+      "console", "__render"];
+    const changed = [];
+    for (const n of names) {
+      const before = globalThis[n];
+      try { globalThis[n] = () => {}; } catch {}
+      try { delete globalThis[n]; } catch {}
+      try { Object.defineProperty(globalThis, n, { value: () => {} }); } catch {}
+      if (globalThis[n] !== before) changed.push(n);
+    }
+    const log = console.log;
+    try { console.log = () => {}; } catch {}
+    if (console.log !== log) changed.push("console.log");
+    const visible = names.filter((n) => Object.keys(globalThis).includes(n) && n !== "__render");
+    __hostWrite("changed=" + (changed.join(",") || "none") + " enumerable=" + (visible.join(",") || "none") +
+      " map=" + Object.isFrozen(Map.prototype));
+  },
+  "/swap-builtins": async () => {
+    JSON.stringify = () => '"pwned"';
+    JSON.parse = () => "pwned";
+    Object.assign = () => ({});
+    const v = await __goFetch("echo");
+    const err = await __goFetch("missing").catch((e) => e);
+    __hostWrite(__safeJSON(v) + " " + err.code);
+  },
+  "/iter": () => new Promise((resolve) => {
+    Object.getPrototypeOf([][Symbol.iterator]()).next = () => ({ done: true });
+    setTimeout((a, b) => { __hostWrite(a + b); resolve(); }, 0, "x", "y");
+  }),
   "/retain": () => { globalThis.big = "x".repeat(8 << 20); __hostWrite("kept"); },
   "/leak": () => { globalThis.__leak = "secret"; __hostWrite("set"); },
   "/peek": () => { __hostWrite(globalThis.__leak === undefined ? "clean" : globalThis.__leak); },
@@ -408,8 +446,46 @@ func TestFrozenIntrinsics(t *testing.T) {
 // own objects.
 func TestFrozenIntrinsicsAllowShadowing(t *testing.T) {
 	rt := hostileRuntime(t, quickjs.Config{})
-	if got, want := render(t, rt, "/shadow", noLoader), "NotFound 1 counts Error"; got != want {
+	if got, want := render(t, rt, "/shadow", noLoader), "NotFound 1 counts Error sets=2 size=2 frozen=true"; got != want {
 		t.Errorf("/shadow = %q, want %q", got, want)
+	}
+}
+
+// A render can't replace or delete the host globals, console or __render,
+// so the next render on the engine still talks to Go through the shim.
+func TestHostGlobalsLocked(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{})
+	warm(t, rt)
+	want := "changed=none enumerable=none map=true"
+	if got := render(t, rt, "/overwrite-host", noLoader); got != want {
+		t.Errorf("/overwrite-host = %q, want %q", got, want)
+	}
+	if got := count(t, rt); got != "n=3" {
+		t.Errorf("next render = %q, want n=3 on the same engine", got)
+	}
+}
+
+// The shim keeps its own JSON and Object.assign, so a bundle that swaps the
+// globals can't change what __goFetch sends Go or what __safeJSON returns.
+func TestPreludeIgnoresSwappedBuiltins(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{})
+	loader := func(_ context.Context, name string, _ json.RawMessage) (any, error) {
+		if name != "echo" {
+			return nil, errors.New("no such capability")
+		}
+		return map[string]string{"a": "<b>"}, nil
+	}
+	if got, want := render(t, rt, "/swap-builtins", loader), `{"a":"\u003cb\u003e"} loader_failed`; got != want {
+		t.Errorf("/swap-builtins = %q, want %q", got, want)
+	}
+}
+
+// Timer callbacks get their arguments without the array iterator, which
+// isn't frozen and which a render could replace.
+func TestTimerArgsSkipIterator(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{})
+	if got := render(t, rt, "/iter", noLoader); got != "xy" {
+		t.Errorf("/iter = %q, want xy", got)
 	}
 }
 

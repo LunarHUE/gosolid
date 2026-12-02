@@ -332,6 +332,32 @@ int qjs_register_host(qjs_engine *e, const char *name, int32_t id, char **err) {
     return 0;
 }
 
+int qjs_lock_global(qjs_engine *e, const char *name, char **err) {
+    enter(e);
+    JSContext *ctx = e->ctx;
+    JSValue g = JS_GetGlobalObject(ctx);
+    JSValue v = JS_GetPropertyStr(ctx, g, name);
+    if (JS_IsException(v)) {
+        JS_FreeValue(ctx, g);
+        *err = take_exception(ctx);
+        return -1;
+    }
+    // Enumerability stays as it is: a global function declaration is
+    // already non-configurable, and changing it would throw.
+    JSAtom atom = JS_NewAtom(ctx, name);
+    int rc = JS_DefineProperty(ctx, g, atom, v, JS_UNDEFINED, JS_UNDEFINED,
+                               JS_PROP_HAS_VALUE | JS_PROP_HAS_WRITABLE |
+                               JS_PROP_HAS_CONFIGURABLE | JS_PROP_THROW);
+    JS_FreeAtom(ctx, atom);
+    JS_FreeValue(ctx, v);
+    JS_FreeValue(ctx, g);
+    if (rc < 0) {
+        *err = take_exception(ctx);
+        return -1;
+    }
+    return 0;
+}
+
 size_t qjs_memory_used(qjs_engine *e) {
     JSMemoryUsage m;
     JS_ComputeMemoryUsage(e->rt, &m);
