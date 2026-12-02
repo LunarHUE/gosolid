@@ -1,3 +1,5 @@
+//go:build gosolid_dev
+
 package gosolid_test
 
 import (

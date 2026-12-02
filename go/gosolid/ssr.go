@@ -63,10 +63,10 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	status := http.StatusOK
 	loader := LoaderFunc(a.Call)
 	var contexts []map[string]any
-	var routeIDs []string
+	var matches []ViewMatch
 	route := ""
 	if mx := a.matcher(); mx != nil {
-		matches, err := MatchViews(mx, views)
+		matches, err = MatchViews(mx, views)
 		if err != nil {
 			if errors.Is(err, ErrBadPath) {
 				http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
@@ -110,10 +110,9 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		loader = a.scopedLoader(matches)
-		routeIDs = renderRouteIDs(matches)
 	}
 
-	rt, release, err := a.renderRuntime(ctx, t, routeIDs)
+	rt, release, err := a.renderRuntime(ctx, t, matches)
 	defer release()
 	if err != nil {
 		// Only dev mode builds a runtime here. A client that hung up gets nothing.

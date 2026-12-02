@@ -492,33 +492,6 @@ func TestHandlerClientAssets(t *testing.T) {
 	}
 }
 
-func TestHandlerDevProxy(t *testing.T) {
-	vite := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, "vite:"+r.URL.Path)
-	}))
-	defer vite.Close()
-
-	srv := httptest.NewServer(mustNew(t, gosolid.WithDevProxy(vite.URL)))
-	defer srv.Close()
-
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/_client/src/app.tsx", http.NoBody)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := srv.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(body) != "vite:/_client/src/app.tsx" {
-		t.Errorf("proxied body = %q", body)
-	}
-}
-
 func readManifest(t *testing.T, path string) *gosolid.RouteManifest {
 	t.Helper()
 	b, err := os.ReadFile(path)

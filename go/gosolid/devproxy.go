@@ -1,3 +1,5 @@
+//go:build gosolid_dev
+
 package gosolid
 
 import (
@@ -12,29 +14,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-)
-
-// Dev server protocol. The Vite plugin serves these under the dev proxy
-// URL. The App fetches them itself and never forwards a browser to them.
-const (
-	// DevInternalPrefix is the path prefix of the Vite plugin's endpoints
-	// for the Go server. [App.ServeHTTP] answers 404 for it.
-	DevInternalPrefix = "/__gosolid/"
-	// DevRoutesPath serves the live route manifest. It should answer a
-	// matching If-None-Match with 304, and its ETag should change whenever
-	// either the routes or the SSR bundle changes.
-	DevRoutesPath = DevInternalPrefix + "routes.json"
-	// DevSSRPath serves the live SSR bundle. With one or more route query
-	// parameters, each a route ID, it holds only those routes and the
-	// not-found route.
-	DevSSRPath = DevInternalPrefix + "ssr.js"
-	// DevServerReadyPath takes a POST when the Go server starts, so Vite
-	// can tell open tabs to refetch their data.
-	DevServerReadyPath = DevInternalPrefix + "server-ready"
-	// HeaderSSRRev carries the SSR bundle's revision on DevRoutesPath
-	// responses. A new value makes the App fetch DevSSRPath again for each
-	// set of routes it renders.
-	HeaderSSRRev = "X-GoSolid-SSR-Rev"
 )
 
 // devProxyPrefixes are the paths Vite serves to the browser in dev.
@@ -68,8 +47,14 @@ const (
 // the body is only the status text, and the error goes to the log.
 //
 // [New] fails if the URL is not an absolute http or https URL with a host,
-// and logs a warning when the host is not a loopback address, since the
-// dev server can read local files through /@fs/.
+// or if the host is not a loopback address such as localhost, 127.0.0.1
+// or [::1]: the dev server can read local files through /@fs/, so it must
+// never be reachable from another machine.
+//
+// Dev mode exists only in binaries built with -tags gosolid_dev, which
+// the gosolid() Vite plugin passes to go build. Without the tag the proxy,
+// the routes.json and ssr.js fetcher and the /@fs/ forwarder are not
+// compiled in, and a non-empty URL makes [New] fail.
 func WithDevProxy(rawURL string) Option {
 	return func(a *App) {
 		if rawURL == "" {
@@ -81,15 +66,13 @@ func WithDevProxy(rawURL string) Option {
 			a.fail(fmt.Errorf("gosolid[GS808]: WithDevProxy: want an http(s) URL, got %q", rawURL))
 			return
 		}
+		if !isLoopbackHost(u.Hostname()) {
+			a.fail(fmt.Errorf("gosolid[GS819]: WithDevProxy: %q is not a loopback host; the dev server can read local files, so point it at localhost, 127.0.0.1 or [::1]", u.Host))
+			return
+		}
 		a.dev = &devServer{target: u}
 	}
 }
-
-// SSRReadyMessage is the message of the record dev mode logs each time it
-// builds a Runtime from a new SSR bundle, with the IDs of the routes it
-// was built for, space-separated, as "route", their count as "routes", and
-// the build time in milliseconds as "ms".
-const SSRReadyMessage = "ssr ready"
 
 // devServer is the App's view of the Vite dev server.
 type devServer struct {
@@ -118,15 +101,21 @@ func (d *devServer) start(a *App) {
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(d.target)
 			pr.SetXForwarded()
+			// Vite never needs the app's session. Keep the browser's
+			// credentials away from /@fs/ and the other dev endpoints.
+			pr.Out.Header.Del("Cookie")
+			pr.Out.Header.Del("Authorization")
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			a.logger.WarnContext(r.Context(), "gosolid: dev proxy", "path", r.URL.Path, "err", err)
 			http.Error(w, "gosolid[GS809]: dev server unreachable", http.StatusBadGateway)
 		},
 	}
-	if !isLoopbackHost(d.target.Hostname()) {
-		a.logger.Warn("gosolid: dev proxy host is not loopback; the dev server can read local files", "url", d.target.String())
-	}
+}
+
+// serveProxy forwards r to the Vite dev server.
+func (d *devServer) serveProxy(w http.ResponseWriter, r *http.Request) {
+	d.proxy.ServeHTTP(w, r)
 }
 
 func isLoopbackHost(host string) bool {

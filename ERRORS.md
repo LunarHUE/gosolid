@@ -407,6 +407,18 @@ Cause: A middleware returned an error that isn't `gosolid.Redirect` or `gosolid.
 Fix: Return `gosolid.Redirect(...)` or `gosolid.Status(...)` to control the response, or fix the error the middleware wraps.
 Source: go/gosolid/capability.go
 
+## GS818 dev mode not compiled in
+Cause: `WithDevProxy` got a URL, but the binary was built without `-tags gosolid_dev`, so it has no dev proxy.
+Fix: Run the app through `vite` with the `gosolid()` plugin's `go` option, which builds with the tag, or build it yourself with `go build -tags gosolid_dev`. In production, leave `GOSOLID_DEV` unset.
+Source: go/gosolid/devoff.go
+Related: GS808
+
+## GS819 dev proxy host not loopback
+Cause: `WithDevProxy` got a URL whose host isn't `localhost`, `127.0.0.1` or `[::1]`. The Vite dev server reads local files through `/@fs/`, so it must not be reached over the network.
+Fix: Point `GOSOLID_DEV` at the dev server on a loopback address. To work on another machine, forward a local port to it.
+Source: go/gosolid/devproxy.go
+Related: GS808
+
 ## GS901 bad path
 Cause: A request path is unsafe: empty, scheme-relative, with `..`, a control character or a backslash. `errors.Is(err, gosolid.ErrBadPath)`.
 Fix: Nothing on the server. Clients get a 400. Check links that build paths by hand.

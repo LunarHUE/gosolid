@@ -561,7 +561,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.dev != nil && a.dev.proxies(r) {
-		a.dev.proxy.ServeHTTP(w, r)
+		a.dev.serveProxy(w, r)
 		return
 	}
 	if a.buildID != "" {
