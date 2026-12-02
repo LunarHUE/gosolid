@@ -17,6 +17,7 @@ import {
   goServerProxy,
   installDevEndpoints,
   keepsRevision,
+  requestedRoutes,
   browserLogHandler,
   installDevConsole,
   installDevStyles,
@@ -46,6 +47,7 @@ function write(dir: string, file: string, content: string): string {
 }
 
 const page = (role: string): string => `export const route = { meta: { auth: { role: ${JSON.stringify(role)} } } };\nexport default () => null;\n`;
+const mark = (name: string): string => `export default () => ${JSON.stringify(name)};\n`;
 const entry = (text: string): string => `Object.assign(globalThis, { render: () => ${JSON.stringify(text)} });\n`;
 
 // The assets the dev server bundle hands createServerEntry.
@@ -183,6 +185,74 @@ describe("dev endpoints", () => {
     expect((await devBundleAssets(app)).css).toEqual([]);
   });
 
+  it("bundles only the routes ?route= names, with their layouts, error modules and the not-found route", async () => {
+    const app = await start({
+      "src/entry-server.ts": styledEntry,
+      "src/root.css": "html { color: red; }\n",
+      "src/app.ts": `export default "";\n`,
+      "src/routes/layout.ts": mark("ROOT_LAYOUT"),
+      "src/routes/error.ts": mark("ROOT_ERROR"),
+      "src/routes/not-found.ts": mark("NOT_FOUND_PAGE"),
+      "src/routes/a/layout.ts": mark("A_LAYOUT"),
+      "src/routes/a/error.ts": mark("A_ERROR"),
+      "src/routes/a/page.ts": `import "./a.css";\n${mark("A_PAGE")}`,
+      "src/routes/a/a.css": ".a { color: red; }\n",
+      "src/routes/b/page.ts": `import "./b.css";\n${mark("B_PAGE")}`,
+      "src/routes/b/b.css": ".b { color: red; }\n",
+    });
+    const bundle = async (query: string): Promise<{ code: string; routes: string[]; css: string[] }> => {
+      const res = await fetch(app.url(`/__gosolid/ssr.js${query}`));
+      const code = await res.text();
+      if (res.status !== 200) throw new Error(code);
+      const scope: { routes?: { id: string }[]; assets?: { routes: Record<string, unknown> } } = {};
+      runInNewContext(code, scope);
+      return { code, routes: (scope.routes ?? []).map((route) => route.id), css: Object.keys(scope.assets?.routes ?? {}) };
+    };
+
+    const a = await bundle("?route=%2Fa");
+    expect(a.routes).toEqual(["/a", "not-found"]);
+    for (const name of ["ROOT_LAYOUT", "ROOT_ERROR", "NOT_FOUND_PAGE", "A_LAYOUT", "A_ERROR", "A_PAGE"]) expect(a.code).toContain(name);
+    expect(a.code).not.toContain("B_PAGE");
+    expect(a.css).toEqual(["/a"]);
+
+    // A path no route matches builds the not-found route alone, and so does an id no route has.
+    for (const query of ["?route=not-found", "?route=%2Fgone"]) {
+      const missing = await bundle(query);
+      expect(missing.routes).toEqual(["not-found"]);
+      expect(missing.code).toContain("NOT_FOUND_PAGE");
+      expect(missing.code).not.toContain("A_PAGE");
+      expect(missing.code).not.toContain("B_PAGE");
+    }
+
+    // Several views ask for several routes; no ?route= still bundles every route.
+    expect((await bundle("?route=%2Fb&route=%2Fa")).routes).toEqual(["/a", "/b", "not-found"]);
+    const full = await bundle("");
+    expect(full.routes).toEqual(["/a", "/b", "not-found"]);
+    expect(full.css).toEqual(["/a", "/b"]);
+  });
+
+  it("makes a new revision for a stylesheet a per-route bundle inlines", async () => {
+    const app = await start({
+      "src/entry-server.ts": `import { routes } from "virtual:gosolid/routes";\nglobalThis.routes = routes;\n`,
+      "src/routes/a/page.ts": `import text from "./inline.css?inline";\nexport default () => text;\n`,
+      "src/routes/a/inline.css": ".a { color: red; }\n",
+      "src/routes/b/page.ts": `import "./linked.css";\nexport default () => null;\n`,
+      "src/routes/b/linked.css": ".b { color: red; }\n",
+    });
+    // Built for /b, then /a: the second build doesn't forget what the first inlined, nor the other way round.
+    await (await fetch(app.url("/__gosolid/ssr.js?route=%2Fb"))).text();
+    const first = await fetch(app.url("/__gosolid/ssr.js?route=%2Fa"));
+    expect(await first.text()).toContain("color:red");
+    await (await fetch(app.url("/__gosolid/ssr.js?route=%2Fb"))).text();
+    const rev = first.headers.get("x-gosolid-ssr-rev");
+    app.server.watcher.emit("change", write(app.dir, "src/routes/b/linked.css", ".b { color: blue; }\n"));
+    expect((await fetch(app.url("/__gosolid/routes.json"))).headers.get("x-gosolid-ssr-rev")).toBe(rev);
+    app.server.watcher.emit("change", write(app.dir, "src/routes/a/inline.css", ".a { color: green; }\n"));
+    const next = await fetch(app.url("/__gosolid/ssr.js?route=%2Fa"));
+    expect(next.headers.get("x-gosolid-ssr-rev")).not.toBe(rev);
+    expect(await next.text()).toContain("color:green");
+  });
+
   it("fails routes.json when a route statically imports a *.client module", async () => {
     const app = await start({
       "src/routes/widget.client.ts": `export default () => window.location.href;\n`,
@@ -274,12 +344,14 @@ describe("dev endpoints", () => {
     expect(await next.text()).toContain("color:green");
   });
 
-  it("builds ssr.js with each new routes.json, and ahead of the first request, with prebuild", async () => {
+  // Endpoints over a mock manifest and bundler, on a listening server.
+  const mockEndpoints = async (
+    bundle: (routes?: readonly string[]) => Promise<string>,
+  ): Promise<{ endpoints: DevEndpoints; manifest: ReturnType<typeof vi.fn<() => Promise<RouteManifest>>>; url: (path: string) => string }> => {
     const dir = mkdtempSync(join(tmpdir(), "gosolid-dev-"));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
     write(dir, "src/entry-server.ts", entry("first"));
     const manifest = vi.fn<() => Promise<RouteManifest>>(() => Promise.resolve({ version: 1, routes: [] }));
-    const bundle = vi.fn<() => Promise<string>>(() => Promise.resolve("ssr"));
     let installed: DevEndpoints | undefined;
     const plugin: Plugin = {
       name: "endpoints",
@@ -289,32 +361,69 @@ describe("dev endpoints", () => {
     };
     const server = await createServer({ root: dir, configFile: false, logLevel: "silent", plugins: [plugin], server: { middlewareMode: true, ws: false } });
     cleanup.push(() => server.close());
-    const endpoints = installed;
-    if (endpoints === undefined) throw new Error("the plugin didn't run");
-    endpoints.warm();
-    endpoints.warm();
-    expect(manifest).toHaveBeenCalledTimes(1);
-    expect(bundle).toHaveBeenCalledTimes(1);
-
-    // A failed early build is not kept: the next request tries again.
-    endpoints.invalidate();
-    bundle.mockRejectedValueOnce(new Error("syntax error"));
-    endpoints.warm();
-    expect(bundle).toHaveBeenCalledTimes(2);
-    await new Promise((done) => setTimeout(done, 0));
-
+    if (installed === undefined) throw new Error("the plugin didn't run");
     const http: Server = createHttpServer(server.middlewares);
     await new Promise<void>((done) => http.listen(0, "127.0.0.1", done));
     cleanup.push(() => new Promise<void>((done) => http.close(() => done())));
     const address = http.address();
     if (address === null || typeof address === "string") throw new Error("the test server has no port");
-    const url = (path: string): string => `http://127.0.0.1:${address.port}${path}`;
+    return { endpoints: installed, manifest, url: (path) => `http://127.0.0.1:${address.port}${path}` };
+  };
+
+  it("builds routes.json ahead of the first request with prebuild, and ssr.js only once asked", async () => {
+    const bundle = vi.fn<(routes?: readonly string[]) => Promise<string>>(() => Promise.resolve("ssr"));
+    const { endpoints, manifest, url } = await mockEndpoints(bundle);
+    endpoints.warm();
+    endpoints.warm();
+    expect(manifest).toHaveBeenCalledTimes(1);
+
+    // A failed early build is not kept: the next request tries again.
+    endpoints.invalidate();
+    manifest.mockRejectedValueOnce(new Error("syntax error"));
+    endpoints.warm();
+    expect(manifest).toHaveBeenCalledTimes(2);
+    await new Promise((done) => setTimeout(done, 0));
+    expect((await fetch(url("/__gosolid/routes.json"))).status).toBe(200);
+    expect(manifest).toHaveBeenCalledTimes(3);
+
+    // Neither warm nor a new routes.json builds ssr.js: only Go's request says which routes it needs.
     endpoints.invalidate();
     expect((await fetch(url("/__gosolid/routes.json"))).status).toBe(200);
-    // routes.json started ssr.js too, so fetching it builds nothing new.
+    expect(bundle).not.toHaveBeenCalled();
+    expect(await (await fetch(url("/__gosolid/ssr.js?route=%2Fa"))).text()).toBe("ssr");
+    expect(bundle).toHaveBeenCalledWith(["/a"]);
+  });
+
+  it("builds each set of routes once per revision, sharing a build in progress", async () => {
+    const pending: (() => void)[] = [];
+    const bundle = vi.fn<(routes?: readonly string[]) => Promise<string>>(
+      (routes) =>
+        new Promise((done) => {
+          pending.push(() => done(`ssr:${JSON.stringify(routes ?? null)}`));
+        }),
+    );
+    const { endpoints, url } = await mockEndpoints(bundle);
+    const text = async (path: string): Promise<string> => (await fetch(url(path))).text();
+
+    // Two requests for the same routes, in any order, share one build; other routes build on their own.
+    const same = [text("/__gosolid/ssr.js?route=%2Fb&route=%2Fa"), text("/__gosolid/ssr.js?route=%2Fa&route=%2Fb&route=%2Fa")];
+    const other = text("/__gosolid/ssr.js?route=not-found");
+    const all = text("/__gosolid/ssr.js");
+    await vi.waitFor(() => expect(bundle).toHaveBeenCalledTimes(3));
+    for (const done of pending.splice(0)) done();
+    expect(await Promise.all(same)).toEqual(['ssr:["/a","/b"]', 'ssr:["/a","/b"]']);
+    expect(await other).toBe('ssr:["not-found"]');
+    expect(await all).toBe("ssr:null");
+    expect(bundle.mock.calls).toEqual([[["/a", "/b"]], [["not-found"]], [undefined]]);
+
+    // Cached until the revision changes.
+    expect(await text("/__gosolid/ssr.js?route=%2Fa&route=%2Fb")).toBe('ssr:["/a","/b"]');
     expect(bundle).toHaveBeenCalledTimes(3);
-    expect(await (await fetch(url("/__gosolid/ssr.js"))).text()).toBe("ssr");
-    expect(bundle).toHaveBeenCalledTimes(3);
+    endpoints.invalidate();
+    const again = text("/__gosolid/ssr.js?route=%2Fa&route=%2Fb");
+    await vi.waitFor(() => expect(bundle).toHaveBeenCalledTimes(4));
+    for (const done of pending.splice(0)) done();
+    expect(await again).toBe('ssr:["/a","/b"]');
   });
 
   it("broadcasts gosolid:source-changed when a source file changes", async () => {
@@ -379,6 +488,15 @@ describe("dev endpoints", () => {
     const toVite = ["/@vite/client", "/@fs/x.ts", "/@id/__x00__v", "/src/a.tsx", "/node_modules/.vite/deps/x.js", "/_client/client.js", "/__gosolid/ssr.js"];
     expect(toGo.filter((path) => !go.test(path))).toEqual([]);
     expect(toVite.filter((path) => go.test(path))).toEqual([]);
+  });
+});
+
+describe("requestedRoutes", () => {
+  it("reads every route parameter, sorted and each once", () => {
+    expect(requestedRoutes("/__gosolid/ssr.js")).toBeUndefined();
+    expect(requestedRoutes("/__gosolid/ssr.js?x=1")).toBeUndefined();
+    expect(requestedRoutes("/__gosolid/ssr.js?route=not-found")).toEqual(["not-found"]);
+    expect(requestedRoutes("/__gosolid/ssr.js?route=%2Fmachines%2F%5Bid%5D&route=%2F&route=%2F")).toEqual(["/", "/machines/[id]"]);
   });
 });
 

@@ -47,14 +47,15 @@ export interface DevEndpointsOptions {
   readonly ignore: readonly string[];
   /** Builds routes.json from the current routes. */
   readonly manifest: () => Promise<RouteManifest>;
-  /** Bundles ssr.js from the current sources. */
-  readonly bundle: () => Promise<string>;
   /**
-   * Builds ssr.js alongside each new routes.json, and lets `warm` build both
-   * ahead of the first request. Set it when a Go server will ask for them.
+   * Bundles ssr.js from the current sources: with `routes`, a sorted list of
+   * route ids, only those routes and the not-found route, otherwise every
+   * route.
    */
+  readonly bundle: (routes?: readonly string[]) => Promise<string>;
+  /** Lets `warm` build routes.json ahead of the first request. Set it when a Go server will ask for it. */
   readonly prebuild?: boolean;
-  /** Whether the last ssr.js holds the text of the stylesheet `file`, an absolute path. */
+  /** Whether an ssr.js the dev server built holds the text of the stylesheet `file`, an absolute path. */
   readonly inlined?: (file: string) => boolean;
 }
 
@@ -65,9 +66,10 @@ export interface DevEndpoints {
   /** Starts a new revision, so the next request builds routes.json and ssr.js again. */
   readonly invalidate: () => void;
   /**
-   * With `prebuild`, starts building routes.json and ssr.js for the current
-   * revision, so Go's first request doesn't wait for both. A failed build
-   * isn't kept, so the request that follows tries again.
+   * With `prebuild`, starts building routes.json for the current revision,
+   * so Go's first request doesn't wait for it. ssr.js isn't built ahead,
+   * since only Go's request says which routes it needs. A failed build isn't
+   * kept, so the request that follows tries again.
    */
   readonly warm: () => void;
 }
@@ -105,6 +107,21 @@ const inside = (dir: string, file: string): boolean => {
 
 const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/**
+ * The route ids a `/__gosolid/ssr.js` request names in `route` query
+ * parameters, sorted and each once, or undefined when it names none and
+ * wants every route.
+ */
+export function requestedRoutes(url: string): readonly string[] | undefined {
+  const query = url.indexOf("?");
+  if (query === -1) return undefined;
+  const ids = new URLSearchParams(url.slice(query + 1)).getAll("route");
+  if (ids.length === 0) return undefined;
+  const unique = [...new Set(ids)];
+  unique.sort();
+  return unique;
+}
+
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -117,7 +134,9 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
  *
  * - `GET /__gosolid/routes.json`: the live route table.
  * - `GET /__gosolid/ssr.js`: the server bundle, built on request and kept
- *   until a file changes.
+ *   until a file changes. With `?route=<id>`, repeated for each route a
+ *   render shows, it bundles only those routes and the not-found route,
+ *   each set of routes built once per revision.
  * - `POST /__gosolid/server-ready`: sends browsers the
  *   `gosolid:server-restarted` HMR event and answers 204.
  *
@@ -139,6 +158,8 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
 
   const invalidate = (): void => {
     count += 1;
+    // Every entry is for an older revision now.
+    cache.clear();
   };
   const changed =
     (event: "add" | "change" | "unlink") =>
@@ -171,7 +192,6 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
     if (options.prebuild !== true) return;
     const at = rev();
     prebuild("routes", at, routes);
-    if (hasEntry()) prebuild("ssr", at, options.bundle);
   };
 
   const serve = async (req: IncomingMessage, res: ServerResponse, key: string, type: string, make: () => Promise<string>): Promise<void> => {
@@ -204,20 +224,19 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
     switch (path) {
       case "/__gosolid/routes.json":
         if (!read) break;
-        // Go asks for ssr.js once it sees a new revision, so build both at once.
-        if (options.prebuild === true && req.method === "GET" && req.headers["if-none-match"] !== `"${rev()}"` && hasEntry()) {
-          prebuild("ssr", rev(), options.bundle);
-        }
         await serve(req, res, "routes", "application/json; charset=utf-8", routes);
         return true;
-      case "/__gosolid/ssr.js":
+      case "/__gosolid/ssr.js": {
         if (!read) break;
         if (!hasEntry()) {
           sendJson(res, 404, { error: `gosolid[GS406]: there is no server entry at ${options.ssrEntry}. Create it, or set ssrEntry in gosolid().` });
           return true;
         }
-        await serve(req, res, "ssr", "text/javascript; charset=utf-8", options.bundle);
+        const ids = requestedRoutes(req.url ?? "");
+        const key = ids === undefined ? "ssr" : `ssr:${JSON.stringify(ids)}`;
+        await serve(req, res, key, "text/javascript; charset=utf-8", () => options.bundle(ids));
         return true;
+      }
       case "/__gosolid/server-ready":
         if (req.method !== "POST") break;
         server.ws.send({ type: "custom", event: SERVER_RESTARTED_EVENT, data: { timestamp: Date.now() } });
