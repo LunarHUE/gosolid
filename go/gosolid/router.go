@@ -220,18 +220,6 @@ func (mx *Matcher) MatchQuery(rawPath string, query url.Values) (RouteMatch, boo
 	return rm, true, nil
 }
 
-// routeCount returns how many routes mx has, the not-found route included.
-func (mx *Matcher) routeCount() int {
-	if mx == nil {
-		return 0
-	}
-	n := len(mx.routes)
-	if mx.notFound != nil {
-		n++
-	}
-	return n
-}
-
 // NotFound returns the route with ID [NotFoundRouteID], if the manifest has
 // one, with its meta merged and data resolved. It has no params, and its
 // {"$search": name} inputs bind to "".

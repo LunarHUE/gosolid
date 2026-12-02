@@ -63,6 +63,7 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	status := http.StatusOK
 	loader := LoaderFunc(a.Call)
 	var contexts []map[string]any
+	var routeIDs []string
 	route := ""
 	if mx := a.matcher(); mx != nil {
 		matches, err := MatchViews(mx, views)
@@ -109,10 +110,22 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		loader = a.scopedLoader(matches)
+		routeIDs = renderRouteIDs(matches)
 	}
 
-	rt, release := a.acquireRuntime()
+	rt, release, err := a.renderRuntime(ctx, t, routeIDs)
 	defer release()
+	if err != nil {
+		// Only dev mode builds a runtime here. A client that hung up gets nothing.
+		if ctx.Err() != nil {
+			return
+		}
+		t.fail(err)
+		a.logger.WarnContext(ctx, "gosolid: dev reload failed", "url", r.URL.RequestURI(), "err", err)
+		headers.apply(w.Header())
+		a.writeDevRenderError(w, r, route, err)
+		return
+	}
 	if rt == nil {
 		http.Error(w, "gosolid[GS813]: no runtime configured", http.StatusServiceUnavailable)
 		return
@@ -317,28 +330,4 @@ func (a *App) acquireRuntime() (rt Runtime, release func()) {
 		// new one.
 		s.mu.RUnlock()
 	}
-}
-
-// swapRuntime makes rt, which the App built, the active Runtime and
-// retires the old one once its renders finish. After Close it closes rt
-// instead.
-func (a *App) swapRuntime(rt Runtime) {
-	a.swapMu.Lock()
-	if a.closed {
-		a.swapMu.Unlock()
-		if err := rt.Close(); err != nil {
-			a.logger.Warn("gosolid: closing runtime built after Close", "err", err)
-		}
-		return
-	}
-	old := a.rt.Swap(&runtimeSlot{rt: rt, owned: true})
-	a.swapMu.Unlock()
-	if old == nil || old.rt == nil {
-		return
-	}
-	go func() {
-		if err := old.retire(); err != nil {
-			a.logger.Warn("gosolid: closing replaced runtime", "err", err)
-		}
-	}()
 }

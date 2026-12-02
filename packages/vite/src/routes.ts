@@ -48,6 +48,17 @@ export interface ScannedRoutes {
   readonly routes: readonly ScannedRoute[];
 }
 
+/**
+ * The routes `ids` names, plus the not-found route, in scan order: what a
+ * dev server bundle for those routes needs. A route's layouts and error
+ * modules come with it. Ids that no route has are skipped. Undefined `ids`
+ * keeps every route.
+ */
+export function scopeRoutes(scanned: ScannedRoutes, ids: readonly string[] | undefined): ScannedRoutes {
+  if (ids === undefined) return scanned;
+  return { routes: scanned.routes.filter((route) => route.id === NOT_FOUND_ROUTE_ID || ids.includes(route.id)) };
+}
+
 /** Where the scanner looks. */
 export interface ScanRoutesOptions {
   /** The app root that `routesDir` and every module path are relative to. Defaults to the working directory. */

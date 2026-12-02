@@ -15,6 +15,13 @@ vi.mock("./typegen.js", async (importOriginal) => {
   return { ...actual, writeRouteTypes: vi.fn<typeof actual.writeRouteTypes>(actual.writeRouteTypes) };
 });
 
+// The route ids a bundle whose entry sets globalThis.ids lists.
+const bundledIds = (code: string): unknown => {
+  const scope: { ids?: string[] } = {};
+  runInNewContext(code, scope);
+  return scope.ids;
+};
+
 describe("resolveBuildOptions", () => {
   it("fills in defaults", () => {
     expect(resolveBuildOptions()).toEqual({ outDir: "dist", ssrEntry: "src/entry-server.tsx", clientEntry: "src/entry-client.tsx" });
@@ -200,6 +207,21 @@ describe("vite build", () => {
     const ssr = await createSsrBundler(config).bundle();
     expect(ssr).toContain("unminifiedLocalName");
     renders(ssr);
+  });
+
+  it("bundles the dev ssr.js for the routes it is asked for, one build at a time", async () => {
+    const dir = app({
+      ...files,
+      "src/entry-server.ts": `import { routes } from "virtual:gosolid/routes";\n(globalThis as unknown as { ids: string[] }).ids = routes.map((route) => route.id);\n`,
+    });
+    const plugin = gosolid({ ssrEntry: "src/entry-server.ts", clientEntry: "src/entry-client.ts" });
+    const config = await resolveConfig({ root: dir, configFile: false, logLevel: "silent", plugins: [plugin] }, "serve");
+    const bundler = createSsrBundler(config);
+    // Started together, each build still gets its own routes.
+    const [about, home, all] = await Promise.all([bundler.bundle(["/about"]), bundler.bundle(["/"]), bundler.bundle()]);
+    expect(bundledIds(about)).toEqual(["/about"]);
+    expect(bundledIds(home)).toEqual(["/"]);
+    expect(bundledIds(all)).toEqual(["/", "/about"]);
   });
 
   it("lists routes in scan order however long each module takes to load", async () => {

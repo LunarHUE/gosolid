@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { routesFromFiles, scanRoutes, type ScannedRoute } from "./routes.js";
+import { routesFromFiles, scanRoutes, scopeRoutes, type ScannedRoute } from "./routes.js";
 
 const scan = (...files: string[]) => routesFromFiles(files, "src/routes").routes;
 const byId = (routes: readonly ScannedRoute[], id: string) => routes.find((route) => route.id === id);
@@ -139,6 +139,24 @@ describe("routesFromFiles", () => {
   it("writes module paths with / whatever the routesDir separator", () => {
     expect(routesFromFiles(["page.tsx"], "src\\routes\\").routes[0]?.module).toBe("src/routes/page.tsx");
     expect(routesFromFiles(["page.tsx"], ".").routes[0]?.module).toBe("page.tsx");
+  });
+});
+
+describe("scopeRoutes", () => {
+  const all = routesFromFiles(["layout.tsx", "page.tsx", "a/layout.tsx", "a/error.tsx", "a/page.tsx", "b/page.tsx", "not-found.tsx"], "src/routes");
+
+  it("keeps the named routes, with their layouts and error modules, and the not-found route", () => {
+    const scoped = scopeRoutes(all, ["/a"]);
+    expect(scoped.routes.map((route) => route.id)).toEqual(["/a", "not-found"]);
+    expect(scoped.routes[0]).toBe(all.routes.find((route) => route.id === "/a"));
+    expect(scoped.routes[0]?.layouts).toEqual(["src/routes/layout.tsx", "src/routes/a/layout.tsx"]);
+    expect(scoped.routes[0]?.errors).toEqual(["src/routes/a/error.tsx"]);
+  });
+
+  it("keeps only the not-found route for ids no route has, and every route without ids", () => {
+    expect(scopeRoutes(all, ["/gone"]).routes.map((route) => route.id)).toEqual(["not-found"]);
+    expect(scopeRoutes(all, []).routes.map((route) => route.id)).toEqual(["not-found"]);
+    expect(scopeRoutes(all, undefined)).toBe(all);
   });
 });
 

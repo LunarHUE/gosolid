@@ -413,6 +413,7 @@ func TestDevHandlerSources(t *testing.T) {
 	l.Info("listening", "addr", "http://127.0.0.1:8080", "build", "dev")
 	l.Error("boom")
 	l.Info(gosolid.SSRReadyMessage, "routes", 6, "ms", 99.2)
+	l.Info(gosolid.SSRReadyMessage, "route", "/machines/[id]", "routes", 1, "ms", 41.0)
 	l.Info("js console", "message", "hello world", "source", "ssr")
 	l.With("source", "ssr").Warn("js console", "message", "deprecated prop used")
 	l.Info("loader failed", "source", "ssr", "key", "summary")
@@ -420,6 +421,7 @@ func TestDevHandlerSources(t *testing.T) {
 		"  go    INFO  listening  addr=http://127.0.0.1:8080 build=dev",
 		"  go    ERROR boom",
 		"  ssr   ✓ ready 6 routes in 99ms",
+		"  ssr   ✓ ready /machines/[id] in 41ms",
 		"  ssr   LOG   hello world",
 		"  ssr   WARN  deprecated prop used",
 		"  ssr   LOG   loader failed  key=summary",
