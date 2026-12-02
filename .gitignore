@@ -24,6 +24,9 @@ packages/create-solidgo/templates/**/dist/client/*
 !packages/create-solidgo/templates/**/dist/client/.gitkeep
 coverage
 *.tsbuildinfo
+# Copied from the repo root by the router build, to ship in the package.
+packages/router/skills/
+packages/router/ERRORS.md
 .worktrees
 .release
 .solidgo

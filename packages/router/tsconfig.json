@@ -9,5 +9,5 @@
     "jsxImportSource": "@solidjs/web",
     "customConditions": ["@lunarhue/source"]
   },
-  "include": ["src"]
+  "include": ["src", "scripts"]
 }
