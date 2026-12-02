@@ -1,15 +1,16 @@
-import { cap, defineData, param } from "@lunarhue/solidgo";
+import { cap, defineRoute, param } from "@lunarhue/solidgo";
 import { Loading, Show } from "solid-js";
 import type { PageProps } from "./$types";
 
-export const data = defineData({
-  machine: cap("machine.get", { id: param("id") }),
-  // Takes most of a second, so the page streams without waiting for it.
-  metrics: cap("machine.metrics", { id: param("id") }),
-});
-
-export const head = (props: PageProps) => ({
-  title: props.data.machine.data()?.hostname ?? "Machine",
+export const route = defineRoute({
+  data: {
+    machine: cap("machine.get", { id: param("id") }),
+    // Takes most of a second, so the page streams without waiting for it.
+    metrics: cap("machine.metrics", { id: param("id") }),
+  },
+  head: ({ data }) => ({
+    title: data.machine.data()?.hostname ?? "Machine",
+  }),
 });
 
 export default function MachinePage(props: PageProps) {

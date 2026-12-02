@@ -1,11 +1,13 @@
+import { defineRoute } from "@lunarhue/solidgo";
 import * as v from "valibot";
 import type { PageProps } from "./$types";
 
-export const search = v.object({
-  next: v.optional(v.string(), "/machines"),
+export const route = defineRoute({
+  search: v.object({
+    next: v.optional(v.string(), "/machines"),
+  }),
+  head: { title: "Sign in" },
 });
-
-export const head = () => ({ title: "Sign in" });
 
 // A plain form post: Go's /auth/login sets the session cookie and redirects
 // to next with a full page load.

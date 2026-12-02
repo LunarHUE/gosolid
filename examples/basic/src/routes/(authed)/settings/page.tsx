@@ -1,7 +1,10 @@
+import { defineRoute } from "@lunarhue/solidgo";
 import { useView } from "@lunarhue/solidgo/router";
 import { createSignal, onCleanup } from "solid-js";
 
-export const head = () => ({ title: "Settings" });
+export const route = defineRoute({
+  head: { title: "Settings" },
+});
 
 export default function SettingsPage() {
   const [saved, setSaved] = createSignal("ada@example.com");

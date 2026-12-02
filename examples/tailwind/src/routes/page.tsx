@@ -1,13 +1,14 @@
-import { cap, defineData } from "@lunarhue/solidgo";
+import { cap, defineRoute } from "@lunarhue/solidgo";
 import { Link } from "@lunarhue/solidgo/router";
 import { For } from "solid-js";
 import type { PageProps } from "./$types";
 
-export const data = defineData({
-  summary: cap("item.summary", {}),
+export const route = defineRoute({
+  data: {
+    summary: cap("item.summary", {}),
+  },
+  head: { title: "Overview" },
 });
-
-export const head = () => ({ title: "Overview" });
 
 export default function HomePage(props: PageProps) {
   const cards = () => {

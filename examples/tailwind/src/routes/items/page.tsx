@@ -1,5 +1,4 @@
-// `search` is this module's schema export below, so the data helper goes by another name.
-import { cap, defineData, search as query } from "@lunarhue/solidgo";
+import { cap, defineRoute, query } from "@lunarhue/solidgo";
 import { Link, useNavigate } from "@lunarhue/solidgo/router";
 import { For, Show } from "solid-js";
 import * as v from "valibot";
@@ -7,20 +6,20 @@ import { LocalTime } from "../../components/local-time";
 import { StatusBadge } from "../../components/status-badge";
 import type { PageProps } from "./$types";
 
-// Go filters: ?q= and ?status= go to item.list as its input, and a change to
-// either loads the list again.
-export const data = defineData({
-  items: cap("item.list", { q: query("q"), status: query("status") }),
-});
-
 const statuses = ["all", "active", "paused", "archived"] as const;
 
-export const search = v.object({
-  q: v.optional(v.string(), ""),
-  status: v.optional(v.picklist(statuses), "all"),
+export const route = defineRoute({
+  search: v.object({
+    q: v.optional(v.string(), ""),
+    status: v.optional(v.picklist(statuses), "all"),
+  }),
+  // Go filters: ?q= and ?status= go to item.list as its input, and a change to
+  // either loads the list again.
+  data: {
+    items: cap("item.list", { q: query("q"), status: query("status") }),
+  },
+  head: { title: "Projects" },
 });
-
-export const head = () => ({ title: "Projects" });
 
 export default function ItemsPage(props: PageProps) {
   const navigate = useNavigate();

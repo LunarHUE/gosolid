@@ -44,9 +44,9 @@ export default function App() {
   );
 }
 
-// The module's `meta` export, which the route table doesn't type.
+// The module's `route.meta`, which the route table doesn't type.
 // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-const metaOf = (module: unknown): PeekMeta | undefined => (module as { readonly meta?: { readonly peek?: PeekMeta } }).meta?.peek;
+const metaOf = (module: unknown): PeekMeta | undefined => (module as { readonly route?: { readonly meta?: { readonly peek?: PeekMeta } } }).route?.meta?.peek;
 
 // The peek meta of the route `path` shows. The entries load the modules of
 // peeks in the URL up front, so this is in hand while rendering; a peek

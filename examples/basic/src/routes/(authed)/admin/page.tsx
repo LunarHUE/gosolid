@@ -1,15 +1,15 @@
-import { cap, defineData, defineMeta } from "@lunarhue/solidgo";
+import { cap, defineRoute } from "@lunarhue/solidgo";
 import type { PageProps } from "./$types";
 
-// Overrides the group's rule: only admins get past Go's auth middleware.
-// Anyone else gets 403.
-export const meta = defineMeta({ auth: { session: "admin" } });
-
-export const data = defineData({
-  stats: cap("admin.stats", {}),
+export const route = defineRoute({
+  // Overrides the group's rule: only admins get past Go's auth middleware.
+  // Anyone else gets 403.
+  meta: { auth: { session: "admin" } },
+  data: {
+    stats: cap("admin.stats", {}),
+  },
+  head: { title: "Admin" },
 });
-
-export const head = () => ({ title: "Admin" });
 
 export default function AdminPage(props: PageProps) {
   return (
