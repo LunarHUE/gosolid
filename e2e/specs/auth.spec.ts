@@ -27,11 +27,9 @@ test("an SPA navigation without a session follows the redirect frame", async ({ 
   await expect(page).toHaveURL(/\/login\?next=%2Fmachines$/);
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   expect(await hasMark(page)).toBe(true);
-  // What the router read: the route matched, then middleware sent a redirect frame.
-  expect(await ndjson(page, "/machines")).toEqual([
-    expect.objectContaining({ type: "match", route: "/machines" }),
-    { type: "redirect", location: "/login?next=%2Fmachines" },
-  ]);
+  // What the router read: middleware's redirect frame alone, with nothing
+  // that names the route it denied.
+  expect(await ndjson(page, "/machines")).toEqual([{ type: "redirect", location: "/login?next=%2Fmachines" }]);
 });
 
 test("a cold load of a forbidden route gets 403", async ({ context, baseURL, request }) => {
@@ -63,8 +61,5 @@ test("an SPA navigation to a forbidden route gets a 403 status frame", async ({ 
   await page.getByRole("link", { name: "Machines", exact: true }).click();
   await expect(page.locator("ul.machines li")).toHaveCount(40);
   await expect(page.getByRole("alert")).toHaveCount(0);
-  expect(await ndjson(page, "/admin")).toEqual([
-    expect.objectContaining({ type: "match", route: "/admin" }),
-    { type: "status", status: 403 },
-  ]);
+  expect(await ndjson(page, "/admin")).toEqual([{ type: "status", status: 403 }]);
 });
