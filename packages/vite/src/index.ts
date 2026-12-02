@@ -12,6 +12,7 @@ import {
   loadRouteManifest,
   resolveBuildOptions,
   ROUTES_FILE,
+  ssrMinify,
   type AppEntries,
   type BuildOptions,
   type ResolvedBuildOptions,
@@ -217,7 +218,7 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
       entries = { client: pick(build.clientEntry, ENTRY_CLIENT_ID), ssr: pick(build.ssrEntry, ENTRY_SERVER_ID) };
       const app = entries.client !== undefined || entries.ssr !== undefined;
       return {
-        environments: environmentsConfig(build, entries),
+        environments: environmentsConfig(build, entries, ssrMinify(config, env.command, devBundle)),
         // Building the app, not one environment, is what makes `vite build` write ssr.js too.
         ...(entries.ssr === undefined ? {} : { builder: { buildApp } }),
         // Go serves the client build at /_client/.
