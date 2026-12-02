@@ -282,6 +282,13 @@ func (c *renderControl) watch(loader LoaderFunc) LoaderFunc {
 	}
 }
 
+// SetWriteDeadline sets the write deadline on the underlying connection, so
+// a runtime can bound each write to a slow client. It returns an error
+// matching http.ErrNotSupported when the writer has no deadlines.
+func (rw *renderWriter) SetWriteDeadline(t time.Time) error {
+	return http.NewResponseController(rw.w).SetWriteDeadline(t)
+}
+
 // Unwrap lets http.ResponseController reach the underlying writer.
 func (rw *renderWriter) Unwrap() http.ResponseWriter { return rw.w }
 

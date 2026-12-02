@@ -4,8 +4,9 @@
 // Each engine runs prelude.js, then the bundle, which must define
 // globalThis.__render(request). Render calls it and runs an event loop
 // until the bundle calls __hostDone: it settles __goFetch promises as Go
-// loaders finish, fires timers, and streams every __hostWrite chunk to the
-// response, flushing after each one.
+// loaders finish and fires timers. A separate goroutine streams every
+// __hostWrite chunk to the response, flushing after each one, so a slow
+// client never holds an engine.
 //
 // The package needs cgo; package gosolid does not.
 package quickjs
@@ -220,6 +221,13 @@ func (r *Runtime) gate(ctx context.Context) func(string) bool {
 // returns [ErrPoolBusy]. The render itself, loaders included, gets
 // [Limits.RenderTimeout].
 //
+// Chunks reach out from another goroutine, and Render returns once all of
+// them are written. The engine goes back to the pool as soon as the JS is
+// done, without waiting for the client. When out supports write deadlines
+// (an [http.ResponseWriter], or a writer with a SetWriteDeadline method),
+// each write gets RenderTimeout to finish, and Render clears the deadline
+// when it is done.
+//
 // An engine goes back to the pool only after a render that succeeded, a
 // clean __hostReset, and a heap under [Limits.HeapRecycleWatermarkBytes].
 // The reset counts against RenderTimeout too.
@@ -254,11 +262,15 @@ func (r *Runtime) Render(ctx context.Context, req gosolid.RenderRequest, loader 
 	var (
 		stop    func() bool
 		fired   = make(chan struct{})
+		o       *output
 		settled bool
 	)
 	defer func() {
 		if settled {
 			return
+		}
+		if o != nil {
+			o.close()
 		}
 		if stop != nil && !stop() {
 			<-fired
@@ -273,7 +285,8 @@ func (r *Runtime) Render(ctx context.Context, req gosolid.RenderRequest, loader 
 		w.e.interrupt()
 		close(fired)
 	})
-	st := newRenderState(rctx, gate, loader, out, r.log, r.limits)
+	o = startOutput(ctx, out, r.limits.RenderTimeout)
+	st := newRenderState(rctx, gate, loader, o, r.log, r.limits)
 	err = w.render(rctx, arg, st)
 	reuse := false
 	if err == nil {
@@ -291,7 +304,13 @@ func (r *Runtime) Render(ctx context.Context, req gosolid.RenderRequest, loader 
 	} else {
 		r.discard(w)
 	}
+	// The engine is back in the pool; only this goroutine waits for the
+	// client to take the rest of the page.
+	writeErr := o.finish()
 	if err == nil && !timedOut {
+		if writeErr != nil {
+			return fmt.Errorf("quickjs: write response: %w", writeErr)
+		}
 		return nil
 	}
 	switch {

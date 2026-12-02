@@ -6,9 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
 	"time"
 
 	"github.com/lunarhue/gosolid/go/gosolid"
@@ -83,8 +81,7 @@ type renderState struct {
 	allowed func(name string) bool
 	loader  gosolid.LoaderFunc
 	log     *slog.Logger
-	out     io.Writer
-	flusher http.Flusher
+	out     *output
 
 	results  chan fetchResult
 	inflight int
@@ -103,7 +100,7 @@ type renderState struct {
 	limitErr error // ErrOutputLimit, ErrTimerLimit or ErrFetchLimit
 }
 
-func newRenderState(ctx context.Context, allowed func(string) bool, loader gosolid.LoaderFunc, out io.Writer, log *slog.Logger, limits Limits) *renderState {
+func newRenderState(ctx context.Context, allowed func(string) bool, loader gosolid.LoaderFunc, out *output, log *slog.Logger, limits Limits) *renderState {
 	lctx, cancel := context.WithCancel(ctx)
 	st := &renderState{
 		ctx:        lctx,
@@ -118,7 +115,6 @@ func newRenderState(ctx context.Context, allowed func(string) bool, loader gosol
 		maxTimers:  limits.MaxTimersPerRender,
 		maxFetches: limits.MaxFetchesPerRender,
 	}
-	st.flusher, _ = out.(http.Flusher)
 	return st
 }
 
@@ -270,12 +266,9 @@ func (w *worker) hostWrite(chunk string) (string, error) {
 		return "", w.overLimit(ErrOutputLimit)
 	}
 	st.written += int64(len(chunk))
-	if _, err := io.WriteString(st.out, chunk); err != nil {
+	if err := st.out.push(chunk); err != nil {
 		st.writeErr = err
 		return "", errors.New("response write failed")
-	}
-	if st.flusher != nil {
-		st.flusher.Flush()
 	}
 	return "", nil
 }

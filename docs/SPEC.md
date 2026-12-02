@@ -306,11 +306,12 @@ GoSolid eliminates the root cause of React2Shell-class RCEs structurally (no cli
    - **Pluggable `StreamCodec`:** V1 ships NDJSON by default (0 KB client decoder, zero Go deps, HTTP/1.1–3 compatible); framing sits behind a small internal `StreamCodec` interface so binary codecs can plug in later without changing routes, middleware, or capabilities.
 3. **QuickJS SSR Sandbox (`go/engine/quickjs`):**
    - Hard C-level caps: `JS_SetMemoryLimit` (32 MB/engine), `JS_SetMaxStackSize` (2 MB/engine, enough for 64 nested layouts), `RenderTimeout` (5 s via `JS_SetInterruptHandler`), `MaxOutputBytes` (4 MB), `MaxTimersPerRender` (256), `MaxFetchesPerRender` (256).
+   - Slow clients: `__hostWrite` queues chunks (bounded by `MaxOutputBytes`) for a writer goroutine that flushes each one under a per-write deadline (`RenderTimeout`), so an engine goes back to the pool when its JS finishes, however slowly the client reads.
    - Fail-fast backpressure: `PoolAcquireTimeout` (1 s) returns `503 Service Unavailable` (`Retry-After`) instead of queuing unbounded goroutines or starving `/healthz` and `/api/*`.
    - Route-scoped `__goFetch` gate: JS can only request capability keys already authorized by Go middleware for the matched route(s).
 4. **Cross-Request Isolation & Hydration XSS:**
    - Freeze JS intrinsics (`Object.prototype`, `Array.prototype`, etc.) in the QuickJS prelude at boot.
-   - Poison-on-error + post-reset heap watermark: any render that errors, times out, cancels, or exceeds the watermark destroys and replaces its `JSRuntime`.
+   - Poison-on-error + post-reset heap watermark: any render that errors, times out, cancels, or exceeds the watermark destroys and replaces its `JSRuntime`. A failed write to the client is the exception: it happens after the JS is done with the engine.
    - Opt-in `quickjs.Config{FreshContextPerRequest: true}` gives every render a new engine loaded from precompiled `.qjsb` bytecode and destroys it afterward (one engine boot per render, zero shared JS state).
    - Escape `<`, `>`, `&`, `\u2028`, `\u2029` in all streamed `<script>` hydration payloads.
 
