@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 // Workspace is what the root layout loads once and keeps across navigations.
@@ -30,7 +30,7 @@ type Item struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Owner   string `json:"owner"`
-	Status  string `json:"status" solidgo:"enum=active|paused|archived"`
+	Status  string `json:"status" gosolid:"enum=active|paused|archived"`
 	Summary string `json:"summary"`
 	// Updated is RFC 3339. The page formats it in the viewer's time zone.
 	Updated string `json:"updated"`
@@ -88,13 +88,13 @@ func filterItems(in ListInput) []Item {
 	return out
 }
 
-// register adds the loaders. solidgo gen reads these calls to write
+// register adds the loaders. gosolid gen reads these calls to write
 // src/capabilities.gen.ts.
-func register(app *solidgo.App, slow time.Duration) {
-	app.Handle("workspace.info", solidgo.NewLoaderNoInput(func(context.Context) (Workspace, error) {
+func register(app *gosolid.App, slow time.Duration) {
+	app.Handle("workspace.info", gosolid.NewLoaderNoInput(func(context.Context) (Workspace, error) {
 		return Workspace{Name: "Acme Platform", Plan: "Team", Region: "eu-west-1"}, nil
 	}))
-	app.Handle("item.summary", solidgo.NewLoaderNoInput(func(context.Context) (Summary, error) {
+	app.Handle("item.summary", gosolid.NewLoaderNoInput(func(context.Context) (Summary, error) {
 		s := Summary{Total: len(items)}
 		for _, it := range items {
 			switch it.Status {
@@ -108,21 +108,21 @@ func register(app *solidgo.App, slow time.Duration) {
 		}
 		return s, nil
 	}))
-	app.Handle("item.list", solidgo.NewLoader(func(_ context.Context, in ListInput) ([]Item, error) {
+	app.Handle("item.list", gosolid.NewLoader(func(_ context.Context, in ListInput) ([]Item, error) {
 		return filterItems(in), nil
 	}))
-	app.Handle("item.get", solidgo.NewLoader(func(_ context.Context, in ItemInput) (Item, error) {
+	app.Handle("item.get", gosolid.NewLoader(func(_ context.Context, in ItemInput) (Item, error) {
 		it, ok := findItem(in.ID)
 		if !ok {
-			return Item{}, solidgo.Status(http.StatusNotFound)
+			return Item{}, gosolid.Status(http.StatusNotFound)
 		}
 		return it, nil
 	}))
 	// Slow on purpose: the page's shell streams first and this follows.
-	app.Handle("item.activity", solidgo.NewLoader(func(ctx context.Context, in ItemInput) ([]Event, error) {
+	app.Handle("item.activity", gosolid.NewLoader(func(ctx context.Context, in ItemInput) ([]Event, error) {
 		it, ok := findItem(in.ID)
 		if !ok {
-			return nil, solidgo.Status(http.StatusNotFound)
+			return nil, gosolid.Status(http.StatusNotFound)
 		}
 		select {
 		case <-time.After(slow):

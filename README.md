@@ -1,4 +1,4 @@
-# SolidGo
+# GoSolid
 
 A Solid 2.0 framework where one Go binary is the whole server. Go handles
 HTTP, auth, data loading and asset serving. An embedded quickjs-ng engine
@@ -9,7 +9,7 @@ Bun process in production.
   that resolves flushes its HTML fragment and hydration data into the same
   response. The browser hydrates from that data and fetches nothing again.
 - **Go capabilities, typed in TypeScript.** You register loaders, middleware
-  and protocol adapters in Go. `solidgo gen` writes `capabilities.gen.ts`, so
+  and protocol adapters in Go. `gosolid gen` writes `capabilities.gen.ts`, so
   a route that asks for `cap("machine.get", { id })` gets Go's input and output
   types. Middleware narrows `props.context` per route group: inside
   `(authed)/`, `props.context.auth.viewer` is a non-null `Viewer`.
@@ -27,19 +27,19 @@ Bun process in production.
 Nothing is on npm or tagged yet. The Go SDK, codegen, Vite plugin, router and
 three example apps all work end to end, and CI runs them, but the API can
 still change before 0.1. Server actions and mutations wait for v2. V8-isolate
-platforms such as Cloudflare Workers are out of scope: SolidGo targets Linux
+platforms such as Cloudflare Workers are out of scope: GoSolid targets Linux
 binaries and containers.
 
 ## Quickstart
 
-`create-solidgo` writes a runnable app with one Go loader and three routes.
+`create-gosolid` writes a runnable app with one Go loader and three routes.
 Run it without a folder to pick the package manager, a single app or a
 monorepo, and add-ons such as Tailwind CSS 4.
 
 ```sh
-bun create @lunarhue/solidgo my-app   # or: npx @lunarhue/create-solidgo my-app
+bun create @lunarhue/gosolid my-app   # or: npx @lunarhue/create-gosolid my-app
 cd my-app
-go get github.com/lunarhue/solidgo/go@latest
+go get github.com/lunarhue/gosolid/go@latest
 bun install
 bun run dev
 ```
@@ -48,31 +48,31 @@ Until the first release, copy [examples/basic](examples/basic) out of a
 checkout instead. The pieces an app needs:
 
 ```sh
-go get github.com/lunarhue/solidgo/go
-bun add @lunarhue/solidgo @solidjs/web solid-js
-bun add -d @lunarhue/solidgo-vite @solidjs/vite-plugin vite
+go get github.com/lunarhue/gosolid/go
+bun add @lunarhue/gosolid @solidjs/web solid-js
+bun add -d @lunarhue/gosolid-vite @solidjs/vite-plugin vite
 ```
 
 `vite.config.ts` is the only config file. With the `go` option, `vite` runs
-`solidgo gen`, builds and starts the Go server with `SOLIDGO_DEV` pointing back
+`gosolid gen`, builds and starts the Go server with `GOSOLID_DEV` pointing back
 at Vite, rebuilds it when a `.go` file changes, and proxies pages, `/_data` and
 your own routes to it. Open Vite's port.
 
 ```ts
 // vite.config.ts
 import solid from "@solidjs/vite-plugin";
-import { solidgo } from "@lunarhue/solidgo-vite";
+import { gosolid } from "@lunarhue/gosolid-vite";
 import { defineConfig } from "vite";
 
 const addr = "127.0.0.1:8080";
 
 export default defineConfig({
-  plugins: [solidgo({ go: { addr, args: ["--addr", addr] } }), solid({ ssr: true })],
+  plugins: [gosolid({ go: { addr, args: ["--addr", addr] } }), solid({ ssr: true })],
 });
 ```
 
 The Go side embeds the Vite build, registers capabilities, and serves the app.
-`*solidgo.App` is an `http.Handler`.
+`*gosolid.App` is an `http.Handler`.
 
 ```go
 // main.go
@@ -86,8 +86,8 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/lunarhue/solidgo/go/engine/quickjs"
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/go/engine/quickjs"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 // A fresh checkout needs a dist/.gitkeep so this builds before `vite build` runs.
@@ -103,18 +103,18 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:8080", "address to listen on")
 	flag.Parse()
 
-	app, err := solidgo.New(
-		solidgo.WithDist(dist),
-		// `vite` sets SOLIDGO_DEV in dev. Empty in production, where dist is served.
-		solidgo.WithDevProxy(os.Getenv("SOLIDGO_DEV")),
-		solidgo.WithRuntimeFactory(quickjs.Factory(quickjs.Config{})),
-		solidgo.WithLogger(solidgo.LoggerConfig{SetDefault: true}),
+	app, err := gosolid.New(
+		gosolid.WithDist(dist),
+		// `vite` sets GOSOLID_DEV in dev. Empty in production, where dist is served.
+		gosolid.WithDevProxy(os.Getenv("GOSOLID_DEV")),
+		gosolid.WithRuntimeFactory(quickjs.Factory(quickjs.Config{})),
+		gosolid.WithLogger(gosolid.LoggerConfig{SetDefault: true}),
 	)
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	app.Handle("site.info", solidgo.NewLoaderNoInput(func(context.Context) (SiteInfo, error) {
+	app.Handle("site.info", gosolid.NewLoaderNoInput(func(context.Context) (SiteInfo, error) {
 		return SiteInfo{Name: "Hello from Go"}, nil
 	}))
 
@@ -122,12 +122,12 @@ func main() {
 }
 ```
 
-A route asks for Go data with `defineRoute` and `cap`. `solidgo gen` typed
+A route asks for Go data with `defineRoute` and `cap`. `gosolid gen` typed
 `site.info` from the Go registration, and the plugin writes `./$types`.
 
 ```tsx
 // src/routes/page.tsx
-import { cap, defineRoute } from "@lunarhue/solidgo";
+import { cap, defineRoute } from "@lunarhue/gosolid";
 import type { PageProps } from "./$types";
 
 export const route = defineRoute({
@@ -140,24 +140,24 @@ export default function HomePage(props: PageProps) {
 }
 ```
 
-Run `vite` for dev. Production is `solidgo gen && vite build && go build`,
+Run `vite` for dev. Production is `gosolid gen && vite build && go build`,
 which gives one binary with the client, `ssr.js` and `routes.json` inside.
 
 To run Go yourself, under Delve or `air`, set `go.external` or
-`SOLIDGO_GO_SERVER=http://127.0.0.1:8080`. Vite then proxies to that server
+`GOSOLID_GO_SERVER=http://127.0.0.1:8080`. Vite then proxies to that server
 and still runs codegen, but doesn't build or start Go. The Go CLI has one
-command, `solidgo gen`, which writes `src/capabilities.gen.ts` from the
+command, `gosolid gen`, which writes `src/capabilities.gen.ts` from the
 package's registrations. It takes `--dir`, `--pkg`, `--out` and `--watch`, and
 reads no config file.
 
 ## For AI agents
 
-`@lunarhue/solidgo` ships an [Agent Skill](https://agentskills.io) and the error catalog, so a coding agent in your app can read them from `node_modules`:
+`@lunarhue/gosolid` ships an [Agent Skill](https://agentskills.io) and the error catalog, so a coding agent in your app can read them from `node_modules`:
 
-- `node_modules/@lunarhue/solidgo/skills/solidgo/SKILL.md` says how the pieces fit and where each source of truth lives.
-- `node_modules/@lunarhue/solidgo/ERRORS.md` explains every `solidgo[SGnnn]:` error code, with its cause, fix and source file.
+- `node_modules/@lunarhue/gosolid/skills/gosolid/SKILL.md` says how the pieces fit and where each source of truth lives.
+- `node_modules/@lunarhue/gosolid/ERRORS.md` explains every `gosolid[GSnnn]:` error code, with its cause, fix and source file.
 
-Apps from `create-solidgo` have an `AGENTS.md` that points at both. To install the skill into an agent's skill folder instead, run `npx skills add LunarHUE/solidgo`.
+Apps from `create-gosolid` have an `AGENTS.md` that points at both. To install the skill into an agent's skill folder instead, run `npx skills add LunarHUE/gosolid`.
 
 ## Examples
 
@@ -171,10 +171,10 @@ Apps from `create-solidgo` have an `AGENTS.md` that points at both. To install t
 
 | Package | Path | What it is for |
 | --- | --- | --- |
-| `github.com/lunarhue/solidgo/go` | `go/` | Go server SDK, codegen, the `solidgo gen` CLI and the quickjs-ng engine. Tagged `go/v0.x.y`. |
-| `@lunarhue/solidgo` | `packages/router/` | Solid 2.0 client router and authoring API. ESM only. |
-| `@lunarhue/solidgo-vite` | `packages/vite/` | Vite plugin: route scanning, typegen and the SSR and client builds. ESM only. |
-| `@lunarhue/create-solidgo` | `packages/create-solidgo/` | `bun create @lunarhue/solidgo`: scaffolds a new app or monorepo. |
+| `github.com/lunarhue/gosolid/go` | `go/` | Go server SDK, codegen, the `gosolid gen` CLI and the quickjs-ng engine. Tagged `go/v0.x.y`. |
+| `@lunarhue/gosolid` | `packages/router/` | Solid 2.0 client router and authoring API. ESM only. |
+| `@lunarhue/gosolid-vite` | `packages/vite/` | Vite plugin: route scanning, typegen and the SSR and client builds. ESM only. |
+| `@lunarhue/create-gosolid` | `packages/create-gosolid/` | `bun create @lunarhue/gosolid`: scaffolds a new app or monorepo. |
 
 ## Repo layout
 
@@ -186,8 +186,8 @@ examples/    Example apps, each with its own go.mod
 e2e/         Playwright suite against compiled Go binaries
 scripts/     Repo tooling (pack, consumer types, docs-only, changeset check)
 docs/        Design docs
-skills/      Agent Skill shipped in @lunarhue/solidgo
-ERRORS.md    The solidgo[SGnnn] error catalog, also shipped in @lunarhue/solidgo
+skills/      Agent Skill shipped in @lunarhue/gosolid
+ERRORS.md    The gosolid[GSnnn] error catalog, also shipped in @lunarhue/gosolid
 ```
 
 ## Repo scripts
@@ -201,7 +201,7 @@ scripts from the repo root with `bun run <script>`:
 - `build` writes ESM and `.d.ts` files to each package's `dist`.
 - `check:package` runs `publint` and `arethetypeswrong` on each packed
   package. Needs `build`.
-- `check:skills` checks that every `SGnnn` code in source has an entry in
+- `check:skills` checks that every `GSnnn` code in source has an entry in
   `ERRORS.md` and the other way round, and validates `skills/*/SKILL.md`.
 - `check:consumer-types` typechecks the packed packages from a consumer's
   point of view. Needs `build`.

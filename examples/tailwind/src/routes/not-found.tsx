@@ -1,5 +1,5 @@
-import { defineRoute } from "@lunarhue/solidgo";
-import { Link } from "@lunarhue/solidgo/router";
+import { defineRoute } from "@lunarhue/gosolid";
+import { Link } from "@lunarhue/gosolid/router";
 
 export const route = defineRoute({
   head: { title: "Not found" },

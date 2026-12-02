@@ -12,7 +12,7 @@ After `bun install` at the repo root:
 
 ```sh
 cd examples/peek-graphql
-bun run build:app      # solidgo gen, vite build, then bin/server and bin/api
+bun run build:app      # gosolid gen, vite build, then bin/server and bin/api
 bun run start          # bin/server on http://127.0.0.1:8080, backend in process
 ```
 
@@ -33,7 +33,7 @@ Open http://127.0.0.1:5173. Vite rebuilds and restarts the Go server when a `.go
 
 `/alerts?p=/machines/m1&p=/alerts/a1` is the alerts page with machine m1 in a drawer and alert a1 in a second drawer on top of it.
 
-On the server, `webui.Views` is the `app.ResolveViews` function. It returns the page view at the request's path and a `peek-0`, `peek-1` and so on for each `?p=` value. Each value must be a same-origin path that `solidgo.ValidatePath` accepts. The first one that isn't ends the stack, and there are at most three. SolidGo then runs the data of every view side by side and renders them all into the first response, so a cold load of `/?p=/machines/m1` arrives with the fleet table and the machine both in the HTML.
+On the server, `webui.Views` is the `app.ResolveViews` function. It returns the page view at the request's path and a `peek-0`, `peek-1` and so on for each `?p=` value. Each value must be a same-origin path that `gosolid.ValidatePath` accepts. The first one that isn't ends the stack, and there are at most three. GoSolid then runs the data of every view side by side and renders them all into the first response, so a cold load of `/?p=/machines/m1` arrives with the fleet table and the machine both in the HTML.
 
 On the client, `src/peek.ts` gives each view its own history over the browser's:
 
@@ -72,10 +72,10 @@ export const route = defineRoute({
 
 | File | What it shows |
 | --- | --- |
-| `main.go` | The web binary: `//go:embed all:dist`, `WithDist`, `WithDevProxy(SOLIDGO_DEV)`, the QuickJS factory, the logger, and `-api` / `API_URL` choosing the backend. |
+| `main.go` | The web binary: `//go:embed all:dist`, `WithDist`, `WithDevProxy(GOSOLID_DEV)`, the QuickJS factory, the logger, and `-api` / `API_URL` choosing the backend. |
 | `cmd/api/main.go` | A stand-alone GraphQL server over the same in-process backend. |
 | `backend/` | The `Backend` interface, `InProcessBackend` (graph-gophers/graphql-go over an in-memory fleet), `RemoteBackend` and the HTTP `Handler`. |
-| `webui/webui.go` | `webui.New(backend, opts...)`: the `?p=` views, the `graphql` capability and `AllowClientMeta("peek")`. `solidgo gen --pkg ./webui` reads it. |
+| `webui/webui.go` | `webui.New(backend, opts...)`: the `?p=` views, the `graphql` capability and `AllowClientMeta("peek")`. `gosolid gen --pkg ./webui` reads it. |
 | `src/app.tsx` | The page view, one drawer per peek, and the contexts they share. |
 | `src/peek.ts` | `?p=` parsing, the page and peek histories, `PeekContext` and `PeekIndex`. |
 | `src/graphql.ts` | `gql()`, the `hydrate` hook, the normalized cache and `useQuery()`. |

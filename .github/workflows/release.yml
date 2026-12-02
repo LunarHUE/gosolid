@@ -18,7 +18,7 @@ concurrency:
 jobs:
   select-mode:
     # Forks get a copy of this workflow; only the real repo opens the PR.
-    if: github.repository == 'LunarHUE/solidgo'
+    if: github.repository == 'LunarHUE/gosolid'
     runs-on: ubuntu-latest
     permissions:
       contents: read

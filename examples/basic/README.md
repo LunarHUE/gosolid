@@ -1,6 +1,6 @@
 # basic
 
-The smallest SolidGo app that uses every V1 piece: one Go binary with its Vite build embedded, Go middleware guarding route groups, a fast loader and a slow one that streams, Valibot search params, a leave guard and `head`. The end-to-end suite in [`e2e/`](../../e2e) runs against this binary.
+The smallest GoSolid app that uses every V1 piece: one Go binary with its Vite build embedded, Go middleware guarding route groups, a fast loader and a slow one that streams, Valibot search params, a leave guard and `head`. The end-to-end suite in [`e2e/`](../../e2e) runs against this binary.
 
 ## Run it
 
@@ -8,14 +8,14 @@ After `bun install` at the repo root:
 
 ```sh
 cd examples/basic
-bun run build:app      # solidgo gen, vite build, then go build -o bin/server
+bun run build:app      # gosolid gen, vite build, then go build -o bin/server
 bun run start          # runs bin/server on http://127.0.0.1:8080
 bun run dev            # vite: the same app on http://127.0.0.1:5173, with Go rebuilt on change
 ```
 
-`build` and `dev` build the workspace packages first, since `vite.config.ts` loads the SolidGo plugin from its `dist/`.
+`build` and `dev` build the workspace packages first, since `vite.config.ts` loads the GoSolid plugin from its `dist/`.
 
-In dev, Vite is in front: `solidgo({ go: { addr, args } })` in `vite.config.ts` makes it build and run the Go server on 8080 and proxy every path it doesn't serve itself (pages, `/_data`, the login form) to it. Opening 8080 directly still works, since Go proxies Vite's paths the other way.
+In dev, Vite is in front: `gosolid({ go: { addr, args } })` in `vite.config.ts` makes it build and run the Go server on 8080 and proxy every path it doesn't serve itself (pages, `/_data`, the login form) to it. Opening 8080 directly still works, since Go proxies Vite's paths the other way.
 
 `bin/server` takes `--addr`, `--build-id` (or `BUILD_ID`; the default is a hash of the embedded build) and `--slow`, how long the metrics loader takes (800ms by default). Pass them after `--`: `bun run start -- --addr 127.0.0.1:9000`.
 
@@ -25,8 +25,8 @@ Sign in as `ada`, an admin, or `bob`, who isn't.
 
 | File | What it shows |
 | --- | --- |
-| `main.go` | `//go:embed all:dist` passed to `WithDist`, the QuickJS runtime factory, `SOLIDGO_DEV`, the logger, and the login form's handler mounted next to the app. |
-| `app.go` | The `auth` middleware and the loaders. `solidgo gen` reads it to write `src/capabilities.gen.ts`. |
+| `main.go` | `//go:embed all:dist` passed to `WithDist`, the QuickJS runtime factory, `GOSOLID_DEV`, the logger, and the login form's handler mounted next to the app. |
+| `app.go` | The `auth` middleware and the loaders. `gosolid gen` reads it to write `src/capabilities.gen.ts`. |
 | `src/routes/layout.tsx` | Runs `auth` with `session: "optional"` for every page, so the header knows who is signed in. |
 | `src/routes/(public)/` | `/` with a fast loader and a `head` that reads it, and `/login`. |
 | `src/routes/(authed)/layout.tsx` | `session: "required"`: a cold load without a session gets a 302 to `/login`, an SPA navigation a redirect frame. |
@@ -37,4 +37,4 @@ Sign in as `ada`, an admin, or `bob`, who isn't.
 | `src/routes/not-found.tsx` | The page Go answers 404 with when no route matches. |
 | `src/app.tsx` | What renders inside the router: one `<RouterView>` with a `status` view for the 403 an SPA navigation to `/admin` gets. |
 
-There is no route table, entry file or document here: the plugin generates `virtual:solidgo/routes` and both entries, and `vite build` writes hashed chunks under `/_client/` with `<link rel="modulepreload">` tags for them.
+There is no route table, entry file or document here: the plugin generates `virtual:gosolid/routes` and both entries, and `vite build` writes hashed chunks under `/_client/` with `<link rel="modulepreload">` tags for them.

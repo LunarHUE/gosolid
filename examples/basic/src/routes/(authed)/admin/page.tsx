@@ -1,4 +1,4 @@
-import { cap, defineRoute } from "@lunarhue/solidgo";
+import { cap, defineRoute } from "@lunarhue/gosolid";
 import type { PageProps } from "./$types";
 
 export const route = defineRoute({

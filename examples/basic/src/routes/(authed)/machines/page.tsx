@@ -1,5 +1,5 @@
-import { cap, defineRoute } from "@lunarhue/solidgo";
-import { Link, useSearchParam } from "@lunarhue/solidgo/router";
+import { cap, defineRoute } from "@lunarhue/gosolid";
+import { Link, useSearchParam } from "@lunarhue/gosolid/router";
 import { For } from "solid-js";
 import * as v from "valibot";
 import type { PageProps } from "./$types";

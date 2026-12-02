@@ -1,4 +1,4 @@
-import { defineRoute } from "@lunarhue/solidgo";
+import { defineRoute } from "@lunarhue/gosolid";
 import type { LayoutProps } from "./$types";
 
 export const route = defineRoute({

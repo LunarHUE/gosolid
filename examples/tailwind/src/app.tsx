@@ -1,4 +1,4 @@
-import { RouterView } from "@lunarhue/solidgo/router";
+import { RouterView } from "@lunarhue/gosolid/router";
 // The stylesheet is imported for its side effect.
 // oxlint-disable-next-line import/no-unassigned-import
 import "./app.css";

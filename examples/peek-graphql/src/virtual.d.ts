@@ -1,6 +1,6 @@
-// The route table @lunarhue/solidgo-vite generates, which the client entry imports.
-declare module "virtual:solidgo/routes" {
-  import type { ClientRoute } from "@lunarhue/solidgo/router";
+// The route table @lunarhue/gosolid-vite generates, which the client entry imports.
+declare module "virtual:gosolid/routes" {
+  import type { ClientRoute } from "@lunarhue/gosolid/router";
 
   export const routes: readonly ClientRoute[];
 }

@@ -1,23 +1,23 @@
 {
-  "name": "@lunarhue/solidgo-example-tailwind",
+  "name": "@lunarhue/gosolid-example-tailwind",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "bun run --cwd ../.. build && vite build",
-    "build:app": "go run github.com/lunarhue/solidgo/go/cmd/solidgo gen && vite build && go build -o bin/server .",
+    "build:app": "go run github.com/lunarhue/gosolid/go/cmd/gosolid gen && vite build && go build -o bin/server .",
     "dev": "bun run --cwd ../.. build && vite",
     "start": "./bin/server",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@lunarhue/solidgo": "workspace:*",
+    "@lunarhue/gosolid": "workspace:*",
     "@solidjs/web": "catalog:",
     "solid-js": "catalog:",
     "valibot": "catalog:"
   },
   "devDependencies": {
-    "@lunarhue/solidgo-vite": "workspace:*",
+    "@lunarhue/gosolid-vite": "workspace:*",
     "@solidjs/vite-plugin": "catalog:",
     "@tailwindcss/vite": "catalog:",
     "tailwindcss": "catalog:",

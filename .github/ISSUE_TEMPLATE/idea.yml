@@ -6,7 +6,7 @@ body:
     id: problem
     attributes:
       label: The problem
-      description: What you were building and where SolidGo got in the way. Code helps.
+      description: What you were building and where GoSolid got in the way. Code helps.
     validations:
       required: true
   - type: textarea

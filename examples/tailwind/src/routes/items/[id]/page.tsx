@@ -1,5 +1,5 @@
-import { cap, defineRoute, param } from "@lunarhue/solidgo";
-import { Link } from "@lunarhue/solidgo/router";
+import { cap, defineRoute, param } from "@lunarhue/gosolid";
+import { Link } from "@lunarhue/gosolid/router";
 import { For, Loading, Show } from "solid-js";
 import { LocalTime } from "../../../components/local-time";
 import { StatusBadge } from "../../../components/status-badge";

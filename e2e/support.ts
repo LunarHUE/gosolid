@@ -5,7 +5,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
 
-/** The binary `solidgo build` writes for examples/basic. */
+/** The binary `gosolid build` writes for examples/basic. */
 export const BASIC_BINARY = join(import.meta.dirname, "..", "examples", "basic", "bin", process.platform === "win32" ? "server.exe" : "server");
 
 /** The binary `bun run build:app` writes for examples/tailwind. */
@@ -21,12 +21,12 @@ export async function signIn(context: BrowserContext, baseURL: string, viewer: "
 
 /** Marks the page's window, so a later check can tell a full page load (which drops the mark) from an SPA one. */
 export async function markWindow(page: Page): Promise<void> {
-  await page.evaluate(() => Object.assign(window, { __solidgoMark: true }));
+  await page.evaluate(() => Object.assign(window, { __gosolidMark: true }));
 }
 
 /** Whether the mark from markWindow is still there. */
 export function hasMark(page: Page): Promise<boolean> {
-  return page.evaluate(() => "__solidgoMark" in window);
+  return page.evaluate(() => "__gosolidMark" in window);
 }
 
 /** One line of a /_data stream. */

@@ -1,5 +1,5 @@
-import { defineRoute, param } from "@lunarhue/solidgo";
-import { useLocation, useRouter } from "@lunarhue/solidgo/router";
+import { defineRoute, param } from "@lunarhue/gosolid";
+import { useLocation, useRouter } from "@lunarhue/gosolid/router";
 import { createEffect, createSignal, For, Show, useContext } from "solid-js";
 import { gql, useQuery } from "../../../graphql.ts";
 import { PeekIndex } from "../../../peek.ts";

@@ -1,4 +1,4 @@
-import { Link } from "@lunarhue/solidgo/router";
+import { Link } from "@lunarhue/gosolid/router";
 import type { ErrorProps } from "./$types";
 
 // Catches what any page throws. It renders inside the root layout, so the

@@ -26,7 +26,7 @@ import {
   stripClientOnlyLoaders,
 } from "./boundaries.js";
 import { DEV_CONSOLE_ID, DEV_STYLES_ID, devConsoleModule, devStylesModule, goServerProxy, installBrowserLog, installDevEndpoints } from "./dev.js";
-import { goTarget, installGoDev, resolveGoOptions, type GoSolidGoOptions } from "./go-dev.js";
+import { goTarget, installGoDev, resolveGoOptions, type GoGoSolidOptions } from "./go-dev.js";
 import { createGoSolidLogger, formatEvent, resolveLogOptions, type GoSolidLogOptions } from "./logger.js";
 import { serializeRouteManifest } from "./manifest.js";
 import { scanRoutes, type ScannedRoutes } from "./routes.js";
@@ -68,7 +68,7 @@ export {
 } from "./manifest.js";
 export { scanRoutes, type ScanRoutesOptions, type ScannedRoute, type ScannedRoutes } from "./routes.js";
 export type { BuildOptions, ResolvedBuildOptions } from "./build.js";
-export type { GoSolidGoOptions } from "./go-dev.js";
+export type { GoGoSolidOptions } from "./go-dev.js";
 export type { GoSolidLogOptions } from "./logger.js";
 export { generateRouteTypes, writeRouteTypes, type GeneratedFile, type TypegenOptions, type WriteRouteTypesResult } from "./typegen.js";
 
@@ -86,7 +86,7 @@ export interface GoSolidPluginOptions extends BuildOptions {
    * on Vite's port. Set `external`, or `GOSOLID_GO_SERVER`, to run Go
    * yourself. Off unless set, or unless `GOSOLID_GO_SERVER` is.
    */
-  readonly go?: GoSolidGoOptions;
+  readonly go?: GoGoSolidOptions;
   /**
    * What the dev server prints: request timing detail
    * (`GOSOLID_LOG_TIMINGS` wins over it), whether asset requests show, and

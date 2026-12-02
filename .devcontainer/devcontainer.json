@@ -1,5 +1,5 @@
 {
-  "name": "solidgo",
+  "name": "gosolid",
   // The shared repo pod image from LunarHUE/workspace-config. It carries Nix and
   // loads this flake's default dev shell into every shell. The image is private:
   // run `docker login ghcr.io` first when opening this outside Coder.

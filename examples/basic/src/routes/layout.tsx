@@ -1,5 +1,5 @@
-import { defineRoute } from "@lunarhue/solidgo";
-import { Link } from "@lunarhue/solidgo/router";
+import { defineRoute } from "@lunarhue/gosolid";
+import { Link } from "@lunarhue/gosolid/router";
 import { Show } from "solid-js";
 import type { LayoutProps } from "./$types";
 

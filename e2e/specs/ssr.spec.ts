@@ -61,8 +61,8 @@ test("a cold load hydrates without asking /_data", async ({ page, context, baseU
 
 test("the head export sets the title on the server and on navigation", async ({ page }) => {
   await page.goto("/");
-  await expect(page).toHaveTitle("SolidGo basic");
-  await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", "The smallest SolidGo app.");
+  await expect(page).toHaveTitle("GoSolid basic");
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", "The smallest GoSolid app.");
   await hydrated(page);
   await page.getByRole("link", { name: "Sign in" }).click();
   await expect(page).toHaveTitle("Sign in");
@@ -78,7 +78,7 @@ test("pages render in standards mode", async ({ page, request }) => {
 test("a cold load preloads the entry's and the route's chunks", async ({ baseURL, request }) => {
   const html = await (await request.get(`${baseURL}/machines/m1`, { headers: { cookie: `${SESSION_COOKIE}=ada` } })).text();
   // Vite serves modules one by one in dev, so only a build has chunks to preload.
-  test.skip(html.includes('name="solidgo-build-id" content="dev"'), "Needs a production build.");
+  test.skip(html.includes('name="gosolid-build-id" content="dev"'), "Needs a production build.");
   const preloads = [...html.matchAll(/<link rel="modulepreload" href="([^"]+)"/g)].map((match) => match[1] ?? "");
   // The entry, the shared chunks it imports, and the route's layouts and page,
   // all hashed and under /_client/.
@@ -95,5 +95,5 @@ test("a path no route matches gets the not-found page with 404", async ({ page }
   await expect(page).toHaveTitle("Not found");
   await hydrated(page);
   await page.getByRole("link", { name: "Home" }).click();
-  await expect(page.getByRole("heading", { name: "SolidGo basic" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "GoSolid basic" })).toBeVisible();
 });

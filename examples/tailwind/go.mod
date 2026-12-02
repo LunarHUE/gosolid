@@ -1,7 +1,7 @@
-module github.com/lunarhue/solidgo/examples/tailwind
+module github.com/lunarhue/gosolid/examples/tailwind
 
 go 1.26
 
-require github.com/lunarhue/solidgo/go v0.0.0
+require github.com/lunarhue/gosolid/go v0.0.0
 
-replace github.com/lunarhue/solidgo/go => ../../go
+replace github.com/lunarhue/gosolid/go => ../../go

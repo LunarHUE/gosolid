@@ -1,10 +1,10 @@
-// Package webui is the SolidGo side of the example, shared by every way
+// Package webui is the GoSolid side of the example, shared by every way
 // of running it: the views a request opens, and the graphql capability
 // the routes load their data through. It knows the fleet only as a
 // [backend.Backend], so main can hand it an in-process one or a remote
 // one.
 //
-// solidgo gen reads this package: solidgo gen --pkg ./webui.
+// gosolid gen reads this package: gosolid gen --pkg ./webui.
 package webui
 
 import (
@@ -15,8 +15,8 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/lunarhue/solidgo/examples/peek-graphql/backend"
-	"github.com/lunarhue/solidgo/go/solidgo"
+	"github.com/lunarhue/gosolid/examples/peek-graphql/backend"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 // MaxPeeks is how many peeks a URL may stack with ?p=. src/peek.ts has
@@ -29,9 +29,9 @@ const MaxPeeks = 3
 type GraphQLInput map[string]string
 
 // New returns the app with the example's views and capabilities
-// registered on it. opts are passed to [solidgo.New].
-func New(b backend.Backend, opts ...solidgo.Option) (*solidgo.App, error) {
-	app, err := solidgo.New(opts...)
+// registered on it. opts are passed to [gosolid.New].
+func New(b backend.Backend, opts ...gosolid.Option) (*gosolid.App, error) {
+	app, err := gosolid.New(opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -39,11 +39,11 @@ func New(b backend.Backend, opts ...solidgo.Option) (*solidgo.App, error) {
 	return app, nil
 }
 
-func register(app *solidgo.App, b backend.Backend) {
+func register(app *gosolid.App, b backend.Backend) {
 	// meta.peek is the drawer's width and title. Only the client reads it.
 	app.AllowClientMeta("peek")
 	app.ResolveViews(Views)
-	app.Handle("graphql", solidgo.NewCapability(func(ctx context.Context, in GraphQLInput) (json.RawMessage, error) {
+	app.Handle("graphql", gosolid.NewCapability(func(ctx context.Context, in GraphQLInput) (json.RawMessage, error) {
 		query := in["query"]
 		if query == "" {
 			return nil, errors.New("graphql: no query")
@@ -61,12 +61,12 @@ func register(app *solidgo.App, b backend.Backend) {
 // Views splits a request into the background page, at the request's own
 // path, and one view per ?p= value: peek-0, peek-1 and so on. A cold load
 // of /?p=/machines/m1 renders the home page and the machine's peek, and
-// SolidGo runs both views' data side by side.
+// GoSolid runs both views' data side by side.
 //
 // A ?p= value that isn't a safe same-origin path stops the stack there:
 // it and every peek after it are dropped, as src/peek.ts drops them.
-func Views(r *http.Request) []solidgo.ViewRequest {
-	views := []solidgo.ViewRequest{{Name: solidgo.DefaultView, Path: r.URL.EscapedPath()}}
+func Views(r *http.Request) []gosolid.ViewRequest {
+	views := []gosolid.ViewRequest{{Name: gosolid.DefaultView, Path: r.URL.EscapedPath()}}
 	for i, raw := range r.URL.Query()["p"] {
 		if i == MaxPeeks {
 			break
@@ -75,7 +75,7 @@ func Views(r *http.Request) []solidgo.ViewRequest {
 		if !ok {
 			break
 		}
-		views = append(views, solidgo.ViewRequest{Name: fmt.Sprintf("peek-%d", i), Path: path})
+		views = append(views, gosolid.ViewRequest{Name: fmt.Sprintf("peek-%d", i), Path: path})
 	}
 	return views
 }
@@ -91,7 +91,7 @@ func peekPath(raw string) (string, bool) {
 	if err != nil || u.Scheme != "" || u.Host != "" || u.Opaque != "" {
 		return "", false
 	}
-	clean, err := solidgo.ValidatePath(u.EscapedPath())
+	clean, err := gosolid.ValidatePath(u.EscapedPath())
 	if err != nil {
 		return "", false
 	}

@@ -1,4 +1,4 @@
-import { RouterView, useRouter, type RouterHistory } from "@lunarhue/solidgo/router";
+import { RouterView, useRouter, type RouterHistory } from "@lunarhue/gosolid/router";
 import { createMemo, createSignal, For, onCleanup } from "solid-js";
 import type { PeekMeta } from "./meta.ts";
 import { createPageHistory, createPeekHistory, PeekContext, PeekIndex, peekPaths, splitPath, usePeeks, withPeeks, type Peeks } from "./peek.ts";

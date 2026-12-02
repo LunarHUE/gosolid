@@ -1,4 +1,4 @@
-import { cap, defineRoute, param } from "@lunarhue/solidgo";
+import { cap, defineRoute, param } from "@lunarhue/gosolid";
 import { Loading, Show } from "solid-js";
 import type { PageProps } from "./$types";
 

@@ -7,7 +7,7 @@ import { codegenWatch, createCodegenRunner, type CodegenRunner } from "./dev.js"
 import { formatDone, formatEvent, formatGoLine, formatMs, resolveLogOptions, type LogMark, type ResolvedLogOptions } from "./logger.js";
 
 /** How the dev server builds, runs and restarts the Go server. */
-export interface GoSolidGoOptions {
+export interface GoGoSolidOptions {
   /** The Go module directory, relative to the Vite root. Defaults to `.`. */
   readonly dir?: string;
   /** The package to build, relative to `dir`. Defaults to `.`. */
@@ -94,7 +94,7 @@ export interface ResolvedGoOptions {
 }
 
 /** Fills in the `go` defaults against the Vite root. `GOSOLID_GO_SERVER` in `env` overrides `external`. */
-export function resolveGoOptions(root: string, options: GoSolidGoOptions = {}, env: NodeJS.ProcessEnv = process.env): ResolvedGoOptions {
+export function resolveGoOptions(root: string, options: GoGoSolidOptions = {}, env: NodeJS.ProcessEnv = process.env): ResolvedGoOptions {
   const external = env.GOSOLID_GO_SERVER || options.external;
   return {
     dir: resolve(root, options.dir ?? "."),

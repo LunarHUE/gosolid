@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lunarhue/solidgo/examples/peek-graphql/backend"
+	"github.com/lunarhue/gosolid/examples/peek-graphql/backend"
 )
 
 var clock = func() time.Time { return time.Unix(1_700_000_000, 0) }

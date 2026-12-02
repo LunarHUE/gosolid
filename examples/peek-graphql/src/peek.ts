@@ -2,7 +2,7 @@
 // page with m1 peeked over it and a1 stacked on top. Each peek is a
 // <RouterView> whose history is a window onto one ?p= value of the
 // browser's history, so the router doesn't know peeks exist.
-import type { HistoryLocation, RouterHistory } from "@lunarhue/solidgo/router";
+import type { HistoryLocation, RouterHistory } from "@lunarhue/gosolid/router";
 import { createContext, useContext, type Accessor } from "solid-js";
 
 /** How many peeks a URL may stack. webui.MaxPeeks in Go is the same. */
