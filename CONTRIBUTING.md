@@ -33,6 +33,7 @@ TypeScript, from the repo root:
 ```sh
 bun run typecheck
 bun run lint
+bun run check:skills
 bun run test
 bun run build
 bun run check:package

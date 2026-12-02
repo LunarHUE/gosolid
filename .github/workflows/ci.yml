@@ -36,6 +36,8 @@ jobs:
       - if: steps.setup.outputs.docs-only != 'true'
         run: bun run lint
       - if: steps.setup.outputs.docs-only != 'true'
+        run: bun run check:skills
+      - if: steps.setup.outputs.docs-only != 'true'
         run: bun run test
       - if: steps.setup.outputs.docs-only != 'true'
         run: bun run build

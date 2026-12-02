@@ -13,8 +13,12 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
 const git = (...args: string[]): string => execFileSync("git", args, { cwd: root, encoding: "utf8" });
 
-/** True for a file that changes no code: changesets, issue templates, Markdown and licenses. */
+/**
+ * True for a file that changes no code: changesets, issue templates, Markdown and licenses.
+ * ERRORS.md and skills/ are Markdown that ships in @lunarhue/solidgo, and check:skills reads them.
+ */
 function isDocs(file: string): boolean {
+  if (file === "ERRORS.md" || file.startsWith("skills/")) return false;
   return (
     file.startsWith(".changeset/") ||
     file.startsWith(".github/ISSUE_TEMPLATE/") ||
