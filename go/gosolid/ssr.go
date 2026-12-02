@@ -129,7 +129,7 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		t.fail(err)
-		a.logger.WarnContext(ctx, "gosolid: dev reload failed", "url", r.URL.RequestURI(), "err", err)
+		a.logger.WarnContext(ctx, "gosolid: dev reload failed", "path", r.URL.Path, "err", err)
 		headers.apply(w.Header())
 		a.writeDevRenderError(w, r, route, err)
 		return
@@ -152,9 +152,10 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	t.fail(err)
 	busy := isBusy(err)
 	if busy {
-		a.logger.WarnContext(ctx, "gosolid: runtime busy", "url", req.URL, "err", err)
+		a.logger.WarnContext(ctx, "gosolid: runtime busy", "path", r.URL.Path, "err", err)
 	} else {
-		attrs := []any{"url", req.URL, "err", err}
+		// The path alone: a query can carry tokens or personal data.
+		attrs := []any{"path", r.URL.Path, "err", err}
 		if a.dev != nil {
 			if hint := browserGlobalHint(err); hint != "" {
 				attrs = append(attrs, "hint", hint)

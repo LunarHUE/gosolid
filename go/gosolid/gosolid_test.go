@@ -461,11 +461,16 @@ func TestHandlerRenderError(t *testing.T) {
 func TestRenderErrorLogged(t *testing.T) {
 	var buf bytes.Buffer
 	app := mustNew(t, gosolid.WithLogger(gosolid.LoggerConfig{Handler: slog.NewTextHandler(&buf, nil)}), gosolid.WithRuntime(&fakeRuntime{err: errors.New("engine exploded")}))
-	if rec := serve(t, app, http.MethodGet, "/x"); rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "exploded") {
+	if rec := serve(t, app, http.MethodGet, "/x?token=s3cret"); rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "exploded") {
 		t.Errorf("response = %d %q", rec.Code, rec.Body.String())
 	}
-	if !strings.Contains(buf.String(), "engine exploded") || !strings.Contains(buf.String(), "url=/x") {
+	errLine, _, _ := strings.Cut(buf.String(), "\n")
+	if !strings.Contains(errLine, "engine exploded") || !strings.Contains(errLine, "path=/x ") {
 		t.Errorf("log = %q", buf.String())
+	}
+	// The query can carry secrets, so the error log leaves it out.
+	if strings.Contains(errLine, "s3cret") {
+		t.Errorf("render error log has the query: %q", errLine)
 	}
 }
 
