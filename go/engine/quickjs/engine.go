@@ -2,6 +2,8 @@ package quickjs
 
 /*
 #cgo CFLAGS: -O2 -std=gnu11 -Wall -Wextra -I${SRCDIR}/clib
+#cgo CFLAGS: -fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2
+#cgo linux CFLAGS: -fstack-clash-protection
 #include <stdlib.h>
 #include "bridge.h"
 */

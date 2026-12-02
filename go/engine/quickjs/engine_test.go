@@ -82,6 +82,10 @@ func TestEvalErrors(t *testing.T) {
 	if err := evalErr(t, e, "throw 42"); !strings.Contains(err.Error(), "42") {
 		t.Errorf("thrown number: %v", err)
 	}
+	// A thrown value whose toString throws still reports an error.
+	if err := evalErr(t, e, "throw { toString() { throw new Error('inner') } }"); err == nil {
+		t.Errorf("thrown object with a throwing toString: no error")
+	}
 	// The engine still works after an exception.
 	if got := mustEval(t, e, "1"); got != "1" {
 		t.Errorf("after error: %q", got)

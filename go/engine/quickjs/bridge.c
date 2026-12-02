@@ -105,11 +105,20 @@ static char *dup_str(const char *s) {
 static char *take_exception(JSContext *ctx) {
     JSValue exc = JS_GetException(ctx);
     const char *msg = JS_ToCString(ctx, exc);
+    // Converting can throw too (a toString that throws, or out of memory).
+    // Drop that second exception so it doesn't leak into the next call.
+    if (!msg) JS_FreeValue(ctx, JS_GetException(ctx));
     const char *stack = NULL;
     JSValue st = JS_UNDEFINED;
     if (JS_IsError(exc)) {
         st = JS_GetPropertyStr(ctx, exc, "stack");
-        if (JS_IsString(st)) stack = JS_ToCString(ctx, st);
+        if (JS_IsException(st)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+            st = JS_UNDEFINED;
+        } else if (JS_IsString(st)) {
+            stack = JS_ToCString(ctx, st);
+            if (!stack) JS_FreeValue(ctx, JS_GetException(ctx));
+        }
     }
     const char *m = msg ? msg : "exception";
     size_t mn = strlen(m), sn = stack ? strlen(stack) : 0;
@@ -278,7 +287,16 @@ int qjs_call(qjs_engine *e, const char *fn, const char *args_json, size_t len, c
         return -1;
     }
     JSValue argv[QJS_MAX_CALL_ARGS];
-    for (int64_t i = 0; i < n; i++) argv[i] = JS_GetPropertyUint32(ctx, arr, (uint32_t)i);
+    for (int64_t i = 0; i < n; i++) {
+        argv[i] = JS_GetPropertyUint32(ctx, arr, (uint32_t)i);
+        if (JS_IsException(argv[i])) {
+            for (int64_t j = 0; j < i; j++) JS_FreeValue(ctx, argv[j]);
+            JS_FreeValue(ctx, arr);
+            JS_FreeValue(ctx, f);
+            *err = take_exception(ctx);
+            return -1;
+        }
+    }
     JSValue r = JS_Call(ctx, f, JS_UNDEFINED, (int)n, argv);
     for (int64_t i = 0; i < n; i++) JS_FreeValue(ctx, argv[i]);
     JS_FreeValue(ctx, arr);
