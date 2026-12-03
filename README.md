@@ -20,15 +20,18 @@ Bun process in production.
   extra views, such as peek drawers, over the page without core knowing about
   them. Plain Solid `useContext` works in every view.
 
-[docs/SPEC.md](docs/SPEC.md) is the full V1 design.
+[docs/SPEC.md](docs/SPEC.md) is the full V1 design. See [ROADMAP.md](ROADMAP.md) for the milestone plan to `1.0.0`.
 
-## Pre-release status
+## Status
 
-Nothing is on npm or tagged yet. The Go SDK, codegen, Vite plugin, router and
-three example apps all work end to end, and CI runs them, but the API can
-still change before 0.1. Server actions and mutations wait for v2. V8-isolate
-platforms such as Cloudflare Workers are out of scope: GoSolid targets Linux
-binaries and containers.
+**Public alpha (`0.1.x`).** The npm packages (`@lunarhue/gosolid`,
+`@lunarhue/gosolid-vite`, `@lunarhue/create-gosolid`, `@lunarhue/gosolid-cli`),
+the Go module (`github.com/lunarhue/gosolid/go`), Nix flake and GitHub Release
+CLI binaries are published and tested end to end in CI. APIs may still change
+before the `0.7.0` API freeze — see [ROADMAP.md](ROADMAP.md) for upcoming
+milestones. Server actions and mutations wait for v2. V8-isolate platforms such
+as Cloudflare Workers are out of scope: GoSolid targets Linux binaries and
+containers.
 
 ## Quickstart
 
@@ -44,11 +47,10 @@ bun install
 bun run dev
 ```
 
-Until the first release, copy [examples/basic](examples/basic) out of a
-checkout instead. The pieces an app needs:
+To add GoSolid to an existing project, install the Go module and npm packages:
 
 ```sh
-go get github.com/lunarhue/gosolid/go
+go get github.com/lunarhue/gosolid/go@latest
 bun add @lunarhue/gosolid @solidjs/web solid-js
 bun add -d @lunarhue/gosolid-vite @solidjs/vite-plugin vite
 ```
@@ -140,15 +142,18 @@ export default function HomePage(props: PageProps) {
 }
 ```
 
-Run `vite` for dev. Production is `gosolid gen && vite build && go build`,
-which gives one binary with the client, `ssr.js` and `routes.json` inside.
+Run `vite` for dev — the plugin builds the dev server with `-tags=gosolid_dev`
+(plain `go build` compiles the dev proxy out of production binaries completely).
+Production is `gosolid gen && vite build && go build`, which gives one binary
+with the client, minified `ssr.js` and `routes.json` inside.
 
-To run Go yourself, under Delve or `air`, set `go.external` or
+To run Go yourself (under Delve, `air`, or a custom dev orchestrator), build
+with `-tags=gosolid_dev` and set `go.external` or
 `GOSOLID_GO_SERVER=http://127.0.0.1:8080`. Vite then proxies to that server
-and still runs codegen, but doesn't build or start Go. The Go CLI has one
-command, `gosolid gen`, which writes `.gosolid/capabilities.gen.d.ts` from the
-package's registrations. It takes `--dir`, `--pkg`, `--out` and `--watch`, and
-reads no config file.
+without building or starting Go; set `go.gen: false` to own codegen yourself,
+or `go.gen: { pkg: "./webui" }` to point `gosolid gen` at a sub-package. The
+Go CLI provides `gosolid gen` (which writes `.gosolid/capabilities.gen.d.ts`
+with `--dir`, `--pkg`, `--out` and `--watch`) and `gosolid version`.
 
 ## Installing the gosolid CLI
 
@@ -256,6 +261,7 @@ scripts from the repo root with `bun run <script>`:
 - `typecheck` runs `tsc` over the root configs and every package.
 - `lint` runs oxlint with type-aware rules.
 - `test` runs the Vitest unit tests and the `*.test-d.ts` type tests.
+- `test:fuzz` runs Go's native fuzz targets under `go/` (also a separate CI lane in `.github/workflows/fuzz.yml`).
 - `build` writes ESM and `.d.ts` files to each package's `dist`.
 - `check:package` runs `publint` and `arethetypeswrong` on each packed
   package. Needs `build`.
@@ -264,8 +270,8 @@ scripts from the repo root with `bun run <script>`:
 - `check:consumer-types` typechecks the packed packages from a consumer's
   point of view. Needs `build`.
 - `size` checks each entry against its `size-limit`. Needs `build`.
-- `e2e` builds `examples/basic` and runs the Playwright suite against its
-  binary. Needs `build` and `bunx playwright install chromium`.
+- `e2e` builds `examples/basic` and `examples/tailwind` and runs the Playwright
+  suite against their binaries. Needs `build` and `bunx playwright install chromium`.
 - `changeset` adds a changeset. `version`, `release:pack`, `release:cli` and
   `release` are for maintainers.
 
@@ -274,6 +280,7 @@ Go commands run inside `go/`:
 ```sh
 cd go
 go test -race ./...
+go test -tags gosolid_dev -race ./...
 go vet ./...
 golangci-lint run ./...
 ```
