@@ -3,8 +3,8 @@
 // The web server never touches the data directly. It sends GraphQL
 // requests to a [Backend], which is either an [InProcessBackend] that runs
 // them in the same process (one binary, no network hop) or a
-// [RemoteBackend] that POSTs them to an API server somewhere else, such as
-// cmd/api in dev or a controller on a lab VM.
+// [RemoteBackend] that POSTs them to a separate API server, such as
+// cmd/api in local dev or a remote staging service.
 package backend
 
 import (

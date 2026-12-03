@@ -1,64 +1,71 @@
-# GoSolid — V1 Architecture Specification
+# GoSolid — Architecture Specification
 
-> A Solid 2.0 meta-framework centered around **Go as the single server binary**: streaming SSR, deterministic Go auth/data capabilities, automatic Go → TypeScript typegen, and a composable SPA router — with **no second Node/Bun daemon**.
+> A Solid 2.0 meta-framework centered around **Go as the single server binary**: streaming SSR, deterministic Go auth and data capabilities, automatic Go → TypeScript typegen, and a composable SPA router — with **no second Node or Bun process** in production.
 
 ---
 
 ## 1. Core Principles & Non-Goals
 
 ### Principles
-1. **One Go binary, zero extra daemons.** Go owns HTTP/TLS, routing, auth/RBAC, data execution, and asset serving. Embedded `quickjs-ng` (CGO) runs *only* pure ES2023 Solid 2.0 JSX-to-HTML rendering — never Node I/O, DB drivers, or auth logic.
-2. **Always an SPA after initial load.** Cold loads stream real Solid 2.0 HTML + data handoff from Go; subsequent navigations stay client-side over Go's streaming `/_data` endpoint (or a capability's own client transport such as `@live` GraphQL SSE).
-3. **Go owns *how*; TypeScript declares *what*.** Go registers pluggable **Capabilities** and **Middlewares**; TypeScript routes declare metadata and data requirements using plain Next.js-style exports.
-4. **Inline loading & error handling by default.** Data reads expose reactive `data()`, `status()`, `error()`, and `retry()` — no forced `<Loading>` / `<Errored>` boundaries that duplicate layouts, and no separate `prerenderComponent` skeletons. `<Errored>` remains available as an uncaught-exception crash net.
-5. **Composable router core.** Features like stacked peek drawers are *not* baked into core, but core exposes the exact multi-view primitives (`<RouterView>` + `ResolveViews`) so an app can layer peeks cleanly without breaking standard Solid `useContext`.
+1. **One Go binary, zero extra daemons.** Deploying a Go backend alongside a Node/Bun SSR server doubles your operational surface: two runtimes to patch, two auth/session boundaries, double JSON serialization, and 100–300 MB of extra RAM just to concatenate HTML. In GoSolid, Go owns HTTP/TLS, routing, auth/RBAC, data execution, and static assets. Embedded `quickjs-ng` (CGO) runs *only* pure ES2023 Solid 2.0 JSX-to-HTML rendering — never Node I/O, database drivers, or auth logic.
+2. **Streaming SSR on cold loads, SPA from then on.** Initial page loads stream real Solid 2.0 HTML and hydration data directly from Go so users get fast first paint and SEO with zero client refetch. Subsequent navigations stay client-side over Go's streaming `/_data` NDJSON endpoint — or a capability's own client cache and live transport (such as a GraphQL client, SSE, or WebSockets).
+3. **Go owns *how*; TypeScript declares *what*.** Go registers pluggable **Capabilities** (data loaders and protocol adapters) and **Middlewares**; TypeScript routes declare metadata, search schemas, and data requirements using plain declarative exports. Static `go/types` codegen bridges the two with full compile-time type safety and zero runtime reflection.
+4. **Inline loading & error handling by default.** Every data handle exposes reactive `data()`, `status()`, `error()`, and `retry()`. Components can render co-located skeletons, stale-while-revalidate states, and inline retry banners without tearing down persistent layouts or duplicating shells. `<Errored>` remains available as an uncaught-exception crash net.
+5. **Composable multi-view routing.** Opinionated UI patterns (split panes, slide-over detail drawers, intercepting modals) are *not* baked into the router core. Instead, core exposes `<RouterView>`, `<RouterProvider>`, and Go's `ResolveViews` hook so apps can compose multiple independent routed surfaces with parallel SSR, shared client caching, and standard Solid `useContext()`.
 
-### Non-Goals for V1
-- **Server Actions / Mutations** — deferred to v2 (keep v1 focused on reads, middleware, streaming SSR, hydration, and SPA navigation).
-- **V8-isolate edge platforms (Cloudflare Workers / Deno Deploy)** — targets Linux binaries & containers (NixOS nodes, bare metal, Cloud Run, Fly.io, AWS Lambda).
-- **Coupling to GraphQL or any specific DB/ORM** — GraphQL is a ~15-line userland capability adapter, not a framework dependency.
+### Non-Goals
+- **Server Actions / Mutations in `0.1.x`** — kept focused on reads, middleware, streaming SSR, hydration, and SPA navigation first; mutations sit cleanly behind standard Go HTTP handlers or your existing API until added in a later release.
+- **V8-isolate edge platforms (Cloudflare Workers / Deno Deploy)** — GoSolid targets Linux binaries and containers (bare metal, VMs, Cloud Run, Fly.io, AWS Lambda).
+- **Coupling to a specific database, ORM, or API protocol** — GraphQL, gRPC, SQL, and REST are thin userland capability adapters, not framework dependencies.
 
 ---
 
 ## 2. System Overview & Request Lifecycle
 
 ```mermaid
-flowchart LR
-  Browser["Browser (Solid 2.0 SPA)"]
-  Go["Single Go Binary (gosolid.Handler)"]
-  Auth["Go Middleware Chain (auth/RBAC)"]
-  Caps["Go Capabilities (Loaders / GraphQL / DB)"]
-  QJS["Embedded quickjs-ng Pool (Solid 2.0 renderToStream)"]
+sequenceDiagram
+    participant B as Browser
+    participant G as Go HTTP + Buffer
+    participant Q as quickjs-ng Pool
+    participant L as Go Loaders
 
-  Browser -->|"1. GET /machines/m1 (cold load)"| Go
-  Go -->|"2. Match routes.json"| Auth
-  Auth -->|"302 / 403 (no JS touched)"| Browser
-  Auth -->|"3. Allow + ctx"| Caps
-  Caps -->|"4. Parallel goroutines"| QJS
-  QJS -->|"5. Stream HTML + $R data chunks"| Browser
+    Note over B,L: Cold Load (Streaming SSR)
+    B->>G: GET /projects/p1
+    Note over G: Match routes.json · Auth · Middleware[R, S, C]
+    G->>Q: RenderRequest (pre-resolved routes)
+    Q->>G: __hostWrite (HTML shell)
+    G-->>B: Flush HTML shell immediately
+    Q->>L: __goFetch(view, key)
+    Note over L: Parallel goroutines under server-only ctx S
+    L-->>Q: Settle JSON payload
+    Q->>G: __hostWrite (HTML + hydration chunk)
+    Note over Q: __hostDone → engine returns to pool immediately
+    G-->>B: Copier goroutine flushes remaining chunks
 
-  Browser -->|"SPA click: GET /_data?path=/machines/m2"| Go
-  Go -->|"Same Auth + Caps"| Caps
-  Caps -->|"NDJSON stream (+ BuildID)"| Browser
+    Note over B,L: Subsequent SPA Navigation (Skips QuickJS)
+    B->>G: GET /_data?path=/projects/p2
+    G->>L: Same middleware + parallel loaders
+    L-->>G: Stream results
+    G-->>B: NDJSON stream (+ X-Build-ID)
 ```
 
 ### Cold Load (Streaming SSR)
-1. Request hits Go (`GET /machines/m1`).
-2. Go resolves views via `ResolveViews` (default: single `"page"` view) and matches each view against embedded `routes.json`.
+1. Request hits Go (`GET /projects/p1`).
+2. Go resolves views via `ResolveViews` (default: a single `"page"` view) and matches each view against embedded `routes.json`.
 3. Go executes the merged `meta` middleware chain (`root → layouts → page`) **natively in Go**. Denied requests immediately return `302` or `403` without waking QuickJS.
-4. Go kicks off declared `data` capabilities in parallel goroutines (zero waterfall).
-5. Go acquires a pooled `quickjs-ng` engine, refreshes the engine's stack top on every C entry (`JS_UpdateStackTop`, no `LockOSThread`), and calls Solid 2.0 `renderToStream` (`hydratable: true`):
-   - **Chunk 0** flushes immediately (`<head>`, `<HydrationScript/>`, layout shell, inline pending states or fast-resolved data).
-   - As each Go goroutine resolves, Go settles the corresponding JS Promise → Solid flushes HTML fragments + native `$R[...]` hydration data payloads straight to `http.ResponseWriter` (`Flush()`).
-6. Browser loads the hashed client entry under `/_client/assets/` (immutable), along with the route's chunks, which `<link rel="modulepreload">` tags in the streamed `<head>` start fetching at once, hydrates in place with **zero re-fetch**, and takes over as an SPA.
+4. Go acquires a pooled `quickjs-ng` engine (refreshing its native stack top on every C entry via `JS_UpdateStackTop` with no `runtime.LockOSThread` held across pool waits) and calls Solid 2.0 `renderToStream` (`hydratable: true`):
+   - **Chunk 0** (`<head>`, `<HydrationScript/>`, `<link rel="modulepreload">` tags, layout shell, inline pending states or fast-resolved data) is queued into Go's bounded non-blocking buffer via `__hostWrite` and flushed to the browser immediately by a writer goroutine.
+   - When Solid requests data, JS calls `__goFetch(view, key)` and Go runs the matched loaders in parallel goroutines (zero waterfall). As each goroutine resolves, Go settles the corresponding JS Promise and Solid queues the HTML fragment and `$R[...]` hydration payload via `__hostWrite`.
+   - As soon as JS finishes (`__hostDone`), the QuickJS engine returns to the pool immediately — even if the browser is reading slowly over the network.
+5. Browser loads the hashed client entry under `/_client/assets/` (immutable) plus the route's preloaded chunks, hydrates in place with **zero refetch**, and takes over as an SPA.
 
 ### SPA Navigation
 1. User clicks `<Link>` (or calls `navigate()`).
 2. Client router runs `guardLeave` blockers, aborts any in-flight `/_data` request, updates `history.pushState` (with monotonic `__idx`), and opens `GET /_data?path=...` (unless a capability opts into its own client transport).
 3. Go runs the **exact same `meta` middleware chain** and data capabilities:
-   - Auth failure returns a structured control frame (`{ "redirect": "/auth/login?next=..." }` or `{ "status": 403 }`).
+   - Auth failure returns a structured control frame (`{ "redirect": "/login?next=..." }` or `{ "status": 403 }`) before any route match metadata is sent.
    - Otherwise, Go streams NDJSON lines (`{"key", "ok", "data"|"error"}`) as each goroutine finishes, cancelling all goroutines immediately if the client disconnects.
-4. Client feeds each payload into the capability's `hydrate` hook (or route store) and renders inside the persistent layout shell without full reload.
+4. Client feeds each payload into the capability's `hydrate` hook (or route store) and renders inside the persistent layout shell without a full reload.
 
 ---
 
@@ -74,10 +81,10 @@ type Runtime interface {
 // DataFunc loads the data the route of req.Views[view] declares under key.
 type DataFunc func(ctx context.Context, view int, key string) (any, error)
 ```
-- **Go resolves SSR data:** `RenderRequest.Routes` carries the route ID and params Go matched for each view, and the runtime asks for data by `(view, key)`. Go looks up the capability and binds its input (`$param`, and `$search` from the request's query for the view on the request's own path) from its own `routes.json`, then runs it under that view's middleware context. JS never sends a capability name or an input.
-- **Default engine:** `quickjs-ng` (CGO, C amalgamation isolated in its own Go package `quickjs/clib` for ~2 s incremental Go builds).
-- **Swappable backends:** `wazero` (QuickJS-WASM) or `v8go` can implement `Runtime` without touching any framework or app code.
-- **Safety:** `ctx.Done()` triggers `JS_SetInterruptHandler` to halt runaway JS; errored or cancelled engines are discarded from the pool. Optional build-time `.qjsb` bytecode precompilation cuts cold start to ~10 ms.
+- **Go resolves SSR data:** `RenderRequest.Routes` carries the route ID and params Go matched for each view, and the runtime asks for data by `(view, key)`. Go looks up the capability and binds its input (`$param`, and `$search` from the request's query for the view on the request's own path) from its own `routes.json`, then runs it under that view's middleware context. JS never names a capability or supplies arbitrary inputs.
+- **Default engine:** `quickjs-ng` (CGO, C amalgamation isolated in `go/engine/quickjs/clib` so normal Go edits rebuild in ~2 s).
+- **Swappable backends:** Any JS runtime or out-of-process transport (such as a Unix-socket worker) can implement `Runtime` without changing framework or application code.
+- **Safety:** `ctx.Done()` triggers `JS_SetInterruptHandler` to halt runaway JS; errored or cancelled engines are discarded from the pool. Optional `.qjsb` bytecode precompilation (`quickjs.Compile`) avoids re-parsing `ssr.js` on startup or in fresh-context mode.
 
 ### Registering Capabilities & Middlewares
 ```go
@@ -98,19 +105,18 @@ defer app.Close()
 // 1. Middleware (deterministic Go auth/RBAC/tenant, runs on SSR + /_data).
 //    Routes opt in by name through `meta`: `meta: { auth: { session: "required" } }`
 //    runs "auth" with that rule for the route and, on a layout, its whole group.
-//    Middleware[R, S, C] returns two values. S (here *Session, with the token)
-//    stays on the server: downstream Go loaders read it with auth.FromContext.
-//    C (here AuthCtx) is all the client sees, as `props.context.<name>` down
-//    the matched route group and in the /_data context frame, and the only
-//    one `gosolid gen` types. Return gosolid.NoClient for C to send nothing.
+//    Middleware[R, S, C] returns two values:
+//      - S (*Session, holding tokens/scopes) stays on the server; downstream Go
+//        loaders read it with auth.FromContext(ctx).
+//      - C (AuthCtx) is all the client sees, exposed as `props.context.<name>`
+//        and typed by `gosolid gen`. Return gosolid.NoClient for C to send nothing.
 var auth = gosolid.NewMiddleware(func(ctx context.Context, r *http.Request, rule AuthRule) (*Session, AuthCtx, error) {
-    // inspect r (cookies, Bearer token, mTLS, r.PathValue) and rule
     sess, err := sessions.Lookup(r)
     switch {
     case err == nil:
-        return sess, AuthCtx{Viewer: sess.Viewer}, nil // let the request through
+        return sess, AuthCtx{Viewer: sess.Viewer}, nil
     case rule.Session == "required":
-        // Wrapping is fine: the framework finds it with errors.As.
+        // Wrapping is fine: the framework inspects errors with errors.As.
         return nil, AuthCtx{}, fmt.Errorf("session expired: %w", gosolid.Redirect("/login?next="+r.URL.Path))
     default:
         return nil, AuthCtx{}, gosolid.Status(http.StatusForbidden)
@@ -118,54 +124,56 @@ var auth = gosolid.NewMiddleware(func(ctx context.Context, r *http.Request, rule
 })
 app.Use("auth", auth)
 
-// 2. Typed Go loader (Go reflects In/Out structs -> full TS types)
-app.Handle("machine.get", gosolid.NewLoader(func(ctx context.Context, in MachineInput) (Machine, error) {
-    sess, _ := auth.FromContext(ctx) // the *Session, set when the route's meta ran "auth"
-    return store.GetMachine(ctx, sess.Viewer, in.ID)
+// 2. Typed Go loader (static go/types analysis emits full TS input/output types)
+app.Handle("project.get", gosolid.NewLoader(func(ctx context.Context, in ProjectInput) (Project, error) {
+    sess, _ := auth.FromContext(ctx)
+    return store.GetProject(ctx, sess.Viewer, in.ID)
 }))
-app.Handle("fleet.summary", gosolid.NewLoaderNoInput(func(ctx context.Context) (FleetSummary, error) {
-    return store.FleetSummary(ctx)
+app.Handle("org.summary", gosolid.NewLoaderNoInput(func(ctx context.Context) (OrgSummary, error) {
+    return store.OrgSummary(ctx)
 }))
 
-// 3. Generic protocol capability (wire-typed; TS layers richer types like GraphQL)
+// 3. Generic protocol capability (wire-typed; TS layers richer types such as GraphQL)
 app.Handle("graphql", gosolid.NewCapability(func(ctx context.Context, in GQLInput) (json.RawMessage, error) {
     return gqlExec.Execute(ctx, in.Query, in.Variables)
 }))
 
-// 4. Optional multi-view resolver (for app-level peek routers)
+// 4. Optional multi-view resolver (split panes, drawers, intercepting modals)
 app.ResolveViews(func(r *http.Request) []gosolid.ViewRequest { ... })
 
-// *App is an http.Handler: mount it on any standard Go server / mux
+// *App is a standard http.Handler: mount it on any Go server or mux
 mux.Handle("/", app)
 ```
 
-- **Registration:** `Handle` and `Use` panic on an invalid or duplicate name, like `http.ServeMux.Handle`. `Endpoint` (`*Loader`, `*Capability`) and `Interceptor` (`*Middleware`) are sealed interfaces, so only the `New*` constructors produce them.
-- **Stopping a request:** a middleware returns `(c, nil)` to continue, or an error. `gosolid.Redirect(path)` (same-origin path only), `gosolid.ExternalRedirect(url)` (absolute `http`/`https`, no userinfo) and `gosolid.Status(code)` (4xx/5xx) return `*RedirectError` / `*StatusError`; an unsafe target or code yields an error wrapping `ErrBadRedirect` / `ErrBadStatus` instead, which fails the request. The framework re-checks hand-built `RedirectError`/`StatusError` values too. Any other error is a failure the client sees only as a safe error code.
-- **Page status and headers from loaders:** a loader that returns `gosolid.Status(code)` (or `gosolid.ErrNotFound`, which `errors.Is` matches against any `Status(404)`) or a redirect during a cold render, before the runtime writes the shell's first byte, sets the page's response: a status stop answers that code with the rendered page, and a redirect answers 302 with no body. Solid holds the shell until every read outside `<Loading>` settles, so a loader the page reads outside one always lands in time; one inside `<Loading>` settles after the status is out and changes nothing. `gosolid.ResponseHeader(ctx)` collects headers such as `Cache-Control`, `Vary` or `Set-Cookie` from middlewares and loaders, safe to call from loaders running in parallel. They go out with the status, and on a middleware's redirect or status stop too. Writes after that, and to framing headers (`Content-Type`, `Content-Length`, `Location` and the like), are dropped. Outside a render it returns headers nothing reads, so tests need no setup. Neither applies to `/_data`, which sends no middleware or loader headers; a loader's `Status(404)` on `/_data` fails its key with `not_found`. `/_data` runs the middleware chain before it writes its status or a `match` frame, so a denied request gets one `redirect` or `status` frame and nothing that names the route.
-- **Startup:** `New` returns `(*App, error)`. A bad option, an invalid `routes.json` or a runtime factory that fails makes it return an error, so a misconfigured server stops at startup instead of failing its first request. `app.Close()` closes the runtime the factory built.
-- **Options:** `WithDist` (the `vite build` output, at the FS root or under `dist/`; ignored in dev), `WithDevProxy`, `WithRuntimeFactory` (called once with `ssr.js` in production, and with each new dev bundle in dev; never at startup in dev), `WithRuntime` (an engine the app doesn't own), `WithBuildID` (default: `"dev"` in dev, otherwise the first 12 hex digits of a SHA-256 over every file in the build), `WithLimits`, `WithRequestObserver`, `WithRequestLog`, and `WithLogger(LoggerConfig{Handler, SetDefault, DisableRequestLogs})`. In dev the logger writes through `NewDevHandler` on stderr, fanned out to `Handler` when set; in production it uses `Handler`, or `slog.Default()`'s handler. It logs errors the client never sees, such as a failed render, and the request log, which `WithLogger` turns on. `app.Logger()` returns it.
+- **Registration:** `Handle` and `Use` panic on an invalid or duplicate name, matching `http.ServeMux.Handle`. `Endpoint` (`*Loader`, `*Capability`) and `Interceptor` (`*Middleware`) are sealed interfaces so only the `New*` constructors produce them.
+- **Stopping a request:** A middleware returns `(s, c, nil)` to continue, or an error to stop. `gosolid.Redirect(path)` (same-origin path only), `gosolid.ExternalRedirect(url)` (absolute `http`/`https`, no userinfo), and `gosolid.Status(code)` (4xx/5xx) return `*RedirectError` / `*StatusError`; an unsafe target or code wraps `ErrBadRedirect` / `ErrBadStatus` and fails the request. Hand-built `RedirectError`/`StatusError` values are re-checked by the framework. Any other error is logged server-side and exposed to the client only as a safe error code.
+- **Page status and headers from loaders:** A loader that returns `gosolid.Status(code)` (or `gosolid.ErrNotFound`, which matches `Status(404)` via `errors.Is`) or a redirect during a cold render — before the runtime writes the shell's first byte — sets the page's HTTP status or answers `302` with no body. Solid holds the shell until reads outside `<Loading>` settle, so top-level loader errors always land in time; reads inside `<Loading>` settle after headers are sent. `gosolid.ResponseHeader(ctx)` safely collects headers (`Cache-Control`, `Vary`, `Set-Cookie`) from middlewares and parallel loaders and writes them with the response (dropping framing headers such as `Content-Type` and `Location`). On `/_data`, middleware runs before writing any status or `match` frame, loader headers are not forwarded, and `Status(404)` fails only its key with `not_found`.
+- **Startup:** `New` returns `(*App, error)`. Invalid options, a malformed `routes.json`, or a failing runtime factory stops the server at startup rather than on its first request. `app.Close()` shuts down the owned runtime.
+- **Options:** `WithDist` (embedded `vite build` output, at FS root or under `dist/`; ignored in dev), `WithDevProxy`, `WithRuntimeFactory` (called once with `ssr.js` in production, and on each rebuild in dev), `WithRuntime` (externally managed runtime), `WithBuildID` (default `"dev"` in dev, otherwise first 12 hex digits of a SHA-256 over all build files), `WithLimits`, `WithRequestObserver`, `WithRequestLog`, and `WithLogger(LoggerConfig{Handler, SetDefault, DisableRequestLogs})`.
 
 ---
 
 ## 4. Codegen & Vite Build Pipeline
 
 ### Go → TypeScript (`gosolid gen`)
-Generates **`.gosolid/capabilities.gen.d.ts`** from Go source without executing user code or requiring a running database/secrets — so fresh clones and CI can run `gosolid gen` before `oxlint` and `tsc`:
-- **Static analysis (`go/types`):** `gosolid gen` inspects `gosolid.NewLoader[In, Out]`, `gosolid.NewCapability[In]`, and `gosolid.NewMiddleware[Rule, Server, Client]` registrations (only `Rule` and `Client` become TypeScript; `Server` never leaves Go, and a `NoClient` middleware gets a rule type alone) directly in the Go package named by `--dir` and `--pkg` (both default to `.`), writing `--out` (default `.gosolid/capabilities.gen.d.ts`, beside `routes.gen.d.ts`), preserving `json` tags and doc comments. Only rewrites the output file when content changes.
-- **Ways to run:** standalone (`gosolid gen`), watch-only (`gosolid gen --watch`), automatically by `@lunarhue/gosolid-vite` before each Go rebuild in dev (`go.gen`), or as a pre-build hook in an existing Go watcher (`air`, `Makefile`, etc.). `gosolid gen` is the whole CLI apart from `version` and `help`, and it reads no config file. The reflection-based `go/codegen.Generate` API also remains available programmatically.
-- **`ServerCapabilities`:** maps each loader/capability name to `{ input, output }`.
-- **`ServerMiddleware`:** maps each middleware name (`auth`, `tenant`, `flags`, etc.) to its `rule` type and its **rule-narrowed `context` type** — e.g. `{ session: "required" }` narrows `props.context.auth.viewer` to non-null `Viewer` (guaranteed present on frame 0, never `Viewer | null | undefined`), while `{ session: "optional" }` types it as `Viewer | null`. Go declares this with `gosolid` struct tags: ``Session string `json:"session" gosolid:"enum=required|optional"` `` on the rule and ``Viewer *Viewer `json:"viewer" gosolid:"nonnull=session:required"` `` on the context. The entry then becomes a union with one `{ rule; context }` member per rule value, and `InferContext` picks the member whose rule matches the route's `meta`.
-- **Output shape:** exported Go structs become named interfaces carrying their Go doc comments as JSDoc. `GosolidCapabilities` and `GosolidMiddleware` list the endpoints, and a `declare module "@lunarhue/gosolid"` block makes `ServerCapabilities` and `ServerMiddleware` extend them.
+GoSolid generates **`.gosolid/capabilities.gen.d.ts`** directly from Go source using `go/types` — without running user code, starting a server, or connecting to a database. That means fresh clones and CI pipelines can run `gosolid gen` right before linting and typechecking:
+- **Static analysis:** Inspects `gosolid.NewLoader[In, Out]`, `gosolid.NewCapability[In]`, and `gosolid.NewMiddleware[Rule, Server, Client]` registrations in the Go package named by `--dir` and `--pkg` (both default to `.`), writing `--out` (default `.gosolid/capabilities.gen.d.ts`, beside `routes.gen.d.ts`). Only `Rule` and `Client` become TypeScript; `Server` never leaves Go, and a `NoClient` middleware emits only its rule type. Preserves `json` tags and Go doc comments as JSDoc, and only rewrites the file when content changes.
+- **Ways to run:** Standalone (`gosolid gen`), watch mode (`gosolid gen --watch`), automatically via `@lunarhue/gosolid-vite` before each Go rebuild in dev (`go.gen`), or as a pre-build hook in an existing Go watcher (`air`, `Makefile`, etc.). The programmatic `go/codegen.Generate` API is also available.
+- **`ServerCapabilities`:** Maps each loader/capability name to `{ input, output }`.
+- **`ServerMiddleware`:** Maps each middleware name (`auth`, `tenant`, `flags`, etc.) to its `rule` type and its **rule-narrowed `context` type**. For example, `{ session: "required" }` narrows `props.context.auth.viewer` to non-null `Viewer` (guaranteed present on frame 0), while `{ session: "optional" }` types it as `Viewer | null`. Go declares this with `gosolid` struct tags:
+  - ``Session string `json:"session" gosolid:"enum=required|optional"` `` on the rule struct
+  - ``Viewer *Viewer `json:"viewer" gosolid:"nonnull=session:required"` `` on the client context struct
+  - `gosolid gen` emits a union of `{ rule; context }` members, and `InferContext` picks the member matching the route's `meta`.
 
 ### Vite Plugin (`@lunarhue/gosolid-vite`)
-Scans `src/routes/` with first-class **route groups** (`(authed)/`, `(auth)/`, `(peeks)/` — pathless directories that scope layouts, `meta`, and middleware context without adding URL segments) plus `layout.tsx`, `page.tsx`, `error.tsx`, `not-found.tsx`, `[param]`, and `[...splat]`:
+Scans `src/routes/` with first-class **route groups** (`(authed)/`, `(public)/`, `(marketing)/` — pathless directories that scope layouts, `meta`, and middleware context without adding URL segments) plus `layout.tsx`, `page.tsx`, `error.tsx`, `not-found.tsx`, `[param]`, and `[...splat]`:
 1. **`.gosolid/routes.gen.d.ts`** — flat `RouteRegistry` interface (fast `tsc`, no recursive route-tree generics) powering `<Link>`, `href()`, and `navigate()`.
-2. **`.gosolid/types/**/$types.d.ts`** — mapped via `tsconfig.json` `rootDirs` (SvelteKit pattern). Each route's generated `$types.d.ts` passes its ancestor layout/group chain into `InferContext`, which looks up each module's `meta` keys against `ServerMiddleware` (from `capabilities.gen.d.ts`) and merges their rule-narrowed context types:
+2. **`.gosolid/types/**/$types.d.ts`** — mapped via `tsconfig.json` `rootDirs` (the SvelteKit `$types` pattern). Each route's generated `$types.d.ts` passes its ancestor layout/group chain into `InferContext`, merging the rule-narrowed context types from `ServerMiddleware`:
    ```ts
-   // .gosolid/types/(authed)/machines/[id]/$types.d.ts (auto-generated)
+   // .gosolid/types/(authed)/projects/[id]/$types.d.ts (auto-generated)
    import type { InferContext, InferData, InferSearch } from "@lunarhue/gosolid";
    import type * as AuthedLayout from "../../../../src/routes/(authed)/layout";
-   import type * as Page from "../../../../src/routes/(authed)/machines/[id]/page";
+   import type * as Page from "../../../../src/routes/(authed)/projects/[id]/page";
 
    export type PageProps = {
      params: { id: string };
@@ -174,9 +182,9 @@ Scans `src/routes/` with first-class **route groups** (`(authed)/`, `(auth)/`, `
      context: InferContext<[typeof AuthedLayout, typeof Page]>;
    };
    ```
-   - Routes inside `(authed)/` automatically get non-null `props.context.auth.viewer: Viewer`; routes inside `(unauthed)/` do not (accessing it is a compile error).
-   - 100% capability-driven: adding any new Go middleware (`tenant`, `flags`, etc.) flows down its route group automatically with zero framework changes.
-   - Route-group layouts can wrap `{props.children}` in standard Solid 2.0 contexts (e.g., `<ViewerContext value={() => props.context.auth.viewer}>`) so deeply nested client components read non-null data via `useViewer()` without prop drilling.
+   - Routes inside `(authed)/` automatically receive non-null `props.context.auth.viewer: Viewer`; routes outside `(authed)/` get a compile error if they try to read it.
+   - Completely middleware-agnostic: adding any custom Go middleware (`tenant`, `flags`, `org`, etc.) flows down its route group automatically with zero framework changes.
+   - Layouts can wrap `{props.children}` in standard Solid 2.0 contexts (e.g., `<ViewerContext value={() => props.context.auth.viewer}>`) so deeply nested components read typed server context without prop drilling.
 3. **`dist/routes.json`** — static route table, merged `meta` policies, and declared `data` capability descriptors consumed by Go.
 4. **`dist/ssr.js`** (`generate: "ssr"`, `hydratable: true`) + **`dist/client/`** (`generate: "dom"`, `hydratable: true`, code-split per route).
 
@@ -186,33 +194,34 @@ Scans `src/routes/` with first-class **route groups** (`(authed)/`, `(auth)/`, `
 
 ### Route File (one `route` export)
 ```tsx
-// src/routes/(authed)/machines/[id]/page.tsx
+// src/routes/(authed)/projects/[id]/page.tsx
 import { Show } from "solid-js";
 import * as v from "valibot";
 import { cap, defineRoute, param } from "@lunarhue/gosolid";
 import { gql } from "@/lib/gql";
-import { MachineQuery } from "@/gql/machine";
+import { ProjectQuery } from "@/gql/project";
 import type { PageProps } from "./$types";
 
 export const route = defineRoute({
   meta: {
-    peek: { surface: "peek" }, // AppMeta (TS-only module augmentation)
+    // Optional app-defined metadata (typed via AppMeta module augmentation)
+    surface: "detail",
   },
   search: v.object({
-    tab: v.optional(v.picklist(["overview", "metrics", "logs"]), "overview"),
+    tab: v.optional(v.picklist(["overview", "activity", "settings"]), "overview"),
   }),
   data: {
-    summary: cap("machine.get", { id: param("id") }),
-    detail: gql(MachineQuery, { id: param("id") }),
+    summary: cap("project.get", { id: param("id") }),
+    detail: gql(ProjectQuery, { id: param("id") }),
   },
-  // data and search are typed from the keys above.
+  // data and search are inferred from the declarations above.
   head: ({ data, search }) => ({
-    title: `${data.detail.data()?.hostname ?? "Machine"} (${search().tab})`,
+    title: `${data.detail.data()?.name ?? "Project"} (${search().tab})`,
   }),
 });
 
-export default function MachinePage(props: PageProps) {
-  // Guaranteed non-null Viewer inherited from (authed)/layout.tsx's auth middleware (zero double-fetch!):
+export default function ProjectPage(props: PageProps) {
+  // Non-null Viewer inherited from (authed)/layout.tsx's auth middleware:
   const viewer = props.context.auth.viewer;
   const detail = props.data.detail;
   return (
@@ -220,8 +229,8 @@ export default function MachinePage(props: PageProps) {
       when={detail.status() !== "error"}
       fallback={<ErrorBanner error={detail.error()!} onRetry={detail.retry} />}
     >
-      <Show when={detail.data()} fallback={<MachineSkeleton />}>
-        {(m) => <h1>{m().hostname} ({viewer.email}) — {props.search().tab}</h1>}
+      <Show when={detail.data()} fallback={<ProjectSkeleton />}>
+        {(p) => <h1>{p().name} ({viewer.email}) — {props.search().tab}</h1>}
       </Show>
     </Show>
   );
@@ -229,162 +238,164 @@ export default function MachinePage(props: PageProps) {
 ```
 
 ### Navigation, Search & Client Capabilities
-- **Typed `<Link>`, `href()`, `navigate()`:** keyed off `RouteRegistry`; required `params` enforced at compile time; `search` validated against the target route's `route.search` schema if it has one.
-- **Component-local search params:** `useSearchParam("q", schema)` works anywhere inside a view without hoisting every filter to the route file.
-- **Client capability hooks:**
+- **Typed `<Link>`, `href()`, `navigate()`:** Keyed off `RouteRegistry`; required `params` are enforced at compile time, and `search` is checked against the target route's `route.search` Standard Schema when present.
+- **Component-local search params:** `useSearchParam("q", schema)` lets any component read and update a query parameter without hoisting every local filter to the route file.
+- **Client capability hooks:** Apps that use a normalized client cache or live subscription transport (GraphQL, WebSockets, SSE) can hook into hydration and SPA updates per capability name:
   ```ts
   defineClientCapability("graphql", {
-    hydrate(input, payload) { graphcache.seed(input.query, input.variables, payload); },
-    subscribe(input) { return api.createQuery(input.query, input.variables); }, // optional override for SPA
+    hydrate(input, payload) { clientCache.seed(input.query, input.variables, payload); },
+    subscribe(input) { return clientCache.createQuery(input.query, input.variables); }, // optional SPA override
   });
   ```
 
 ---
 
-## 6. Composable Multi-View / Peek Support
+## 6. Composable Multi-View Routing
 
-Instead of hardcoding peeks into core:
-- **Client:** `<RouterView name="page" history={pageHistory} skipLayout={...} />` renders a normal Solid subtree inside `<RouterProvider cache={sharedDataCache}>`.
-  - Background page and stacked peek dialogs each mount a `<RouterView>` over split `?p=` history adapters.
-  - **Standard Solid `useContext()` works everywhere** inside each view (no `createRouteValue` workaround needed).
-  - Promoting a peek to a page is instant with zero refetch because both views share `sharedDataCache` (and GraphQL `graphcache` / `@live` SSE).
-- **Go:** `app.ResolveViews(...)` parses `?p=` on cold loads and runs auth + data for both page and peek views in parallel.
-- **Types:** App augments `declare module "@lunarhue/gosolid" { interface AppMeta { peek?: PeekMeta } }` purely in TypeScript.
+Many applications need more than one routed surface on screen at the same time — for example, a split-pane master/detail workspace, a slide-over detail drawer, or URL-backed intercepting modals that can be bookmarked, SSR'd, and promoted to a full page.
+
+Rather than baking opinionated modal or drawer UI into the router core, GoSolid exposes composable multi-view primitives:
+- **Client (`<RouterProvider>` + `<RouterView>`):** Mount any number of `<RouterView name="..." history={...} skipLayout={...} />` instances inside a shared `<RouterProvider cache={sharedDataCache}>`.
+  - Each view can run over its own history adapter (for example, main pathname history for the primary page and query-parameter history such as `?drawer=/projects/p1` for an overlay).
+  - Every `<RouterView>` renders as a normal Solid subtree inside `<RouterProvider>`, so standard Solid `useContext()` works everywhere inside each view.
+  - Because views share `sharedDataCache` (and any registered client capability caches), promoting a drawer or modal to a full page is instant with zero refetch.
+- **Go (`app.ResolveViews`):** On cold loads, `ResolveViews(r)` inspects the incoming request and returns the list of `ViewRequest` targets to match. Go runs middleware and data loaders for all views in parallel and passes all matched views into a single SSR pass.
+- **Types (`AppMeta`):** Apps can attach arbitrary route-level metadata purely in TypeScript via module augmentation:
+  ```ts
+  declare module "@lunarhue/gosolid" {
+    interface AppMeta {
+      surface?: "page" | "drawer";
+    }
+  }
+  ```
+
+See [examples/peek-graphql](../examples/peek-graphql/README.md) for a complete reference implementation of stacked URL-backed drawers over a shared GraphQL cache.
 
 ---
 
-## 7. Dev Server, HMR & Attached-Server Topologies
+## 7. Dev Server, HMR & Deployment Topologies
 
 ### Core Rule: Vite in Front in Dev, Go in Front in Production
-In production the browser talks only to Go's port. In dev, with `gosolid({ go: { ... } })` in `vite.config.ts`, the browser opens Vite's port. Vite serves its own paths (`/@vite/`, `/@fs/`, `/@id/`, `/src/`, `/node_modules/`, `/_client/`, `/__gosolid/`) and proxies everything else to Go with the `Host` header kept, so cookies, `SameSite`, `/api/*`, `/graphql`, `/_data` and Go `Middleware` behave as they do on Go's port. The two path sets are disjoint, so requests can't loop.
+In production, the browser talks only to Go. In dev, with `gosolid({ go: { ... } })` in `vite.config.ts`, the browser opens Vite's port. Vite serves its own internal paths (`/@vite/`, `/@fs/`, `/@id/`, `/src/`, `/node_modules/`, `/_client/`, `/__gosolid/`) and proxies everything else to Go while preserving the `Host` header — so cookies, `SameSite`, `/api/*`, `/_data`, and Go `Middleware` behave identically to production. The two path sets are disjoint, so requests cannot loop.
 
-Vite starts Go with `GOSOLID_DEV` set to its own address, which Go passes to `gosolid.WithDevProxy(...)`. Dev mode is compiled in only with `-tags gosolid_dev`, which the plugin passes to `go build`. A production build without the tag has no dev proxy, no `routes.json`/`ssr.js` fetcher and no `/@fs/` forwarder: `WithDevProxy("")` does nothing there, and any other value makes `gosolid.New` fail (GS818). With the tag, `New` rejects a dev server URL whose host isn't loopback (GS819), and the proxy drops `Cookie` and `Authorization` before forwarding to Vite.
+Vite launches Go with `GOSOLID_DEV` set to its own address, which Go passes to `gosolid.WithDevProxy(...)`. Dev-mode proxy code is compiled in **only** with `-tags gosolid_dev` (which the Vite plugin passes automatically). A standard production `go build` physically compiles out the dev proxy, remote `routes.json`/`ssr.js` fetcher, and `/@fs/` forwarder: `WithDevProxy("")` is a no-op, and any non-empty value fails `gosolid.New` (`GS818`). With `-tags gosolid_dev`, `New` rejects any non-loopback dev URL (`GS819`), and the proxy strips `Cookie` and `Authorization` before forwarding to Vite.
+
 - **Client HMR (~30–50 ms, zero Go restart):** Vite serves client modules and its HMR WebSocket directly.
-- **SSR & route hot-reload (~50–100 ms, zero Go restart):** `@lunarhue/gosolid-vite` serves live `/__gosolid/routes.json` and `/__gosolid/ssr.js` (incrementally rebuilt with Rolldown) with an invalidation signal. `gosolid.App` swaps its in-memory `RouteManifest` and recycles its `quickjs-ng` pool (~15 ms), keeping dev/prod QuickJS parity without a Node-side loader RPC bridge.
-- **Go hot-reload (~2 s via isolated `quickjs/clib`):** Vite rebuilds and restarts Go on `.go` changes. Once its listener is bound, the app calls `app.NotifyDevServerReady(ctx)`, which posts `POST <GOSOLID_DEV>/__gosolid/server-ready` once, so Vite broadcasts a `gosolid:server-restarted` HMR event to refresh active `/_data` loaders in open tabs, whatever restarted the Go binary.
+- **SSR & route hot-reload (~50–100 ms, zero Go restart):** `@lunarhue/gosolid-vite` serves live `/__gosolid/routes.json` and on-demand per-route `/__gosolid/ssr.js` with an invalidation signal. `gosolid.App` swaps its in-memory `RouteManifest` and recycles its `quickjs-ng` pool (~15 ms), maintaining full dev/prod QuickJS parity without a Node-side loader RPC bridge.
+- **Go hot-reload (~2 s via isolated `quickjs/clib`):** Vite rebuilds and restarts Go on `.go` edits. Once its listener is bound, the server calls `app.NotifyDevServerReady(ctx)`, posting `POST <GOSOLID_DEV>/__gosolid/server-ready` so Vite broadcasts a `gosolid:server-restarted` HMR event to refresh active `/_data` loaders in open browser tabs — regardless of what restarted the Go binary.
 
-`*App` also proxies Vite's client paths (`/@vite/client`, `/@fs/*`, `/src/*`, `/node_modules/.vite/*`) and HMR WebSocket itself, so opening Go's port in dev still works. That is the fallback for running Go without the plugin's `go` option; see topology 2 below.
+`*App` also proxies Vite's client paths and HMR WebSocket itself, so opening Go's port directly in dev still works when running without Vite's `go` option.
 
 ### Configuration (`vite.config.ts`)
-`vite.config.ts` is the only config file and `vite` is the only dev command. The `go` option of `gosolid({ ... })` tells the dev server how to build and run the Go server:
+`vite.config.ts` is the only config file and `vite` is the only dev command. The `go` option tells the plugin how to build and supervise your Go server:
 
 ```ts
 gosolid({
   go: {
-    dir: ".",                 // Go module, relative to the Vite root (default ".")
-    pkg: "./cmd/api",         // package to build, relative to dir (default ".")
-    addr: "127.0.0.1:8080",   // where Go listens and Vite proxies (default "127.0.0.1:8080")
+    dir: ".",                       // Go module directory, relative to Vite root (default ".")
+    pkg: "./cmd/api",               // Go package to build, relative to dir (default ".")
+    addr: "127.0.0.1:8080",         // where Go listens and Vite proxies (default "127.0.0.1:8080")
     args: ["--addr", "127.0.0.1:8080"],
-    tags: ["sqlite"],         // more build tags; always built with gosolid_dev, and -tags in GOFLAGS are kept
-    watch: ["templates/**/*.tmpl"], // more files that rebuild, besides every non-test .go file
-    gen: true,                // gosolid gen before each build; { pkg, out } picks the package or file; a string runs that shell command; false skips it
-    external: undefined,      // URL of a Go server you run yourself; GOSOLID_GO_SERVER overrides it
+    tags: ["sqlite"],               // extra build tags; gosolid_dev is always added and GOFLAGS -tags are preserved
+    watch: ["templates/**/*.tmpl"], // extra files that trigger a Go rebuild
+    gen: true,                      // run gosolid gen before each build ({ pkg, out }, shell command string, or false)
+    external: undefined,            // URL of a Go server you manage yourself (GOSOLID_GO_SERVER overrides)
   },
 });
 ```
 
 Once Vite is listening, the plugin:
-- runs `gosolid gen` (from the `PATH`, or `go run github.com/lunarhue/gosolid/go/cmd/gosolid gen`) into `.gosolid/capabilities.gen.d.ts`;
-- builds the package with `-tags=gosolid_dev,<go.tags>` to `<dir>/.gosolid/tmp/server` and starts it with `GOSOLID_DEV=http://127.0.0.1:<Vite's bound port>` and `GOSOLID_LOG_FORMAT=json`, printing its log lines through Vite's logger;
-- watches `**/*.go` under `dir` (not `*_test.go`, `.git`, `node_modules`, `.gosolid` or `dist`) plus `go.watch` with Vite's watcher, and on a change runs gen, builds, sends the old server SIGTERM (SIGKILL after 5 s) and starts the new one. A failed build is logged and the old server keeps running;
-- stops the Go server when Vite closes or gets SIGINT or SIGTERM;
-- proxies every path outside Vite's own (above) to `addr`, or to `external`.
+- runs `gosolid gen` (from `PATH`, or via `go run github.com/lunarhue/gosolid/go/cmd/gosolid gen`) into `.gosolid/capabilities.gen.d.ts`;
+- builds the Go package with `-tags=gosolid_dev,<go.tags>` to `<dir>/.gosolid/tmp/server` and starts it with `GOSOLID_DEV=http://127.0.0.1:<port>` and `GOSOLID_LOG_FORMAT=json`;
+- watches `**/*.go` under `dir` (excluding `*_test.go`, `.git`, `node_modules`, `.gosolid`, `dist`) plus `go.watch`, re-running codegen and cleanly restarting the Go process on changes (keeping the old server alive if a build fails);
+- stops the Go server when Vite exits or receives `SIGINT`/`SIGTERM`;
+- proxies all non-Vite paths to `addr` (or `external`).
 
-Production builds don't use the `go` option: `gosolid gen && vite build && go build` makes the binary.
+Production builds do not use the `go` option: `gosolid gen && vite build && go build` produces the single deployable binary.
 
-### Supported Dev Topologies
-1. **Supervised (`vite` with `go` set):** Vite runs codegen, builds and restarts your Go binary on `*.go` edits (~2 s), and proxies app requests to it.
-2. **Bring-your-own Go runner / debugger:** Set `go.external` or `GOSOLID_GO_SERVER=http://127.0.0.1:8080` and start your Go server yourself (`air`, `wgo`, `ws run`, Delve, etc.), built with `-tags gosolid_dev` and with `GOSOLID_DEV` pointing at Vite. Vite still proxies to it and runs codegen; it doesn't build or start Go. Without the `go` option at all, Go is in front and proxies Vite's paths, and you run `gosolid gen` from your watcher's pre-build hook or `gosolid gen --watch`.
-3. **Remote upstream backend (e.g. local Go web server + remote lab VM / controller):** Keep shared GoSolid registration in a reusable package wired to a `Backend` interface. In dev, a lightweight `cmd/web-dev` entrypoint injects an HTTP-backed `RemoteBackend` (forwarding cookies/GraphQL to the lab VM) and reverse-proxies `/graphql` (`@live` SSE) + `/auth/*`; in production/ISO builds, `cmd/controller` injects `InProcessBackend` for direct in-process Go calls with zero network hop.
+### Supported Topologies
+1. **Supervised (`vite` with `go` set):** Vite runs codegen, rebuilds and restarts your Go binary on `*.go` edits (~2 s), and proxies app requests to it.
+2. **Bring-your-own Go runner or debugger:** Set `go.external` or `GOSOLID_GO_SERVER=http://127.0.0.1:8080` and run Go with your own tool (`air`, `wgo`, Delve, IDE debugger, etc.) built with `-tags gosolid_dev` and `GOSOLID_DEV` pointing at Vite. Vite still proxies and runs codegen without building or spawning Go. Without the `go` option at all, Go sits in front and proxies Vite's paths while you run `gosolid gen --watch` or a pre-build hook.
+3. **Split dev vs. production backend:** Wire your GoSolid handlers against a small Go `Backend` interface. In local development, inject an HTTP-backed `RemoteBackend` pointing at a staging or remote API server (so you can develop the UI without running the full backend stack locally); in production, inject an `InProcessBackend` for direct in-process Go calls with zero network hop.
 
 ---
 
 ## 8. Security & DoS Isolation (Default-On Invariants)
 
-GoSolid eliminates the root cause of React2Shell-class RCEs structurally (no client-controlled deserialization of arbitrary JS objects/references; Go owns all HTTP parsing, routing, and auth before QuickJS ever wakes up). Every remaining untrusted boundary enforces hard default-on limits (`gosolid.Limits` and `quickjs.Limits`):
+GoSolid eliminates the root cause of server-side JS deserialization RCEs structurally: Go owns all HTTP parsing, routing, and auth before QuickJS ever wakes up, and JS never deserializes untrusted wire protocols or invokes arbitrary capabilities. Every untrusted boundary enforces hard default-on limits (`gosolid.Limits` and `quickjs.Limits`):
 
 1. **HTTP / Routing / Multi-View Boundary (`go/gosolid`):**
-   - `MaxURLLength` (8 KB), `MaxQueryParams` (64), `MaxViewsPerRequest` (8, enforced *after* `ResolveViews` to stop `?p=` amplification).
-   - Path & redirect hygiene: reject control chars, path traversal (`..` after unescaping), and scheme-relative open redirects (`//evil.com`) in `/_data?path=...` and `gosolid.Redirect`.
+   - `MaxURLLength` (8 KB), `MaxQueryParams` (64), `MaxViewsPerRequest` (8, enforced *after* `ResolveViews` to prevent multi-view query amplification).
+   - Path & redirect hygiene: rejects control chars, path traversal (`..` after unescaping), and scheme-relative open redirects (`//evil.com`) in `/_data?path=...` and `gosolid.Redirect`.
    - Default security headers: `X-Content-Type-Options: nosniff` on `/_data` and `/_client/*`; strict `application/x-ndjson; charset=utf-8` on `/_data`.
 2. **`/_data` Wire & Capability Boundary (`go/gosolid`):**
-   - **Zero client-chosen capabilities:** `/_data?path=...` matches strictly against static `routes.json` and runs *only* the capabilities declared for that route, with inputs bound only from matched route params / validated search params.
-   - **Strict decoding:** `MaxBodyBytes` (1 MB via `http.MaxBytesReader`), `DisallowUnknownFields()`, max JSON nesting depth (32), trailing-token rejection.
-   - **Deadlines & redaction:** `DataTimeout` (15 s) + `r.Context()` cancellation on client disconnect; real Go errors are logged server-side only and never sent in client error frames (`not_found`, `loader_failed`, `timeout`, `forbidden`).
-   - **Pluggable `StreamCodec`:** V1 ships NDJSON by default (0 KB client decoder, zero Go deps, HTTP/1.1–3 compatible); framing sits behind a small internal `StreamCodec` interface so binary codecs can plug in later without changing routes, middleware, or capabilities.
+   - **Zero client-chosen capabilities:** `/_data?path=...` matches strictly against static `routes.json` and runs *only* the capabilities declared for that route, with inputs bound solely from matched route params or validated search params.
+   - **Strict decoding:** `MaxBodyBytes` (1 MB via `http.MaxBytesReader`), `DisallowUnknownFields()`, max JSON nesting depth (32), and trailing-token rejection.
+   - **Deadlines & redaction:** `DataTimeout` (15 s) plus `r.Context()` cancellation on client disconnect; internal Go errors are logged server-side only and never leaked in client error frames (`not_found`, `loader_failed`, `timeout`, `forbidden`).
+   - **Pluggable `StreamCodec`:** Ships NDJSON by default (0 KB client decoder, zero Go deps, HTTP/1.1–3 compatible) behind an internal `StreamCodec` interface.
 3. **QuickJS SSR Sandbox (`go/engine/quickjs`):**
-   - Hard C-level caps: `JS_SetMemoryLimit` (32 MB/engine), `JS_SetMaxStackSize` (2 MB/engine, enough for 64 nested layouts), `RenderTimeout` (5 s via `JS_SetInterruptHandler`), `MaxOutputBytes` (4 MB), `MaxTimersPerRender` (256), `MaxFetchesPerRender` (256).
-   - Slow clients: `__hostWrite` queues chunks (bounded by `MaxOutputBytes`) for a writer goroutine that flushes each one under a per-write deadline (`RenderTimeout`), so an engine goes back to the pool when its JS finishes, however slowly the client reads.
-   - Fail-fast backpressure: `PoolAcquireTimeout` (1 s) returns `503 Service Unavailable` (`Retry-After`) instead of queuing unbounded goroutines or starving `/healthz` and `/api/*`.
-   - Go-resolved `__goFetch(view, key)`: JS names a view and a data key; Go picks the capability and input from `routes.json` for the route it matched and its middleware authorized, so a compromised render can't call another capability or change an input.
+   - Hard C-level caps: `JS_SetMemoryLimit` (32 MB/engine), `JS_SetMaxStackSize` (2 MB/engine, clamped per OS thread via `pthread_getattr_np` minus a 64 KiB reserve so deep recursion throws `RangeError` instead of crashing under `ulimit -s unlimited` or small thread stacks), `RenderTimeout` (5 s via `JS_SetInterruptHandler`), `MaxOutputBytes` (4 MB), `MaxTimersPerRender` (256), `MaxFetchesPerRender` (256).
+   - **Slow-client isolation:** `__hostWrite` queues chunks into a bounded non-blocking buffer drained by a copier goroutine under a rolling per-write deadline (`RenderTimeout`), so a stalled client never pins a QuickJS engine in the pool.
+   - **Fail-fast backpressure:** `PoolAcquireTimeout` (1 s) returns `503 Service Unavailable` (`Retry-After`) instead of queuing unbounded goroutines or starving `/healthz` and `/api/*`.
+   - **Go-resolved `__goFetch(view, key)`:** JS names only a view index and data key; Go resolves the capability and input from `routes.json` under that view's middleware context, so a compromised render cannot call another capability or forge inputs.
 4. **Cross-Request Isolation & Hydration XSS:**
-   - Freeze JS intrinsics (`Object.prototype`, `Array.prototype`, etc.) in the QuickJS prelude at boot.
-   - Poison-on-error + post-reset heap watermark: any render that errors, times out, cancels, or exceeds the watermark destroys and replaces its `JSRuntime`. A failed write to the client is the exception: it happens after the JS is done with the engine.
-   - Opt-in `quickjs.Config{FreshContextPerRequest: true}` gives every render a new engine loaded from precompiled `.qjsb` bytecode and destroys it afterward (one engine boot per render, zero shared JS state).
-   - Escape `<`, `>`, `&`, `\u2028`, `\u2029` in all streamed `<script>` hydration payloads.
+   - Locked host globals and frozen JS intrinsics (`Object.prototype`, `Array.prototype`, etc.) in the QuickJS prelude at boot.
+   - Poison-on-error + post-reset heap watermark: any render that errors, times out, cancels, or exceeds the watermark destroys and replaces its `JSRuntime`.
+   - Opt-in `quickjs.Config{FreshContextPerRequest: true}` boots a fresh engine from precompiled `.qjsb` bytecode per render and destroys it afterward (zero shared JS state).
+   - Escapes `<`, `>`, `&`, `\u2028`, `\u2029` in all streamed `<script>` hydration payloads.
 
 ---
 
-## 9. Production & Browser Guardrails (Built Into V1)
+## 9. Production & Browser Guardrails
 
-| Area | V1 Design |
+| Area | Design |
 |---|---|
 | **Navigation guards (`guardLeave`)** | Owned `History` wrapper stamps monotonic `__idx` in `history.state`; `popstate` rolls back on reject (`history.go(prev - next)`), plus `beforeunload` for tab close. |
-| **Version skew across deploys** | Go sends `X-Build-ID` on `/_data`. Mismatched `BuildID` or failed dynamic `import()` falls back to `window.location.assign(target)`. |
-| **Dev-mode HMR** | `gosolid({ go: { ... } })`: the browser opens Vite's port, Vite proxies app requests to Go, and Go hot-reloads `/__gosolid/{routes.json,ssr.js}` from `GOSOLID_DEV` into QuickJS (~50 ms client HMR, zero Go restart). |
-| **Rapid-click races** | Monotonic `navId` + `AbortController` per navigation; aborts previous `/_data` stream (cancelling Go goroutines) and drops stale chunks. |
-| **Intent preloading** | `<Link preload="intent">` prefetches route chunk + short-TTL `/_data` on pointer-enter/focus. |
-| **Scroll & focus** | Scroll positions keyed by history `__idx` (restored on Back/Forward, top/`#hash` on forward, untouched on peek open/close); `onNavigate` hook for focus announcements. |
-| **`<head>` management** | `route.head` renders into `<head>` on SSR and patches `document.title` + managed `<meta>` on SPA & peek transitions. |
-| **SSR security** | Escape `<`, `>`, `&`, `\u2028`, `\u2029` in all streamed `<script>` JSON; `__hostReset` between pooled renders; optional fresh-context-per-request mode. |
+| **Version skew across deploys** | Go sends `X-Build-ID` on `/_data`. A mismatched `BuildID` or failed dynamic `import()` falls back to `window.location.assign(target)`. |
+| **Dev-mode HMR** | `gosolid({ go: { ... } })` puts Vite in front, proxies app requests to Go, and hot-reloads `/__gosolid/{routes.json,ssr.js}` into QuickJS (~50 ms client HMR, zero Go restart). |
+| **Rapid-click races** | Monotonic `navId` + `AbortController` per navigation; aborts the previous `/_data` stream (cancelling Go goroutines) and drops stale chunks. |
+| **Intent preloading** | `<Link preload="intent">` prefetches the route chunk and short-TTL `/_data` on pointer-enter/focus. |
+| **Scroll & focus** | Scroll positions keyed by history `__idx` (restored on Back/Forward, top/`#hash` on forward, preserved for background views); `onNavigate` hook for focus announcements. |
+| **`<head>` management** | `route.head` renders into `<head>` on SSR and patches `document.title` + managed `<meta>` on client navigations. |
+| **SSR XSS & isolation** | Escapes `<`, `>`, `&`, `\u2028`, `\u2029` in all streamed `<script>` JSON; resets or recycles pooled engines between renders; supports fresh-context-per-request mode. |
 
 ---
 
-## 10. Spike Baseline
+## 10. Repo Structure & Toolchain (`github.com/lunarhue/gosolid`)
 
-The design came out of a spike that passed `go test -race` and 36 headless Chromium checks. On that spike: a stripped Go binary of 8.47 MB, a warm SSR render of `/` in ~1.8 ms on one core, ~855 KB of JS heap per engine, ~2.2 s incremental Go rebuilds, and a 28.5 KB gzipped client bundle. These are spike figures, not measurements of the current framework.
-
----
-
-## 11. Repo Structure & Toolchain (`github.com/lunarhue/gosolid`)
-
-Mirrors `lunarhue/table` and `lunarhue/forms` on the TypeScript side, with all Go code and `go.mod` cleanly isolated under `go/` (100% symmetry with `packages/`, tagged `go/v0.1.0`).
+All Go code and `go.mod` live cleanly under `go/` alongside the TypeScript workspaces under `packages/`:
 
 ```text
 gosolid/
-├── flake.nix                  # devShells.default (go 1.26, gcc, golangci-lint, bun, nodejs_24) + devShells.e2e (FHS Playwright)
-├── package.json               # bun@1.4.2 workspaces + catalog (TS 7, Vite 8, Solid 2, oxlint, tsdown, vitest)
+├── flake.nix                  # packages.gosolid + devShells.default (go, gcc, golangci-lint, bun, node) + devShells.e2e
+├── package.json               # bun workspaces + catalog (TS 7, Vite 8, Solid 2, oxlint, tsdown, vitest)
 ├── oxlint.config.ts           # oxlint + oxlint-tsgolint (typeAware, denyWarnings)
-├── tsconfig.base.json         # TS 7 strict, verbatimModuleSyntax, noUncheckedIndexedAccess, exactOptionalPropertyTypes
+├── tsconfig.base.json         # strict TS config
 ├── tsdown.base.ts             # ESM-only unbundled build + tsc declarations
-├── vitest.base.ts             # vitest 5 (unit + .test-d.ts + bench)
-├── .changeset/                # @changesets/cli + pkg-pr-new for PR preview packages
+├── vitest.base.ts             # vitest (unit + .test-d.ts + bench)
+├── .changeset/                # @changesets/cli releases
 │
 ├── go/
-│   ├── go.mod                 # module github.com/lunarhue/gosolid/go (zero external deps in core; tags: go/v0.1.0)
+│   ├── go.mod                 # module github.com/lunarhue/gosolid/go (zero external deps in core; Go tags: go/vX.Y.Z)
 │   ├── .golangci.yml          # golangci-lint v2
-│   ├── cmd/gosolid/           # CLI (gosolid gen)
+│   ├── cmd/gosolid/           # CLI (`gosolid gen`)
 │   ├── gosolid/               # Core Go SDK (`import "github.com/lunarhue/gosolid/go/gosolid"`, zero CGO)
-│   ├── codegen/               # Go -> capabilities.gen.d.ts reflector/emitter
+│   ├── codegen/               # Go -> capabilities.gen.d.ts analyzer/emitter
 │   └── engine/
 │       └── quickjs/           # quickjs-ng Runtime + pool + event loop
-│           └── clib/          # Isolated quickjs-ng C amalgamation (~2s incremental Go builds)
+│           └── clib/          # Isolated quickjs-ng C amalgamation (~2 s incremental Go builds)
 │
 ├── packages/
 │   ├── router/                # @lunarhue/gosolid (ESM-only Solid 2.0 router)
 │   ├── vite/                  # @lunarhue/gosolid-vite (Vite 8 plugin + route/typegen)
+│   ├── cli/                   # @lunarhue/gosolid-cli (npm wrapper for the Go CLI)
 │   └── create-gosolid/        # @lunarhue/create-gosolid (app scaffolder)
 │
 ├── contract/                  # Shared routes.json + /_data NDJSON fixtures tested by BOTH `go test` and `vitest`
 ├── examples/                  # Separate go.mod per example (basic, tailwind, peek-graphql)
 ├── e2e/                       # Playwright Chromium suite against real compiled Go binaries
-└── scripts/                   # pack.ts, check-consumer-types.ts, docs-only.ts, check-changeset.ts
+└── scripts/                   # pack.ts, fuzz.ts, check-consumer-types.ts, release-cli.ts
 ```
 
-- **Quality gates:** `go test -race ./...`, `golangci-lint run`, `vitest run`, `oxlint`, `tsc`, `publint`, `attw`, `size-limit`, `check:consumer-types`, and `e2e`.
-
----
-
-## 12. V1 Status
-
-All four V1 milestones have landed: the Go SDK and `gosolid gen` codegen, the Vite plugin and route typegen, the client router (Standard Schema `search`, `guardLeave`, `<head>`, scroll restoration, preloading), and the reference adapters in `examples/peek-graphql`. What remains before 0.1 is API cleanup and the first release.
+- **Quality gates:** `go test -race ./...`, `bun run test:fuzz`, `golangci-lint run`, `vitest run`, `oxlint`, `tsc`, `publint`, `attw`, `size-limit`, `check:consumer-types`, and `e2e`.
+- **Roadmap & release plan:** See [ROADMAP.md](../ROADMAP.md) for current `0.1.x` milestones, planned `0.2.0` out-of-process SSR isolation (`go/runtime/ipc`), and the path to `1.0`.

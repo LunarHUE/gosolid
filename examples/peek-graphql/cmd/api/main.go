@@ -1,6 +1,6 @@
 // Command api is a stand-alone GraphQL server over the example's fleet:
 // the upstream a web server started with -api talks to. It stands in for
-// an API that runs somewhere else, such as a controller on a lab VM.
+// an external API server running in another process or environment.
 package main
 
 import (

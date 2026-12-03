@@ -18,7 +18,7 @@ bun run start          # bin/server on http://127.0.0.1:8080, backend in process
 
 That is the production shape: one binary, the Vite build embedded, and GraphQL running as function calls in the same process.
 
-To put the backend behind HTTP, as it would be with a controller on a lab VM, run three servers:
+To put the backend behind HTTP, as you would when developing against a remote or staging API server, run:
 
 ```sh
 bun run api                                    # cmd/api: GraphQL on http://127.0.0.1:8081/graphql
