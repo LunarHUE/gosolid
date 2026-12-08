@@ -21,7 +21,9 @@ const NotFoundRouteID = "not-found"
 // fill. Test with errors.Is.
 var ErrMissingParam = errors.New("gosolid[GS816]: data input references a missing param")
 
-// RouteMatch is the result of matching one path.
+// RouteMatch is the result of matching one path. It shares no maps,
+// slices or bytes with the [Matcher] that returned it, so changing it
+// doesn't change later matches.
 type RouteMatch struct {
 	// Route is the matched entry.
 	Route RouteEntry
@@ -248,9 +250,9 @@ func (mx *Matcher) NotFoundQuery(query url.Values) (RouteMatch, bool) {
 
 func (cr *compiledRoute) match(params map[string]string, query url.Values) (RouteMatch, error) {
 	rm := RouteMatch{
-		Route:     cr.entry,
+		Route:     cloneEntry(cr.entry),
 		Params:    params,
-		Meta:      maps.Clone(cr.meta),
+		Meta:      cloneMeta(cr.meta),
 		MetaOrder: slices.Clone(cr.metaOrder),
 		Data:      make([]ResolvedData, 0, len(cr.data)),
 	}
@@ -268,6 +270,36 @@ func (cr *compiledRoute) match(params map[string]string, query url.Values) (Rout
 		rm.Data = append(rm.Data, rd)
 	}
 	return rm, nil
+}
+
+// cloneEntry returns a copy of e that shares no maps, slices or
+// RawMessage bytes with it, so a caller that changes a match can't change
+// the matcher.
+func cloneEntry(e RouteEntry) RouteEntry {
+	e.Params = slices.Clone(e.Params)
+	e.Layouts = slices.Clone(e.Layouts)
+	e.Meta = cloneMeta(e.Meta)
+	if e.Data != nil {
+		data := make(map[string]DataDescriptor, len(e.Data))
+		for k, d := range e.Data {
+			d.Input = bytes.Clone(d.Input)
+			data[k] = d
+		}
+		e.Data = data
+	}
+	return e
+}
+
+// cloneMeta returns a copy of m with every value's bytes copied too.
+func cloneMeta(m map[string]json.RawMessage) map[string]json.RawMessage {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]json.RawMessage, len(m))
+	for k, v := range m {
+		out[k] = bytes.Clone(v)
+	}
+	return out
 }
 
 // bindRefs returns a copy of the input template v with every
