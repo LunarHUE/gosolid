@@ -206,6 +206,16 @@ Cause: The `go` option needs Vite's own HTTP server, and Vite runs in middleware
 Fix: Drop the `go` option there, or run Vite as its own server.
 Source: packages/vite/src/go-dev.ts
 
+## GS413 root.tsx or app.tsx left over
+Cause: `src/root.tsx` or `src/app.tsx` exists while gosolid generates the entries. Since 0.2.0 it reads neither.
+Fix: Move the providers, CSS imports and secondary `<RouterView>`s into the default export of `src/routes/layout.tsx`, around `props.children`. Move a custom `<html>` into `export function Document(props: DocumentProps)` in the same file. Then delete the old file.
+Source: packages/vite/src/index.ts
+
+## GS414 unsafeHydrateDocument without a root layout
+Cause: The `unsafeHydrateDocument` option is on, and the app has no `src/routes/layout.tsx` to render `<html>`.
+Fix: Add `src/routes/layout.tsx` whose default export renders `<html>` with `<Head />` and `<Scripts />`, or turn the option off.
+Source: packages/vite/src/index.ts
+
 ## GS501 createBrowserHistory without a window
 Cause: `createBrowserHistory()` ran where there is no `window`, such as during SSR.
 Fix: Create the history in the client entry only. The server uses a memory history.
@@ -237,9 +247,9 @@ Fix: Render `<Outlet>` in the server document, which writes `<div id="app">`, or
 Source: packages/router/src/client.ts
 
 ## GS507 document part outside the document
-Cause: `<Head>`, `<Outlet>` or `<Scripts>` rendered outside `createServerEntry`'s document.
-Fix: Render it inside the document function passed to `createServerEntry`.
-Source: packages/router/src/server.ts
+Cause: `<Head>` or `<Scripts>` rendered on the server outside `createServerEntry`'s document.
+Fix: Render it in the root layout's `Document`, or in its default export with `unsafeHydrateDocument`.
+Source: packages/router/src/document.ts
 
 ## GS508 async search schema
 Cause: A route's search schema returned a Promise. Search parsing runs on every navigation and must be sync.
