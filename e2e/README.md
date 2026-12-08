@@ -18,7 +18,7 @@ bun run e2e                        # builds both examples, then runs the suite
 | `ssr.spec.ts` | The shell streams before the slow loader finishes; hydration makes no `/_data` request; `head` sets the title. |
 | `navigation.spec.ts` | Links navigate over `/_data` NDJSON without a page load; search params; scroll restoration on Back. |
 | `auth.spec.ts` | 302 and 403 on a cold load; the redirect and 403 frames on an SPA navigation. |
-| `guard.spec.ts` | `guardLeave` asks before leaving a dirty form, and a refused Back is rolled back. |
+| `guard.spec.ts` | `useBeforeLeave` asks before leaving a dirty form, and a refused Back is rolled back. |
 | `skew.spec.ts` | A `/_data` answer with another `X-Build-ID` makes the client load the page in full. |
 | `tailwind.spec.ts` | Starts examples/tailwind itself, on free ports. In production the page links the hashed stylesheet, served immutable, and is styled with scripts blocked; styles hold across SPA navigations, the error view and the 404 page. Under the Vite dev server the server-rendered `<head>` links `/src/app.css?direct` and the page paints styled before any script runs. |
 

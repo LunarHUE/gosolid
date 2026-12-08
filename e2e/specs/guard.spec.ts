@@ -12,7 +12,7 @@ test.beforeEach(async ({ page, context, baseURL }) => {
   await expect(page.locator(".state")).toHaveText("Unsaved changes");
 });
 
-test("guardLeave asks before a link leaves a dirty form", async ({ page }) => {
+test("useBeforeLeave asks before a link leaves a dirty form", async ({ page }) => {
   const asked: string[] = [];
   page.once("dialog", (dialog) => {
     asked.push(dialog.message());

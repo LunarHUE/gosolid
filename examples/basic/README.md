@@ -33,7 +33,7 @@ Sign in as `ada`, an admin, or `bob`, who isn't.
 | `src/routes/(authed)/admin/page.tsx` | `session: "admin"`: bob gets 403, as a response on a cold load and as a status frame on an SPA navigation. |
 | `src/routes/(authed)/machines/page.tsx` | A Valibot `route.search` schema for `?status=` and a `useSearchParam("q")` filter. |
 | `src/routes/(authed)/machines/[id]/page.tsx` | A fast loader the shell waits for and a slow one inside `<Loading>`, which streams after the shell. |
-| `src/routes/(authed)/settings/page.tsx` | `guardLeave` while the form has unsaved changes. |
+| `src/routes/(authed)/settings/page.tsx` | `useBeforeLeave` while the form has unsaved changes. |
 | `src/routes/not-found.tsx` | The page Go answers 404 with when no route matches. |
 | `src/app.tsx` | What renders inside the router: one `<RouterView>` with a `status` view for the 403 an SPA navigation to `/admin` gets. |
 
