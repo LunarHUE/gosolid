@@ -578,6 +578,9 @@ func TestParseRouteManifestErrors(t *testing.T) {
 		"bad capability":    `{"version":1,"routes":[{"id":"a","path":"/","module":"p","data":{"x":{"capability":""}}}]}`,
 		"unknown param ref": `{"version":1,"routes":[{"id":"a","path":"/{id}","params":["id"],"module":"p","data":{"x":{"capability":"c","input":{"id":{"$param":"nope"}}}}}]}`,
 		"empty data key":    `{"version":1,"routes":[{"id":"a","path":"/","module":"p","data":{"":{"capability":"c"}}}]}`,
+		"optional no splat": `{"version":1,"routes":[{"id":"a","path":"/a/{x}","params":["x"],"optionalSplat":true,"module":"p"}]}`,
+		"optional static":   `{"version":1,"routes":[{"id":"a","path":"/a","optionalSplat":true,"module":"p"}]}`,
+		"optional conflict": `{"version":1,"routes":[{"id":"a","path":"/a","module":"p"},{"id":"b","path":"/a/{x...}","params":["x"],"optionalSplat":true,"module":"p"}]}`,
 	}
 	for name, in := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -739,6 +742,24 @@ func TestCheckStream(t *testing.T) {
 	}
 	if err := m.CheckStream(nil); err == nil {
 		t.Error("CheckStream(nil): want error")
+	}
+	opt := gosolid.RouteManifest{Version: gosolid.ManifestVersion, Routes: []gosolid.RouteEntry{
+		{ID: "docs", Path: "/docs/{slug...}", Params: []string{"slug"}, OptionalSplat: true, Module: "d"},
+		{ID: "blog", Path: "/blog/{slug...}", Params: []string{"slug"}, Module: "b"},
+	}}
+	for in, wantOK := range map[string]bool{
+		`{"type":"match","buildId":"b","route":"docs","params":{"slug":""}}`:    true,
+		`{"type":"match","buildId":"b","route":"docs","params":{"slug":"a/b"}}`: true,
+		`{"type":"match","buildId":"b","route":"docs"}`:                         false,
+		`{"type":"match","buildId":"b","route":"blog","params":{"slug":""}}`:    false,
+	} {
+		frames, err := gosolid.ParseDataStream(strings.NewReader(in + "\n" + `{"type":"done"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := opt.CheckStream(frames); (err == nil) != wantOK {
+			t.Errorf("CheckStream(%s) err = %v, want ok=%v", in, err, wantOK)
+		}
 	}
 }
 

@@ -35,6 +35,11 @@ type RouteEntry struct {
 	Path string `json:"path"`
 	// Params names every wildcard in Path, in order.
 	Params []string `json:"params"`
+	// OptionalSplat marks a route that ends in an optional catch-all, the
+	// file route [[...name]]. Path ends in "{name...}", and the route also
+	// matches Path without that segment, "/docs" for "/docs/{name...}" or
+	// "/" for "/{name...}", with the param set to "".
+	OptionalSplat bool `json:"optionalSplat,omitempty"`
 	// Module is the page file relative to the app root.
 	Module string `json:"module"`
 	// Layouts lists the layout files wrapping the page, outermost first.
@@ -98,8 +103,14 @@ func (m *RouteManifest) Validate() error {
 		if !slices.Equal(params, r.Params) && (len(params) > 0 || len(r.Params) > 0) {
 			return fmt.Errorf("route %q: params %v, but path %q has %v", r.ID, r.Params, r.Path, params)
 		}
-		if err := registerPattern(mux, r.Path, http.NotFoundHandler()); err != nil {
+		patterns, err := r.patterns()
+		if err != nil {
 			return fmt.Errorf("route %q: %w", r.ID, err)
+		}
+		for _, p := range patterns {
+			if err := registerPattern(mux, p, http.NotFoundHandler()); err != nil {
+				return fmt.Errorf("route %q: %w", r.ID, err)
+			}
 		}
 		for name := range r.Meta {
 			if !validName(name) {
@@ -156,6 +167,24 @@ func pathParams(path string) ([]string, error) {
 		names = append(names, name)
 	}
 	return names, nil
+}
+
+// patterns returns the paths r matches: Path, and for an optional
+// catch-all also Path without its last segment.
+func (r *RouteEntry) patterns() ([]string, error) {
+	if !r.OptionalSplat {
+		return []string{r.Path}, nil
+	}
+	i := strings.LastIndex(r.Path, "/")
+	last := r.Path[i+1:]
+	if !strings.HasPrefix(last, "{") || !strings.HasSuffix(last, "...}") {
+		return nil, fmt.Errorf("optionalSplat route path %q must end in a {name...} segment", r.Path)
+	}
+	base := r.Path[:i]
+	if base == "" {
+		base = "/"
+	}
+	return []string{r.Path, base}, nil
 }
 
 // registerPattern lets net/http parse the pattern for path, which catches
@@ -491,8 +520,11 @@ func (m *RouteManifest) CheckStream(frames []DataStreamFrame) error {
 	if !ok {
 		return fmt.Errorf("match frame: unknown route %q", match.Route)
 	}
-	for _, p := range r.Params {
-		if match.Params[p] == "" {
+	for i, p := range r.Params {
+		// An optional catch-all, always the last param, is "" on its base path.
+		v, ok := match.Params[p]
+		optional := r.OptionalSplat && i == len(r.Params)-1
+		if !ok || (v == "" && !optional) {
 			return fmt.Errorf("match frame: param %q missing", p)
 		}
 	}

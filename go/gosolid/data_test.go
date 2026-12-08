@@ -440,6 +440,40 @@ func TestDataNoRoute(t *testing.T) {
 	}
 }
 
+// TestDataOptionalSplat loads a [[...slug]] route on its base path and on
+// a nested one.
+func TestDataOptionalSplat(t *testing.T) {
+	routes := `{"version":1,"routes":[
+	  {"id":"docs","path":"/docs/{slug...}","params":["slug"],"optionalSplat":true,"module":"d","layouts":[],"meta":{},
+	   "data":{"page":{"capability":"docs.page","input":{"slug":{"$param":"slug"}}}}}]}`
+	m, err := gosolid.ParseRouteManifest([]byte(routes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := mustNew(t, gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(routes)}}))
+	type docsInput struct {
+		Slug string `json:"slug"`
+	}
+	app.Handle("docs.page", gosolid.NewLoader(func(_ context.Context, in docsInput) (string, error) { return "page:" + in.Slug, nil }))
+	for path, slug := range map[string]string{"/docs": "", "/docs/": "", "/docs/a/b/c": "a/b/c"} {
+		rec := dataGet(t, app, path, nil)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s = %d %s", path, rec.Code, rec.Body.String())
+			continue
+		}
+		frames := checkStream(t, m, rec.Body.String())
+		if frames[0].Route != "docs" || frames[0].Params["slug"] != slug {
+			t.Errorf("%s: match %+v", path, frames[0])
+		}
+		if got := string(dataByKey(frames)["page"].Data); got != `"page:`+slug+`"` {
+			t.Errorf("%s: page = %s", path, got)
+		}
+	}
+	if rec := dataGet(t, app, "/doc", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("/doc = %d", rec.Code)
+	}
+}
+
 func TestDataBuildID(t *testing.T) {
 	var logs bytes.Buffer
 	m := dataManifest(t)
