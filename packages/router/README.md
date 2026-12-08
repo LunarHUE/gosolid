@@ -208,7 +208,7 @@ setStatus("open"); // replaces ?status=..., keeping the rest of the URL
 setStatus(undefined, { push: true }); // removes it, as a new history entry
 ```
 
-Writes go through the view's history, so `guardLeave` can block them, and every component reading the param updates.
+Writes go through the view's history, so a `beforeLeave` listener can block them, and every component reading the param updates.
 
 ## View state and revalidation
 
@@ -384,15 +384,47 @@ import { createBrowserHistory, createScrollManager } from "@lunarhue/gosolid/rou
 
 const history = createBrowserHistory();
 
-// Ask before leaving a form with unsaved changes. A guard may return a promise,
-// for example from a custom dialog.
-const stopGuarding = history.guardLeave(() => !form.dirty() || confirm("Discard your changes?"));
-
 createScrollManager({
   onNavigate: () => document.querySelector("h1")?.focus(),
 }).attach(history);
 ```
 
-A guard that returns false blocks `push` and `replace`, and undoes Back and Forward with `history.go(previous - next)`. While any guard is registered, the browser also asks before the tab closes. The scroll manager puts the page back where it was on Back and Forward and starts a push at the top or the `#hash` target. A peek view passes `disabled: true`, or a `shouldScroll` hook, so opening it doesn't move the page behind it. `createMemoryHistory` does the same without a window, for server rendering and tests.
+The scroll manager puts the page back where it was on Back and Forward and starts a push at the top or the `#hash` target. A peek view passes `disabled: true`, or a `shouldScroll` hook, so opening it doesn't move the page behind it. `createMemoryHistory` does the same without a window, for server rendering and tests.
+
+### Leaving a page
+
+`useBeforeLeave(listener, options)` runs `listener` before the nearest view leaves its entry, for as long as the calling component is mounted. The navigation goes ahead unless the listener calls `event.preventDefault()`:
+
+```tsx
+import { useBeforeLeave } from "@lunarhue/gosolid/router";
+
+function SettingsForm() {
+  const [dirty, setDirty] = createSignal(false);
+
+  useBeforeLeave(
+    (event) => {
+      if (dirty() && !confirm("Discard your changes?")) event.preventDefault();
+    },
+    { when: dirty },
+  );
+  // ...
+}
+```
+
+The listener may be async, for a dialog of your own: `async (event) => { if (dirty() && !(await ask())) event.preventDefault(); }`. The `event` is the navigation, with `action`, `location`, `previous` and `delta`. A listener returns nothing, so a boolean, which could mean either allow or block, is a type error.
+
+A blocked navigation makes `push` and `replace` resolve to false, and a blocked Back or Forward is undone with `history.go(previous - next)`. Listeners run in the order they were added, and the first one that blocks stops the rest. One that throws or rejects blocks too, and `push` or `replace` rejects with its error. A listener removed while an earlier one is still waiting, because its component unmounted, doesn't run.
+
+While any listener is registered, the browser also asks before the tab closes. `when` narrows that to the times it returns true, such as while a form has unsaved changes. In-app navigations run the listener either way. Pass `view: "peek"` to guard a view other than the nearest one.
+
+Outside a component, call the history's own `beforeLeave`, which returns a function that removes the listener:
+
+```ts
+const stop = history.beforeLeave((event) => {
+  if (upload.running()) event.preventDefault();
+});
+```
+
+`history.guardLeave(guard)`, where the guard returns false to block, still works and is deprecated. It goes away before 1.0. To move off it, turn `guardLeave(() => !dirty() || confirm(message))` into `beforeLeave((event) => { if (dirty() && !confirm(message)) event.preventDefault(); })`.
 
 The package ships ESM only.

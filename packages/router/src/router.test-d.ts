@@ -5,6 +5,7 @@ import type { HistoryLocation } from "./history.js";
 import type { MetaInput, StandardSchemaV1 } from "./index.js";
 import {
   Link,
+  useBeforeLeave,
   useLocation,
   useNavigate,
   useNavigation,
@@ -15,6 +16,7 @@ import {
   useRouteMeta,
   useSearchParam,
   useView,
+  type BeforeLeaveListener,
   type HeadDescriptor,
   type HeadLink,
   type HeadMeta,
@@ -185,6 +187,33 @@ describe("preloading", () => {
     expectTypeOf<{ to: "/"; preload: false }>().toExtend<LinkProps<"/">>();
     expectTypeOf<{ to: "/"; preload: "hover" }>().not.toExtend<LinkProps<"/">>();
     expectTypeOf<{ to: "/"; preload: true }>().not.toExtend<LinkProps<"/">>();
+  });
+});
+
+const dirty = (): boolean => true;
+const ask = (): Promise<boolean> => Promise.resolve(true);
+
+describe("useBeforeLeave", () => {
+  it("takes a listener that blocks with preventDefault, sync or async", () => {
+    useBeforeLeave((event) => {
+      if (dirty()) event.preventDefault();
+    });
+    useBeforeLeave((event) => event.preventDefault(), { when: dirty, view: "peek" });
+    useBeforeLeave(async (event) => {
+      if (dirty() && !(await ask())) event.preventDefault();
+    });
+    expectTypeOf<ReturnType<BeforeLeaveListener>>().toEqualTypeOf<undefined | Promise<undefined>>();
+  });
+
+  it("refuses a listener that returns a boolean, as a guardLeave guard does", () => {
+    expectTypeOf<() => boolean>().not.toExtend<BeforeLeaveListener>();
+    expectTypeOf<() => Promise<boolean>>().not.toExtend<BeforeLeaveListener>();
+    // @ts-expect-error a boolean would read as allow or block; call preventDefault instead
+    useBeforeLeave(() => !dirty());
+    // @ts-expect-error the same for a promise of one
+    useBeforeLeave(async () => ask());
+    // @ts-expect-error false when clean is still a boolean
+    useBeforeLeave((event) => dirty() && event.preventDefault());
   });
 });
 

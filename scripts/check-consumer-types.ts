@@ -53,6 +53,7 @@ import {
   Link,
   RouterProvider,
   RouterView,
+  useBeforeLeave,
   useLocation,
   useNavigate,
   useNavigation,
@@ -172,6 +173,14 @@ export const useFrame = () => {
 export const head = (): HeadDescriptor => ({ titleTemplate: (title) => (title === undefined ? "Acme" : \`\${title} | Acme\`), links: [{ rel: "canonical", href: "/machines" }] });
 export const optOut: HeadDescriptor = { title: "Sign in", titleTemplate: null };
 export const withHead = (): JSX.Element => RouterProvider({ routes, head: appHead, children: RouterView({}) });
+export const useLeaveGuard = (dirty: () => boolean, ask: () => Promise<boolean>) =>
+  useBeforeLeave(
+    async (event) => {
+      if (dirty() && !(await ask())) event.preventDefault();
+    },
+    { when: dirty },
+  );
+export const stopGuarding = createMemoryHistory().beforeLeave((event) => event.preventDefault());
 export const useGo = () => {
   const navigate = useNavigate();
   return () => navigate("/machines/[id]", { params: { id: "m2" }, replace: true });

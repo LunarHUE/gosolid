@@ -1,6 +1,6 @@
 import { defineRoute } from "@lunarhue/gosolid";
-import { useView } from "@lunarhue/gosolid/router";
-import { createSignal, onCleanup } from "solid-js";
+import { useBeforeLeave } from "@lunarhue/gosolid/router";
+import { createSignal } from "solid-js";
 
 export const route = defineRoute({
   head: { title: "Settings" },
@@ -13,10 +13,12 @@ export default function SettingsPage() {
 
   // Leaving with unsaved changes asks first. A refused Back is undone.
   // `when` keeps the browser from asking on tab close while nothing changed.
-  const view = useView();
-  if (view !== null) {
-    onCleanup(view.history.guardLeave(() => !dirty() || confirm("Discard your unsaved changes?"), { when: dirty }));
-  }
+  useBeforeLeave(
+    (event) => {
+      if (dirty() && !confirm("Discard your unsaved changes?")) event.preventDefault();
+    },
+    { when: dirty },
+  );
 
   return (
     <section>

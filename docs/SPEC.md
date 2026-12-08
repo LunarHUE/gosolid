@@ -61,7 +61,7 @@ sequenceDiagram
 
 ### SPA Navigation
 1. User clicks `<Link>` (or calls `navigate()`).
-2. Client router runs `guardLeave` blockers, aborts any in-flight `/_data` request, updates `history.pushState` (with monotonic `__idx`), and opens `GET /_data?path=...` (unless a capability opts into its own client transport).
+2. Client router runs `beforeLeave` listeners, aborts any in-flight `/_data` request, updates `history.pushState` (with monotonic `__idx`), and opens `GET /_data?path=...` (unless a capability opts into its own client transport).
 3. Go runs the **exact same `meta` middleware chain** and data capabilities:
    - Auth failure returns a structured control frame (`{ "redirect": "/login?next=..." }` or `{ "status": 403 }`) before any route match metadata is sent.
    - Otherwise, Go streams NDJSON lines (`{"key", "ok", "data"|"error"}`) as each goroutine finishes, cancelling all goroutines immediately if the client disconnects.
@@ -350,7 +350,7 @@ GoSolid eliminates the root cause of server-side JS deserialization RCEs structu
 
 | Area | Design |
 |---|---|
-| **Navigation guards (`guardLeave`)** | Owned `History` wrapper stamps monotonic `__idx` in `history.state`; `popstate` rolls back on reject (`history.go(prev - next)`), plus `beforeunload` for tab close. |
+| **Navigation guards (`beforeLeave`, `useBeforeLeave`)** | Owned `History` wrapper stamps monotonic `__idx` in `history.state`; `popstate` rolls back on reject (`history.go(prev - next)`), plus `beforeunload` for tab close. |
 | **Version skew across deploys** | Go sends `X-Build-ID` on `/_data`. A mismatched `BuildID` or failed dynamic `import()` falls back to `window.location.assign(target)`. |
 | **Dev-mode HMR** | `gosolid({ go: { ... } })` puts Vite in front, proxies app requests to Go, and hot-reloads `/__gosolid/{routes.json,ssr.js}` into QuickJS (~50 ms client HMR, zero Go restart). |
 | **Rapid-click races** | Monotonic `navId` + `AbortController` per navigation; aborts the previous `/_data` stream (cancelling Go goroutines) and drops stale chunks. |
