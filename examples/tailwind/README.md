@@ -1,6 +1,6 @@
 # tailwind
 
-A GoSolid app styled with Tailwind CSS v4. The Go binary embeds the Vite build, Tailwind's stylesheet included, and serves it from `/_client/assets/` as immutable. There is no Tailwind config file: `@tailwindcss/vite` compiles `src/app.css`, and `src/app.tsx` imports it.
+A GoSolid app styled with Tailwind CSS v4. The Go binary embeds the Vite build, Tailwind's stylesheet included, and serves it from `/_client/assets/` as immutable. There is no Tailwind config file: `@tailwindcss/vite` compiles `src/app.css`, and the root layout, `src/routes/layout.tsx`, imports it.
 
 ## Run it
 
@@ -25,7 +25,7 @@ The page is styled on the first paint in both modes. A production page links the
 | `src/app.css` | `@import "tailwindcss"` and a `@theme` block that adds the `brand` colors. |
 | `main.go` | `//go:embed all:dist` passed to `WithDist`, `WithDevProxy(os.Getenv("GOSOLID_DEV"))`, the QuickJS runtime factory and the logger. |
 | `app.go` | The loaders. `gosolid gen` reads it to write `.gosolid/capabilities.gen.d.ts`. |
-| `src/routes/layout.tsx` | Layout `route.data`: the workspace name loads with the first page and is kept across navigations. Nav links use `activeClass`. |
+| `src/routes/layout.tsx` | The root layout. It imports `app.css`, and its `Document` export sets the `<html>` class around the `#app` the page hydrates in. Layout `route.data`: the workspace name loads with the first page and is kept across navigations. Nav links use `activeClass`. |
 | `src/routes/page.tsx` | Summary cards from a Go loader. |
 | `src/routes/items/page.tsx` | `query("q")` and `query("status")` in the loader input, so Go does the filtering; a search form that works without JavaScript too. |
 | `src/routes/items/[id]/page.tsx` | A fast loader and a slow one inside `<Loading>` that streams after the shell. An unknown id throws the loader's `not_found` to `error.tsx`. |
