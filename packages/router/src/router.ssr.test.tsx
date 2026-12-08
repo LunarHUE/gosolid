@@ -1,7 +1,7 @@
 import { generateHydrationScript, renderToStream, renderToString, type JSX } from "@solidjs/web";
 import { createComponent, createContext, Loading, Show, useContext } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
-import { cap, param, type DataRead } from "./index.js";
+import { cap, defineRoute, param, type DataRead } from "./index.js";
 import { appHead, routes as titledRoutes, titles } from "./fixtures/head-app.js";
 import { HydrationApp } from "./fixtures/hydration-app.js";
 import {
@@ -12,6 +12,8 @@ import {
   RouterProvider,
   RouterView,
   usePreload,
+  useRouteMatches,
+  useRouteMeta,
   type ClientRoute,
   type RouteErrorProps,
   type RouteModule,
@@ -360,6 +362,54 @@ describe("streaming data on the server", () => {
     expect(html).toContain("m1.lab");
     expect(text(html)).toContain("no metrics");
     expect(html).toContain("gosolid:data:/machines/m1");
+  });
+});
+
+// A layout that frames every page with the page's meta.
+function Frame(props: { readonly children: JSX.Element }) {
+  const meta = useRouteMeta();
+  const matches = useRouteMatches();
+  return (
+    <section data-width={meta().frame?.width}>
+      <h2>{meta().frame?.title}</h2>
+      <p>{meta().frame?.description}</p>
+      <small>{matches().map((match) => match.id).join(",")}</small>
+      {props.children}
+    </section>
+  );
+}
+
+describe("route meta on the server", () => {
+  const metaRoutes: readonly ClientRoute[] = [
+    {
+      id: "/login",
+      path: "/login",
+      layouts: [page(Frame, defineRoute({ meta: { frame: { title: "Account", width: "md" } } }))],
+      layoutIds: ["src/routes/(auth)/layout.tsx"],
+      page: page(() => <form />, defineRoute({ meta: { frame: { title: "Sign in", description: "Use your work email", width: "sm" } } })),
+    },
+  ];
+  const app = () => (
+    <RouterProvider routes={metaRoutes} cache={createSharedDataCache({ fetch: vi.fn<(url: string) => Promise<Response>>() })}>
+      <RouterView history={createMemoryHistory(["/login"])} />
+    </RouterProvider>
+  );
+
+  it("renders a layout's frame from the page's meta with renderToString", () => {
+    const html = renderToString(app);
+    expect(html).toContain('data-width="sm"');
+    expect(text(html)).toContain("Sign in");
+    expect(text(html)).toContain("Use your work email");
+    expect(text(html)).toContain("src/routes/(auth)/layout.tsx,/login");
+  });
+
+  it("renders the same frame with renderToStream", async () => {
+    const html = await new Promise<string>((resolve) => {
+      const chunks: string[] = [];
+      renderToStream(app).pipe({ write: (chunk) => chunks.push(chunk), end: () => resolve(chunks.join("")) });
+    });
+    expect(html).toContain('data-width="sm"');
+    expect(text(html)).toContain("Sign in");
   });
 });
 

@@ -1,7 +1,7 @@
 // The `@lunarhue/gosolid/router` entry: `<RouterProvider>`, `<RouterView>`,
 // `<Link>`, `useNavigate()`, `usePreload()`, `useSearchParam()`, the hooks that
-// read a view's location, params, navigation, status and revalidation state,
-// and `matchRoutes()` and `preloadRoutes()` for route tables.
+// read a view's location, params, matched route, navigation, status and
+// revalidation state, and `matchRoutes()` and `preloadRoutes()` for route tables.
 //
 // Written with createComponent instead of JSX, so the published files hold no
 // compiled DOM or SSR templates and work under any Solid JSX setup, on the
@@ -32,7 +32,7 @@ import type { DataLoadResult } from "./data-client.js";
 import type { HistoryLocation, RouterHistory } from "./history.js";
 import { applyHead, headTags, mergeHeads } from "./head.js";
 import { appendSearch, buildHref, type HrefArgs, type HrefOptions, type RouteId, type UntypedHrefOptions } from "./href.js";
-import type { DataDescriptor, DataRead, HeadDescriptor, JsonValue, StandardSchemaV1 } from "./index.js";
+import type { DataDescriptor, DataRead, HeadDescriptor, JsonValue, MetaInput, StandardSchemaV1 } from "./index.js";
 import { dataSearch, layoutData, layoutKey, resolveInput, routeData, type Descriptors, type LayoutData } from "./internal.js";
 import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute } from "./match.js";
 import { formatQuery, parseQuery, resolvePath } from "./query.js";
@@ -73,7 +73,10 @@ export { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type MatchableRoute } f
 
 /** A page's or layout's `route`, as the router reads it. `defineRoute` returns one. */
 export interface RouteConfig {
-  /** Middleware rules. Only Go and the Vite plugin read them. */
+  /**
+   * Middleware rules and AppMeta. Go and the Vite plugin read the rules;
+   * `useRouteMeta()` and `useRouteMatches()` hand the whole object to components.
+   */
   readonly meta?: unknown;
   /**
    * The keys a page gets reads of as `data`. A layout gets reads of its own
@@ -111,6 +114,12 @@ export interface ClientRoute {
   /** The layouts around the page, outermost first. */
   readonly layouts?: readonly RouteModuleSource[];
   /**
+   * The file of each of `layouts`, relative to the app root, as routes.json
+   * lists it, such as `src/routes/(auth)/layout.tsx`. The Vite plugin sets
+   * it, and `useRouteMatches()` gives it as each layout's id.
+   */
+  readonly layoutIds?: readonly string[];
+  /**
    * The `error.tsx` modules in scope, outermost first. Each one is the error
    * boundary of its level in `errorLevels`: it renders in place of that
    * level when anything at or below it throws.
@@ -131,6 +140,19 @@ export interface ClientRoute {
 export interface HotEvents {
   on(event: "gosolid:server-restarted", listener: () => void): void;
   off?(event: "gosolid:server-restarted", listener: () => void): void;
+}
+
+/** One layout or page of the route a view shows, as `useRouteMatches()` lists them. */
+export interface RouteMatchEntry {
+  /**
+   * The route's id for the page, such as `/machines/[id]`. For a layout, its
+   * file from `ClientRoute.layoutIds`, or `layout:<i>` for the layout at
+   * index i of a route table without them.
+   */
+  readonly id: string;
+  readonly kind: "layout" | "page";
+  /** The module's own `route.meta`, or `{}` without one. */
+  readonly meta: MetaInput;
 }
 
 /** A route matched against a pathname. */
@@ -211,6 +233,18 @@ export interface ViewHandle {
    * 403, or undefined while the view shows a route. Reactive.
    */
   readonly status: Accessor<number | undefined>;
+  /**
+   * The layouts and page of the route it shows, outermost first, with each
+   * one's `route.meta`. Layouts `skipLayout` leaves out are still listed.
+   * Empty until the first route loads, and without the page while a status
+   * shows in its place. Reactive.
+   */
+  readonly matches: Accessor<readonly RouteMatchEntry[]>;
+  /**
+   * The `route.meta` of `matches` merged as routes.json merges it: an inner
+   * layout, and then the page, overrides an outer one key by key. Reactive.
+   */
+  readonly meta: Accessor<MetaInput>;
 }
 
 /**
@@ -577,6 +611,33 @@ interface ViewState {
   readonly route?: ClientRoute;
   readonly entry?: DataCacheEntry;
   readonly httpStatus?: number;
+  /** The layouts and page with their meta. Empty while loading or not found. */
+  readonly matches: readonly RouteMatchEntry[];
+  /** `matches`' meta, merged. */
+  readonly meta: MetaInput;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+const NO_META: MetaInput = {};
+
+// The chain of `route`, outermost first, and its meta merged key by key, the
+// way the Vite plugin merges it into routes.json for Go.
+function chainOf(route: ClientRoute, layouts: readonly RouteModule[], page: RouteModule | undefined): Pick<ViewState, "matches" | "meta"> {
+  const own = (module: RouteModule): MetaInput => {
+    const meta = module.route?.meta;
+    return isRecord(meta) ? meta : NO_META;
+  };
+  const matches: RouteMatchEntry[] = layouts.map((layout, i) => ({ id: route.layoutIds?.[i] ?? `layout:${i}`, kind: "layout", meta: own(layout) }));
+  if (page !== undefined) matches.push({ id: route.id, kind: "page", meta: own(page) });
+  return { matches, meta: mergeMeta(matches) };
+}
+
+function mergeMeta(matches: readonly RouteMatchEntry[]): MetaInput {
+  if (matches.length === 0) return NO_META;
+  const merged: Record<string, unknown> = {};
+  for (const match of matches) Object.assign(merged, match.meta);
+  return merged;
 }
 
 function searchObject(search: string): Record<string, string | string[]> {
@@ -774,7 +835,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     const found = router.match(location.pathname);
     // An app's own notFound component wins over the not-found route.
     const target = found?.route ?? (untrack(() => props.notFound) === undefined ? router.notFound : undefined);
-    if (target === undefined) return { state: { location, status: "not-found", params: {}, layouts: [] } };
+    if (target === undefined) return { state: { location, status: "not-found", params: {}, layouts: [], matches: [], meta: NO_META } };
     const layouts = target.layouts ?? [];
     const errors = target.errors ?? [];
     const loaded = [...layouts, ...errors, target.page].map((source) => router.load(source));
@@ -793,11 +854,13 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     }
     const build = (modules: readonly RouteModule[]): ViewState => {
       const page = modules[modules.length - 1];
+      const layoutModules = modules.slice(0, layouts.length);
       return {
         location,
         status: "ready",
         params: found?.params ?? {},
-        layouts: modules.slice(0, layouts.length),
+        layouts: layoutModules,
+        ...chainOf(target, layoutModules, page),
         boundaries: boundariesOf(layouts.length, modules.slice(layouts.length, layouts.length + errors.length), target.errorLevels),
         route: target,
         ...(entry === undefined ? {} : { entry }),
@@ -821,12 +884,15 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       if (current.layouts[i] !== layout) break;
       layouts.push(layout);
     }
+    const matches = resolved.matches.slice(0, layouts.length);
     return {
       location: resolved.location,
       status: "stopped",
       httpStatus: status,
       params: resolved.params,
       layouts,
+      matches,
+      meta: mergeMeta(matches),
       boundaries: current.boundaries?.slice(0, layouts.length) ?? [],
       ...(current.entry === undefined ? {} : { entry: current.entry }),
     };
@@ -846,7 +912,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   const initial = resolve(history.location());
   current =
     initial.state instanceof Promise
-      ? { location: history.location(), status: "loading", params: {}, layouts: [] }
+      ? { location: history.location(), status: "loading", params: {}, layouts: [], matches: [], meta: NO_META }
       : initial.state;
   const [state, setState] = createSignal<ViewState>(current, { ownedWrite: true });
   const [pending, setPending] = createSignal<HistoryLocation | undefined>(undefined, { ownedWrite: true });
@@ -894,6 +960,8 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     pending,
     context,
     status: () => state().httpStatus,
+    matches: () => state().matches,
+    meta: () => state().meta,
     reload: async () => (current.status === "ready" ? navigate(history.location(), undefined, true) : undefined),
   };
   const unregister = router.register(view);
@@ -1211,6 +1279,28 @@ export function useParams<T = { readonly [name: string]: string }>(): Accessor<T
   // The caller names the route's params; the view holds them as strings.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   return () => view().params() as T;
+}
+
+/**
+ * The layouts and page of the route the nearest `<RouterView>`, else `page`,
+ * shows, outermost first, each with its own `route.meta`. See
+ * `ViewHandle.matches`. Reactive.
+ */
+export function useRouteMatches(): Accessor<readonly RouteMatchEntry[]> {
+  const view = useTargetView();
+  return () => view().matches();
+}
+
+/**
+ * The `route.meta` of the route the nearest `<RouterView>`, else `page`,
+ * shows: its layouts' merged outermost first, with the page's on top, the
+ * merge routes.json gets. A layout reads the page it wraps this way, as
+ * `meta().frame?.title`. Reactive, and the same on the server and in
+ * hydration, since both render with the route's modules loaded.
+ */
+export function useRouteMeta(): Accessor<MetaInput> {
+  const view = useTargetView();
+  return () => view().meta();
 }
 
 /** Whether the nearest view, else `page`, is moving, as `useNavigation()` reports it. */

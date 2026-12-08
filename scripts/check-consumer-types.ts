@@ -59,12 +59,16 @@ import {
   useParams,
   usePreload,
   useRevalidator,
+  useRouteMatches,
+  useRouteMeta,
+  useView,
   useViewStatus,
   matchRoutes,
   preloadRoutes,
   type ClientRoute,
   type PreloadMode,
   type HeadDescriptor,
+  type RouteMatchEntry,
   type ViewStatusProps,
 } from "@lunarhue/gosolid/router";
 import { createServerEntry, Head, Outlet, Scripts, type ClientAssets, type RenderRequest } from "@lunarhue/gosolid/server";
@@ -83,6 +87,7 @@ declare module "@lunarhue/gosolid" {
   }
   interface AppMeta {
     peek?: { surface: "peek" | "page" };
+    frame?: { title: string; description?: string; width?: "sm" | "md" | "lg" };
   }
   interface RouteRegistry {
     "/machines/[id]": { params: { id: string }; search: { tab: "overview" | "logs" } };
@@ -152,6 +157,18 @@ export const render = createServerEntry({ routes, assets, root: Root, app: () =>
 export const request: RenderRequest = { url: "/", buildId: "b1", views: [{ name: "page", path: "/" }] };
 export const hydrated = () => hydrateApp({ routes, app: () => RouterView({}), head: appHead });
 export const useStatus = () => useViewStatus();
+export const useFrame = () => {
+  const meta = useRouteMeta();
+  const matches = useRouteMatches();
+  const view = useView();
+  return {
+    title: () => meta().frame?.title ?? "Untitled",
+    width: () => meta().frame?.width,
+    session: () => meta().auth?.session,
+    pageMeta: () => matches().find((match: RouteMatchEntry) => match.kind === "page")?.meta.frame,
+    viewMatches: view?.matches,
+  };
+};
 export const head = (): HeadDescriptor => ({ titleTemplate: (title) => (title === undefined ? "Acme" : \`\${title} | Acme\`), links: [{ rel: "canonical", href: "/machines" }] });
 export const optOut: HeadDescriptor = { title: "Sign in", titleTemplate: null };
 export const withHead = (): JSX.Element => RouterProvider({ routes, head: appHead, children: RouterView({}) });

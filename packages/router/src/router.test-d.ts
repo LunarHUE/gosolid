@@ -2,7 +2,7 @@ import type { Accessor } from "solid-js";
 import * as v from "valibot";
 import { describe, expectTypeOf, it } from "vitest";
 import type { HistoryLocation } from "./history.js";
-import type { StandardSchemaV1 } from "./index.js";
+import type { MetaInput, StandardSchemaV1 } from "./index.js";
 import {
   Link,
   useLocation,
@@ -11,7 +11,10 @@ import {
   useParams,
   usePreload,
   useRevalidator,
+  useRouteMatches,
+  useRouteMeta,
   useSearchParam,
+  useView,
   type HeadDescriptor,
   type HeadLink,
   type HeadMeta,
@@ -19,6 +22,7 @@ import {
   type Navigate,
   type Preload,
   type PreloadMode,
+  type RouteMatchEntry,
   type RouteModule,
 } from "./router.js";
 
@@ -138,5 +142,26 @@ describe("preloading", () => {
     expectTypeOf<{ to: "/"; preload: false }>().toExtend<LinkProps<"/">>();
     expectTypeOf<{ to: "/"; preload: "hover" }>().not.toExtend<LinkProps<"/">>();
     expectTypeOf<{ to: "/"; preload: true }>().not.toExtend<LinkProps<"/">>();
+  });
+});
+
+describe("route meta hooks", () => {
+  it("type the merged meta from AppMeta and the middleware rules", () => {
+    const meta = useRouteMeta();
+    expectTypeOf(meta).toEqualTypeOf<Accessor<MetaInput>>();
+    expectTypeOf(meta().frame?.title).toEqualTypeOf<string | undefined>();
+    expectTypeOf(meta().frame?.width).toEqualTypeOf<"sm" | "md" | "lg" | undefined>();
+    expectTypeOf(meta().auth?.session).toEqualTypeOf<"required" | "optional" | undefined>();
+    // @ts-expect-error not an AppMeta key or a middleware
+    void meta().nope;
+  });
+
+  it("list the matched chain with each module's meta", () => {
+    const matches = useRouteMatches();
+    expectTypeOf(matches).toEqualTypeOf<Accessor<readonly RouteMatchEntry[]>>();
+    expectTypeOf(matches()[0]?.kind).toEqualTypeOf<"layout" | "page" | undefined>();
+    expectTypeOf(matches()[0]?.meta.frame?.title).toEqualTypeOf<string | undefined>();
+    expectTypeOf(useView()?.matches).toEqualTypeOf<Accessor<readonly RouteMatchEntry[]> | undefined>();
+    expectTypeOf(useView()?.meta).toEqualTypeOf<Accessor<MetaInput> | undefined>();
   });
 });
