@@ -302,7 +302,10 @@ export interface Router {
   match(pathname: string): RouteMatch | undefined;
   /** Loads a route's chunks and data ahead of a navigation. See `Preload`. */
   readonly preload: Preload;
-  /** The view called `name`, or the default one: `page`, else the first mounted. */
+  /**
+   * The view called `name`, or the default one: `page`, else the first
+   * mounted. Reactive: it changes as views mount and unmount.
+   */
   view(name?: string): ViewHandle | undefined;
   /**
    * Loads the data of the views on `path` again, or of every view, and drops
@@ -457,6 +460,13 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
   // A module once it's in, so a route whose modules are all in resolves at once.
   const modules = new Map<() => Promise<RouteModule>, RouteModule | Promise<RouteModule>>();
   const views = new Map<string, InternalView>();
+  // Bumped as views mount and unmount, so a <Link> rendered before the view
+  // it names, such as a page link to a drawer below the page, finds it.
+  const [viewsChanged, bumpViews] = createSignal(0, { ownedWrite: true });
+  // A server render runs once, so it has nothing to run again.
+  const bump = (): void => {
+    if (!isServer) bumpViews((n) => n + 1);
+  };
 
   // The server sends the context it rendered with; the client adopts it when
   // the app passes none of its own.
@@ -522,6 +532,7 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
     preloadMode: () => props.defaultPreload ?? "intent",
     preloadDelay: () => props.defaultPreloadDelay ?? 50,
     view(name) {
+      viewsChanged();
       if (name !== undefined) return views.get(name);
       return views.get("page") ?? views.values().next().value;
     },
@@ -539,8 +550,10 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
     redirect: (location, path, history) => (props.onRedirect ? props.onRedirect(location, path) : void history.replace(location)),
     register(view) {
       views.set(view.name, view);
+      bump();
       return () => {
         if (views.get(view.name) === view) views.delete(view.name);
+        bump();
       };
     },
   };
