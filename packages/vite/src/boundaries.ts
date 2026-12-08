@@ -137,6 +137,7 @@ export function stripClientOnlyLoaders(code: string, file: string): string | und
 function blank(code: string, ranges: readonly (readonly [number, number])[]): string {
   let out = "";
   let at = 0;
+  // oxlint-disable-next-line unicorn/no-array-sort -- a copy of its own
   for (const [start, end] of [...ranges].sort((a, b) => a[0] - b[0])) {
     if (start < at) continue;
     out += code.slice(at, start) + code.slice(start, end).replace(/[^\n\r]/g, " ");

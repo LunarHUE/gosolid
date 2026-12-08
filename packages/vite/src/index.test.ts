@@ -14,6 +14,20 @@ async function proxyTargets(plugin: ReturnType<typeof gosolid>): Promise<string[
   }
 }
 
+// Loads virtual modules from a dev server with gosolid(options) at dir.
+const devServer = async (dir: string, options: Parameters<typeof gosolid>[0], check: (load: (env: "client" | "ssr", id: string) => Promise<string>, at: string) => Promise<void>) => {
+  const server = await createServer({ root: dir, configFile: false, logLevel: "silent", plugins: [gosolid(options)], server: { middlewareMode: true, ws: false } });
+  try {
+    const load = async (env: "client" | "ssr", id: string): Promise<string> => {
+      const loaded = await server.environments[env].pluginContainer.load(`\0${id}`);
+      return typeof loaded === "string" ? loaded : (loaded?.code ?? "");
+    };
+    await check(load, server.config.root);
+  } finally {
+    await server.close();
+  }
+};
+
 describe("gosolid", () => {
   it("returns a named pre plugin", () => {
     const plugin = gosolid();
@@ -135,19 +149,6 @@ describe("gosolid buildStart", () => {
     rmSync(join(dir, "src/routes"), { recursive: true });
     expect(await base("build")).toBe("/");
   });
-
-  const devServer = async (dir: string, options: Parameters<typeof gosolid>[0], check: (load: (env: "client" | "ssr", id: string) => Promise<string>, at: string) => Promise<void>) => {
-    const server = await createServer({ root: dir, configFile: false, logLevel: "silent", plugins: [gosolid(options)], server: { middlewareMode: true, ws: false } });
-    try {
-      const load = async (env: "client" | "ssr", id: string): Promise<string> => {
-        const loaded = await server.environments[env].pluginContainer.load(`\0${id}`);
-        return typeof loaded === "string" ? loaded : (loaded?.code ?? "");
-      };
-      await check(load, server.config.root);
-    } finally {
-      await server.close();
-    }
-  };
 
   it("serves the generated route table and entries in dev", async () => {
     await devServer(app("src/routes/layout.tsx", "src/routes/page.tsx"), undefined, async (load, at) => {
