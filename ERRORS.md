@@ -206,6 +206,11 @@ Cause: The `go` option needs Vite's own HTTP server, and Vite runs in middleware
 Fix: Drop the `go` option there, or run Vite as its own server.
 Source: packages/vite/src/go-dev.ts
 
+## GS413 leftover go server didn't stop
+Cause: A Go dev server an earlier `vite` run left running, as `.gosolid/tmp/server.pid` records it, outlived SIGTERM and SIGKILL, so the new server may find its port taken.
+Fix: Check that process (`ps -p <pid>`), stop it by hand, and run `gosolid stop` to clear the record.
+Source: packages/vite/src/go-dev.ts
+
 ## GS501 createBrowserHistory without a window
 Cause: `createBrowserHistory()` ran where there is no `window`, such as during SSR.
 Fix: Create the history in the client entry only. The server uses a memory history.
