@@ -6,6 +6,7 @@ import { appHead, routes as titledRoutes, titles } from "./fixtures/head-app.js"
 import { HydrationApp } from "./fixtures/hydration-app.js";
 import {
   createMemoryHistory,
+  createQueryViewHistory,
   createSharedDataCache,
   isStackOverflow,
   Link,
@@ -208,6 +209,35 @@ describe("router on the server", () => {
     expect(html).toContain('href="/machines/m1"');
     expect(html).toMatch(/light.*m1.*m1\.lab/);
     expect(html).not.toContain("<main");
+  });
+});
+
+// The page at `url`, with a view over its ?p= in an <aside>.
+function renderWithDrawer(url: string): string {
+  const cache = createSharedDataCache({ fetch: vi.fn<(url: string) => Promise<Response>>() });
+  cache.seed("/machines/m1", { summary: { id: "m1", hostname: "m1.lab" } });
+  const parent = createMemoryHistory([url]);
+  return renderToString(() => (
+    <RouterProvider routes={routes} cache={cache} history={parent}>
+      <RouterView />
+      <aside>
+        <RouterView name="secondary" history={createQueryViewHistory(parent, "p")} skipLayout />
+      </aside>
+    </RouterProvider>
+  ));
+}
+
+describe("a query view on the server", () => {
+
+  it("renders the view at the param's path beside the page", () => {
+    const html = renderWithDrawer("/?q=1&p=/machines/m1%3Ftab%3Dlogs");
+    expect(html).toContain('href="/machines/m1"');
+    expect(html).toMatch(/<aside[^>]*>.*light.*m1.*m1\.lab.*<\/aside>/s);
+  });
+
+  it("renders nothing for it without the param, or with an unsafe one", () => {
+    expect(renderWithDrawer("/?q=1")).toMatch(/<aside[^>]*><\/aside>/);
+    expect(renderWithDrawer("/?p=//evil.example")).toMatch(/<aside[^>]*><\/aside>/);
   });
 });
 

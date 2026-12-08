@@ -7,7 +7,7 @@
 // is safe to import during server rendering. It also names no DOM types, so a
 // project without the DOM lib, such as the Go server's render bundle, can
 // type-check it.
-import { resolvePath } from "./query.js";
+import { parseQuery, resolvePath } from "./query.js";
 
 /** One entry of a history. */
 export interface HistoryLocation {
@@ -79,8 +79,9 @@ export interface BeforeLeaveOptions {
 }
 
 /**
- * The history a `<RouterView>` drives. The browser history is one; a peek view
- * plugs in its own, such as one that keeps its path in `?p=`.
+ * The history a `<RouterView>` drives. The browser history is one; a view
+ * beside the page can keep its path in a query param of it, as
+ * `createQueryViewHistory` does.
  */
 export interface RouterHistory {
   /** The current entry. */
@@ -117,6 +118,13 @@ export interface RouterHistory {
   guardLeave(guard: LeaveGuard, options?: BeforeLeaveOptions): () => void;
   /** Removes every listener, guard and event handler. */
   dispose(): void;
+  /**
+   * True while the history points nowhere, as a query view history does
+   * while its param is missing. A `<RouterView>` renders nothing then, and
+   * loads its route again once this turns false. Leave it out for a history
+   * that always has an entry.
+   */
+  closed?(): boolean;
 }
 
 /** Settings for createBrowserHistory. */
@@ -453,4 +461,147 @@ export function createMemoryHistory(initialEntries: readonly string[] = ["/"]): 
       registry.clear();
     },
   };
+}
+
+/** The history `createQueryViewHistory` returns. */
+export interface QueryViewHistory extends RouterHistory {
+  /**
+   * The path in the param, such as `/details/42?tab=logs`, or undefined
+   * while the param is missing or holds an unsafe path.
+   */
+  path(): string | undefined;
+  /** True while `path()` is undefined. */
+  closed(): boolean;
+  /**
+   * The parent's href with the view at `to`: the current URL with the param
+   * set. `to` resolves against the view's path, as in `push`.
+   */
+  href(to: string): string;
+  /**
+   * Takes the param off the parent's URL, adding an entry unless `replace`
+   * is set. Resolves to false if a guard blocked it, and to true at once if
+   * the view is closed already.
+   */
+  close(options?: { readonly replace?: boolean; readonly state?: unknown }): Promise<boolean>;
+}
+
+// The paths Go's ValidatePath accepts, before their query: same-origin,
+// without backslashes, control characters or `..` segments, encoded or not.
+function safePath(path: string): boolean {
+  try {
+    const decoded = decodeURIComponent(path.replace(/[?#].*$/s, ""));
+    // oxlint-disable-next-line no-control-regex
+    return path.startsWith("/") && !decoded.startsWith("//") && !/[\\\u0000-\u001f\u007f]/.test(path + decoded) && !decoded.split("/").includes("..");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A history whose entries live in one query param of `parent`, for a named
+ * `<RouterView>` shown beside the page, such as a drawer at `?p=/details/42`.
+ * Every move goes through `parent`, so the browser's Back and Forward move
+ * the view too, and other params and the hash stay as they are. The view is
+ * closed while the param is missing, or holds anything but a same-origin
+ * path. It uses no `URL`, so it runs in server rendering too.
+ *
+ * Its listeners hear only moves of the view: one that opens, moves or
+ * closes it. Its `beforeLeave` listeners run only when a navigation moves
+ * or closes the open view. On a close, `event.location` is
+ * `event.previous`. `dispose()` removes what it added to `parent` and
+ * leaves `parent` running.
+ */
+export function createQueryViewHistory(parent: RouterHistory, param: string): QueryViewHistory {
+  const stops = new Set<() => void>();
+  const own = (stop: () => void): (() => void) => {
+    stops.add(stop);
+    return () => {
+      stops.delete(stop);
+      stop();
+    };
+  };
+
+  const pathAt = (location: HistoryLocation): string | undefined => {
+    const value = parseQuery(location.search).find(([key]) => key === param)?.[1];
+    return value !== undefined && safePath(value) ? value : undefined;
+  };
+  // The view's entry when `parent` is at `location`.
+  const entryAt = (location: HistoryLocation): HistoryLocation | undefined => {
+    const path = pathAt(location);
+    return path === undefined ? undefined : { ...resolvePath(path, "/"), state: location.state, idx: location.idx };
+  };
+  // Where the view was when last open, or `/` if it never was.
+  let last: HistoryLocation = { pathname: "/", search: "", hash: "", state: undefined, idx: 0 };
+  const location = (): HistoryLocation => (last = entryAt(parent.location()) ?? last);
+
+  // The parent's href with the param set to `path`, or removed. Other pairs keep their encoding.
+  const withPath = (path: string | undefined): string => {
+    const { pathname, search, hash } = parent.location();
+    const pairs = search
+      .slice(1)
+      .split("&")
+      .filter((pair) => pair !== "" && parseQuery(pair)[0]?.[0] !== param);
+    // Slashes stay readable: ?p=/details/42.
+    if (path !== undefined) pairs.push(`${encodeURIComponent(param)}=${encodeURIComponent(path).replaceAll("%2F", "/")}`);
+    return pathname + (pairs.length > 0 ? `?${pairs.join("&")}` : "") + hash;
+  };
+  const open = (to: string): string => {
+    const path = href(resolvePath(to, href(location())));
+    if (!safePath(path)) throw new Error(`gosolid[GS511]: unsafe query view path ${path}`);
+    return withPath(path);
+  };
+
+  // The view's move in a move of `parent`, or undefined when it stays closed or keeps its path.
+  const moveOf = (update: HistoryUpdate): HistoryUpdate | undefined => {
+    const from = entryAt(update.previous);
+    const to = entryAt(update.location);
+    if (to === undefined ? from === undefined : from !== undefined && href(from) === href(to)) return undefined;
+    // Opening comes from nowhere and closing goes nowhere: both name one entry.
+    const here = to ?? from ?? last;
+    return { action: update.action, location: here, previous: from ?? here, delta: update.delta };
+  };
+
+  const closed = (): boolean => pathAt(parent.location()) === undefined;
+
+  const history: QueryViewHistory = {
+    location,
+    push: async (to, state) => parent.push(open(to), state),
+    replace: async (to, state) => parent.replace(open(to), state),
+    go: (delta) => parent.go(delta),
+    listen: (fn) =>
+      own(
+        parent.listen((update) => {
+          const move = moveOf(update);
+          if (move !== undefined) fn(move);
+        }),
+      ),
+    beforeLeave: (listener, options) =>
+      own(
+        parent.beforeLeave(
+          (event) => {
+            const move = entryAt(event.previous) === undefined ? undefined : moveOf(event);
+            return move && listener({ ...move, preventDefault: () => event.preventDefault() });
+          },
+          // The tab only asks before closing while the view is open.
+          { when: () => !closed() && (options?.when?.() ?? true) },
+        ),
+      ),
+    guardLeave: (guard, options) =>
+      history.beforeLeave(async (event) => {
+        if (!(await guard(event))) event.preventDefault();
+      }, options),
+    dispose() {
+      for (const stop of stops) stop();
+      stops.clear();
+    },
+    path: () => pathAt(parent.location()),
+    closed,
+    href: open,
+    async close(options) {
+      if (closed()) return true;
+      const to = withPath(undefined);
+      return options?.replace === true ? parent.replace(to, options.state) : parent.push(to, options?.state);
+    },
+  };
+  return history;
 }

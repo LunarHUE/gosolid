@@ -1,7 +1,7 @@
 import type { Accessor } from "solid-js";
 import * as v from "valibot";
 import { describe, expectTypeOf, it } from "vitest";
-import type { HistoryLocation } from "./history.js";
+import { createMemoryHistory, createQueryViewHistory, type HistoryLocation, type QueryViewHistory, type RouterHistory } from "./history.js";
 import type { MetaInput, StandardSchemaV1 } from "./index.js";
 import {
   Link,
@@ -235,5 +235,19 @@ describe("route meta hooks", () => {
     expectTypeOf(matches()[0]?.meta.frame?.title).toEqualTypeOf<string | undefined>();
     expectTypeOf(useView()?.matches).toEqualTypeOf<Accessor<readonly RouteMatchEntry[]> | undefined>();
     expectTypeOf(useView()?.meta).toEqualTypeOf<Accessor<MetaInput> | undefined>();
+  });
+});
+
+describe("createQueryViewHistory", () => {
+  it("returns a RouterHistory with its param's helpers", () => {
+    const drawer = createQueryViewHistory(createMemoryHistory(), "p");
+    expectTypeOf(drawer).toEqualTypeOf<QueryViewHistory>();
+    expectTypeOf(drawer).toExtend<RouterHistory>();
+    expectTypeOf(drawer.path()).toEqualTypeOf<string | undefined>();
+    expectTypeOf(drawer.closed()).toEqualTypeOf<boolean>();
+    expectTypeOf(drawer.href("/machines/m1")).toEqualTypeOf<string>();
+    expectTypeOf(drawer.close({ replace: true, state: { from: "x" } })).toEqualTypeOf<Promise<boolean>>();
+    // @ts-expect-error the parent is a history, not a URL
+    createQueryViewHistory("/", "p");
   });
 });

@@ -256,6 +256,11 @@ Cause: A navigation or `useBeforeLeave()` found no mounted `<RouterView>`, or no
 Fix: Navigate or call `useBeforeLeave()` from inside a mounted view, or check the `view` name.
 Source: packages/router/src/router.ts
 
+## GS511 unsafe query view path
+Cause: A push, replace or `href()` of a `createQueryViewHistory` resolved to a path the history wouldn't read back from its param: one starting with `//`, or with a backslash, a control character or a `..` segment, encoded or not.
+Fix: Pass a same-origin path such as `/details/42`. A full URL needs a full page load instead.
+Source: packages/router/src/history.ts
+
 ## GS601 data key failed to load
 Cause: A `DataRead` settled with a `DataLoadError`. Its `code` says why: a Go loader failed with an opaque server code (`not_found`, `loader_failed`, `timeout`, `forbidden`, `bad_path`), or the client hit `network_error` (the request failed or had no body), `bad_frame` (a line wasn't a valid frame), `stream_truncated` (the stream ended before its last frame) or `key_missing` (the stream finished without the key).
 Fix: Branch on `error.code` in the page, never on the message. For a server code, read the Go log line `gosolid: /_data loader failed`. For `key_missing`, check the key is in the route's `export const data` and rebuild. For `bad_frame` or `stream_truncated`, check what sits between client and server, and the Go log for that request. `retry()` loads the key again.
