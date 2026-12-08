@@ -521,10 +521,11 @@ func (m *RouteManifest) CheckStream(frames []DataStreamFrame) error {
 		return fmt.Errorf("match frame: unknown route %q", match.Route)
 	}
 	for i, p := range r.Params {
-		// An optional catch-all, always the last param, is "" on its base path.
+		// A catch-all ({name...}), always the last param, can be "" on "/docs/"
+		// and, when optionalSplat is true, on "/docs".
 		v, ok := match.Params[p]
-		optional := r.OptionalSplat && i == len(r.Params)-1
-		if !ok || (v == "" && !optional) {
+		splat := i == len(r.Params)-1 && strings.HasSuffix(r.Path, "...}")
+		if !ok || (v == "" && !splat) {
 			return fmt.Errorf("match frame: param %q missing", p)
 		}
 	}

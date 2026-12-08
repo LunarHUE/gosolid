@@ -746,12 +746,15 @@ func TestCheckStream(t *testing.T) {
 	opt := gosolid.RouteManifest{Version: gosolid.ManifestVersion, Routes: []gosolid.RouteEntry{
 		{ID: "docs", Path: "/docs/{slug...}", Params: []string{"slug"}, OptionalSplat: true, Module: "d"},
 		{ID: "blog", Path: "/blog/{slug...}", Params: []string{"slug"}, Module: "b"},
+		{ID: "post", Path: "/posts/{slug}", Params: []string{"slug"}, Module: "p"},
 	}}
 	for in, wantOK := range map[string]bool{
 		`{"type":"match","buildId":"b","route":"docs","params":{"slug":""}}`:    true,
 		`{"type":"match","buildId":"b","route":"docs","params":{"slug":"a/b"}}`: true,
 		`{"type":"match","buildId":"b","route":"docs"}`:                         false,
-		`{"type":"match","buildId":"b","route":"blog","params":{"slug":""}}`:    false,
+		`{"type":"match","buildId":"b","route":"blog","params":{"slug":""}}`:    true,
+		`{"type":"match","buildId":"b","route":"blog"}`:                         false,
+		`{"type":"match","buildId":"b","route":"post","params":{"slug":""}}`:    false,
 	} {
 		frames, err := gosolid.ParseDataStream(strings.NewReader(in + "\n" + `{"type":"done"}`))
 		if err != nil {
