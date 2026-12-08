@@ -34,6 +34,7 @@ const routeEntry: v.GenericSchema<RouteEntry> = v.strictObject({
   id: v.string(),
   path: v.pipe(v.string(), v.startsWith("/")),
   params: v.array(v.string()),
+  optionalSplat: v.exactOptional(v.literal(true)),
   module: v.string(),
   layouts: v.array(v.string()),
   meta: v.record(v.string(), json),
@@ -52,8 +53,9 @@ const modules =
     return route === undefined ? undefined : { route };
   };
 
-const appFiles = ["page.tsx", "layout.tsx", "(authed)/layout.tsx", "(authed)/machines/[id]/page.tsx", "(authed)/orgs/layout.tsx", "(authed)/orgs/page.tsx"];
+const appFiles = ["page.tsx", "layout.tsx", "docs/[[...slug]]/page.tsx", "(authed)/layout.tsx", "(authed)/machines/[id]/page.tsx", "(authed)/orgs/layout.tsx", "(authed)/orgs/page.tsx"];
 const appModules = modules({
+  "src/routes/docs/[[...slug]]/page.tsx": { data: { page: { capability: "docs.page", input: { slug: param("slug") } } } },
   "src/routes/(authed)/layout.tsx": { meta: { auth: { session: "required" } } },
   "src/routes/(authed)/machines/[id]/page.tsx": { data: { summary: { capability: "machine.get", input: { id: param("id") } } } },
   "src/routes/(authed)/orgs/layout.tsx": { data: { orgs: { capability: "org.list", input: {} } } },
@@ -70,11 +72,11 @@ describe("buildRouteManifest", () => {
     const manifest = buildRouteManifest(routesFromFiles(appFiles, "src/routes"), appModules);
     const fixture = v.parse(manifestSchema, contract);
     expect(withoutIds(manifest)).toEqual(withoutIds(fixture));
-    expect(manifest.routes.map((route) => route.id)).toEqual(["/", "/machines/[id]", "/orgs"]);
+    expect(manifest.routes.map((route) => route.id)).toEqual(["/", "/docs/[[...slug]]", "/machines/[id]", "/orgs"]);
   });
 
   it("passes the contract schema", () => {
-    const files = [...appFiles, "not-found.tsx", "docs/[...path]/page.tsx", "(auth)/login/page.tsx"];
+    const files = [...appFiles, "not-found.tsx", "wiki/[...path]/page.tsx", "(auth)/login/page.tsx"];
     const manifest = buildRouteManifest(routesFromFiles(files, "src/routes"), appModules);
     expect(v.parse(manifestSchema, JSON.parse(serializeRouteManifest(manifest)))).toEqual(manifest);
   });
@@ -139,7 +141,7 @@ describe("buildRouteManifest", () => {
 
   it("writes the same bytes for the same routes", () => {
     const one = serializeRouteManifest(buildRouteManifest(routesFromFiles(appFiles, "src/routes"), appModules));
-    const two = serializeRouteManifest(buildRouteManifest(routesFromFiles(["(authed)/orgs/page.tsx", "(authed)/machines/[id]/page.tsx", "(authed)/layout.tsx", "layout.tsx", "(authed)/orgs/layout.tsx", "page.tsx"], "src/routes"), appModules));
+    const two = serializeRouteManifest(buildRouteManifest(routesFromFiles(["(authed)/orgs/page.tsx", "(authed)/machines/[id]/page.tsx", "(authed)/layout.tsx", "layout.tsx", "docs/[[...slug]]/page.tsx", "(authed)/orgs/layout.tsx", "page.tsx"], "src/routes"), appModules));
     expect(two).toBe(one);
     expect(one.endsWith("}\n")).toBe(true);
   });

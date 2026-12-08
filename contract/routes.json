@@ -11,6 +11,21 @@
       "data": {}
     },
     {
+      "id": "docs",
+      "path": "/docs/{slug...}",
+      "params": ["slug"],
+      "optionalSplat": true,
+      "module": "src/routes/docs/[[...slug]]/page.tsx",
+      "layouts": ["src/routes/layout.tsx"],
+      "meta": {},
+      "data": {
+        "page": {
+          "capability": "docs.page",
+          "input": { "slug": { "$param": "slug" } }
+        }
+      }
+    },
+    {
       "id": "machines-detail",
       "path": "/machines/{id}",
       "params": ["id"],

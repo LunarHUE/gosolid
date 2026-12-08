@@ -88,6 +88,13 @@ export interface RouteEntry {
   readonly path: string;
   /** The names of the `{param}` segments in `path`, in order. */
   readonly params: readonly string[];
+  /**
+   * Set when the route ends in an optional catch-all `[[...name]]`. `path`
+   * ends in `{name...}`, and the route also matches the path without that
+   * segment, `/docs` for `/docs/{name...}` or `/` for `/{name...}`, with the
+   * param set to `""`.
+   */
+  readonly optionalSplat?: true;
   /** The page file, relative to the app root. */
   readonly module: string;
   /** The layout files that wrap the page, outermost first. */
