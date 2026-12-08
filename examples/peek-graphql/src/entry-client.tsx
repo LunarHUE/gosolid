@@ -9,11 +9,11 @@ import {
   createSharedDataCache,
   preloadRoutes,
   RouterProvider,
+  RouterView,
   type HistoryLocation,
 } from "@lunarhue/gosolid/router";
 import { hydrate } from "@solidjs/web";
 import { routes } from "virtual:gosolid/routes";
-import App from "./app.tsx";
 import { peekPaths, splitPath, withPeeks } from "./peek.ts";
 
 const pageOf = (location: HistoryLocation): string => withPeeks(location, []);
@@ -34,7 +34,7 @@ async function start(): Promise<void> {
   hydrate(
     () => (
       <RouterProvider routes={ready} cache={cache} history={history} hot={import.meta.hot}>
-        <App />
+        <RouterView />
       </RouterProvider>
     ),
     root,

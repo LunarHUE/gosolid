@@ -115,42 +115,6 @@ export function createPeekHistory(base: RouterHistory, index: number): RouterHis
   };
 }
 
-const withoutPeeks = (location: HistoryLocation): HistoryLocation => ({ ...location, ...splitPath(withPeeks(location, [])) });
-
-/**
- * The page view's history over `base`: the browser's, with ?p= hidden. The
- * page doesn't hear a navigation that only opens, moves or closes peeks,
- * so it stays mounted under them. A navigation of its own to another path
- * closes the peeks; one on the same path, such as a search param it
- * writes, keeps them.
- */
-export function createPageHistory(base: RouterHistory): RouterHistory {
-  let shown = withoutPeeks(base.location());
-  const target = (to: string): string => {
-    const now = base.location();
-    return splitPath(to).pathname === now.pathname ? withPeeks(splitPath(to), peekPaths(now.search)) : to;
-  };
-  return {
-    location: () => withoutPeeks(base.location()),
-    push: (to, state) => base.push(target(to), state),
-    replace: (to, state) => base.replace(target(to), state),
-    go: (delta) => base.go(delta),
-    listen(fn) {
-      return base.listen((update) => {
-        const next = withoutPeeks(update.location);
-        if (hrefOf(next) === hrefOf(shown)) return;
-        const previous = shown;
-        shown = next;
-        fn({ action: update.action, location: next, previous, delta: update.delta });
-      });
-    },
-    beforeLeave: (listener, options) => base.beforeLeave(listener, options),
-    guardLeave: (guard, options) => base.guardLeave(guard, options),
-    // base belongs to the entry.
-    dispose: () => undefined,
-  };
-}
-
 /** What the app gives every component, inside peeks too, through PeekContext. */
 export interface Peeks {
   /** The peeks the URL stacks, bottom first. */
@@ -166,7 +130,7 @@ export interface Peeks {
 
 export const PeekContext = createContext<Peeks>();
 
-/** The peeks of the app. Works anywhere under <App>, in the page and in every peek. */
+/** The peeks of the app. Works anywhere under the root layout, in the page and in every peek. */
 export const usePeeks = (): Peeks => useContext(PeekContext);
 
 /** Which peek the component is in, or null in the page. */
