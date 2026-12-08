@@ -1,6 +1,6 @@
 ---
 name: gosolid
-description: Build, debug and change GoSolid apps, where Solid 2.0 pages render in a Go server through QuickJS. Use when code imports @lunarhue/gosolid, @lunarhue/gosolid/router, @lunarhue/gosolid-vite or github.com/lunarhue/gosolid/go/gosolid; when editing file-system routes (page.tsx, page.client.tsx, layout.tsx, error.tsx, not-found.tsx, [param], [...splat], (group)), export const route = defineRoute({ meta, search, data, head }), cap(), param(), query(), .gosolid/capabilities.gen.d.ts or other .gosolid/ types; when wiring app.Handle, app.Use, NewLoader or NewMiddleware in Go; or when a build, dev server, test or log shows an error starting with gosolid[GSnnn], such as gosolid[GS101] or gosolid[GS901].
+description: Build, debug and change GoSolid apps, where Solid 2.0 pages render in a Go server through QuickJS. Use when code imports @lunarhue/gosolid, @lunarhue/gosolid/router, @lunarhue/gosolid-vite or github.com/lunarhue/gosolid/go/gosolid; when editing file-system routes (page.tsx, page.client.tsx, layout.tsx, error.tsx, not-found.tsx, [param], [...splat], [[...optional]], (group)), export const route = defineRoute({ meta, search, data, head }), cap(), param(), query(), .gosolid/capabilities.gen.d.ts or other .gosolid/ types; when wiring app.Handle, app.Use, NewLoader or NewMiddleware in Go; or when a build, dev server, test or log shows an error starting with gosolid[GSnnn], such as gosolid[GS101] or gosolid[GS901].
 ---
 
 # GoSolid
@@ -9,7 +9,7 @@ This file says how the pieces fit and where to look. It does not list the API. R
 
 ## Mental model
 
-1. Routes are files under `src/routes/`. A folder is a URL segment: `[id]` is a param, `[...rest]` a splat, `(group)` adds no segment. Each folder can hold `page.tsx` (or `page.client.tsx`), `layout.tsx`, `error.tsx`, and at the top `not-found.tsx`.
+1. Routes are files under `src/routes/`. A folder is a URL segment: `[id]` is a param, `[...rest]` a splat, `[[...rest]]` a splat that also matches the folder above it (`params.rest` is `""` there), `(group)` adds no segment. Each folder can hold `page.tsx` (or `page.client.tsx`), `layout.tsx`, `error.tsx`, and at the top `not-found.tsx`.
 2. A route module exports its component plus one `route` object from `defineRoute({ meta, search, data, head })`: `meta` (middleware rules), `search` (a schema), `data` (`cap()` calls naming Go capabilities) and `head` (typed `<head>` tags). Every key is optional. A module that still exports `meta` or `data` on its own fails the build (GS311).
 3. `@lunarhue/gosolid-vite` scans the routes, writes `.gosolid/` route types, and on `vite build` writes `dist/routes.json`, the client assets and `ssr.js`.
 4. `gosolid gen` reads the Go `app.Handle` / `app.Use` calls and writes `.gosolid/capabilities.gen.d.ts`, so `cap("name", input)` is typed from the Go structs.

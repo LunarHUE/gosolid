@@ -3,6 +3,7 @@ import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, createContext, Errored, flush, merge, useContext, type Component } from "solid-js";
 import * as v from "valibot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { appHead, routes as titledRoutes, titles } from "./fixtures/head-app.js";
 import { cap, clearClientCapabilities, defineClientCapability, param, type DataRead } from "./index.js";
 import {
   createMemoryHistory,
@@ -457,6 +458,27 @@ describe("generated route tables", () => {
     dispose();
   });
 
+  it("renders an optional catch-all on its base path and below it", async () => {
+    const guide: RouteModule = { default: (props: { readonly params: { readonly slug: string } }) => el("p", {
+          get children() {
+            return `guide [${props.params.slug}]`;
+          },
+        }),
+    };
+    const guides: ClientRoute = { id: "/guides/[[...slug]]", path: "/guides/{slug...}", optionalSplat: true, page: guide };
+    const page = createMemoryHistory(["/guides"]);
+    const { container, dispose } = show([guides, notFound], page);
+    await settle();
+    expect(container.textContent).toBe("guide []");
+    await page.push("/guides/a/b");
+    await settle();
+    expect(container.textContent).toBe("guide [a/b]");
+    await page.push("/guide");
+    await settle();
+    expect(container.textContent).toBe("missing {}");
+    dispose();
+  });
+
   it("needs a history from the view or the provider", () => {
     const container = document.createElement("div");
     const dispose = render(
@@ -621,5 +643,33 @@ describe("generated route tables", () => {
     expect(missed[1]?.page).toBe(missing);
     expect(missed[0]).toBe(table[0]);
     expect(await preloadRoutes([homeRoute], "/nowhere")).toEqual([homeRoute]);
+  });
+});
+
+describe("title templates on navigation", () => {
+  it("sets the titles the server renders, path after path", async () => {
+    const page = createMemoryHistory(["/docs/print"]);
+    const container = document.createElement("div");
+    const dispose = render(
+      () =>
+        createComponent(RouterProvider, {
+          routes: titledRoutes,
+          head: appHead,
+          cache: createSharedDataCache({ fetch: fakeFetch().fetch }),
+          history: page,
+          get children() {
+            return createComponent(RouterView, {});
+          },
+        }),
+      container,
+    );
+    await settle();
+    expect(document.title).toBe("Print view");
+    for (const [path, title] of titles) {
+      await page.push(path);
+      await settle();
+      expect([path, document.title]).toEqual([path, title]);
+    }
+    dispose();
   });
 });

@@ -88,6 +88,13 @@ export interface RouteEntry {
   readonly path: string;
   /** The names of the `{param}` segments in `path`, in order. */
   readonly params: readonly string[];
+  /**
+   * Set when the route ends in an optional catch-all `[[...name]]`. `path`
+   * ends in `{name...}`, and the route also matches the path without that
+   * segment, `/docs` for `/docs/{name...}` or `/` for `/{name...}`, with the
+   * param set to `""`.
+   */
+  readonly optionalSplat?: true;
   /** The page file, relative to the app root. */
   readonly module: string;
   /** The layout files that wrap the page, outermost first. */
@@ -298,8 +305,16 @@ export interface HeadDescriptor {
   /**
    * Wraps the titles of the routes nested inside this one: `"%s | Acme"`, or a
    * function of the title. A layout sets it, and its pages give only `title`.
+   * A nested template replaces this one for the routes inside it.
+   *
+   * A function also makes the default title: when no route inside sets a
+   * title, it gets `undefined`, as in
+   * `(title) => (title ? \`${title} | Acme\` : "Acme")`.
+   *
+   * `null` opts this route and the routes inside it out of the templates
+   * above, so `{ title: "Sign in", titleTemplate: null }` gives "Sign in".
    */
-  readonly titleTemplate?: string | ((title: string) => string);
+  readonly titleTemplate?: string | ((title?: string) => string) | null;
   readonly meta?: readonly HeadMeta[];
   readonly links?: readonly HeadLink[];
 }

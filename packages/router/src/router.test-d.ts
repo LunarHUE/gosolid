@@ -2,7 +2,7 @@ import type { Accessor } from "solid-js";
 import * as v from "valibot";
 import { describe, expectTypeOf, it } from "vitest";
 import type { HistoryLocation } from "./history.js";
-import type { StandardSchemaV1 } from "./index.js";
+import type { MetaInput, StandardSchemaV1 } from "./index.js";
 import {
   Link,
   useLocation,
@@ -11,7 +11,10 @@ import {
   useParams,
   usePreload,
   useRevalidator,
+  useRouteMatches,
+  useRouteMeta,
   useSearchParam,
+  useView,
   type HeadDescriptor,
   type HeadLink,
   type HeadMeta,
@@ -21,6 +24,7 @@ import {
   type NavigateHrefOptions,
   type Preload,
   type PreloadMode,
+  type RouteMatchEntry,
   type RouteModule,
   type SearchUpdate,
 } from "./router.js";
@@ -30,6 +34,8 @@ describe("Link", () => {
     expectTypeOf<{ to: "/machines/[id]"; params: { id: string } }>().toExtend<LinkProps<"/machines/[id]">>();
     expectTypeOf<{ to: "/machines/[id]" }>().not.toExtend<LinkProps<"/machines/[id]">>();
     expectTypeOf<{ to: "/" }>().toExtend<LinkProps<"/">>();
+    expectTypeOf<{ to: "/guides/[[...slug]]" }>().toExtend<LinkProps<"/guides/[[...slug]]">>();
+    expectTypeOf<{ to: "/guides/[[...slug]]"; params: { slug: string } }>().toExtend<LinkProps<"/guides/[[...slug]]">>();
     expectTypeOf<{ to: "/"; class: string; target: string }>().toExtend<LinkProps<"/">>();
     // @ts-expect-error not a route
     expectTypeOf<LinkProps<"/nope">>();
@@ -130,11 +136,12 @@ describe("RouteModule", () => {
     expectTypeOf<{ default: () => null; route: { head: { title: string } } }>().toExtend<RouteModule>();
     expectTypeOf<{ default: () => null; route: { head: () => { title: number } } }>().not.toExtend<RouteModule>();
     expectTypeOf<{ default: () => null; route: { head: () => { titleTemplate: string; links: { rel: string; href: string }[] } } }>().toExtend<RouteModule>();
-    expectTypeOf<{ default: () => null; route: { head: () => { titleTemplate: (title: string) => string } } }>().toExtend<RouteModule>();
+    expectTypeOf<{ default: () => null; route: { head: () => { titleTemplate: (title?: string) => string } } }>().toExtend<RouteModule>();
+    expectTypeOf<{ default: () => null; route: { head: { title: string; titleTemplate: null } } }>().toExtend<RouteModule>();
     expectTypeOf<{ default: () => null; route: { head: () => { links: { rel: string }[] } } }>().not.toExtend<RouteModule>();
     expectTypeOf<HeadDescriptor>().toEqualTypeOf<{
       readonly title?: string;
-      readonly titleTemplate?: string | ((title: string) => string);
+      readonly titleTemplate?: string | ((title?: string) => string) | null;
       readonly meta?: readonly HeadMeta[];
       readonly links?: readonly HeadLink[];
     }>();
@@ -178,5 +185,26 @@ describe("preloading", () => {
     expectTypeOf<{ to: "/"; preload: false }>().toExtend<LinkProps<"/">>();
     expectTypeOf<{ to: "/"; preload: "hover" }>().not.toExtend<LinkProps<"/">>();
     expectTypeOf<{ to: "/"; preload: true }>().not.toExtend<LinkProps<"/">>();
+  });
+});
+
+describe("route meta hooks", () => {
+  it("type the merged meta from AppMeta and the middleware rules", () => {
+    const meta = useRouteMeta();
+    expectTypeOf(meta).toEqualTypeOf<Accessor<MetaInput>>();
+    expectTypeOf(meta().frame?.title).toEqualTypeOf<string | undefined>();
+    expectTypeOf(meta().frame?.width).toEqualTypeOf<"sm" | "md" | "lg" | undefined>();
+    expectTypeOf(meta().auth?.session).toEqualTypeOf<"required" | "optional" | undefined>();
+    // @ts-expect-error not an AppMeta key or a middleware
+    void meta().nope;
+  });
+
+  it("list the matched chain with each module's meta", () => {
+    const matches = useRouteMatches();
+    expectTypeOf(matches).toEqualTypeOf<Accessor<readonly RouteMatchEntry[]>>();
+    expectTypeOf(matches()[0]?.kind).toEqualTypeOf<"layout" | "page" | undefined>();
+    expectTypeOf(matches()[0]?.meta.frame?.title).toEqualTypeOf<string | undefined>();
+    expectTypeOf(useView()?.matches).toEqualTypeOf<Accessor<readonly RouteMatchEntry[]> | undefined>();
+    expectTypeOf(useView()?.meta).toEqualTypeOf<Accessor<MetaInput> | undefined>();
   });
 });

@@ -33,10 +33,12 @@ declare module "../index.js" {
     readonly "/": { readonly params: Record<string, never>; readonly search: { readonly [key: string]: never } };
     readonly "/machines/[id]": { readonly params: { readonly id: string }; readonly search: { readonly tab: "overview" | "logs" } };
     readonly "/docs/[...path]": { readonly params: { readonly path: string }; readonly search: { readonly [key: string]: never } };
+    readonly "/guides/[[...slug]]": { readonly params: { readonly slug?: string | undefined }; readonly search: { readonly [key: string]: never } };
   }
 
   interface AppMeta {
     readonly peek?: { readonly surface: "peek" | "page" };
+    readonly frame?: { readonly title: string; readonly description?: string; readonly width?: "sm" | "md" | "lg" };
   }
 }
 
