@@ -71,7 +71,18 @@ describe("hydrateApp", () => {
     restart?.();
     await settle();
     expect(onStatus).toHaveBeenCalledExactlyOnceWith(401, "/machines/m1");
-    expect(root.textContent).toBe("The server answered 401.");
+    // The status shows inside the layout, whose frame falls back to its own meta.
+    expect(root.textContent).toBe("FleetThe server answered 401.");
+    dispose();
+  });
+
+  it("sets the title through the app's head", async () => {
+    window.history.replaceState(null, "", "/machines/m1");
+    const root = serverPage();
+    vi.stubGlobal("fetch", vi.fn<(url: string) => Promise<Response>>());
+    const dispose = await hydrateApp({ routes, root, head: { titleTemplate: "%s · My App" } });
+    await settle();
+    expect(document.title).toBe("m1.lab · My App");
     dispose();
   });
 });

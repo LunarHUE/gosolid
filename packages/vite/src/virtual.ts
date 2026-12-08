@@ -57,15 +57,17 @@ export type ViteManifest = { readonly [key: string]: ManifestChunk };
 
 /**
  * The source of `virtual:gosolid/routes`: `export const routes`, one entry
- * per scanned route with its id, Go pattern, layouts, error modules, the
- * level each error module wraps, and page.
+ * per scanned route with its id, Go pattern, layouts, the layouts' files as
+ * routes.json lists them, error modules, the level each error module wraps,
+ * and page.
  * `paths` turns a module path relative to the app root into the specifier to
  * import it by. With `lazy`, every module is a `() => import()`.
  *
- * A `page.client.tsx` page is wrapped in `clientOnly()`, without its `data`,
- * which Go never loads for it. The server bundle
+ * A `page.client.tsx` page is wrapped in `clientOnly()`, without its `data`
+ * or `route.meta`, which Go never reads. The server bundle
  * never imports it and renders an empty page inside its layouts; the browser
- * hydrates that, then mounts the page.
+ * hydrates that, then mounts the page. Its layouts read the same meta on both
+ * sides.
  */
 export function routesModule(scanned: ScannedRoutes, paths: (module: string) => string, lazy: boolean): string {
   const names = new Map<string, string>();
@@ -81,7 +83,7 @@ export function routesModule(scanned: ScannedRoutes, paths: (module: string) => 
       if (clientPages.has(module)) {
         lines.push(
           lazy
-            ? `const ${name} = () => import(${spec}).then(async (m) => { const page = __clientOnly(() => Promise.resolve(m)); await page.preload(); return { ...m, default: page, data: undefined }; });`
+            ? `const ${name} = () => import(${spec}).then(async (m) => { const page = __clientOnly(() => Promise.resolve(m)); await page.preload(); return { ...m, default: page, data: undefined, route: m.route && { ...m.route, meta: undefined } }; });`
             : `const ${name} = { default: __clientOnly() };`,
         );
       } else {
@@ -92,11 +94,12 @@ export function routesModule(scanned: ScannedRoutes, paths: (module: string) => 
   };
   const entries = scanned.routes.map((route) => {
     const layouts = route.layouts.map(ref).join(", ");
+    const layoutIds = route.layouts.map((layout) => JSON.stringify(layout)).join(", ");
     const errors = route.errors.map(ref).join(", ");
     const page = ref(route.module);
     const levels = route.errorLevels.join(", ");
     const optional = route.optionalSplat === true ? " optionalSplat: true," : "";
-    return `  { id: ${JSON.stringify(route.id)}, path: ${JSON.stringify(route.path)},${optional} layouts: [${layouts}], errors: [${errors}], errorLevels: [${levels}], page: ${page} },`;
+    return `  { id: ${JSON.stringify(route.id)}, path: ${JSON.stringify(route.path)},${optional} layouts: [${layouts}], layoutIds: [${layoutIds}], errors: [${errors}], errorLevels: [${levels}], page: ${page} },`;
   });
   return [...lines, "export const routes = [", ...entries, "];", ""].join("\n");
 }

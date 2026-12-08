@@ -9,7 +9,7 @@ import { Dynamic, Hydration, HydrationScript, NoHydration, renderToStream, type 
 import { createComponent, createContext, merge, useContext, type Component } from "solid-js";
 import { createSharedDataCache } from "./cache.js";
 import { createMemoryHistory } from "./history.js";
-import type { JsonValue } from "./index.js";
+import type { HeadDescriptor, JsonValue } from "./index.js";
 import { BUILD_ID_META, dataSearch, routeData, type Descriptors } from "./internal.js";
 import { matchRoutes, notFoundRoute } from "./match.js";
 import { preloadRoute, RouterProvider, RouterView, type ClientRoute, type RouteModuleSource, type ServerRoute } from "./router.js";
@@ -94,6 +94,11 @@ export interface ServerEntryOptions {
    * Defaults to a lone `<RouterView>`. The client entry must render the same.
    */
   readonly app?: Component | undefined;
+  /**
+   * The app's head, outside every route's, such as `{ titleTemplate: "%s | Acme" }`.
+   * See `RouterProviderProps.head`. The client entry must pass the same one.
+   */
+  readonly head?: HeadDescriptor | undefined;
   /** Where the host functions are. Defaults to `globalThis`, which is what QuickJS gives. */
   readonly host?: ServerHost;
 }
@@ -258,6 +263,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
           history: createMemoryHistory([req.url]),
           serverRoutes,
           context: req.contexts?.[0] ?? undefined,
+          head: options.head,
           get children() {
             return App === undefined ? createComponent(RouterView, {}) : createComponent(App, {});
           },

@@ -38,6 +38,7 @@ declare module "../index.js" {
 
   interface AppMeta {
     readonly peek?: { readonly surface: "peek" | "page" };
+    readonly frame?: { readonly title: string; readonly description?: string; readonly width?: "sm" | "md" | "lg" };
   }
 }
 
