@@ -24,33 +24,43 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          gosolid = pkgs.buildGoModule {
-            pname = "gosolid";
-            version = "0-unstable-${self.shortRev or self.dirtyShortRev or "unknown"}";
-            # Named so it doesn't unpack to ./go, which is GOPATH in the build.
-            src = builtins.path {
-              path = ./go;
-              name = "gosolid-source";
-            };
-            subPackages = [ "cmd/gosolid" ];
-            # go.mod has no requirements, so there is nothing to vendor.
-            vendorHash = null;
-            env.CGO_ENABLED = 0;
-            # This test runs `go run` on a scratch module in a loop and times out
-            # in the sandbox. CI runs it.
-            checkFlags = [ "-skip=^TestGenWatch$" ];
-            ldflags = [
-              "-s"
-              "-w"
-              "-X main.version=${self.shortRev or self.dirtyShortRev or "devel"}"
-            ];
-            meta = {
-              description = "GoSolid CLI";
-              homepage = "https://github.com/LunarHUE/gosolid";
-              license = pkgs.lib.licenses.mit;
-              mainProgram = "gosolid";
-            };
-          };
+          # callPackage makes buildGoModule overridable. gosolid reads the
+          # export data of the go on PATH and falls back to slower source
+          # type-checking when that go is newer than the one gosolid was built
+          # with, so a flake that pins a newer Go should build gosolid with it:
+          #   gosolid.packages.${system}.gosolid.override {
+          #     buildGoModule = pkgs.buildGo127Module;
+          #   }
+          gosolid = pkgs.callPackage (
+            { lib, buildGoModule }:
+            buildGoModule {
+              pname = "gosolid";
+              version = "0-unstable-${self.shortRev or self.dirtyShortRev or "unknown"}";
+              # Named so it doesn't unpack to ./go, which is GOPATH in the build.
+              src = builtins.path {
+                path = ./go;
+                name = "gosolid-source";
+              };
+              subPackages = [ "cmd/gosolid" ];
+              # go.mod has no requirements, so there is nothing to vendor.
+              vendorHash = null;
+              env.CGO_ENABLED = 0;
+              # This test runs `go run` on a scratch module in a loop and times out
+              # in the sandbox. CI runs it.
+              checkFlags = [ "-skip=^TestGenWatch$" ];
+              ldflags = [
+                "-s"
+                "-w"
+                "-X main.version=${self.shortRev or self.dirtyShortRev or "devel"}"
+              ];
+              meta = {
+                description = "GoSolid CLI";
+                homepage = "https://github.com/LunarHUE/gosolid";
+                license = lib.licenses.mit;
+                mainProgram = "gosolid";
+              };
+            }
+          ) { };
         in
         {
           inherit gosolid;

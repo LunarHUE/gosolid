@@ -172,6 +172,12 @@ on x64 and arm64 to its
 `checksums.txt`. The CLI uses no cgo, so every build is a single static file.
 `gosolid version` prints the version it was built from.
 
+`gosolid gen` type-checks against export data from the `go` on `PATH`. When
+that `go` is newer than the Go the CLI was built with, it falls back to slower
+type-checking from source. To avoid that with Nix, build the CLI with the Go
+your flake pins:
+`gosolid.packages.${system}.gosolid.override { buildGoModule = pkgs.buildGo127Module; }`.
+
 ## Deploying
 
 The server is one cgo binary, since it links quickjs-ng. Build it on the same

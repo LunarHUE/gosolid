@@ -7,21 +7,22 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
-	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
-	"io"
-	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
 // AnalyzeDir builds a [Schema] from the Go package in dir without running
 // it. See [AnalyzeFiles] for what it looks for. It needs the go command:
 // it runs go list to compile the package's dependencies, then
-// type-checks the package against their export data.
+// type-checks the package against their export data. If that export data
+// is in a format this binary can't read, which happens when the go command
+// is newer than the Go gosolid was built with, it type-checks the
+// dependencies from source instead.
 func AnalyzeDir(dir string) (Schema, error) {
 	return AnalyzeDirContext(context.Background(), dir)
 }
@@ -29,7 +30,7 @@ func AnalyzeDir(dir string) (Schema, error) {
 // AnalyzeDirContext is [AnalyzeDir] with a context that bounds the go
 // list run.
 func AnalyzeDirContext(ctx context.Context, dir string) (Schema, error) {
-	pkgs, target, err := goList(ctx, dir)
+	pkgs, target, err := listPackages(ctx, dir)
 	if err != nil {
 		return Schema{}, err
 	}
@@ -38,23 +39,20 @@ func AnalyzeDirContext(ctx context.Context, dir string) (Schema, error) {
 	if err != nil {
 		return Schema{}, err
 	}
-	gc := importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
-		p := pkgs[path]
-		if p == nil || p.Export == "" {
-			return nil, fmt.Errorf("no export data for %q", path)
+	export := newExportImporter(fset, pkgs)
+	info, err := typeCheck(fset, target, files, export)
+	if err != nil && export.err != nil {
+		// Start over rather than mixing in source-checked packages: a
+		// package from export data and the same package checked from
+		// source are different *types.Package values, and their types
+		// wouldn't be identical.
+		src := newSourceImporter(ctx, fset, pkgs)
+		info, err = typeCheck(fset, target, files, src)
+		if err != nil {
+			return Schema{}, toolchainError(ctx, dir, export.err, src.firstErr, err)
 		}
-		return os.Open(p.Export)
-	})
-	conf := types.Config{
-		Importer:    importMapper{gc, target.ImportMap},
-		FakeImportC: len(target.CgoFiles) > 0,
 	}
-	info := &types.Info{
-		Types:      map[ast.Expr]types.TypeAndValue{},
-		Uses:       map[*ast.Ident]types.Object{},
-		Selections: map[*ast.SelectorExpr]*types.Selection{},
-	}
-	if _, err := conf.Check(target.ImportPath, fset, files, info); err != nil {
+	if err != nil {
 		return Schema{}, err
 	}
 	source := func(pkgPath string) []*ast.File {
@@ -70,6 +68,53 @@ func AnalyzeDirContext(ctx context.Context, dir string) (Schema, error) {
 	}
 	return analyze(fset, files, info, source)
 }
+
+// typeCheck checks the target package's files, importing its dependencies
+// with imp.
+func typeCheck(fset *token.FileSet, target *listedPackage, files []*ast.File, imp types.Importer) (*types.Info, error) {
+	conf := types.Config{
+		Importer:    importMapper{imp, target.ImportMap},
+		FakeImportC: len(target.CgoFiles) > 0,
+	}
+	info := &types.Info{
+		Types:      map[ast.Expr]types.TypeAndValue{},
+		Uses:       map[*ast.Ident]types.Object{},
+		Selections: map[*ast.SelectorExpr]*types.Selection{},
+	}
+	if _, err := conf.Check(target.ImportPath, fset, files, info); err != nil {
+		return nil, err
+	}
+	return info, nil
+}
+
+// toolchainError explains a failed type-check after the go command's export
+// data couldn't be read and the source fallback failed too. That usually
+// means the go command on PATH is newer than the Go gosolid was built with,
+// so it names both versions.
+func toolchainError(ctx context.Context, dir string, exportErr, depErr, err error) error {
+	built, onPath := runtime.Version(), goVersion(ctx, dir)
+	if depErr != nil {
+		err = fmt.Errorf("%w (first error in a dependency: %w)", err, depErr)
+	}
+	return fmt.Errorf("gosolid was built with %s, but the go command on PATH is %s and wrote export data gosolid can't read (%w); "+
+		"type-checking from source failed too: %w; rebuild gosolid with %s or put %s first on PATH",
+		built, onPath, exportErr, err, onPath, built)
+}
+
+// goVersion reports the version of the go command that runs in dir, which
+// a go.mod toolchain line can make differ from the go on PATH.
+func goVersion(ctx context.Context, dir string) string {
+	cmd := exec.CommandContext(ctx, "go", "env", "GOVERSION")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if v := strings.TrimSpace(string(out)); err == nil && v != "" {
+		return v
+	}
+	return "unknown version"
+}
+
+// listPackages runs go list. Tests replace it.
+var listPackages = goList
 
 // listedPackage is the part of go list -json output the analyzer uses.
 type listedPackage struct {
