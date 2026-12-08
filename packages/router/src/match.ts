@@ -1,7 +1,9 @@
 // Matches a pathname against Go `net/http` patterns such as `/machines/{id}`
-// and `/docs/{path...}`. The route scanner already rejects patterns that
-// conflict, so when two match, the one with a literal segment where the other
-// has a param is the more specific, as in Go.
+// and `/docs/{path...}`. As in Go, `/docs/{path...}` matches `/docs/` and
+// below but not `/docs`, unless the route is an optional catch-all. The route
+// scanner already rejects patterns that conflict, so when two match, the one
+// with a literal segment where the other has a param is the more specific, as
+// in Go.
 
 /** A route pattern, split once. */
 export interface CompiledPattern {
@@ -12,7 +14,8 @@ export interface CompiledPattern {
 type Segment =
   | { readonly kind: "static"; readonly value: string }
   | { readonly kind: "param"; readonly name: string }
-  | { readonly kind: "splat"; readonly name: string }
+  /** `optional`: the pattern also matches without this segment, as `[[...name]]` does. */
+  | { readonly kind: "splat"; readonly name: string; readonly optional: boolean }
   /** `{$}`: the path ends here, with a trailing slash. */
   | { readonly kind: "end" };
 
@@ -20,13 +23,16 @@ function split(path: string): string[] {
   return path.split("/").slice(1);
 }
 
-/** Splits `pattern` into segments. */
-export function compilePattern(pattern: string): CompiledPattern {
+/**
+ * Splits `pattern` into segments. With `optionalSplat`, a final `{name...}`
+ * also matches when the path stops before it, with `name` set to `""`.
+ */
+export function compilePattern(pattern: string, optionalSplat = false): CompiledPattern {
   const segments = split(pattern).map((part): Segment => {
     if (part === "{$}") return { kind: "end" };
     const param = /^\{([^}.]+)(\.\.\.)?\}$/.exec(part);
     if (param?.[1] === undefined) return { kind: "static", value: part };
-    return param[2] === undefined ? { kind: "param", name: param[1] } : { kind: "splat", name: param[1] };
+    return param[2] === undefined ? { kind: "param", name: param[1] } : { kind: "splat", name: param[1], optional: optionalSplat };
   });
   return { pattern, segments };
 }
@@ -53,6 +59,7 @@ export function matchPattern(compiled: CompiledPattern, pathname: string): Recor
     if (segment === undefined) break;
     switch (segment.kind) {
       case "splat":
+        if (part === undefined && !segment.optional) return undefined;
         params[segment.name] = parts.slice(i).map(decode).join("/");
         return params;
       case "end":
@@ -101,6 +108,8 @@ export const NOT_FOUND_ROUTE_ID = "not-found";
 export interface MatchableRoute {
   readonly id: string;
   readonly path: string;
+  /** Set for a `[[...name]]` route: `path` also matches without its final `{name...}`. */
+  readonly optionalSplat?: boolean | undefined;
 }
 
 const tables = new WeakMap<readonly MatchableRoute[], readonly { readonly index: number; readonly pattern: CompiledPattern }[]>();
@@ -108,7 +117,7 @@ const tables = new WeakMap<readonly MatchableRoute[], readonly { readonly index:
 function tableOf(routes: readonly MatchableRoute[]): readonly { readonly index: number; readonly pattern: CompiledPattern }[] {
   const cached = tables.get(routes);
   if (cached !== undefined) return cached;
-  const table = routes.flatMap((route, index) => (route.id === NOT_FOUND_ROUTE_ID ? [] : [{ index, pattern: compilePattern(route.path) }]));
+  const table = routes.flatMap((route, index) => (route.id === NOT_FOUND_ROUTE_ID ? [] : [{ index, pattern: compilePattern(route.path, route.optionalSplat === true) }]));
   table.sort((a, b) => compareSpecificity(a.pattern, b.pattern));
   tables.set(routes, table);
   return table;

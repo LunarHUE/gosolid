@@ -40,17 +40,19 @@ function specifier(from: string, to: string): string {
 
 const key = (name: string): string => (/^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name));
 
-function paramsType(names: readonly string[]): string {
+// `optional` names an optional catch-all param, which `href()` may leave out.
+function paramsType(names: readonly string[], optional?: string): string {
   if (names.length === 0) return "Record<string, never>";
-  return `{ ${names.map((name) => `${key(name)}: string`).join("; ")} }`;
+  return `{ ${names.map((name) => (name === optional ? `${key(name)}?: string | undefined` : `${key(name)}: string`)).join("; ")} }`;
 }
 
-/** The param names of a folder under the routes folder, from its `[id]` and `[...path]` segments. */
+/** The param names of a folder under the routes folder, from its `[id]`, `[...path]` and `[[...path]]` segments. */
 function folderParams(dir: string): string[] {
   if (dir === "") return [];
   return dir.split("/").flatMap((part) => {
-    const match = /^\[(?:\.\.\.)?(.+)\]$/.exec(part);
-    return match?.[1] === undefined ? [] : [match[1]];
+    const match = /^\[\[\.\.\.(.+)\]\]$|^\[(?:\.\.\.)?(.+)\]$/.exec(part);
+    const name = match?.[1] ?? match?.[2];
+    return name === undefined ? [] : [name];
   });
 }
 
@@ -114,7 +116,7 @@ export function generateRouteTypes(scanned: ScannedRoutes, options: TypegenOptio
       own.page = route.module;
       own.clientPage = route.clientOnly === true;
       const search = `InferSearch<typeof import(${JSON.stringify(specifier(registryPath, route.module))})>`;
-      entries.push(`    ${JSON.stringify(route.id)}: { params: ${paramsType(route.params)}; search: ${search} };\n`);
+      entries.push(`    ${JSON.stringify(route.id)}: { params: ${paramsType(route.params, route.optionalSplat === true ? route.params.at(-1) : undefined)}; search: ${search} };\n`);
     }
     route.layouts.forEach((layout, i) => {
       folder(folderOf(layout), route.layouts.slice(0, i + 1)).layout = layout;

@@ -96,8 +96,9 @@ func LayoutMeta(layout string, meta map[string]json.RawMessage) MatcherOption {
 // NewMatcher validates m and compiles it. Paths follow [http.ServeMux]
 // pattern syntax with one change: a path ending in "/" matches only itself,
 // as if it ended in "{$}", so "/" is the index page and not a catch-all.
-// Use "{name...}" for a catch-all. Two routes that ServeMux would consider
-// conflicting are an error.
+// Use "{name...}" for a catch-all. A route with OptionalSplat also matches
+// its path without the catch-all, with the param set to "". Two routes that
+// ServeMux would consider conflicting are an error.
 func NewMatcher(m RouteManifest, opts ...MatcherOption) (*Matcher, error) {
 	if err := m.Validate(); err != nil {
 		return nil, fmt.Errorf("routes.json: %w", err)
@@ -127,10 +128,16 @@ func NewMatcher(m RouteManifest, opts ...MatcherOption) (*Matcher, error) {
 			mx.notFound = &cr
 			continue
 		}
+		patterns, err := entry.patterns()
+		if err != nil {
+			return nil, fmt.Errorf("route %q: %w", entry.ID, err)
+		}
 		idx := len(mx.routes)
 		mx.routes = append(mx.routes, cr)
-		if err := registerPattern(mx.mux, entry.Path, captureHandler(idx)); err != nil {
-			return nil, fmt.Errorf("route %q: %w", entry.ID, err)
+		for _, p := range patterns {
+			if err := registerPattern(mx.mux, p, captureHandler(idx)); err != nil {
+				return nil, fmt.Errorf("route %q: %w", entry.ID, err)
+			}
 		}
 	}
 	return mx, nil

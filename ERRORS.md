@@ -36,7 +36,7 @@ Fix: Do the work in a Go capability and read it through `data`, or keep the impo
 Source: packages/vite/src/index.ts
 
 ## GS201 invalid route folder
-Cause: A folder under the routes directory isn't a valid literal, `[param]`, `[...splat]` or `(group)` segment.
+Cause: A folder under the routes directory isn't a valid literal, `[param]`, `[...splat]`, `[[...optional]]` or `(group)` segment.
 Fix: Rename the folder. Param names must be identifiers, and literals can't hold `[]{}()%?#`, spaces or backslashes.
 Source: packages/vite/src/routes.ts
 
@@ -51,8 +51,8 @@ Fix: Delete one.
 Source: packages/vite/src/routes.ts
 
 ## GS204 splat not last
-Cause: A `[...name]` folder has more route segments below it.
-Fix: Make the splat the last segment of the route path.
+Cause: A `[...name]` or `[[...name]]` folder has more route segments below it, as in `docs/[[...slug]]/more/page.tsx`.
+Fix: Make the splat or optional catch-all the last segment of the route path. Route groups below it are fine.
 Source: packages/vite/src/routes.ts
 
 ## GS205 nested not-found
@@ -73,8 +73,8 @@ Source: packages/vite/src/routes.ts
 Related: GS205
 
 ## GS208 routes match the same paths
-Cause: Two routes resolve to the same pattern. Route groups add no URL segment, and param names don't tell routes apart.
-Fix: Merge the routes or give one a different literal segment.
+Cause: Two routes resolve to the same pattern. Route groups add no URL segment, and param names don't tell routes apart. A `[[...name]]` route also matches the path without it, so `docs/page.tsx` beside `docs/[[...slug]]/page.tsx` both take `/docs`, and `docs/[...a]` beside `docs/[[...b]]` both take everything under `/docs/`.
+Fix: Merge the routes or give one a different literal segment. To serve `/docs` and everything below it from one page, keep only `docs/[[...slug]]/page.tsx`.
 Source: packages/vite/src/routes.ts
 Related: GS209
 

@@ -14,14 +14,21 @@ export const NOT_FOUND_ROUTE_PATH = "/_not-found";
 export interface ScannedRoute {
   /**
    * Stable across builds: the URL path in file-route form, with groups left
-   * out, such as `/`, `/machines/[id]` or `/docs/[...path]`. The not-found
-   * route's id is `not-found`.
+   * out, such as `/`, `/machines/[id]`, `/docs/[...path]` or
+   * `/docs/[[...path]]`. The not-found route's id is `not-found`.
    */
   readonly id: string;
   /** A Go `net/http` pattern, such as `/machines/{id}` or `/docs/{path...}`. */
   readonly path: string;
   /** The names of the `{param}` segments in `path`, in order. */
   readonly params: readonly string[];
+  /**
+   * Set when the route ends in an optional catch-all `[[...name]]`. `path`
+   * ends in `{name...}`, and the route also matches the path without that
+   * segment, `/docs` for `/docs/{name...}` or `/` for `/{name...}`, with the
+   * param set to `""`.
+   */
+  readonly optionalSplat?: true;
   /** The page file, relative to the app root. */
   readonly module: string;
   /** The layout files that wrap the page, outermost first. */
@@ -71,7 +78,7 @@ type Segment =
   | { readonly kind: "group" }
   | { readonly kind: "literal"; readonly value: string }
   | { readonly kind: "param"; readonly name: string }
-  | { readonly kind: "splat"; readonly name: string };
+  | { readonly kind: "splat"; readonly name: string; readonly optional: boolean };
 
 const specials: readonly string[] = ["page", "layout", "error", "not-found"] satisfies Special[];
 const isSpecial = (name: string): name is Special => specials.includes(name);
@@ -89,10 +96,17 @@ function parseSegment(segment: string, file: string): Segment {
     if (!/^\([^()[\]{}/\\]+\)$/.test(segment)) fail("is not a valid route group. Write a group as (name)");
     return { kind: "group" };
   }
+  if (segment.startsWith("[[")) {
+    const name = segment.slice(5, -2);
+    if (!segment.startsWith("[[...") || !segment.endsWith("]]") || !paramName.test(name)) {
+      fail("is not a valid optional catch-all. Write it as [[...name]], where name is an identifier");
+    }
+    return { kind: "splat", name, optional: true };
+  }
   if (segment.startsWith("[...")) {
     const name = segment.slice(4, -1);
     if (!segment.endsWith("]") || !paramName.test(name)) fail("is not a valid splat. Write it as [...name], where name is an identifier");
-    return { kind: "splat", name };
+    return { kind: "splat", name, optional: false };
   }
   if (segment.startsWith("[")) {
     const name = segment.slice(1, -1);
@@ -116,8 +130,9 @@ const compareText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 
 /**
  * Builds the route list from file paths relative to the routes folder, written
  * with `/`. `routesDir` is the routes folder relative to the app root, and
- * prefixes every module path. Throws on a malformed folder name, a splat that
- * isn't last, or two routes net/http would call conflicting.
+ * prefixes every module path. Throws on a malformed folder name, a splat or
+ * optional catch-all that isn't last, or two routes net/http would call
+ * conflicting.
  *
  * Files other than `page`, `page.client`, `layout`, `error` and `not-found`
  * (`.tsx` or `.ts`) are left alone, so components can sit beside the routes that use them.
@@ -152,8 +167,10 @@ export function routesFromFiles(files: readonly string[], routesDir: string): Sc
     const parts = folder.dir === "" ? [] : folder.dir.split("/");
     const segments = parts.map((part) => parseSegment(part, modulePath(folder.dir)));
     const splatAt = segments.findIndex((segment) => segment.kind === "splat");
-    if (splatAt !== -1 && segments.slice(splatAt + 1).some((segment) => segment.kind !== "group")) {
-      throw new Error(`gosolid[GS204]: ${modulePath(folder.dir)}: a splat [...name] must be the last segment of a route path.`);
+    const splat = segments[splatAt];
+    if (splat?.kind === "splat" && segments.slice(splatAt + 1).some((segment) => segment.kind !== "group")) {
+      const form = splat.optional ? "an optional catch-all [[...name]]" : "a splat [...name]";
+      throw new Error(`gosolid[GS204]: ${modulePath(folder.dir)}: ${form} must be the last segment of a route path.`);
     }
 
     // The layouts and error files at or above the folder, outermost first,
@@ -203,13 +220,19 @@ export function routesFromFiles(files: readonly string[], routesDir: string): Sc
         throw new Error(`gosolid[GS206]: ${modulePath(page)}: the param "${segment.name}" appears twice in one route path.`);
       }
       params.push(segment.name);
-      idParts.push(segment.kind === "param" ? `[${segment.name}]` : `[...${segment.name}]`);
-      pathParts.push(segment.kind === "param" ? `{${segment.name}}` : `{${segment.name}...}`);
+      if (segment.kind === "param") {
+        idParts.push(`[${segment.name}]`);
+        pathParts.push(`{${segment.name}}`);
+      } else {
+        idParts.push(segment.optional ? `[[...${segment.name}]]` : `[...${segment.name}]`);
+        pathParts.push(`{${segment.name}...}`);
+      }
     }
     routes.push({
       id: `/${idParts.join("/")}`,
       path: `/${pathParts.join("/")}`,
       params,
+      ...(splat?.kind === "splat" && splat.optional ? { optionalSplat: true as const } : {}),
       module: modulePath(page),
       ...scope,
       ...(isClientPage(page) ? { clientOnly: true as const } : {}),
@@ -307,22 +330,35 @@ function comparePaths(p1: string, p2: string): Relationship {
   return "disjoint";
 }
 
+/**
+ * The path an optional catch-all route also matches: `path` without its last
+ * segment, `/docs` for `/docs/{slug...}` and `/` for `/{slug...}`.
+ */
+export const optionalSplatBase = (path: string): string => path.slice(0, path.lastIndexOf("/")) || "/";
+
+/** The patterns Go registers for a route: its path, and for an optional catch-all its base too. */
+const routePatterns = (route: ScannedRoute): string[] => (route.optionalSplat === true ? [route.path, optionalSplatBase(route.path)] : [route.path]);
+
 function checkConflicts(routes: readonly ScannedRoute[]): void {
   for (let i = 0; i < routes.length; i++) {
     for (let j = i + 1; j < routes.length; j++) {
       const a = routes[i];
       const b = routes[j];
       if (a === undefined || b === undefined) continue;
-      const rel = comparePaths(a.path, b.path);
-      if (rel === "equivalent") {
-        throw new Error(
-          `gosolid[GS208]: ${a.module} (${a.path}) and ${b.module} (${b.path}) match the same paths. Route groups add no URL segment, and param names don't tell routes apart.`,
-        );
-      }
-      if (rel === "overlaps") {
-        throw new Error(
-          `gosolid[GS209]: ${a.module} (${a.path}) and ${b.module} (${b.path}) both match some paths and neither is more specific, so net/http would refuse them.`,
-        );
+      for (const pa of routePatterns(a)) {
+        for (const pb of routePatterns(b)) {
+          const rel = comparePaths(pa, pb);
+          if (rel === "equivalent") {
+            throw new Error(
+              `gosolid[GS208]: ${a.module} (${pa}) and ${b.module} (${pb}) match the same paths. Route groups add no URL segment, param names don't tell routes apart, and [[...name]] also matches the path without it.`,
+            );
+          }
+          if (rel === "overlaps") {
+            throw new Error(
+              `gosolid[GS209]: ${a.module} (${pa}) and ${b.module} (${pb}) both match some paths and neither is more specific, so net/http would refuse them.`,
+            );
+          }
+        }
       }
     }
   }

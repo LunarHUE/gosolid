@@ -218,6 +218,15 @@ describe("createServerEntry", () => {
     expect(html.indexOf('src="/@vite/client"')).toBeLessThan(html.indexOf('src="/_client/assets/entry-client-abc.js"'));
   });
 
+  it("renders the routes' titles through the app's head", async () => {
+    const h = host();
+    const head = { titleTemplate: "%s · My App", meta: [{ name: "description", content: "Fleet" }] } as const;
+    createServerEntry({ routes, assets, head, host: h.host })(request("/machines/m1"));
+    const html = await h.html;
+    expect(html).toMatch(/<title[^>]*>Machine · My App<\/title>/);
+    expect(html).toMatch(/<meta[^>]*name="description"[^>]*content="Fleet"[^>]*data-gosolid-head/);
+  });
+
   it("hands a failed render to __hostDone", async () => {
     const h = host();
     const broken: ClientRoute = { id: "/", path: "/", page: () => Promise.reject(new Error("no chunk")) };

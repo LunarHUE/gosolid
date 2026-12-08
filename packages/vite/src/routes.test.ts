@@ -59,6 +59,22 @@ describe("routesFromFiles", () => {
     const routes = scan("docs/[...path]/page.tsx", "[...rest]/page.tsx", "page.tsx", "docs/page.tsx");
     expect(byId(routes, "/docs/[...path]")).toMatchObject({ path: "/docs/{path...}", params: ["path"] });
     expect(byId(routes, "/[...rest]")).toMatchObject({ path: "/{rest...}", params: ["rest"] });
+    expect(byId(routes, "/docs/[...path]")).not.toHaveProperty("optionalSplat");
+  });
+
+  it("turns [[...slug]] into {slug...} that also matches the path without it", () => {
+    const routes = scan("docs/[[...slug]]/page.tsx", "[[...rest]]/(g)/page.tsx", "about/page.tsx");
+    expect(byId(routes, "/docs/[[...slug]]")).toEqual({
+      id: "/docs/[[...slug]]",
+      path: "/docs/{slug...}",
+      params: ["slug"],
+      optionalSplat: true,
+      module: "src/routes/docs/[[...slug]]/page.tsx",
+      layouts: [],
+      errors: [],
+      errorLevels: [],
+    });
+    expect(byId(routes, "/[[...rest]]")).toMatchObject({ path: "/{rest...}", params: ["rest"], optionalSplat: true });
   });
 
   it("collects error.tsx files outermost first", () => {
@@ -188,6 +204,25 @@ describe("routesFromFiles errors", () => {
     expect(() => scan("docs/[...a]/page.tsx", "docs/[...b]/page.tsx")).toThrow("match the same paths");
   });
 
+  it("refuses a page on the path an optional catch-all leaves out", () => {
+    expect(() => scan("docs/page.tsx", "docs/[[...slug]]/page.tsx")).toThrow(
+      "src/routes/docs/page.tsx (/docs) and src/routes/docs/[[...slug]]/page.tsx (/docs) match the same paths",
+    );
+    expect(() => scan("page.tsx", "[[...slug]]/page.tsx")).toThrow("match the same paths");
+    expect(() => scan("(a)/docs/page.tsx", "(b)/docs/[[...slug]]/page.tsx")).toThrow("match the same paths");
+  });
+
+  it("refuses a splat and an optional catch-all on the same folder", () => {
+    expect(() => scan("docs/[...a]/page.tsx", "docs/[[...b]]/page.tsx")).toThrow(
+      "src/routes/docs/[...a]/page.tsx (/docs/{a...}) and src/routes/docs/[[...b]]/page.tsx (/docs/{b...}) match the same paths",
+    );
+  });
+
+  it("allows literals and params beside an optional catch-all", () => {
+    const routes = scan("docs/[[...slug]]/page.tsx", "docs/new/page.tsx", "docs/[id]/page.tsx", "page.tsx", "blog/[[...rest]]/page.tsx");
+    expect(routes.map((route) => route.id)).toEqual(["/", "/blog/[[...rest]]", "/docs/[[...slug]]", "/docs/[id]", "/docs/new"]);
+  });
+
   it("refuses patterns that overlap with neither more specific", () => {
     expect(() => scan("[org]/settings/page.tsx", "machines/[id]/page.tsx")).toThrow("neither is more specific");
   });
@@ -203,6 +238,13 @@ describe("routesFromFiles errors", () => {
     );
   });
 
+  it("refuses an optional catch-all that isn't last", () => {
+    expect(() => scan("docs/[[...slug]]/more/page.tsx")).toThrow(
+      "gosolid[GS204]: src/routes/docs/[[...slug]]/more: an optional catch-all [[...name]] must be the last segment",
+    );
+    expect(() => scan("docs/[[...slug]]/[id]/page.tsx")).toThrow("gosolid[GS204]");
+  });
+
   it("allows a group after a splat", () => {
     expect(scan("docs/[...path]/(g)/page.tsx")[0]?.path).toBe("/docs/{path...}");
   });
@@ -215,7 +257,9 @@ describe("routesFromFiles errors", () => {
     expect(() => scan("[id/page.tsx")).toThrow("is not a valid param");
     expect(() => scan("[1d]/page.tsx")).toThrow("is not a valid param");
     expect(() => scan("[...]/page.tsx")).toThrow("is not a valid splat");
-    expect(() => scan("[[...opt]]/page.tsx")).toThrow("is not a valid");
+    expect(() => scan("[[opt]]/page.tsx")).toThrow("is not a valid optional catch-all");
+    expect(() => scan("[[...opt]/page.tsx")).toThrow("is not a valid optional catch-all");
+    expect(() => scan("[[...1x]]/page.tsx")).toThrow("is not a valid optional catch-all");
     expect(() => scan("()/page.tsx")).toThrow("is not a valid route group");
     expect(() => scan("a{b}/page.tsx")).toThrow("can't appear in a route path");
     expect(() => scan("a b/page.tsx")).toThrow("can't appear in a route path");

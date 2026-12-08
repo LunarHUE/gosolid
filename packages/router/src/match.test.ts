@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { compareSpecificity, compilePattern, matchPattern, matchRoutes, notFoundRoute } from "./match.js";
 
 const match = (pattern: string, path: string) => matchPattern(compilePattern(pattern), path);
+const optional = (pattern: string, path: string) => matchPattern(compilePattern(pattern, true), path);
 
 describe("matchPattern", () => {
   it("matches literals and decodes params", () => {
@@ -12,6 +13,21 @@ describe("matchPattern", () => {
 
   it("gives a splat the rest of the path", () => {
     expect(match("/docs/{path...}", "/docs/guides/intro")).toEqual({ path: "guides/intro" });
+    expect(match("/docs/{path...}", "/docs/")).toEqual({ path: "" });
+  });
+
+  it("needs the slash before a splat, as Go does", () => {
+    expect(match("/docs/{path...}", "/docs")).toBeUndefined();
+    expect(match("/{path...}", "/")).toEqual({ path: "" });
+  });
+
+  it("matches an optional catch-all with or without its segment", () => {
+    expect(optional("/docs/{slug...}", "/docs")).toEqual({ slug: "" });
+    expect(optional("/docs/{slug...}", "/docs/")).toEqual({ slug: "" });
+    expect(optional("/docs/{slug...}", "/docs/a/b%20c")).toEqual({ slug: "a/b c" });
+    expect(optional("/docs/{slug...}", "/doc")).toBeUndefined();
+    expect(optional("/{slug...}", "/")).toEqual({ slug: "" });
+    expect(optional("/{slug...}", "/a/b")).toEqual({ slug: "a/b" });
   });
 
   it("matches {$} only at the end", () => {
@@ -20,7 +36,7 @@ describe("matchPattern", () => {
   });
 
   it("ranks literals ahead of params ahead of splats", () => {
-    const patterns = ["/docs/{path...}", "/docs/{id}", "/docs/new"].map(compilePattern);
+    const patterns = ["/docs/{path...}", "/docs/{id}", "/docs/new"].map((p) => compilePattern(p));
     patterns.sort(compareSpecificity);
     expect(patterns.map((p) => p.pattern)).toEqual(["/docs/new", "/docs/{id}", "/docs/{path...}"]);
   });
@@ -38,6 +54,30 @@ describe("matchRoutes", () => {
     expect(matchRoutes(routes, "/machines/new")?.route.id).toBe("/machines/new");
     expect(matchRoutes(routes, "/machines/m1")).toEqual({ route: routes[1], params: { id: "m1" } });
     expect(matchRoutes(routes, "/")?.route.id).toBe("/");
+  });
+
+  it("matches an optional catch-all on its base path, behind more specific routes", () => {
+    const table = [
+      { id: "/docs/[[...slug]]", path: "/docs/{slug...}", optionalSplat: true },
+      { id: "/docs/new", path: "/docs/new" },
+      { id: "/[[...rest]]", path: "/{rest...}", optionalSplat: true },
+      { id: "/about", path: "/about" },
+    ];
+    expect(matchRoutes(table, "/docs")).toEqual({ route: table[0], params: { slug: "" } });
+    expect(matchRoutes(table, "/docs/a/b")).toEqual({ route: table[0], params: { slug: "a/b" } });
+    expect(matchRoutes(table, "/docs/new")?.route.id).toBe("/docs/new");
+    expect(matchRoutes(table, "/")).toEqual({ route: table[2], params: { rest: "" } });
+    expect(matchRoutes(table, "/a/b")).toEqual({ route: table[2], params: { rest: "a/b" } });
+    expect(matchRoutes(table, "/about")?.route.id).toBe("/about");
+  });
+
+  it("sends a bare path to its page, not to a splat under it", () => {
+    const table = [
+      { id: "/docs/[...path]", path: "/docs/{path...}" },
+      { id: "/docs", path: "/docs" },
+    ];
+    expect(matchRoutes(table, "/docs")?.route.id).toBe("/docs");
+    expect(matchRoutes(table, "/docs/x")?.route.id).toBe("/docs/[...path]");
   });
 
   it("never matches the not-found route by path", () => {

@@ -60,12 +60,16 @@ import {
   useParams,
   usePreload,
   useRevalidator,
+  useRouteMatches,
+  useRouteMeta,
+  useView,
   useViewStatus,
   matchRoutes,
   preloadRoutes,
   type ClientRoute,
   type PreloadMode,
   type HeadDescriptor,
+  type RouteMatchEntry,
   type ViewStatusProps,
 } from "@lunarhue/gosolid/router";
 import { createServerEntry, Head, Outlet, Scripts, type ClientAssets, type RenderRequest } from "@lunarhue/gosolid/server";
@@ -84,6 +88,7 @@ declare module "@lunarhue/gosolid" {
   }
   interface AppMeta {
     peek?: { surface: "peek" | "page" };
+    frame?: { title: string; description?: string; width?: "sm" | "md" | "lg" };
   }
   interface RouteRegistry {
     "/machines/[id]": { params: { id: string }; search: { tab: "overview" | "logs" } };
@@ -148,11 +153,26 @@ export const loaded = () => preloadRoutes(routes, "/machines/m1");
 export const assets: ClientAssets = { entry: "/_client/assets/entry.js", scripts: [], css: [], modulepreload: [], routes: {} };
 export const Status = (props: ViewStatusProps): JSX.Element => \`\${props.status} at \${props.pathname}\`;
 export const Root = (): JSX.Element => [Head(), Outlet(), Scripts()];
-export const render = createServerEntry({ routes, assets, root: Root, app: () => RouterView({ status: Status }) });
+export const appHead: HeadDescriptor = { titleTemplate: "%s | Acme" };
+export const render = createServerEntry({ routes, assets, root: Root, app: () => RouterView({ status: Status }), head: appHead });
 export const request: RenderRequest = { url: "/", buildId: "b1", views: [{ name: "page", path: "/" }] };
-export const hydrated = () => hydrateApp({ routes, app: () => RouterView({}) });
+export const hydrated = () => hydrateApp({ routes, app: () => RouterView({}), head: appHead });
 export const useStatus = () => useViewStatus();
-export const head = (): HeadDescriptor => ({ titleTemplate: (title) => \`\${title} | Acme\`, links: [{ rel: "canonical", href: "/machines" }] });
+export const useFrame = () => {
+  const meta = useRouteMeta();
+  const matches = useRouteMatches();
+  const view = useView();
+  return {
+    title: () => meta().frame?.title ?? "Untitled",
+    width: () => meta().frame?.width,
+    session: () => meta().auth?.session,
+    pageMeta: () => matches().find((match: RouteMatchEntry) => match.kind === "page")?.meta.frame,
+    viewMatches: view?.matches,
+  };
+};
+export const head = (): HeadDescriptor => ({ titleTemplate: (title) => (title === undefined ? "Acme" : \`\${title} | Acme\`), links: [{ rel: "canonical", href: "/machines" }] });
+export const optOut: HeadDescriptor = { title: "Sign in", titleTemplate: null };
+export const withHead = (): JSX.Element => RouterProvider({ routes, head: appHead, children: RouterView({}) });
 export const useLeaveGuard = (dirty: () => boolean, ask: () => Promise<boolean>) =>
   useBeforeLeave(
     async (event) => {

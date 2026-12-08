@@ -8,8 +8,10 @@ import type { StandardSchemaV1 } from "./index.js";
 import {
   createMemoryHistory,
   createSharedDataCache,
+  Link,
   RouterProvider,
   RouterView,
+  useNavigate,
   useSearchParam,
   type BeforeLeaveListener,
   type ClientRoute,
@@ -118,6 +120,39 @@ const pagerPage: RouteModule = {
   route: { search: pagerSchema },
 };
 
+const next = (prev: { readonly [key: string]: unknown }) => ({ ...prev, page: Number(prev.page) + 1 });
+
+// Moves the pager with `.` links and navigate(), keeping params its schema doesn't name.
+function PagerControls(): JSX.Element {
+  const navigate = useNavigate();
+  return [
+    createComponent(Link<".">, { to: ".", search: next, class: "next", children: "next" }),
+    createComponent(Link<".">, { to: ".", search: (prev) => ({ ...prev, utm: "", sort: undefined, q: null }), class: "clear", children: "clear" }),
+    createComponent(Link<".">, { to: ".", search: { page: 9 }, class: "ninth", children: "ninth" }),
+    createComponent(Link<".">, { to: ".", hash: "top", class: "top", children: "top" }),
+    el("button", { class: "next", onClick: () => void navigate(".", { search: next, replace: true }), children: "next" }),
+    el("button", { class: "peek-next", onClick: () => void navigate(".", { search: next, view: "peek" }), children: "peek next" }),
+    el("button", {
+      class: "logs",
+      onClick: () => void navigate("/machines/[id]", { params: { id: "m2" }, search: (prev) => ({ ...prev, tab: "logs" }) }),
+      children: "logs",
+    }),
+  ];
+}
+
+const pagesPage: RouteModule = {
+  default: (props: { readonly search: () => PagerSearch }) => [
+    el("p", {
+      class: "pager",
+      get children() {
+        return `${props.search().page}|${props.search().sort}`;
+      },
+    }),
+    createComponent(PagerControls, {}),
+  ],
+  route: { search: pagerSchema },
+};
+
 const brandLayout: RouteModule = {
   default: (props: { readonly children: JSX.Element }) => props.children,
   route: {
@@ -143,6 +178,8 @@ const docsPage = (name: string): RouteModule => ({
 const routes: readonly ClientRoute[] = [
   { id: "/list", path: "/list", page: listPage },
   { id: "/pager", path: "/pager", page: pagerPage },
+  { id: "/pages", path: "/pages", page: pagesPage },
+  { id: "/machines/[id]", path: "/machines/{id}", page: { default: () => el("p", { class: "machine", children: "machine" }) } },
   { id: "/docs/a", path: "/docs/a", layouts: [brandLayout], page: docsPage("a") },
   { id: "/docs/b", path: "/docs/b", layouts: [brandLayout], page: docsPage("b") },
   { id: "/plain", path: "/plain", page: { default: () => el("p", { class: "plain", children: "plain" }) } },
@@ -304,6 +341,77 @@ describe("useSearchParam", () => {
     expect(guard).toHaveBeenCalledTimes(1);
     expect(page.location().search).toBe("");
     expect(view.text("#first")).toBe("all");
+    view.dispose();
+  });
+});
+
+const hrefOf = (view: ReturnType<typeof mount>, selector: string): string | null | undefined => view.find(selector)?.getAttribute("href");
+
+describe("search updates", () => {
+  it("builds . links from the view's location and follows it", async () => {
+    const page = createMemoryHistory(["/pages?page=2&utm=x#old"]);
+    const view = mount({ page });
+    await settle();
+    // The schema's page and sort over the raw query, so utm stays; the hash goes.
+    expect(hrefOf(view, "a.next")).toBe("/pages?page=3&utm=x&sort=asc");
+    expect(hrefOf(view, "a.clear")).toBe("/pages?page=2");
+    expect(hrefOf(view, "a.ninth")).toBe("/pages?page=9");
+    expect(hrefOf(view, "a.top")).toBe("/pages?page=2&utm=x#top");
+
+    view.find("a.next")?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+    await settle();
+    expect(page.location()).toMatchObject({ pathname: "/pages", search: "?page=3&utm=x&sort=asc", hash: "", idx: 1 });
+    expect(view.text("p.pager")).toBe("3|asc");
+    expect(hrefOf(view, "a.next")).toBe("/pages?page=4&utm=x&sort=asc");
+    view.dispose();
+  });
+
+  it("navigates to . with a search updater, replacing the entry", async () => {
+    const page = createMemoryHistory(["/pages?page=2&sort=desc&utm=x"]);
+    const view = mount({ page });
+    await settle();
+    view.click("button.next");
+    await settle();
+    expect(page.location()).toMatchObject({ pathname: "/pages", search: "?page=3&sort=desc&utm=x", idx: 0 });
+    // Twice before the view moves: each call starts from the history entry.
+    view.click("button.next");
+    view.click("button.next");
+    await settle();
+    expect(page.location().search).toBe("?page=5&sort=desc&utm=x");
+    expect(view.text("p.pager")).toBe("5|desc");
+    view.dispose();
+  });
+
+  it("moves a named view from its own location", async () => {
+    const page = createMemoryHistory(["/pages?page=5"]);
+    const peek = createMemoryHistory(["/pages?page=2"]);
+    const view = mount({ page, peek });
+    await settle();
+    expect(hrefOf(view, "#peek a.next")).toBe("/pages?page=3&sort=asc");
+
+    // From the page view, by name.
+    view.click("#page button.peek-next");
+    await settle();
+    expect(peek.location().search).toBe("?page=3&sort=asc");
+    expect(page.location().search).toBe("?page=5");
+
+    // From inside the peek, its nearest view.
+    view.click("#peek button.next");
+    await settle();
+    expect(peek.location()).toMatchObject({ search: "?page=4&sort=asc", idx: 1 });
+    expect(view.text("#peek p.pager")).toBe("4|asc");
+    expect(page.location().search).toBe("?page=5");
+    view.dispose();
+  });
+
+  it("hands an explicit route's updater the current search", async () => {
+    const page = createMemoryHistory(["/pages?page=3&utm=x"]);
+    const view = mount({ page });
+    await settle();
+    view.click("button.logs");
+    await settle();
+    expect(page.location()).toMatchObject({ pathname: "/machines/m2", search: "?page=3&utm=x&sort=asc&tab=logs" });
+    expect(view.text("p.machine")).toBe("machine");
     view.dispose();
   });
 });

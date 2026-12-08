@@ -2,7 +2,7 @@ import type { Accessor } from "solid-js";
 import * as v from "valibot";
 import { describe, expectTypeOf, it } from "vitest";
 import type { HistoryLocation } from "./history.js";
-import type { StandardSchemaV1 } from "./index.js";
+import type { MetaInput, StandardSchemaV1 } from "./index.js";
 import {
   Link,
   useBeforeLeave,
@@ -12,16 +12,23 @@ import {
   useParams,
   usePreload,
   useRevalidator,
+  useRouteMatches,
+  useRouteMeta,
   useSearchParam,
+  useView,
   type BeforeLeaveListener,
   type HeadDescriptor,
   type HeadLink,
   type HeadMeta,
+  type CurrentSearch,
   type LinkProps,
   type Navigate,
+  type NavigateHrefOptions,
   type Preload,
   type PreloadMode,
+  type RouteMatchEntry,
   type RouteModule,
+  type SearchUpdate,
 } from "./router.js";
 
 describe("Link", () => {
@@ -29,6 +36,8 @@ describe("Link", () => {
     expectTypeOf<{ to: "/machines/[id]"; params: { id: string } }>().toExtend<LinkProps<"/machines/[id]">>();
     expectTypeOf<{ to: "/machines/[id]" }>().not.toExtend<LinkProps<"/machines/[id]">>();
     expectTypeOf<{ to: "/" }>().toExtend<LinkProps<"/">>();
+    expectTypeOf<{ to: "/guides/[[...slug]]" }>().toExtend<LinkProps<"/guides/[[...slug]]">>();
+    expectTypeOf<{ to: "/guides/[[...slug]]"; params: { slug: string } }>().toExtend<LinkProps<"/guides/[[...slug]]">>();
     expectTypeOf<{ to: "/"; class: string; target: string }>().toExtend<LinkProps<"/">>();
     // @ts-expect-error not a route
     expectTypeOf<LinkProps<"/nope">>();
@@ -58,6 +67,44 @@ describe("typed search", () => {
     expectTypeOf<{ to: "/"; search: { tab: "logs" } }>().toExtend<LinkProps<"/">>();
     expectTypeOf<{ to: "/machines/[id]"; params: { id: string }; search: { tab: "logs" } }>().toExtend<LinkProps<"/machines/[id]">>();
     expectTypeOf<{ to: "/machines/[id]"; params: { id: string }; search: { tab: "metrics" } }>().not.toExtend<LinkProps<"/machines/[id]">>();
+  });
+});
+
+describe("search updates", () => {
+  it("takes . with an untyped search or updater", () => {
+    const navigate = useNavigate();
+    void navigate(".");
+    void navigate(".", { hash: "top", view: "peek" });
+    void navigate(".", { search: { page: 2 } });
+    void navigate(".", {
+      search: (prev) => {
+        expectTypeOf(prev).toEqualTypeOf<CurrentSearch>();
+        return { ...prev, page: 2, tab: undefined };
+      },
+      replace: true,
+    });
+    // @ts-expect-error . keeps the view's params
+    void navigate(".", { params: { id: "m1" } });
+    expectTypeOf<{ to: "."; search: (prev: CurrentSearch) => CurrentSearch; replace: true }>().toExtend<LinkProps<".">>();
+    expectTypeOf<{ to: "."; params: { id: string } }>().not.toExtend<LinkProps<".">>();
+  });
+
+  it("types an explicit route's updater with its search", () => {
+    const navigate = useNavigate();
+    void navigate("/machines/[id]", {
+      params: { id: "m1" },
+      search: (prev) => {
+        expectTypeOf(prev.tab).toEqualTypeOf<"overview" | "logs" | undefined>();
+        return { ...prev, tab: "logs" };
+      },
+    });
+    // @ts-expect-error not a tab
+    void navigate("/machines/[id]", { params: { id: "m1" }, search: (prev) => ({ ...prev, tab: "metrics" }) });
+    // @ts-expect-error the route needs its params
+    void navigate("/machines/[id]", { search: (prev) => prev });
+    expectTypeOf<NonNullable<NavigateHrefOptions<"/machines/[id]">["search"]>>().toEqualTypeOf<
+      SearchUpdate<{ readonly tab?: "overview" | "logs" }>
+    >();
   });
 });
 
@@ -91,11 +138,12 @@ describe("RouteModule", () => {
     expectTypeOf<{ default: () => null; route: { head: { title: string } } }>().toExtend<RouteModule>();
     expectTypeOf<{ default: () => null; route: { head: () => { title: number } } }>().not.toExtend<RouteModule>();
     expectTypeOf<{ default: () => null; route: { head: () => { titleTemplate: string; links: { rel: string; href: string }[] } } }>().toExtend<RouteModule>();
-    expectTypeOf<{ default: () => null; route: { head: () => { titleTemplate: (title: string) => string } } }>().toExtend<RouteModule>();
+    expectTypeOf<{ default: () => null; route: { head: () => { titleTemplate: (title?: string) => string } } }>().toExtend<RouteModule>();
+    expectTypeOf<{ default: () => null; route: { head: { title: string; titleTemplate: null } } }>().toExtend<RouteModule>();
     expectTypeOf<{ default: () => null; route: { head: () => { links: { rel: string }[] } } }>().not.toExtend<RouteModule>();
     expectTypeOf<HeadDescriptor>().toEqualTypeOf<{
       readonly title?: string;
-      readonly titleTemplate?: string | ((title: string) => string);
+      readonly titleTemplate?: string | ((title?: string) => string) | null;
       readonly meta?: readonly HeadMeta[];
       readonly links?: readonly HeadLink[];
     }>();
@@ -166,5 +214,26 @@ describe("useBeforeLeave", () => {
     useBeforeLeave(async () => ask());
     // @ts-expect-error false when clean is still a boolean
     useBeforeLeave((event) => dirty() && event.preventDefault());
+  });
+});
+
+describe("route meta hooks", () => {
+  it("type the merged meta from AppMeta and the middleware rules", () => {
+    const meta = useRouteMeta();
+    expectTypeOf(meta).toEqualTypeOf<Accessor<MetaInput>>();
+    expectTypeOf(meta().frame?.title).toEqualTypeOf<string | undefined>();
+    expectTypeOf(meta().frame?.width).toEqualTypeOf<"sm" | "md" | "lg" | undefined>();
+    expectTypeOf(meta().auth?.session).toEqualTypeOf<"required" | "optional" | undefined>();
+    // @ts-expect-error not an AppMeta key or a middleware
+    void meta().nope;
+  });
+
+  it("list the matched chain with each module's meta", () => {
+    const matches = useRouteMatches();
+    expectTypeOf(matches).toEqualTypeOf<Accessor<readonly RouteMatchEntry[]>>();
+    expectTypeOf(matches()[0]?.kind).toEqualTypeOf<"layout" | "page" | undefined>();
+    expectTypeOf(matches()[0]?.meta.frame?.title).toEqualTypeOf<string | undefined>();
+    expectTypeOf(useView()?.matches).toEqualTypeOf<Accessor<readonly RouteMatchEntry[]> | undefined>();
+    expectTypeOf(useView()?.meta).toEqualTypeOf<Accessor<MetaInput> | undefined>();
   });
 });

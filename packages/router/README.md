@@ -66,7 +66,7 @@ import Root from "./root.tsx";
 createServerEntry({ routes, assets, root: Root, app: App });
 ```
 
-`createServerEntry` installs `__render` for Go's QuickJS runtime. Each render starts every loader of each requested view's route through Go at once, writes `<!DOCTYPE html>`, and streams the document with the app inside `<RouterProvider>`, over a memory history at the request URL and with the middleware context Go passed. `hydrateApp({ routes, app, hot, onRedirect, onStatus })` from `@lunarhue/gosolid/client` is the other half: it reads the build ID for the `/_data` skew check, follows the browser history with scroll restoration, loads the current route's modules and hydrates `#app`.
+`createServerEntry` installs `__render` for Go's QuickJS runtime. Each render starts every loader of each requested view's route through Go at once, writes `<!DOCTYPE html>`, and streams the document with the app inside `<RouterProvider>`, over a memory history at the request URL and with the middleware context Go passed. `hydrateApp({ routes, app, head, hot, onRedirect, onStatus })` from `@lunarhue/gosolid/client` is the other half: it reads the build ID for the `/_data` skew check, follows the browser history with scroll restoration, loads the current route's modules and hydrates `#app`.
 
 A custom document goes in `src/root.tsx`:
 
@@ -184,6 +184,20 @@ export default function MachinePage(props: PageProps) {
 
 `href()`, `<Link>` and `useNavigate()` check `search` against the target route's schema.
 
+To change the query of the page on screen, such as for pagination or a sort order, pass `.` as the route. The view keeps its pathname and params. `search` replaces the query, or as a function gets the current one and returns the next. Keys it sets to `undefined`, `null` or `""` drop out of the URL:
+
+```tsx
+import { Link, useNavigate } from "@lunarhue/gosolid/router";
+
+<Link to="." search={(prev) => ({ ...prev, page: Number(prev.page ?? 1) + 1 })}>Next</Link>;
+
+const navigate = useNavigate();
+void navigate(".", { search: (prev) => ({ ...prev, sort: "desc", cursor: undefined }), replace: true });
+void navigate(".", { search: (prev) => ({ ...prev, q }), view: "peek" });
+```
+
+`prev` holds the params the page's schema reads, parsed, and every other param of the URL as a string, so `{ ...prev }` keeps `utm_source` and the like. With `.` it is typed as `{ readonly [key: string]: unknown }`. A route id takes an updater too, and there `prev` and the result are typed with that route's search. Without `search`, `.` keeps the query, and the hash is only what `hash` says. A `<Link>` builds its href from the location its view shows, on the server and in the browser, and follows it. `navigate()` starts from the view's history entry, so two calls in a row both count.
+
 A filter that only one component cares about doesn't have to live in the route file. `useSearchParam` reads and writes one param of the view the component is in:
 
 ```tsx
@@ -240,6 +254,34 @@ await hydrateApp({
 });
 ```
 
+### Page meta in layouts
+
+A layout can read the `route.meta` of the page it wraps. `useRouteMeta()` merges the meta of the route's layouts, outermost first, and puts the page's on top, key by key, the same merge routes.json gets for Go. So a layout can draw one frame for many pages, each declaring its own title:
+
+```tsx
+// src/routes/(auth)/login/page.tsx
+export const route = defineRoute({ meta: { frame: { title: "Sign in", width: "sm" } } });
+
+// src/routes/(auth)/layout.tsx
+import { useRouteMeta } from "@lunarhue/gosolid/router";
+
+export default function AuthLayout(props: LayoutProps) {
+  const meta = useRouteMeta();
+  return (
+    <section class={`card ${meta().frame?.width ?? "md"}`}>
+      <h1>{meta().frame?.title}</h1>
+      {props.children}
+    </section>
+  );
+}
+```
+
+Declare `frame` on `AppMeta` and `meta().frame` is typed. Go fails a request whose meta has a key no middleware owns, so call `app.AllowClientMeta("frame")` in Go too. The page's `frame` replaces the layout's whole, since the merge goes one key deep.
+
+`useRouteMatches()` lists the layouts and page one by one, outermost first, as `{ id, kind, meta }`. A page's id is its route id; a layout's is its file, such as `src/routes/(auth)/layout.tsx`. `useView()?.matches()` and `useView()?.meta()` read the same for one view.
+
+Both are reactive. They change when a navigation commits, so the old page's meta stays until the new route's chunks load. The server renders with the route's modules loaded and the browser hydrates with the same ones, so the frame never flashes empty. While a status shows in place of the page, the list ends at the shared layouts and the meta is theirs. A `page.client.tsx` page's meta stays out, as it does in routes.json.
+
 ## Head
 
 `route.head` sets a route's title, `<meta>` and `<link>` tags. It is the tags themselves, or a function of `{ params, search, data, context }` that returns them. A page's head reads the page's data and a layout's head the layout's own. A layout's `titleTemplate` wraps the titles of the pages inside it:
@@ -263,7 +305,26 @@ export const route = defineRoute({
 
 `HeadMeta` is one of the real `<meta>` shapes: `{ name, content }`, `{ property, content }`, `{ "http-equiv", content }` or `{ charset }`. Common names such as `description`, `og:title` and `twitter:card` autocomplete, and any other string still passes. A `{ name: "description" }` without `content` fails to compile. `HeadLink` autocompletes `rel` values and takes a fixed set of attributes (`as`, `type`, `sizes`, `media`, `crossorigin`, `hreflang`, `integrity` and a few more), so a misspelled one is a compile error.
 
-`titleTemplate` is a string with `%s` for the title, or a function of it. Meta tags and links add up from the outermost layout in. A deeper tag replaces one with the same `name`, `property` or `http-equiv`, and a deeper canonical link replaces the outer one.
+Meta tags and links add up from the outermost layout in. A deeper tag replaces one with the same `name`, `property` or `http-equiv`, and a deeper canonical link replaces the outer one.
+
+### Title templates
+
+`titleTemplate` is a string with `%s` for the title, or a function of it. The nearest template above a route wraps the route's title, and a nested layout's template replaces the outer one for the routes inside it. A template never wraps the title on its own level, so a layout can set `{ title: "Acme", titleTemplate: "%s | Acme" }` and get "Acme". A function template gets `undefined` when no route inside it sets a title, which gives those pages a default title. `titleTemplate: null` opts a route, and the routes inside it, out of the templates above:
+
+```tsx
+// layout.tsx: "Machines · Acme" for a page titled "Machines", "Acme" for one without a title
+head: { titleTemplate: (title) => (title === undefined ? "Acme" : `${title} · Acme`) },
+
+// docs/layout.tsx: "Intro · Docs · Acme" for a page titled "Intro", "Docs · Acme" for one without a title
+head: { title: "Docs", titleTemplate: "%s · Docs · Acme" },
+
+// login/page.tsx: "Sign in to Acme", as written
+head: { title: "Sign in to Acme", titleTemplate: null },
+```
+
+The server and the client merge heads the same way, so the `<title>` a page loads with matches the `document.title` a navigation to it sets.
+
+A template for the whole app goes in the root `src/routes/layout.tsx`, which wraps every route, the not-found route included. `src/root.tsx` takes no `head`: it only runs on the server (GS102 keeps it out of the browser build), so a client-side navigation would never see it. An app with hand-written entries can pass the head to `createServerEntry({ head })` and `hydrateApp({ head })`, or to `<RouterProvider head>`. The routes' heads merge into it as a nested layout's would. Pass the same head on both sides, or the title changes when the page hydrates.
 
 The server renders them into `<head>` with Solid's `useHead`, so the server entry has to render the whole document. On the client the router sets `document.title` and replaces the `<meta>` and `<link>` tags it marked with `data-gosolid-head`. A link both routes have keeps its node, so a stylesheet isn't fetched again. Tags the app wrote itself stay. Only the page view sets the head. A view with `skipLayout`, such as a peek, leaves it alone unless it gets `head`.
 

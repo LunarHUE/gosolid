@@ -40,8 +40,11 @@ export default defineConfig({
 | `(name)/`        | A route group. It scopes layouts and `meta` and adds nothing to the URL.     |
 | `[id]/`          | A param. It becomes `{id}` in the Go pattern.                                |
 | `[...path]/`     | A splat that takes the rest of the path. It must be the last segment.        |
+| `[[...path]]/`   | An optional catch-all: a splat that also matches the folder above it. It must be the last segment. |
 
-Two routes that Go's `net/http` would call conflicting fail the scan, such as `(a)/foo/page.tsx` beside `(b)/foo/page.tsx`, or `machines/[id]` beside `machines/[slug]`.
+`docs/[...slug]/page.tsx` matches `/docs/` and `/docs/a/b`, but not `/docs`. `docs/[[...slug]]/page.tsx` matches all three with one page and one loader, with `params.slug` set to `""` on `/docs` and `"a/b"` on `/docs/a/b`. At the top, `[[...slug]]/page.tsx` matches `/` and every other path a more specific route doesn't take. `href("/docs/[[...slug]]")` gives `/docs`, and `href("/docs/[[...slug]]", { params: { slug: "a/b" } })` gives `/docs/a/b`. routes.json writes the route as `/docs/{slug...}` with `"optionalSplat": true`, and the Go server registers both `/docs` and `/docs/{slug...}` for it.
+
+Two routes that Go's `net/http` would call conflicting fail the scan, such as `(a)/foo/page.tsx` beside `(b)/foo/page.tsx`, `machines/[id]` beside `machines/[slug]`, or `docs/page.tsx` beside `docs/[[...slug]]/page.tsx`.
 
 A `page.client.tsx` page never runs on the server. `ssr.js` renders its layouts around an empty page, and the browser hydrates that and then mounts the page from its own chunk. routes.json takes the route's `meta` from its layouts alone, so a page under `(authed)/layout.tsx` is still behind Go's auth middleware, and Go loads no `data` for it; its `PageProps` say so. Use it for pages that are all browser, such as a terminal or a map. A page that needs Go `data`, its own `meta`, a server-rendered `head` or skeleton stays `page.tsx` and wraps the browser-only part in `clientOnly()`.
 

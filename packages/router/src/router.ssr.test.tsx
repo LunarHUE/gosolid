@@ -1,7 +1,8 @@
 import { generateHydrationScript, renderToStream, renderToString, type JSX } from "@solidjs/web";
 import { createComponent, createContext, Loading, Show, useContext } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
-import { cap, param, type DataRead } from "./index.js";
+import { cap, defineRoute, param, type DataRead } from "./index.js";
+import { appHead, routes as titledRoutes, titles } from "./fixtures/head-app.js";
 import { HydrationApp } from "./fixtures/hydration-app.js";
 import {
   createMemoryHistory,
@@ -11,6 +12,8 @@ import {
   RouterProvider,
   RouterView,
   usePreload,
+  useRouteMatches,
+  useRouteMeta,
   type ClientRoute,
   type RouteErrorProps,
   type RouteModule,
@@ -40,6 +43,20 @@ function Home() {
     <Link to="/machines/[id]" params={{ id: "m1" }} class="to-m1">
       m1
     </Link>
+  );
+}
+
+// A page whose links change the search of the location its view shows.
+function Tabs() {
+  return (
+    <>
+      <Link to="." search={(prev) => ({ ...prev, tab: "logs", empty: "" })} class="dot">
+        logs
+      </Link>
+      <Link to="/machines/[id]" params={{ id: "m2" }} search={(prev) => ({ ...prev, tab: "logs" })} class="explicit">
+        m2
+      </Link>
+    </>
   );
 }
 
@@ -160,6 +177,23 @@ describe("router on the server", () => {
       </RouterProvider>
     ));
     expect(html).toMatch(/<a[^>]*href="\/machines\/m1"[^>]*>m1<\/a>/);
+  });
+
+  it("renders . links and search updaters from each view's location", () => {
+    const tabRoutes: readonly ClientRoute[] = [{ id: "/machines/[id]", path: "/machines/{id}", page: page(Tabs) }];
+    const html = renderToString(() => (
+      <RouterProvider routes={tabRoutes} cache={createSharedDataCache({ fetch: vi.fn<(url: string) => Promise<Response>>() })}>
+        <RouterView history={createMemoryHistory(["/machines/m1?utm=x&tab=overview#top"])} />
+        <RouterView name="peek" history={createMemoryHistory(["/machines/m3?page=2"])} skipLayout />
+      </RouterProvider>
+    ));
+    const hrefs = [...html.matchAll(/<a[^>]*href="([^"]*)"[^>]*class="(\w+)"|<a[^>]*class="(\w+)"[^>]*href="([^"]*)"/g)].map((m) => `${m[2] ?? m[3]} ${m[1] ?? m[4]}`);
+    expect(hrefs).toEqual([
+      "dot /machines/m1?utm=x&amp;tab=logs",
+      "explicit /machines/m2?utm=x&amp;tab=logs",
+      "dot /machines/m3?page=2&amp;tab=logs",
+      "explicit /machines/m2?page=2&amp;tab=logs",
+    ]);
   });
 
   it("renders two views side by side", () => {
@@ -362,6 +396,54 @@ describe("streaming data on the server", () => {
   });
 });
 
+// A layout that frames every page with the page's meta.
+function Frame(props: { readonly children: JSX.Element }) {
+  const meta = useRouteMeta();
+  const matches = useRouteMatches();
+  return (
+    <section data-width={meta().frame?.width}>
+      <h2>{meta().frame?.title}</h2>
+      <p>{meta().frame?.description}</p>
+      <small>{matches().map((match) => match.id).join(",")}</small>
+      {props.children}
+    </section>
+  );
+}
+
+describe("route meta on the server", () => {
+  const metaRoutes: readonly ClientRoute[] = [
+    {
+      id: "/login",
+      path: "/login",
+      layouts: [page(Frame, defineRoute({ meta: { frame: { title: "Account", width: "md" } } }))],
+      layoutIds: ["src/routes/(auth)/layout.tsx"],
+      page: page(() => <form />, defineRoute({ meta: { frame: { title: "Sign in", description: "Use your work email", width: "sm" } } })),
+    },
+  ];
+  const app = () => (
+    <RouterProvider routes={metaRoutes} cache={createSharedDataCache({ fetch: vi.fn<(url: string) => Promise<Response>>() })}>
+      <RouterView history={createMemoryHistory(["/login"])} />
+    </RouterProvider>
+  );
+
+  it("renders a layout's frame from the page's meta with renderToString", () => {
+    const html = renderToString(app);
+    expect(html).toContain('data-width="sm"');
+    expect(text(html)).toContain("Sign in");
+    expect(text(html)).toContain("Use your work email");
+    expect(text(html)).toContain("src/routes/(auth)/layout.tsx,/login");
+  });
+
+  it("renders the same frame with renderToStream", async () => {
+    const html = await new Promise<string>((resolve) => {
+      const chunks: string[] = [];
+      renderToStream(app).pipe({ write: (chunk) => chunks.push(chunk), end: () => resolve(chunks.join("")) });
+    });
+    expect(html).toContain('data-width="sm"');
+    expect(text(html)).toContain("Sign in");
+  });
+});
+
 describe("hydration fixture", () => {
   it("writes the page hydration.test.ts adopts", async () => {
     const cache = createSharedDataCache({ fetch: vi.fn<(url: string) => Promise<Response>>() });
@@ -420,5 +502,22 @@ describe("layout heads and active links on the server", () => {
     expect(home).not.toContain("aria-current");
     expect(home).not.toContain("data-active");
     expect(home).toMatch(/class="off"/);
+  });
+});
+
+describe("title templates on the server", () => {
+  it.each(titles)("renders %s with the title %j", (path, title) => {
+    const html = renderToString(() => (
+      <html>
+        <head />
+        <body>
+          <RouterProvider routes={titledRoutes} head={appHead} cache={createSharedDataCache({ fetch: vi.fn<(url: string) => Promise<Response>>() })}>
+            <RouterView history={createMemoryHistory([path])} />
+          </RouterProvider>
+        </body>
+      </html>
+    ));
+    const head = html.slice(0, html.indexOf("</head>"));
+    expect(/<title[^>]*>([^<]*)<\/title>/.exec(head)?.[1]).toBe(title);
   });
 });

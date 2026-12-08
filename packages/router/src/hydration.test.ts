@@ -42,7 +42,9 @@ describe("hydration", () => {
   it("adopts the server's data and context with zero /_data requests", async () => {
     const app = serverPage();
     const rendered = app.querySelector("p.machine");
+    const frame = app.querySelector("h2.frame");
     expect(rendered?.textContent).toBe("ada|m1|m1.lab");
+    expect(frame?.textContent).toBe("Machine");
 
     const fetch = vi.fn<(url: string) => Promise<Response>>();
     const cache = createSharedDataCache({ fetch });
@@ -53,7 +55,8 @@ describe("hydration", () => {
     expect(cache.has("/machines/m1")).toBe(true);
     // The server's element is kept, not rendered again.
     expect(app.querySelector("p.machine")).toBe(rendered);
-    expect(app.textContent).toBe("ada|m1|m1.lab");
+    expect(app.querySelector("h2.frame")).toBe(frame);
+    expect(app.textContent).toBe("Machineada|m1|m1.lab");
     expect(document.title).toBe("m1.lab");
     dispose();
   });
@@ -65,7 +68,7 @@ describe("hydration", () => {
     const dispose = render(() => createComponent(HydrationApp, { cache: createSharedDataCache({ fetch }), path: "/machines/m1" }), container);
     await settle();
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(container.textContent).toBe("nobody|m1|loading");
+    expect(container.textContent).toBe("Machinenobody|m1|loading");
     dispose();
   });
 });

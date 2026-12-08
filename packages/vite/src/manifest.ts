@@ -28,6 +28,8 @@ export interface RouteEntry {
   readonly id: string;
   readonly path: string;
   readonly params: readonly string[];
+  /** Set when the route ends in `[[...name]]`, so it also matches the path without that segment. */
+  readonly optionalSplat?: true;
   readonly module: string;
   readonly layouts: readonly string[];
   readonly meta: { readonly [middleware: string]: JsonValue };
@@ -164,6 +166,7 @@ function routeEntry(route: ScannedRoute, readModule: ReadRouteModule): RouteEntr
     id: route.id,
     path: route.path,
     params: route.params,
+    ...(route.optionalSplat === true ? { optionalSplat: true as const } : {}),
     module: route.module,
     layouts: route.layouts,
     meta: Object.fromEntries(meta),
