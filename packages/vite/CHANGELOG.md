@@ -1,5 +1,11 @@
 # @lunarhue/gosolid-vite
 
+## 0.1.5
+
+### Patch Changes
+
+- [#144](https://github.com/LunarHUE/gosolid/pull/144) [`42dbabf`](https://github.com/LunarHUE/gosolid/commit/42dbabf5fedc1244aba2e67ced818b60f4ac7cf6) Thanks [@tristendillon](https://github.com/tristendillon)! - Support optional catch-all routes. A `[[...slug]]` folder serves the path above it and every path below it from one page: `docs/[[...slug]]/page.tsx` matches `/docs` with `params.slug` set to `""` and `/docs/a/b` with `"a/b"`. routes.json marks the route with `"optionalSplat": true`, the Go matcher registers both patterns, and `href()` leaves the segment out when the param is missing or empty. The client router no longer matches `/docs` against a required `[...slug]` route, which Go never did.
+
 ## 0.1.4
 
 ### Patch Changes

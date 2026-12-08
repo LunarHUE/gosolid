@@ -1,5 +1,15 @@
 # @lunarhue/gosolid
 
+## 0.1.5
+
+### Patch Changes
+
+- [#144](https://github.com/LunarHUE/gosolid/pull/144) [`42dbabf`](https://github.com/LunarHUE/gosolid/commit/42dbabf5fedc1244aba2e67ced818b60f4ac7cf6) Thanks [@tristendillon](https://github.com/tristendillon)! - Support optional catch-all routes. A `[[...slug]]` folder serves the path above it and every path below it from one page: `docs/[[...slug]]/page.tsx` matches `/docs` with `params.slug` set to `""` and `/docs/a/b` with `"a/b"`. routes.json marks the route with `"optionalSplat": true`, the Go matcher registers both patterns, and `href()` leaves the segment out when the param is missing or empty. The client router no longer matches `/docs` against a required `[...slug]` route, which Go never did.
+
+- [#146](https://github.com/LunarHUE/gosolid/pull/146) [`9bfca60`](https://github.com/LunarHUE/gosolid/commit/9bfca6099ae2f74d6f9bdfa8113ff98bb0046d09) Thanks [@tristendillon](https://github.com/tristendillon)! - Add `history.beforeLeave(listener)` and `useBeforeLeave(listener, { when, view })` for leave guards. The listener blocks a navigation by calling `event.preventDefault()` and allows it by doing nothing, sync or async, and a boolean return is a type error, so the block and allow cases can't be swapped by accident. `useBeforeLeave` removes its listener when the component unmounts. `history.guardLeave` still works and is deprecated. A custom `RouterHistory` now needs a `beforeLeave` method too; a wrapper can forward it like `guardLeave`.
+
+- [#145](https://github.com/LunarHUE/gosolid/pull/145) [`550d76c`](https://github.com/LunarHUE/gosolid/commit/550d76c652e322e90ee7f04d2f783cabe7c69376) Thanks [@tristendillon](https://github.com/tristendillon)! - `navigate()` and `<Link>` take `.` as the route, which keeps the view's pathname and params and changes only its query or hash, and `search` can be a function of the current search: `<Link to="." search={(prev) => ({ ...prev, page: 2 })} />` or `navigate(".", { search: (prev) => ({ ...prev, tab: "logs" }), replace: true })`. `prev` has the params the page's schema reads, parsed, and the rest of the URL's params as strings, so unrelated params stay. Keys the function sets to `undefined`, `null` or `""` are left out. A route id takes an updater too, typed with that route's search. Named views work the same way through `view`. New exported types: `NavigateTo`, `NavigateArgs`, `NavigateHrefOptions`, `SearchUpdate` and `CurrentSearch`.
+
 ## 0.1.4
 
 ### Patch Changes
