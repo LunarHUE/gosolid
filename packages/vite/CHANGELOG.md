@@ -1,5 +1,13 @@
 # @lunarhue/gosolid-vite
 
+## 0.1.2
+
+### Patch Changes
+
+- [#135](https://github.com/LunarHUE/gosolid/pull/135) [`18d492a`](https://github.com/LunarHUE/gosolid/commit/18d492a7b9b5861d974e80899a11463f1efa077b) Thanks [@tristendillon](https://github.com/tristendillon)! - - Fix generated layout `$types.d.ts` to import `JSX` from `@solidjs/web` instead of `solid-js` (Solid 2.0 compatibility under `skipLibCheck: false` and type-aware linting).
+  - Add the `gosolid-vite types` CLI bin (`--routes`, `--out`, `--root`) to generate `.gosolid/` route types without starting Vite.
+  - Ship ambient virtual module declarations at `@lunarhue/gosolid-vite/client` covering `virtual:gosolid/routes`, `virtual:gosolid/assets`, and other virtual modules.
+
 ## 0.1.1
 
 ### Patch Changes
