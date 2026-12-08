@@ -67,6 +67,8 @@ export interface DevEndpointsOptions {
   readonly prebuild?: boolean;
   /** Whether an ssr.js the dev server built holds the text of the stylesheet `file`, an absolute path. */
   readonly inlined?: (file: string) => boolean;
+  /** Rewrites `ssr.js:L:C` frames in `stack` using the in-memory dev source map. */
+  readonly symbolicate?: (stack: string, routes?: readonly string[]) => string;
 }
 
 /** What `installDevEndpoints` returns. */
@@ -131,6 +133,20 @@ export function requestedRoutes(url: string): readonly string[] | undefined {
   unique.sort();
   return unique;
 }
+
+const readBody = (req: IncomingMessage, limit = 64 * 1024): Promise<string> =>
+  new Promise((resolveBody, rejectBody) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size <= limit) chunks.push(chunk);
+    });
+    req.on("end", () => {
+      resolveBody(Buffer.concat(chunks).toString("utf8"));
+    });
+    req.on("error", rejectBody);
+  });
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.statusCode = status;
@@ -253,10 +269,30 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
         res.statusCode = 204;
         res.end();
         return true;
+      case "/__gosolid/symbolicate": {
+        if (req.method !== "POST") break;
+        const raw = await readBody(req);
+        let stack = raw;
+        let routesArg: readonly string[] | undefined;
+        try {
+          const parsed: unknown = JSON.parse(raw);
+          if (typeof parsed === "object" && parsed !== null && "stack" in parsed && typeof parsed.stack === "string") {
+            stack = parsed.stack;
+            if ("routes" in parsed && Array.isArray(parsed.routes) && parsed.routes.every((r): r is string => typeof r === "string")) {
+              routesArg = parsed.routes;
+            }
+          }
+        } catch {
+          // Treat non-JSON bodies as plain stack text.
+        }
+        const mapped = options.symbolicate ? options.symbolicate(stack, routesArg) : stack;
+        sendJson(res, 200, { stack: mapped });
+        return true;
+      }
       default:
         return false;
     }
-    res.setHeader("Allow", path === "/__gosolid/server-ready" ? "POST" : "GET, HEAD");
+    res.setHeader("Allow", path === "/__gosolid/server-ready" || path === "/__gosolid/symbolicate" ? "POST" : "GET, HEAD");
     sendJson(res, 405, { error: `gosolid[GS407]: ${path} doesn't take ${req.method ?? "this method"}.` });
     return true;
   };

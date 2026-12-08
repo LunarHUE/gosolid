@@ -8,7 +8,7 @@ import { hydrate, render } from "@solidjs/web";
 import { createComponent, flush, Errored } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClientOnlyApp, Widget } from "./fixtures/client-only-app.js";
-import { clientOnly } from "./index.js";
+import { ClientOnly, clientOnly, createHydrated } from "./index.js";
 
 async function settle(): Promise<void> {
   for (let i = 0; i < 10; i += 1) {
@@ -132,5 +132,32 @@ describe("clientOnly", () => {
     loader.mockImplementation(() => Promise.resolve({ default: Widget }));
     await widget.preload();
     expect(loader).toHaveBeenCalledTimes(2);
+  });
+
+  it("<ClientOnly> renders children immediately on client navigation without fallback flash", () => {
+    const container = mount();
+    const dispose = render(
+      () =>
+        createComponent(ClientOnly, {
+          fallback: "loading",
+          get children() {
+            return "browser-only";
+          },
+        }),
+      container,
+    );
+    expect(container.textContent).toBe("browser-only");
+    dispose();
+  });
+
+  it("createHydrated() starts true outside hydration", () => {
+    let value: boolean | undefined;
+    const container = mount();
+    const dispose = render(() => {
+      value = createHydrated()();
+      return "";
+    }, container);
+    expect(value).toBe(true);
+    dispose();
   });
 });

@@ -61,8 +61,8 @@
       "name": ".",
       "path": "dist/index.js",
       "import": "*",
-      "ignore": ["vite", "node:child_process", "node:fs", "node:http", "node:module", "node:path"],
-      "limit": "19 kB"
+      "ignore": ["vite", "node:child_process", "node:fs", "node:http", "node:module", "node:path", "node:url"],
+      "limit": "23 kB"
     }
   ]
 }

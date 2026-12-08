@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,6 +46,50 @@ globalThis.__hangReset = () => { for (;;) {} };
 	r.reset = "__hostReset"
 	if err := r.Render(context.Background(), req, nopLoader, io.Discard); err != nil {
 		t.Fatalf("render after the hung reset: %v", err)
+	}
+}
+
+// Timers from setInterval and AbortSignal.timeout started in render A must be
+// dropped on recycle and never fire during render B on the same pooled worker.
+func TestRecycleDropsWebTimersAndSignals(t *testing.T) {
+	const bundle = `
+let leaked = 0;
+globalThis.__render = (req) => {
+  if (req.url === "/a") {
+    setInterval(() => { leaked++; }, 5);
+    const sig = AbortSignal.timeout(15);
+    sig.addEventListener("abort", () => { leaked++; });
+    __hostWrite("a");
+    __hostDone();
+    return;
+  }
+  setTimeout(() => {
+    __hostWrite("leaked=" + leaked);
+    __hostDone();
+  }, 60);
+};
+`
+	r, err := New(Config{
+		Bundle:   []byte(bundle),
+		PoolSize: 1,
+		Logger:   slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+
+	reqA := gosolid.RenderRequest{URL: "/a", Views: []gosolid.ViewRequest{{Name: gosolid.DefaultView, Path: "/a"}}}
+	if err := r.Render(context.Background(), reqA, nopLoader, io.Discard); err != nil {
+		t.Fatalf("render A: %v", err)
+	}
+	var out strings.Builder
+	reqB := gosolid.RenderRequest{URL: "/b", Views: []gosolid.ViewRequest{{Name: gosolid.DefaultView, Path: "/b"}}}
+	if err := r.Render(context.Background(), reqB, nopLoader, &out); err != nil {
+		t.Fatalf("render B: %v", err)
+	}
+	if out.String() != "leaked=0" {
+		t.Errorf("render B = %q, want leaked=0", out.String())
 	}
 }
 

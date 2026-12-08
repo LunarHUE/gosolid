@@ -178,3 +178,122 @@ func roundTrip(t *testing.T, s string) string {
 	}
 	return out
 }
+
+func FuzzURLParse(f *testing.F) {
+	for _, tc := range [][2]string{
+		{"https://example.com/a/../b?x=1#h", ""},
+		{"../rel?k=v", "https://user:pass@example.com:8443/dir/sub/"},
+		{"http://[::1]:8080/", ""},
+		{"http://0x7f.1/", ""},
+		{"https://bücher.example/path", ""},
+		{"file:///C:/Users/test", ""},
+		{"mailto:a@b.com?s=1", ""},
+		{"not a valid url", ""},
+	} {
+		f.Add(tc[0], tc[1])
+	}
+
+	const bundle = `
+globalThis.__render = (req) => {
+  const ctx = req.contexts[0];
+  const u = URL.parse(ctx.raw, ctx.base || undefined);
+  if (u === null) {
+    __hostWrite("null");
+  } else {
+    const u2 = new URL(u.href);
+    __hostWrite(JSON.stringify({ href: u.href, idem: u2.href === u.href }));
+  }
+  __hostDone();
+};
+`
+	rt, err := quickjs.New(quickjs.Config{
+		Bundle:   []byte(bundle),
+		PoolSize: 2,
+		Logger:   quietLogger(),
+		Limits:   quickjs.Limits{RenderTimeout: time.Second, PoolAcquireTimeout: 5 * time.Second},
+	})
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Cleanup(func() { _ = rt.Close() })
+
+	f.Fuzz(func(t *testing.T, raw, base string) {
+		req := gosolid.RenderRequest{
+			URL:      "/",
+			Views:    []gosolid.ViewRequest{{Name: gosolid.DefaultView, Path: "/"}},
+			Contexts: []map[string]any{{"raw": raw, "base": base}},
+		}
+		var out bytes.Buffer
+		if err := rt.Render(t.Context(), req, func(context.Context, int, string) (any, error) { return nil, nil }, &out); err != nil {
+			t.Fatalf("URL.parse(%q, %q) errored: %v", raw, base, err)
+		}
+		if out.String() == "null" {
+			return
+		}
+		var res struct {
+			Href string `json:"href"`
+			Idem bool   `json:"idem"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+			t.Fatalf("bad output %q: %v", out.String(), err)
+		}
+		if !res.Idem {
+			t.Fatalf("URL.href not idempotent for (%q, %q): %q", raw, base, res.Href)
+		}
+	})
+}
+
+func FuzzTextCodec(f *testing.F) {
+	f.Add("hello world", []byte("hello world"))
+	f.Add("🚀 café", []byte{0xef, 0xbb, 0xbf, 0xff, 0xc2, 0x80, 0xf0, 0x9f})
+	f.Add("", []byte{})
+
+	const bundle = `
+const enc = new TextEncoder();
+const dec = new TextDecoder("utf-8", { ignoreBOM: true });
+globalThis.__render = (req) => {
+  const ctx = req.contexts[0];
+  const encoded = enc.encode(ctx.str);
+  const rt = dec.decode(encoded);
+  const rawBytes = Uint8Array.from(ctx.bytes);
+  const decoded = dec.decode(rawBytes);
+  __hostWrite(JSON.stringify({ ok: rt === ctx.str.toWellFormed(), len: decoded.length }));
+  __hostDone();
+};
+`
+	rt, err := quickjs.New(quickjs.Config{
+		Bundle:   []byte(bundle),
+		PoolSize: 2,
+		Logger:   quietLogger(),
+		Limits:   quickjs.Limits{RenderTimeout: time.Second, PoolAcquireTimeout: 5 * time.Second},
+	})
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Cleanup(func() { _ = rt.Close() })
+
+	f.Fuzz(func(t *testing.T, s string, b []byte) {
+		if len(s) > 4096 || len(b) > 4096 {
+			return
+		}
+		ints := make([]int, len(b))
+		for i, v := range b {
+			ints[i] = int(v)
+		}
+		req := gosolid.RenderRequest{
+			URL:      "/",
+			Views:    []gosolid.ViewRequest{{Name: gosolid.DefaultView, Path: "/"}},
+			Contexts: []map[string]any{{"str": s, "bytes": ints}},
+		}
+		var out bytes.Buffer
+		if err := rt.Render(t.Context(), req, func(context.Context, int, string) (any, error) { return nil, nil }, &out); err != nil {
+			t.Fatalf("TextCodec fuzz error: %v", err)
+		}
+		var res struct {
+			OK bool `json:"ok"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &res); err != nil || !res.OK {
+			t.Fatalf("TextCodec roundtrip failed: %q (%v)", out.String(), err)
+		}
+	})
+}

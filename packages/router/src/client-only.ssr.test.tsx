@@ -2,7 +2,7 @@ import { generateHydrationScript, renderToString } from "@solidjs/web";
 import { createComponent } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { ClientOnlyApp, Widget } from "./fixtures/client-only-app.js";
-import { clientOnly } from "./index.js";
+import { ClientOnly, clientOnly, createHydrated } from "./index.js";
 
 describe("clientOnly on the server", () => {
   it("renders the fallback and never calls the loader", async () => {
@@ -21,5 +21,30 @@ describe("clientOnly on the server", () => {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion, typescript/no-unsafe-argument
     const widget = (clientOnly as (loader?: unknown) => ReturnType<typeof clientOnly<typeof Widget>>)();
     expect(renderToString(() => createComponent(ClientOnlyApp, { widget }))).toContain("loading");
+  });
+
+  it("<ClientOnly> renders fallback on the server and never evaluates children", () => {
+    let evaluated = false;
+    const html = renderToString(() =>
+      createComponent(ClientOnly, {
+        fallback: "ssr-fallback",
+        get children(): string {
+          evaluated = true;
+          throw new Error("children must not run on the server");
+        },
+      }),
+    );
+    expect(html).toContain("ssr-fallback");
+    expect(evaluated).toBe(false);
+  });
+
+  it("createHydrated() returns false on the server", () => {
+    let value: boolean | undefined;
+    renderToString(() => {
+      const hydrated = createHydrated();
+      value = hydrated();
+      return "";
+    });
+    expect(value).toBe(false);
   });
 });

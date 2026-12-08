@@ -21,9 +21,11 @@ export const ASSETS_ID = "virtual:gosolid/assets";
 export const ENTRY_CLIENT_ID = "virtual:gosolid/entry-client.tsx";
 /** The server entry used when the app has none. */
 export const ENTRY_SERVER_ID = "virtual:gosolid/entry-server.tsx";
+/** Opt-in FormatJS Intl polyfill and per-locale CLDR/timezone installer for QuickJS SSR. */
+export const INTL_ID = "virtual:gosolid/intl";
 
 /** Every virtual module the plugin serves. */
-export const VIRTUAL_IDS: readonly string[] = [ROUTES_ID, ASSETS_ID, ENTRY_CLIENT_ID, ENTRY_SERVER_ID];
+export const VIRTUAL_IDS: readonly string[] = [ROUTES_ID, ASSETS_ID, ENTRY_CLIENT_ID, ENTRY_SERVER_ID, INTL_ID];
 
 /** The URL a browser loads a virtual module from in dev. */
 export const devUrl = (id: string): string => `/@id/__x00__${id}`;
@@ -124,16 +126,46 @@ export function entryClientModule(modules: AppModules, devImports: readonly stri
   ].join("\n");
 }
 
-/** The source of `virtual:gosolid/entry-server.tsx`. */
-export function entryServerModule(modules: AppModules): string {
+/** The source of `virtual:gosolid/entry-server.tsx`. `ssrImports` are server-only setup modules imported first. */
+export function entryServerModule(modules: AppModules, ssrImports: readonly string[] = []): string {
   const options = ["routes", "assets", ...(modules.root === undefined ? [] : ["root: Root"]), ...(modules.app === undefined ? [] : ["app: App"])];
   return [
+    ...ssrImports.map((module) => `import ${JSON.stringify(module)};`),
     `import { createServerEntry } from "@lunarhue/gosolid/server";`,
     `import { routes } from ${JSON.stringify(ROUTES_ID)};`,
     `import assets from ${JSON.stringify(ASSETS_ID)};`,
     ...(modules.root === undefined ? [] : [`import Root from ${JSON.stringify(modules.root)};`]),
     ...(modules.app === undefined ? [] : [`import App from ${JSON.stringify(modules.app)};`]),
     `createServerEntry({ ${options.join(", ")} });`,
+    "",
+  ].join("\n");
+}
+
+/** Resolved Intl data files used to generate `virtual:gosolid/intl`. */
+export interface IntlVirtualInput {
+  readonly dataModules: readonly string[];
+  readonly defaultLocale: string;
+  readonly defaultTimeZone: string;
+  readonly extras: readonly ("ListFormat" | "RelativeTimeFormat" | "DisplayNames")[];
+  readonly coreSpecifier?: string;
+  readonly extraSpecifiers?: Readonly<Partial<Record<"ListFormat" | "RelativeTimeFormat" | "DisplayNames", string>>>;
+}
+
+const defaultExtraSpecifiers: Readonly<Record<"ListFormat" | "RelativeTimeFormat" | "DisplayNames", string>> = {
+  ListFormat: "@lunarhue/gosolid-intl/list-format",
+  RelativeTimeFormat: "@lunarhue/gosolid-intl/relative-time-format",
+  DisplayNames: "@lunarhue/gosolid-intl/display-names",
+};
+
+/** The source of `virtual:gosolid/intl`, loaded before app modules in `ssr.js`. */
+export function intlModule(input: IntlVirtualInput): string {
+  const core = input.coreSpecifier ?? "@lunarhue/gosolid-intl/core";
+  return [
+    `import { setDefaultLocale, setDefaultTimeZone } from ${JSON.stringify(core)};`,
+    ...input.extras.map((extra) => `import ${JSON.stringify(input.extraSpecifiers?.[extra] ?? defaultExtraSpecifiers[extra])};`),
+    ...input.dataModules.map((file) => `import ${JSON.stringify(file)};`),
+    `setDefaultLocale(${JSON.stringify(input.defaultLocale)});`,
+    `setDefaultTimeZone(${JSON.stringify(input.defaultTimeZone)});`,
     "",
   ].join("\n");
 }

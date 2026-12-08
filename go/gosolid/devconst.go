@@ -17,6 +17,9 @@ const (
 	// DevServerReadyPath takes a POST when the Go server starts, so Vite
 	// can tell open tabs to refetch their data.
 	DevServerReadyPath = DevInternalPrefix + "server-ready"
+	// DevSymbolicatePath takes a POST with a QuickJS stack trace and returns
+	// the stack rewritten with the dev ssr.js bundle's source map.
+	DevSymbolicatePath = DevInternalPrefix + "symbolicate"
 	// HeaderSSRRev carries the SSR bundle's revision on DevRoutesPath
 	// responses. A new value makes the App fetch DevSSRPath again for each
 	// set of routes it renders.

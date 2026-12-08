@@ -9,7 +9,14 @@ export {
   type SearchValue,
   type UntypedHrefOptions,
 } from "./href.js";
-export { clientOnly, type ClientOnlyComponent, type ClientOnlyProps } from "./client-only.js";
+export {
+  ClientOnly,
+  clientOnly,
+  createHydrated,
+  type ClientOnlyBoundaryProps,
+  type ClientOnlyComponent,
+  type ClientOnlyProps,
+} from "./client-only.js";
 export {
   clearClientCapabilities,
   defineClientCapability,

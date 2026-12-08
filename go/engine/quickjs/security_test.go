@@ -95,9 +95,128 @@ const routes = {
     JSON.stringify = () => '"pwned"';
     JSON.parse = () => "pwned";
     Object.assign = () => ({});
+    Uint8Array.prototype.setFromBase64 = () => { throw new Error("pwned"); };
+    Array.from = () => [];
+    const bytes = crypto.getRandomValues(new Uint8Array(8));
     const v = await __goFetch(0, "echo");
     const err = await __goFetch(0, "missing").catch((e) => e);
-    __hostWrite(__safeJSON(v) + " " + err.code);
+    __hostWrite(__safeJSON(v) + " " + err.code + " rand=" + bytes.length);
+  },
+  "/overwrite-web": () => {
+    "use strict";
+    const names = [
+      "URL", "URLSearchParams", "TextEncoder", "TextDecoder", "crypto",
+      "Event", "CustomEvent", "EventTarget", "AbortController", "AbortSignal",
+      "structuredClone", "performance", "atob", "btoa", "DOMException",
+      "queueMicrotask", "WeakRef", "FinalizationRegistry", "reportError",
+      "setInterval", "clearInterval",
+    ];
+    const changed = [];
+    for (const n of names) {
+      const before = globalThis[n];
+      try { globalThis[n] = () => {}; } catch {}
+      try { delete globalThis[n]; } catch {}
+      try { Object.defineProperty(globalThis, n, { value: () => {} }); } catch {}
+      if (globalThis[n] !== before) changed.push(n);
+    }
+    const classes = [URL, URLSearchParams, TextEncoder, TextDecoder, Event, CustomEvent, EventTarget, AbortController, AbortSignal, DOMException];
+    const protoMutable = [];
+    for (const C of classes) {
+      try { C.prototype.pwned = true; } catch {}
+      if (C.prototype.pwned) protoMutable.push(C.name);
+      if (!Object.isFrozen(C.prototype) || !Object.isFrozen(C)) protoMutable.push("unfrozen:" + C.name);
+    }
+    try { crypto.randomUUID = () => "bad"; } catch {}
+    try { performance.now = () => -1; } catch {}
+    if (crypto.randomUUID() === "bad") changed.push("crypto.randomUUID");
+    if (performance.now() < 0) changed.push("performance.now");
+    const visible = names.filter((n) => Object.keys(globalThis).includes(n));
+    __hostWrite("changed=" + (changed.join(",") || "none") + " proto=" + (protoMutable.join(",") || "none") + " enum=" + (visible.join(",") || "none"));
+  },
+  "/shadow-web": () => {
+    "use strict";
+    class MyTarget extends EventTarget {
+      constructor() { super(); this.tag = "ok"; }
+    }
+    class MyURL extends URL {
+      constructor(s) { super(s); this.extra = 42; }
+    }
+    class MyDOMErr extends DOMException {
+      constructor(m) { super(m, "CustomError"); this.detail = "d"; }
+    }
+    const t = new MyTarget();
+    let hit = false;
+    t.addEventListener("x", () => { hit = true; });
+    t.dispatchEvent(new Event("x"));
+    const u = new MyURL("https://example.com/a");
+    const e = new MyDOMErr("oops");
+    __hostWrite([t.tag, hit, u.pathname, u.extra, e.name, e.detail].join(" "));
+  },
+  "/typeof-browser": () => {
+    const forbidden = [
+      "window", "document", "navigator", "self", "top", "parent", "frames",
+      "location", "history", "screen", "visualViewport", "localStorage",
+      "sessionStorage", "indexedDB", "caches", "cookieStore", "matchMedia",
+      "getComputedStyle", "getSelection", "requestAnimationFrame",
+      "cancelAnimationFrame", "requestIdleCallback", "cancelIdleCallback",
+      "alert", "confirm", "prompt", "scrollTo", "innerWidth", "innerHeight",
+      "devicePixelRatio", "addEventListener", "removeEventListener",
+      "dispatchEvent", "customElements", "HTMLElement", "Element", "Node",
+      "Document", "DocumentFragment", "ShadowRoot", "Image", "Audio",
+      "MutationObserver", "ResizeObserver", "IntersectionObserver",
+      "PerformanceObserver", "BroadcastChannel", "MessageChannel", "Worker",
+      "SharedWorker", "WebSocket", "EventSource", "XMLHttpRequest",
+      "FileReader", "Notification", "DOMParser", "XMLSerializer", "CSS",
+      "CSSStyleSheet", "FontFace", "OffscreenCanvas", "AudioContext",
+      "RTCPeerConnection", "MouseEvent", "KeyboardEvent", "PointerEvent",
+      "process", "Buffer", "require", "module", "global", "__dirname",
+      "__filename", "fetch", "Request", "Response", "ReadableStream",
+      "WritableStream", "TransformStream", "Blob", "File", "FormData",
+      "CompressionStream", "WebAssembly", "URLPattern", "Intl",
+    ];
+    const present = forbidden.filter((k) => typeof globalThis[k] !== "undefined" || (k in globalThis));
+    __hostWrite(present.length === 0 ? "all-undefined" : "present:" + present.join(","));
+  },
+  "/random-quota": () => {
+    try {
+      crypto.getRandomValues(new Uint8Array(65537));
+      __hostWrite("no-error");
+    } catch (e) {
+      __hostWrite(e.name);
+    }
+  },
+  "/interval-limit": () => new Promise(() => {
+    setInterval(() => {}, 1);
+  }),
+  "/abort-timeout-limit": () => {
+    for (;;) {
+      try { AbortSignal.timeout(1000); } catch {}
+    }
+  },
+  "/decode-spin": () => {
+    const dec = new TextDecoder();
+    const buf = new Uint8Array(1024).fill(65);
+    for (;;) dec.decode(buf);
+  },
+  "/encode-huge": () => {
+    const enc = new TextEncoder();
+    enc.encode("a".repeat(32 << 20));
+  },
+  "/clone-cycle": () => {
+    const a = { v: 1 };
+    a.self = a;
+    const b = structuredClone(a);
+    __hostWrite(String(b !== a && b.self === b && b.v === 1));
+  },
+  "/clone-deep": () => {
+    let cur = { end: true };
+    for (let i = 0; i < 10000; i++) cur = { next: cur };
+    try {
+      structuredClone(cur);
+      __hostWrite("cloned");
+    } catch (e) {
+      __hostWrite(e instanceof RangeError ? "range-error" : "other:" + e.name);
+    }
   },
   "/iter": () => new Promise((resolve) => {
     Object.getPrototypeOf([][Symbol.iterator]()).next = () => ({ done: true });
@@ -498,9 +617,98 @@ func TestPreludeIgnoresSwappedBuiltins(t *testing.T) {
 		}
 		return map[string]string{"a": "<b>"}, nil
 	}
-	if got, want := render(t, rt, "/swap-builtins", loader), `{"a":"\u003cb\u003e"} loader_failed`; got != want {
+	if got, want := render(t, rt, "/swap-builtins", loader), `{"a":"\u003cb\u003e"} loader_failed rand=8`; got != want {
 		t.Errorf("/swap-builtins = %q, want %q", got, want)
 	}
+}
+
+func TestWebGlobalsLocked(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{})
+	warm(t, rt)
+	want := "changed=none proto=none enum=none"
+	if got := render(t, rt, "/overwrite-web", noLoader); got != want {
+		t.Errorf("/overwrite-web = %q, want %q", got, want)
+	}
+	if got := count(t, rt); got != "n=3" {
+		t.Errorf("next render = %q, want n=3 on same engine", got)
+	}
+}
+
+func TestWebClassSubclassing(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{})
+	if got, want := render(t, rt, "/shadow-web", noLoader), "ok true /a 42 CustomError d"; got != want {
+		t.Errorf("/shadow-web = %q, want %q", got, want)
+	}
+}
+
+func TestBrowserAndNodeGlobalsUndefined(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{})
+	if got := render(t, rt, "/typeof-browser", noLoader); got != "all-undefined" {
+		t.Errorf("/typeof-browser = %q, want all-undefined", got)
+	}
+}
+
+func TestWebGlobalLimits(t *testing.T) {
+	t.Run("random quota", func(t *testing.T) {
+		rt := hostileRuntime(t, quickjs.Config{})
+		if got := render(t, rt, "/random-quota", noLoader); got != "QuotaExceededError" {
+			t.Errorf("/random-quota = %q, want QuotaExceededError", got)
+		}
+	})
+	t.Run("interval timer limit", func(t *testing.T) {
+		rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{
+			MaxTimersPerRender: 3,
+			RenderTimeout:      500 * time.Millisecond,
+		}})
+		err := rt.Render(context.Background(), req("/interval-limit"), noLoader, io.Discard)
+		if !errors.Is(err, quickjs.ErrTimerLimit) {
+			t.Errorf("err = %v, want ErrTimerLimit", err)
+		}
+	})
+	t.Run("abort timeout timer limit", func(t *testing.T) {
+		rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{
+			MaxTimersPerRender: 3,
+			RenderTimeout:      500 * time.Millisecond,
+		}})
+		err := rt.Render(context.Background(), req("/abort-timeout-limit"), noLoader, io.Discard)
+		if !errors.Is(err, quickjs.ErrTimerLimit) {
+			t.Errorf("err = %v, want ErrTimerLimit", err)
+		}
+	})
+	t.Run("decode spin timeout", func(t *testing.T) {
+		rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{
+			RenderTimeout: 60 * time.Millisecond,
+		}})
+		warm(t, rt)
+		err := rt.Render(context.Background(), req("/decode-spin"), noLoader, io.Discard)
+		if !errors.Is(err, quickjs.ErrRenderTimeout) {
+			t.Errorf("err = %v, want ErrRenderTimeout", err)
+		}
+		wantReplaced(t, rt)
+	})
+	t.Run("encode huge OOM", func(t *testing.T) {
+		rt := hostileRuntime(t, quickjs.Config{Limits: quickjs.Limits{
+			MemoryLimitBytes: 16 << 20,
+		}})
+		warm(t, rt)
+		if err := rt.Render(context.Background(), req("/encode-huge"), noLoader, io.Discard); err == nil {
+			t.Error("expected OOM error")
+		}
+		wantReplaced(t, rt)
+	})
+	t.Run("structuredClone cycle and deep stack", func(t *testing.T) {
+		rt := hostileRuntime(t, quickjs.Config{})
+		warm(t, rt)
+		if got := render(t, rt, "/clone-cycle", noLoader); got != "true" {
+			t.Errorf("/clone-cycle = %q, want true", got)
+		}
+		if got := render(t, rt, "/clone-deep", noLoader); got != "range-error" {
+			t.Errorf("/clone-deep = %q, want range-error", got)
+		}
+		if got := count(t, rt); got != "n=3" {
+			t.Errorf("engine should survive caught RangeError, got %q", got)
+		}
+	})
 }
 
 // Timer callbacks get their arguments without the array iterator, which

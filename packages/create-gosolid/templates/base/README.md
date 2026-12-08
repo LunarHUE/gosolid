@@ -27,3 +27,11 @@ bun run start
 
 `bun run build` writes `bin/server`, a single binary with the frontend
 embedded. It needs no Node or Bun at runtime.
+
+## Test
+
+```sh
+bun run build && go test ./...
+```
+
+`ssr_test.go` boots `dist/ssr.js` in QuickJS and smoke-tests every static route.

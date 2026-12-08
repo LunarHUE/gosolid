@@ -31,7 +31,9 @@ import type { JSX } from "@solidjs/web";
 import * as v from "valibot";
 import {
   cap,
+  ClientOnly,
   clientOnly,
+  createHydrated,
   defineClientCapability,
   defineRoute,
   href,
@@ -121,6 +123,8 @@ export const url = href("/machines/[id]", { params: { id: "m1" }, search: { tab:
 export const Widget = (props: { readonly label: string }): JSX.Element => props.label;
 export const LazyWidget = clientOnly(() => Promise.resolve({ default: Widget }));
 export const widget = (): JSX.Element => LazyWidget({ label: "w", fallback: "loading" });
+export const boundary = (): JSX.Element => ClientOnly({ fallback: "loading", children: "live" });
+export const isHydrated = (): (() => boolean) => createHydrated();
 export const removeHooks = defineClientCapability("machine.get", { hydrate: (input, machine) => void [input.id, machine.hostname] });
 export const routes: ClientRoute[] = [{ id: "/machines/[id]", path: "/machines/{id}", page: () => Promise.resolve({ default: () => null }) }];
 export const cache = createSharedDataCache({ ttl: 5_000 });

@@ -122,6 +122,7 @@ const baseFiles = [
   "src/routes/layout.tsx",
   "src/routes/not-found.tsx",
   "src/routes/page.tsx",
+  "ssr_test.go",
   "tsconfig.json",
   "vite.config.ts",
 ];

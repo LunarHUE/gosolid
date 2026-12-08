@@ -1,6 +1,7 @@
 import { existsSync, writeFileSync } from "node:fs";
-import { isBuiltin } from "node:module";
+import { createRequire, isBuiltin } from "node:module";
 import { dirname, isAbsolute, posix, relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createLogger, normalizePath, type Plugin, type ResolvedConfig, type ViteBuilder } from "vite";
 import {
   buildManifestFor,
@@ -41,6 +42,7 @@ import { goTarget, installGoDev, resolveGoOptions, type GoGoSolidOptions } from 
 import { createGoSolidLogger, formatEvent, resolveLogOptions, type GoSolidLogOptions } from "./logger.js";
 import { serializeRouteManifest } from "./manifest.js";
 import { scanRoutes, scopeRoutes, type ScannedRoutes } from "./routes.js";
+import { findSsrGlobalReads, type SsrGlobalsMode } from "./ssr-globals.js";
 import { writeRouteTypes } from "./typegen.js";
 import {
   ASSETS_ID,
@@ -55,12 +57,15 @@ import {
   entryClientModule,
   entryServerModule,
   fillDevAssets,
+  INTL_ID,
+  intlModule,
   readManifest,
   ROUTES_ID,
   routesModule,
   VIRTUAL_IDS,
   type AppModules,
   type DevStyleGraph,
+  type IntlVirtualInput,
 } from "./virtual.js";
 
 // The public entry: the plugin, its options, and the route scanner, manifest
@@ -81,6 +86,7 @@ export { scanRoutes, type ScanRoutesOptions, type ScannedRoute, type ScannedRout
 export type { BuildOptions, ResolvedBuildOptions } from "./build.js";
 export type { GoGenOptions, GoGoSolidOptions } from "./go-dev.js";
 export type { GoSolidLogOptions } from "./logger.js";
+export type { SsrGlobalsMode } from "./ssr-globals.js";
 export { generateRouteTypes, writeRouteTypes, type GeneratedFile, type TypegenOptions, type WriteRouteTypesResult } from "./typegen.js";
 
 // Stylesheets the dev ssr.js bundles for each Vite root imported with a
@@ -91,12 +97,40 @@ export { generateRouteTypes, writeRouteTypes, type GeneratedFile, type TypegenOp
 const inlinedStyles = new Map<string, Map<string, Set<string>>>();
 const isInlined = (root: string, file: string): boolean => [...(inlinedStyles.get(root)?.values() ?? [])].some((files) => files.has(file));
 
+/** Optional ECMA-402 constructors beyond the default core set. */
+export type GoSolidIntlExtra = "ListFormat" | "RelativeTimeFormat" | "DisplayNames";
+
+/** Opt-in `Intl` polyfill configuration for QuickJS SSR (requires `@lunarhue/gosolid-intl`). */
+export interface GoSolidIntlOptions {
+  /** BCP 47 locales whose CLDR data is bundled into `ssr.js`, e.g. `["en", "de"]`. */
+  readonly locales: readonly string[];
+  /** Default locale when callers omit one. Defaults to `locales[0]`. */
+  readonly defaultLocale?: string;
+  /** Time zone dataset: `"golden"` (default), `"all"`, or `false` (UTC offsets only). */
+  readonly timeZones?: "golden" | "all" | false;
+  /** Default IANA time zone for `Intl.DateTimeFormat`. Defaults to `"UTC"`. */
+  readonly defaultTimeZone?: string;
+  /** Optional extra `Intl` constructors to include. */
+  readonly extras?: readonly GoSolidIntlExtra[];
+}
+
 /** Settings for the GoSolid Vite plugin. */
 export interface GoSolidPluginOptions extends BuildOptions {
   /** The folder of file routes, relative to the Vite root. Defaults to `src/routes`. */
   readonly routesDir?: string;
   /** Where generated route types go, relative to the Vite root. Defaults to `.gosolid`. */
   readonly generatedDir?: string;
+  /**
+   * Opt-in ECMA-402 `Intl` polyfill for QuickJS SSR, powered by
+   * `@lunarhue/gosolid-intl`. Bundled into `ssr.js` only.
+   */
+  readonly intl?: GoSolidIntlOptions;
+  /**
+   * Static check for unguarded browser global reads in SSR modules (`GS104`):
+   * module top-level scope and the first callback of Solid 2 `createEffect`,
+   * `createRenderEffect`, or `createMemo`. Defaults to `"warn"`.
+   */
+  readonly ssrGlobals?: SsrGlobalsMode;
   /**
    * Runs the Go server from `vite`. The dev server runs `gosolid gen`, builds
    * the Go package and starts it with `GOSOLID_DEV` pointing at Vite, then
@@ -204,6 +238,45 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
   const clientImporters = new Map<string, string>();
   // What the client entry imports first in dev.
   const devImports = (): string[] => [...(serving ? [DEV_STYLES_ID] : []), ...(devConsole === false ? [] : [DEV_CONSOLE_ID])];
+  // What the server entry imports first when opt-in SSR polyfills are enabled.
+  const ssrImports = (): string[] => (options.intl === undefined ? [] : [INTL_ID]);
+  const loadIntlVirtual = async (): Promise<string> => {
+    if (options.intl === undefined) return "";
+    const req = createRequire(resolve(root, "package.json"));
+    let resolveEntry: string;
+    try {
+      resolveEntry = req.resolve("@lunarhue/gosolid-intl/resolve");
+    } catch {
+      try {
+        resolveEntry = createRequire(import.meta.url).resolve("@lunarhue/gosolid-intl/resolve");
+      } catch {
+        throw new Error(
+          'gosolid[GS413]: gosolid({ intl: ... }) requires "@lunarhue/gosolid-intl". Install it with `bun add @lunarhue/gosolid-intl`.',
+        );
+      }
+    }
+    const mod: unknown = await import(pathToFileURL(resolveEntry).href);
+    const resolveFn =
+      typeof mod === "object" && mod !== null && "resolveIntlModules" in mod && typeof mod.resolveIntlModules === "function"
+        ? mod.resolveIntlModules
+        : undefined;
+    if (resolveFn === undefined) {
+      throw new Error('gosolid[GS413]: "@lunarhue/gosolid-intl/resolve" does not export resolveIntlModules.');
+    }
+    const pkgReq = createRequire(resolveEntry);
+    // resolveIntlModules returns ResolvedIntlModules matching IntlVirtualInput.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    const resolvedIntl = Reflect.apply(resolveFn, undefined, [options.intl]) as IntlVirtualInput;
+    return intlModule({
+      ...resolvedIntl,
+      coreSpecifier: pkgReq.resolve("@lunarhue/gosolid-intl/core"),
+      extraSpecifiers: {
+        ListFormat: pkgReq.resolve("@lunarhue/gosolid-intl/list-format"),
+        RelativeTimeFormat: pkgReq.resolve("@lunarhue/gosolid-intl/relative-time-format"),
+        DisplayNames: pkgReq.resolve("@lunarhue/gosolid-intl/display-names"),
+      },
+    });
+  };
   const clientUrl = (): string =>
     entries.client === ENTRY_CLIENT_ID ? devUrl(ENTRY_CLIENT_ID) : `/${posix.normalize(normalizePath(entries.client ?? build.clientEntry))}`;
   return {
@@ -275,7 +348,7 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
       const from = importer === undefined ? "" : ` from ${relative(root, importer)}`;
       return this.error(`gosolid[GS103]: the server bundle imports the Node built-in "${id}"${from}, which QuickJS doesn't have.`);
     },
-    load(id) {
+    async load(id) {
       if (id === devConsoleId) return devConsole === false ? undefined : devConsoleModule(devConsole);
       if (id === devStylesId) return serving ? devStylesModule(root) : undefined;
       if (this.environment.config.consumer === "server" && this.environment.mode !== "build" && moduleSide(id) === "client") {
@@ -299,7 +372,9 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
         case ENTRY_CLIENT_ID:
           return entryClientModule(appModules(), client && !isInternal(config) ? devImports() : []);
         case ENTRY_SERVER_ID:
-          return entryServerModule(appModules());
+          return entryServerModule(appModules(), client ? [] : ssrImports());
+        case INTL_ID:
+          return client ? "" : loadIntlVirtual();
         default:
           return undefined;
       }
@@ -313,9 +388,20 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
       const config = this.environment.config;
       if (config.consumer === "server") {
         if (id.startsWith("\0") || id.includes("/node_modules/") || !/\.[cm]?[jt]sx?$/.test(id.split("?")[0] ?? id)) return undefined;
+        const cleanId = id.split("?")[0] ?? id;
+        const ssrGlobalsMode = options.ssrGlobals ?? "warn";
+        if (ssrGlobalsMode !== "off" && moduleSide(cleanId) !== "client") {
+          for (const finding of findSsrGlobalReads(code, shortPath(cleanId))) {
+            if (ssrGlobalsMode === "error") this.error(finding.message);
+            else this.warn(finding.message);
+          }
+        }
         const stripped = stripClientOnlyLoaders(code, id);
-        const marker = this.environment.mode === "build" && moduleSide(id) === "client" ? clientModuleMarker(shortPath(id.split("?")[0] ?? id)) : "";
-        return stripped === undefined && marker === "" ? undefined : { code: (stripped ?? code) + marker, map: null };
+        const marker = this.environment.mode === "build" && moduleSide(id) === "client" ? clientModuleMarker(shortPath(cleanId)) : "";
+        const entryImports = ssrImports();
+        const isCustomSsrEntry = entryImports.length > 0 && cleanId === normalizePath(resolve(root, build.ssrEntry));
+        const prefix = isCustomSsrEntry ? entryImports.map((module) => `import ${JSON.stringify(module)};`).join("") : "";
+        return stripped === undefined && marker === "" && prefix === "" ? undefined : { code: prefix + (stripped ?? code) + marker, map: null };
       }
       const imports = devImports();
       if (imports.length === 0 || config.consumer !== "client" || isInternal(config)) return undefined;
@@ -416,6 +502,7 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
         // Only a Go server asks for routes.json, so only then is building it early worth it.
         prebuild: goEnabled(),
         inlined: (file) => isInlined(root, normalizePath(file)),
+        symbolicate: bundler.symbolicate,
       });
       // Build routes.json while Go compiles, once Vite is listening and its
       // ssr environment can run modules. ssr.js waits for Go to say which

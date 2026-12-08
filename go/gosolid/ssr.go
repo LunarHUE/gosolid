@@ -151,17 +151,22 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 		rw.commit()
 		return
 	}
-	t.fail(err)
 	busy := isBusy(err)
+	if !busy && a.dev != nil {
+		routeIDs := make([]string, len(matches))
+		for i := range matches {
+			routeIDs[i] = matches[i].Match.Route.ID
+		}
+		err = a.symbolicateError(ctx, err, routeIDs)
+	}
+	t.fail(err)
 	if busy {
 		a.logger.WarnContext(ctx, "gosolid: runtime busy", "path", r.URL.Path, "err", err)
 	} else {
 		// The path alone: a query can carry tokens or personal data.
 		attrs := []any{"path", r.URL.Path, "err", err}
-		if a.dev != nil {
-			if hint := browserGlobalHint(err); hint != "" {
-				attrs = append(attrs, "hint", hint)
-			}
+		if d, ok := DiagnoseRenderError(err); ok {
+			attrs = append(attrs, "code", d.Code, "hint", d.Hint)
 		}
 		a.logger.ErrorContext(ctx, "gosolid: render failed", attrs...)
 	}

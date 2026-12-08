@@ -15,7 +15,7 @@ package quickjs
 
 import (
 	"context"
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,8 +30,47 @@ import (
 	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
-//go:embed prelude.js
-var prelude string
+//go:embed prelude/*.js
+var preludeFS embed.FS
+
+var preludeOrder = []string{
+	"prelude/host.js",
+	"prelude/events.js",
+	"prelude/encoding.js",
+	"prelude/url.js",
+	"prelude/crypto.js",
+	"prelude/misc.js",
+	"prelude/lockdown.js",
+}
+
+type compiledPrelude struct {
+	name string
+	code []byte
+}
+
+// loadPreludeBytecode compiles every prelude script to QuickJS bytecode once
+// per process so engine boots (including FreshContextPerRequest) skip parsing
+// while preserving per-file stack frames.
+var loadPreludeBytecode = sync.OnceValues(func() ([]compiledPrelude, error) {
+	e, err := newEngine(engineConfig{})
+	if err != nil {
+		return nil, err
+	}
+	defer e.close()
+	out := make([]compiledPrelude, 0, len(preludeOrder))
+	for _, name := range preludeOrder {
+		src, err := preludeFS.ReadFile(name)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", name, err)
+		}
+		code, err := e.compile(string(src), name)
+		if err != nil {
+			return nil, fmt.Errorf("compile %s: %w", name, err)
+		}
+		out = append(out, compiledPrelude{name: name, code: code})
+	}
+	return out, nil
+})
 
 // Errors returned by Render.
 var (
