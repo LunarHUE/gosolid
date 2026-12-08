@@ -87,6 +87,7 @@ Go:
 Commands (the scaffold's `package.json` has them as `dev` and `build`):
 - `vite`: dev server; with the plugin's `go` option it also builds and restarts the Go server.
 - `go run github.com/lunarhue/gosolid/go/cmd/gosolid gen`: rewrites `.gosolid/capabilities.gen.d.ts` from Go.
+- `go run github.com/lunarhue/gosolid/go/cmd/gosolid stop`: stops a dev Go server a killed `vite` left holding its port. `vite` does this itself on start.
 - `vite build && go build`: `dist/` first, because the Go binary embeds it.
 
 Errors:

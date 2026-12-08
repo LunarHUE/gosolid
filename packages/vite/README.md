@@ -204,7 +204,11 @@ With the `go` option, `vite` runs the whole dev loop:
 gosolid({ go: { pkg: "./cmd/web", args: ["--addr", "127.0.0.1:8080"] } });
 ```
 
-Once Vite is listening, the dev server runs `gosolid gen` into `.gosolid/capabilities.gen.d.ts`, builds the package to `.gosolid/tmp/server` and starts it with `GOSOLID_DEV` set to Vite's bound address and `GOSOLID_LOG_FORMAT=json`. Go's log lines come out through Vite's logger (see [Dev logging](#dev-logging)). When a watched file changes it does all three again, sends the old server SIGTERM (SIGKILL after 5 seconds) and starts the new one. A failed build is logged and the old server keeps running. The server stops when Vite closes or gets SIGINT or SIGTERM. Every request Vite doesn't serve itself is proxied to Go, so open Vite's port.
+Once Vite is listening, the dev server runs `gosolid gen` into `.gosolid/capabilities.gen.d.ts`, builds the package to `.gosolid/tmp/server` and starts it with `GOSOLID_DEV` set to Vite's bound address and `GOSOLID_LOG_FORMAT=json`. Go's log lines come out through Vite's logger (see [Dev logging](#dev-logging)). When a watched file changes it does all three again, sends the old server SIGTERM (SIGKILL after 5 seconds) and starts the new one. A failed build is logged and the old server keeps running. The server stops when Vite closes or gets SIGINT or SIGTERM.
+
+While the server runs, its PID and binary path are in `.gosolid/tmp/server.pid`. If Vite dies without stopping it (`SIGKILL`, a closed terminal, a cancelled task), the server keeps the port and the next `vite` would fail with `bind: address already in use`. So before the first build, the plugin reads that file and stops the server it names, SIGTERM to its process group and SIGKILL after 5 seconds. It checks first that the PID still runs `.gosolid/tmp/server`, through `/proc/<pid>/exe` on Linux and `ps` elsewhere, so a PID the system has since given to another program is never signalled. `gosolid stop` does the same by hand. Neither works on Windows, where the plugin doesn't write the file.
+
+Every request Vite doesn't serve itself is proxied to Go, so open Vite's port.
 
 | `go` option | Default          | What it sets                                                                                                   |
 | ----------- | ---------------- | -------------------------------------------------------------------------------------------------------------- |

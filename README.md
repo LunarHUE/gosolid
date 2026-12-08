@@ -153,7 +153,9 @@ with `-tags=gosolid_dev` and set `go.external` or
 without building or starting Go; set `go.gen: false` to own codegen yourself,
 or `go.gen: { pkg: "./webui" }` to point `gosolid gen` at a sub-package. The
 Go CLI provides `gosolid gen` (which writes `.gosolid/capabilities.gen.d.ts`
-with `--dir`, `--pkg`, `--out` and `--watch`) and `gosolid version`.
+with `--dir`, `--pkg`, `--out` and `--watch`), `gosolid stop` (which stops a
+dev server Vite left running, as `.gosolid/tmp/server.pid` records it, and
+leaves the PID alone if it now runs another program) and `gosolid version`.
 
 ## Installing the gosolid CLI
 
