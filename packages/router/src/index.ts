@@ -298,8 +298,16 @@ export interface HeadDescriptor {
   /**
    * Wraps the titles of the routes nested inside this one: `"%s | Acme"`, or a
    * function of the title. A layout sets it, and its pages give only `title`.
+   * A nested template replaces this one for the routes inside it.
+   *
+   * A function also makes the default title: when no route inside sets a
+   * title, it gets `undefined`, as in
+   * `(title) => (title ? \`${title} | Acme\` : "Acme")`.
+   *
+   * `null` opts this route and the routes inside it out of the templates
+   * above, so `{ title: "Sign in", titleTemplate: null }` gives "Sign in".
    */
-  readonly titleTemplate?: string | ((title: string) => string);
+  readonly titleTemplate?: string | ((title?: string) => string) | null;
   readonly meta?: readonly HeadMeta[];
   readonly links?: readonly HeadLink[];
 }

@@ -2,6 +2,7 @@ import { generateHydrationScript, renderToStream, renderToString, type JSX } fro
 import { createComponent, createContext, Loading, Show, useContext } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { cap, param, type DataRead } from "./index.js";
+import { appHead, routes as titledRoutes, titles } from "./fixtures/head-app.js";
 import { HydrationApp } from "./fixtures/hydration-app.js";
 import {
   createMemoryHistory,
@@ -420,5 +421,22 @@ describe("layout heads and active links on the server", () => {
     expect(home).not.toContain("aria-current");
     expect(home).not.toContain("data-active");
     expect(home).toMatch(/class="off"/);
+  });
+});
+
+describe("title templates on the server", () => {
+  it.each(titles)("renders %s with the title %j", (path, title) => {
+    const html = renderToString(() => (
+      <html>
+        <head />
+        <body>
+          <RouterProvider routes={titledRoutes} head={appHead} cache={createSharedDataCache({ fetch: vi.fn<(url: string) => Promise<Response>>() })}>
+            <RouterView history={createMemoryHistory([path])} />
+          </RouterProvider>
+        </body>
+      </html>
+    ));
+    const head = html.slice(0, html.indexOf("</head>"));
+    expect(/<title[^>]*>([^<]*)<\/title>/.exec(head)?.[1]).toBe(title);
   });
 });

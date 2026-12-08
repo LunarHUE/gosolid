@@ -58,6 +58,24 @@ describe("HeadLink", () => {
 });
 
 describe("HeadDescriptor", () => {
+  it("takes a string or function template, or null to opt out", () => {
+    const heads: HeadDescriptor[] = [
+      { titleTemplate: "%s · My App" },
+      { titleTemplate: (title) => (title === undefined ? "My App" : `${title} · My App`) },
+      { title: "Sign in", titleTemplate: null },
+    ];
+    expectTypeOf(heads).toEqualTypeOf<HeadDescriptor[]>();
+  });
+
+  it("makes a function template handle a missing title", () => {
+    expectTypeOf<(title: string) => string>().not.toExtend<HeadDescriptor["titleTemplate"]>();
+    // @ts-expect-error the template gets undefined when no route sets a title
+    const strict: HeadDescriptor = { titleTemplate: (title: string) => `${title} · My App` };
+    // @ts-expect-error a template returns a string
+    const numeric: HeadDescriptor = { titleTemplate: () => 1 };
+    void [strict, numeric];
+  });
+
   it("catches a misspelled key", () => {
     expectTypeOf<{ titel: string }>().not.toExtend<Required<Pick<HeadDescriptor, "title">>>();
     // @ts-expect-error titel is not a key

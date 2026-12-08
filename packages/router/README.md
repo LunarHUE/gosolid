@@ -66,7 +66,7 @@ import Root from "./root.tsx";
 createServerEntry({ routes, assets, root: Root, app: App });
 ```
 
-`createServerEntry` installs `__render` for Go's QuickJS runtime. Each render starts every loader of each requested view's route through Go at once, writes `<!DOCTYPE html>`, and streams the document with the app inside `<RouterProvider>`, over a memory history at the request URL and with the middleware context Go passed. `hydrateApp({ routes, app, hot, onRedirect, onStatus })` from `@lunarhue/gosolid/client` is the other half: it reads the build ID for the `/_data` skew check, follows the browser history with scroll restoration, loads the current route's modules and hydrates `#app`.
+`createServerEntry` installs `__render` for Go's QuickJS runtime. Each render starts every loader of each requested view's route through Go at once, writes `<!DOCTYPE html>`, and streams the document with the app inside `<RouterProvider>`, over a memory history at the request URL and with the middleware context Go passed. `hydrateApp({ routes, app, head, hot, onRedirect, onStatus })` from `@lunarhue/gosolid/client` is the other half: it reads the build ID for the `/_data` skew check, follows the browser history with scroll restoration, loads the current route's modules and hydrates `#app`.
 
 A custom document goes in `src/root.tsx`:
 
@@ -263,7 +263,26 @@ export const route = defineRoute({
 
 `HeadMeta` is one of the real `<meta>` shapes: `{ name, content }`, `{ property, content }`, `{ "http-equiv", content }` or `{ charset }`. Common names such as `description`, `og:title` and `twitter:card` autocomplete, and any other string still passes. A `{ name: "description" }` without `content` fails to compile. `HeadLink` autocompletes `rel` values and takes a fixed set of attributes (`as`, `type`, `sizes`, `media`, `crossorigin`, `hreflang`, `integrity` and a few more), so a misspelled one is a compile error.
 
-`titleTemplate` is a string with `%s` for the title, or a function of it. Meta tags and links add up from the outermost layout in. A deeper tag replaces one with the same `name`, `property` or `http-equiv`, and a deeper canonical link replaces the outer one.
+Meta tags and links add up from the outermost layout in. A deeper tag replaces one with the same `name`, `property` or `http-equiv`, and a deeper canonical link replaces the outer one.
+
+### Title templates
+
+`titleTemplate` is a string with `%s` for the title, or a function of it. The nearest template above a route wraps the route's title, and a nested layout's template replaces the outer one for the routes inside it. A template never wraps the title on its own level, so a layout can set `{ title: "Acme", titleTemplate: "%s | Acme" }` and get "Acme". A function template gets `undefined` when no route inside it sets a title, which gives those pages a default title. `titleTemplate: null` opts a route, and the routes inside it, out of the templates above:
+
+```tsx
+// layout.tsx: "Machines · Acme" for a page titled "Machines", "Acme" for one without a title
+head: { titleTemplate: (title) => (title === undefined ? "Acme" : `${title} · Acme`) },
+
+// docs/layout.tsx: "Intro · Docs · Acme" for a page titled "Intro", "Docs · Acme" for one without a title
+head: { title: "Docs", titleTemplate: "%s · Docs · Acme" },
+
+// login/page.tsx: "Sign in to Acme", as written
+head: { title: "Sign in to Acme", titleTemplate: null },
+```
+
+The server and the client merge heads the same way, so the `<title>` a page loads with matches the `document.title` a navigation to it sets.
+
+A template for the whole app goes in the root `src/routes/layout.tsx`, which wraps every route, the not-found route included. `src/root.tsx` takes no `head`: it only runs on the server (GS102 keeps it out of the browser build), so a client-side navigation would never see it. An app with hand-written entries can pass the head to `createServerEntry({ head })` and `hydrateApp({ head })`, or to `<RouterProvider head>`. The routes' heads merge into it as a nested layout's would. Pass the same head on both sides, or the title changes when the page hydrates.
 
 The server renders them into `<head>` with Solid's `useHead`, so the server entry has to render the whole document. On the client the router sets `document.title` and replaces the `<meta>` and `<link>` tags it marked with `data-gosolid-head`. A link both routes have keeps its node, so a stylesheet isn't fetched again. Tags the app wrote itself stay. Only the page view sets the head. A view with `skipLayout`, such as a peek, leaves it alone unless it gets `head`.
 

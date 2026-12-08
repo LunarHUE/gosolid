@@ -89,11 +89,12 @@ describe("RouteModule", () => {
     expectTypeOf<{ default: () => null; route: { head: { title: string } } }>().toExtend<RouteModule>();
     expectTypeOf<{ default: () => null; route: { head: () => { title: number } } }>().not.toExtend<RouteModule>();
     expectTypeOf<{ default: () => null; route: { head: () => { titleTemplate: string; links: { rel: string; href: string }[] } } }>().toExtend<RouteModule>();
-    expectTypeOf<{ default: () => null; route: { head: () => { titleTemplate: (title: string) => string } } }>().toExtend<RouteModule>();
+    expectTypeOf<{ default: () => null; route: { head: () => { titleTemplate: (title?: string) => string } } }>().toExtend<RouteModule>();
+    expectTypeOf<{ default: () => null; route: { head: { title: string; titleTemplate: null } } }>().toExtend<RouteModule>();
     expectTypeOf<{ default: () => null; route: { head: () => { links: { rel: string }[] } } }>().not.toExtend<RouteModule>();
     expectTypeOf<HeadDescriptor>().toEqualTypeOf<{
       readonly title?: string;
-      readonly titleTemplate?: string | ((title: string) => string);
+      readonly titleTemplate?: string | ((title?: string) => string) | null;
       readonly meta?: readonly HeadMeta[];
       readonly links?: readonly HeadLink[];
     }>();

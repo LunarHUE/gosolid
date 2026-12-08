@@ -7,6 +7,7 @@ import { hydrate } from "@solidjs/web";
 import { createComponent, type Component } from "solid-js";
 import { createSharedDataCache } from "./cache.js";
 import { createBrowserHistory } from "./history.js";
+import type { HeadDescriptor } from "./index.js";
 import { BUILD_ID_META } from "./internal.js";
 import { preloadRoutes, RouterProvider, RouterView, type ClientRoute, type HotEvents } from "./router.js";
 import { createScrollManager } from "./scroll.js";
@@ -17,6 +18,11 @@ export interface HydrateAppOptions {
   readonly routes: readonly ClientRoute[];
   /** What renders inside `<RouterProvider>`. It must be what the server entry rendered. Defaults to a lone `<RouterView>`. */
   readonly app?: Component | undefined;
+  /**
+   * The app's head, outside every route's, such as `{ titleTemplate: "%s | Acme" }`.
+   * See `RouterProviderProps.head`. It must be what the server entry got.
+   */
+  readonly head?: HeadDescriptor | undefined;
   /** `import.meta.hot`, so a Go server restart in dev reloads the data on screen. */
   readonly hot?: HotEvents | undefined;
   /** The element the server rendered the app into. Defaults to `#app`. */
@@ -58,7 +64,7 @@ export async function hydrateApp(options: HydrateAppOptions): Promise<() => void
   const dispose = hydrate(
     () =>
       createComponent(RouterProvider, {
-        // hot, onRedirect and onStatus pass straight through.
+        // head, hot, onRedirect and onStatus pass straight through.
         ...options,
         routes,
         cache,
