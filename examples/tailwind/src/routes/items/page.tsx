@@ -1,6 +1,6 @@
 import { cap, defineRoute, query } from "@lunarhue/gosolid";
 import { Link, useNavigate } from "@lunarhue/gosolid/router";
-import { For, Show } from "solid-js";
+import { createMemo, For, Show } from "solid-js";
 import * as v from "valibot";
 import { LocalTime } from "../../components/local-time";
 import { StatusBadge } from "../../components/status-badge";
@@ -23,6 +23,7 @@ export const route = defineRoute({
 
 export default function ItemsPage(props: PageProps) {
   const navigate = useNavigate();
+  const searchQuery = createMemo(() => props.search().q);
   const onSubmit = (event: SubmitEvent & { currentTarget: HTMLFormElement }) => {
     event.preventDefault();
     const value = new FormData(event.currentTarget).get("q");
@@ -38,7 +39,7 @@ export default function ItemsPage(props: PageProps) {
           <input
             name="q"
             type="search"
-            value={props.search().q}
+            value={searchQuery()}
             placeholder="Search projects"
             class="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm shadow-sm outline-none placeholder:text-zinc-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-500/30 sm:w-64 dark:border-zinc-700 dark:bg-zinc-900"
           />

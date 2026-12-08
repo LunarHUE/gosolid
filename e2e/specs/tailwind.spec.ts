@@ -68,6 +68,7 @@ test.describe("production binary", () => {
 
     await page.getByRole("link", { name: "all", exact: true }).click();
     await expect(page).toHaveURL(/status=all/);
+    await expect(page.locator(".item-row")).toHaveCount(8);
     await page.getByPlaceholder("Search projects").fill("registry");
     await page.getByRole("button", { name: "Search" }).click();
     await expect(page).toHaveURL(/q=registry/);
