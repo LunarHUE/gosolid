@@ -41,6 +41,7 @@ const routeEntry: v.GenericSchema<RouteEntry> = v.strictObject({
   id: v.string(),
   path: v.pipe(v.string(), v.startsWith("/")),
   params: v.array(v.string()),
+  optionalSplat: v.exactOptional(v.literal(true)),
   module: v.string(),
   layouts: v.array(v.string()),
   meta: v.record(v.string(), json),

@@ -31,6 +31,13 @@ describe("routesModule", () => {
     expect(code).toContain(`{ id: "not-found", path: "/_not-found", layouts: [m0], layoutIds: ["src/routes/layout.tsx"], errors: [m1], errorLevels: [1], page: m5 },`);
   });
 
+  it("marks an optional catch-all route", () => {
+    const code = routesModule(routesFromFiles(["docs/[[...slug]]/page.tsx"], "src/routes"), path, false);
+    expect(code).toContain(
+      `{ id: "/docs/[[...slug]]", path: "/docs/{slug...}", optionalSplat: true, layouts: [], layoutIds: [], errors: [], errorLevels: [], page: m0 },`,
+    );
+  });
+
   it("imports each module statically for the server bundle", () => {
     const code = routesModule(scanned, path, false);
     expect(code).toContain(`import * as m0 from "/app/src/routes/layout.tsx";`);

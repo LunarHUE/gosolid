@@ -160,6 +160,14 @@ export type LayoutProps = {
     expect(content(generate(), ".gosolid/types/docs/[...path]/$types.d.ts")).toContain("export type Params = { path: string };\n");
   });
 
+  it("lets href leave an optional catch-all out, while the page always gets a string", () => {
+    const generated = generate(["blog/[id]/[[...rest]]/page.tsx"]);
+    expect(content(generated, ".gosolid/routes.gen.d.ts")).toContain(
+      `"/blog/[id]/[[...rest]]": { params: { id: string; rest?: string | undefined }; search: InferSearch<typeof import("../src/routes/blog/[id]/[[...rest]]/page")> };`,
+    );
+    expect(content(generated, ".gosolid/types/blog/[id]/[[...rest]]/$types.d.ts")).toContain("export type Params = { id: string; rest: string };\n");
+  });
+
   it("writes the context helper as the router's rule-narrowed InferContext", () => {
     const helper = content(generate(), ".gosolid/context.gen.d.ts");
     expect(helper).toContain(`export type { InferContext } from "@lunarhue/gosolid";`);

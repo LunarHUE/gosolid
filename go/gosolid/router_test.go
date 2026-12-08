@@ -101,6 +101,55 @@ func TestMatcherMatch(t *testing.T) {
 	}
 }
 
+func optionalSplat(id, path, param string) gosolid.RouteEntry {
+	r := route(id, path, param)
+	r.OptionalSplat = true
+	r.Data = map[string]gosolid.DataDescriptor{
+		"page": {Capability: "docs.page", Input: json.RawMessage(`{"slug":{"$param":"` + param + `"}}`)},
+	}
+	return r
+}
+
+func TestMatcherOptionalSplat(t *testing.T) {
+	mx := mustMatcher(t, manifest(
+		optionalSplat("docs", "/docs/{slug...}", "slug"),
+		route("docs-new", "/docs/new"),
+		route("blog-post", "/blog/{id}", "id"),
+		optionalSplat("rest", "/{rest...}", "rest"),
+		route("about", "/about"),
+	))
+	tests := []struct {
+		path   string
+		id     string
+		params map[string]string
+	}{
+		{"/docs", "docs", map[string]string{"slug": ""}},
+		{"/docs/", "docs", map[string]string{"slug": ""}},
+		{"/docs/getting-started/install", "docs", map[string]string{"slug": "getting-started/install"}},
+		{"/docs/a%20b/c", "docs", map[string]string{"slug": "a b/c"}},
+		{"/docs/new", "docs-new", map[string]string{}},
+		{"/", "rest", map[string]string{"rest": ""}},
+		{"/a/b", "rest", map[string]string{"rest": "a/b"}},
+		{"/about", "about", map[string]string{}},
+		{"/blog", "rest", map[string]string{"rest": "blog"}},
+		{"/blog/7", "blog-post", map[string]string{"id": "7"}},
+	}
+	for _, tt := range tests {
+		rm, ok, err := mx.Match(tt.path)
+		if err != nil || !ok || rm.Route.ID != tt.id || !maps.Equal(rm.Params, tt.params) {
+			t.Errorf("Match(%q) = %q %v %v %v, want %q %v", tt.path, rm.Route.ID, rm.Params, ok, err, tt.id, tt.params)
+			continue
+		}
+		if tt.id != "docs" {
+			continue
+		}
+		in, _ := json.Marshal(map[string]string{"slug": tt.params["slug"]})
+		if len(rm.Data) != 1 || string(rm.Data[0].Input) != string(in) {
+			t.Errorf("Match(%q) data = %+v, want input %s", tt.path, rm.Data, in)
+		}
+	}
+}
+
 func TestMatcherRejectsUnsafePaths(t *testing.T) {
 	mx := mustMatcher(t, routerTable())
 	for _, p := range []string{
@@ -151,6 +200,10 @@ func TestNewMatcherRejectsConflicts(t *testing.T) {
 		{"trailing slash twice", []gosolid.RouteEntry{route("a", "/s/"), route("b", "/s/{$}")}},
 		{"bad wildcard", []gosolid.RouteEntry{route("a", "/m/{id", "id")}},
 		{"splat not last", []gosolid.RouteEntry{route("a", "/d/{p...}/x", "p")}},
+		{"page on an optional base", []gosolid.RouteEntry{route("a", "/d"), optionalSplat("b", "/d/{p...}", "p")}},
+		{"index on an optional base", []gosolid.RouteEntry{route("a", "/"), optionalSplat("b", "/{p...}", "p")}},
+		{"splat beside optional", []gosolid.RouteEntry{route("a", "/d/{p...}", "p"), optionalSplat("b", "/d/{q...}", "q")}},
+		{"optional without splat", []gosolid.RouteEntry{optionalSplat("a", "/d/{p}", "p")}},
 	}
 	for _, tt := range tests {
 		if _, err := gosolid.NewMatcher(manifest(tt.routes...)); err == nil {
@@ -365,6 +418,20 @@ func TestMatchViews(t *testing.T) {
 		!got[1].Matched || got[1].Match.Route.ID != "docs" || got[1].View.Name != "peek" ||
 		got[2].Matched || got[2].View.Path != "/nowhere" {
 		t.Errorf("MatchViews = %+v", got)
+	}
+
+	opt := mustMatcher(t, manifest(optionalSplat("docs", "/docs/{slug...}", "slug")))
+	got, err = gosolid.MatchViews(opt, []gosolid.ViewRequest{
+		{Name: "page", Path: "/docs"},
+		{Name: "peek", Path: "/docs/a/b"},
+	}, "/docs", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 ||
+		!got[0].Matched || got[0].Match.Route.ID != "docs" || !maps.Equal(got[0].Match.Params, map[string]string{"slug": ""}) ||
+		!got[1].Matched || got[1].Match.Route.ID != "docs" || got[1].Match.Params["slug"] != "a/b" {
+		t.Errorf("MatchViews optional = %+v", got)
 	}
 
 	_, err = gosolid.MatchViews(mx, []gosolid.ViewRequest{{Name: "page", Path: "/"}, {Name: "peek", Path: "/%2e%2e/etc"}}, "/", nil)

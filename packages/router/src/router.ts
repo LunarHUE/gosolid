@@ -110,6 +110,8 @@ export interface ClientRoute {
   readonly id: string;
   /** The Go pattern it serves, such as `/machines/{id}`. */
   readonly path: string;
+  /** Set for a `[[...name]]` route: it also matches `path` without its final `{name...}`, with the param `""`. */
+  readonly optionalSplat?: boolean | undefined;
   readonly page: RouteModuleSource;
   /** The layouts around the page, outermost first. */
   readonly layouts?: readonly RouteModuleSource[];

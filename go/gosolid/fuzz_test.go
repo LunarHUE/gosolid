@@ -226,6 +226,7 @@ func FuzzDataRequest(f *testing.F) {
 		{"/", "", "skip=0"},
 		{"/", "", "%zz"},
 		{"/", "", strings.Repeat("&", 200)},
+		{"/docs/", "", ""},
 	} {
 		f.Add(s.path, s.skip, s.extra)
 	}

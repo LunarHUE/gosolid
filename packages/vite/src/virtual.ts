@@ -98,7 +98,8 @@ export function routesModule(scanned: ScannedRoutes, paths: (module: string) => 
     const errors = route.errors.map(ref).join(", ");
     const page = ref(route.module);
     const levels = route.errorLevels.join(", ");
-    return `  { id: ${JSON.stringify(route.id)}, path: ${JSON.stringify(route.path)}, layouts: [${layouts}], layoutIds: [${layoutIds}], errors: [${errors}], errorLevels: [${levels}], page: ${page} },`;
+    const optional = route.optionalSplat === true ? " optionalSplat: true," : "";
+    return `  { id: ${JSON.stringify(route.id)}, path: ${JSON.stringify(route.path)},${optional} layouts: [${layouts}], layoutIds: [${layoutIds}], errors: [${errors}], errorLevels: [${levels}], page: ${page} },`;
   });
   return [...lines, "export const routes = [", ...entries, "];", ""].join("\n");
 }

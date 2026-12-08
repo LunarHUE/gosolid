@@ -13,6 +13,7 @@ The route table the Vite plugin writes to `dist/routes.json` and the Go server e
   - `path` uses Go `net/http` pattern syntax, so `/machines/{id}` matches `/machines/m1` with `id` set to `m1`.
     One difference: a path ending in `/` matches only itself, as if it ended in `{$}`. So `/` is the index page, not a catch-all, and `/docs/{path...}` is how a route takes every path under `/docs/`. Matching is exact, so `/machines/m1/` does not match `/machines/{id}`. Two routes that `net/http` would call conflicting make the whole table invalid.
   - `params` names every `{param}` in `path`, in order.
+  - `optionalSplat`, when `true`, marks an optional catch-all route, the file route `[[...name]]`. Its `path` ends in `{name...}`, and it also matches `path` without that segment, with the param set to `""`: `/docs/{slug...}` matches `/docs` as well as `/docs/` and `/docs/a/b`, and `/{slug...}` matches `/`. The field is left out for every other route, so tables without optional catch-alls look as they always did. Conflicts count both paths, so a `/docs` route beside an optional `/docs/{slug...}` makes the table invalid.
   - `module` is the page file, relative to the app root.
   - `layouts` lists the layout files that wrap the page, outermost first.
   - `meta` maps a middleware name to the rule the route gives it. The server runs those middlewares before any data or rendering.

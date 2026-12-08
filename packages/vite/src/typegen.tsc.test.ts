@@ -20,6 +20,7 @@ declare module "@lunarhue/gosolid" {
     "machine.get": { input: { id: string }; output: { hostname: string } };
     "machine.list": { input: { q: string; page?: string; limit: number }; output: { hostname: string }[] };
     "org.list": { input: { tab?: string }; output: { name: string }[] };
+    "docs.page": { input: { slug: string }; output: { title: string } };
   }
   interface ServerMiddleware {
     // Shaped like a rule-narrowed entry from gosolid gen.
@@ -145,6 +146,26 @@ export default (props: PageProps) => {
   return [email, props.params.id, nothing].join(" ");
 };
 `,
+  "src/routes/docs/[[...slug]]/page.ts": `
+import { cap, defineRoute, href, param } from "@lunarhue/gosolid";
+import type { PageProps } from "./$types";
+export const route = defineRoute({ data: { page: cap("docs.page", { slug: param("slug") }) } });
+export const links: string[] = [
+  href("/docs/[[...slug]]"),
+  href("/docs/[[...slug]]", { params: {} }),
+  href("/docs/[[...slug]]", { params: { slug: undefined } }),
+  href("/docs/[[...slug]]", { params: { slug: "" } }),
+  href("/docs/[[...slug]]", { params: { slug: "a/b" }, hash: "top" }),
+  // @ts-expect-error the slug is a string
+  href("/docs/[[...slug]]", { params: { slug: 1 } }),
+];
+export default (props: PageProps) => {
+  // The router fills the slug in, "" on /docs.
+  const slug: string = props.params.slug;
+  const title: string | undefined = props.data.page.data()?.title;
+  return [slug, title].join(" ");
+};
+`,
   "src/routes/(unauthed)/login/page.ts": `
 import type { PageProps } from "./$types";
 export default (props: PageProps) => {
@@ -181,6 +202,8 @@ export const tab: RouteRegistry["/machines/[id]"]["search"]["tab"] = "logs";
 export const none: RouteRegistry["/login"]["params"] = {};
 export const list: RouteRegistry["/machines"]["params"] = {};
 export const term: RouteRegistry["/terminal/[id]"]["params"] = { id: "t1" };
+export const docs: RouteRegistry["/docs/[[...slug]]"]["params"] = {};
+export const page: RouteRegistry["/docs/[[...slug]]"]["params"] = { slug: "a/b" };
 // @ts-expect-error the route needs an id
 export const missing: RouteRegistry["/machines/[id]"]["params"] = {};
 // @ts-expect-error no such route
