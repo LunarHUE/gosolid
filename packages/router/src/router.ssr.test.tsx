@@ -46,6 +46,20 @@ function Home() {
   );
 }
 
+// A page whose links change the search of the location its view shows.
+function Tabs() {
+  return (
+    <>
+      <Link to="." search={(prev) => ({ ...prev, tab: "logs", empty: "" })} class="dot">
+        logs
+      </Link>
+      <Link to="/machines/[id]" params={{ id: "m2" }} search={(prev) => ({ ...prev, tab: "logs" })} class="explicit">
+        m2
+      </Link>
+    </>
+  );
+}
+
 const page = (component: (props: never) => JSX.Element, route?: RouteModule["route"]): RouteModule =>
   route === undefined ? { default: component } : { default: component, route };
 
@@ -163,6 +177,23 @@ describe("router on the server", () => {
       </RouterProvider>
     ));
     expect(html).toMatch(/<a[^>]*href="\/machines\/m1"[^>]*>m1<\/a>/);
+  });
+
+  it("renders . links and search updaters from each view's location", () => {
+    const tabRoutes: readonly ClientRoute[] = [{ id: "/machines/[id]", path: "/machines/{id}", page: page(Tabs) }];
+    const html = renderToString(() => (
+      <RouterProvider routes={tabRoutes} cache={createSharedDataCache({ fetch: vi.fn<(url: string) => Promise<Response>>() })}>
+        <RouterView history={createMemoryHistory(["/machines/m1?utm=x&tab=overview#top"])} />
+        <RouterView name="peek" history={createMemoryHistory(["/machines/m3?page=2"])} skipLayout />
+      </RouterProvider>
+    ));
+    const hrefs = [...html.matchAll(/<a[^>]*href="([^"]*)"[^>]*class="(\w+)"|<a[^>]*class="(\w+)"[^>]*href="([^"]*)"/g)].map((m) => `${m[2] ?? m[3]} ${m[1] ?? m[4]}`);
+    expect(hrefs).toEqual([
+      "dot /machines/m1?utm=x&amp;tab=logs",
+      "explicit /machines/m2?utm=x&amp;tab=logs",
+      "dot /machines/m3?page=2&amp;tab=logs",
+      "explicit /machines/m2?page=2&amp;tab=logs",
+    ]);
   });
 
   it("renders two views side by side", () => {
