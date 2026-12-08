@@ -60,18 +60,37 @@ export function appendSearch(query: QueryPair[], key: string, value: unknown): v
   }
 }
 
+function fillRoute(route: string, params: { readonly [name: string]: unknown }): string {
+  const parts = route.split("/");
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i] ?? "";
+    if (i === parts.length - 1 && part.startsWith("[[...") && part.endsWith("]]") && part.length > 7) {
+      const name = part.slice(5, -2);
+      const value = params[name];
+      if (value !== undefined && value !== "") out.push(encodeParam(route, name, value, true));
+      continue;
+    }
+    if (part.startsWith("[...") && part.endsWith("]") && part.length > 5) {
+      const name = part.slice(4, -1);
+      out.push(encodeParam(route, name, params[name], true));
+      continue;
+    }
+    if (part.startsWith("[") && part.endsWith("]") && part.length > 2) {
+      const name = part.slice(1, -1);
+      out.push(encodeParam(route, name, params[name], false));
+      continue;
+    }
+    out.push(part);
+  }
+  return out.join("/") || "/";
+}
+
 /** Fills in a route id without checking it against RouteRegistry. */
 export function buildHref(route: string, options: UntypedHrefOptions = {}): string {
   const params = options.params ?? {};
   // An optional catch-all left out or "" drops its segment with the slash before it.
-  const path =
-    route
-      .replace(/\/\[\[\.\.\.([^\]]+)\]\]$/, (_, name: string) => {
-        const value = params[name];
-        return value === undefined || value === "" ? "" : `/${encodeParam(route, name, value, true)}`;
-      })
-      .replace(/\[(\.\.\.)?([^\]]+)\]/g, (_, splat: string | undefined, name: string) => encodeParam(route, name, params[name], splat !== undefined)) ||
-    "/";
+  const path = fillRoute(route, params);
   const query: QueryPair[] = [];
   for (const [key, value] of Object.entries(options.search ?? {})) appendSearch(query, key, value);
   const search = formatQuery(query);
