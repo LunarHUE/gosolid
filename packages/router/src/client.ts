@@ -4,7 +4,7 @@
 //
 // Written with createComponent instead of JSX, like router.ts.
 import { hydrate } from "@solidjs/web";
-import { createComponent, type Component } from "solid-js";
+import { createComponent } from "solid-js";
 import { createSharedDataCache } from "./cache.js";
 import { createBrowserHistory } from "./history.js";
 import type { HeadDescriptor } from "./index.js";
@@ -16,8 +16,6 @@ import { createScrollManager } from "./scroll.js";
 export interface HydrateAppOptions {
   /** The route table, as `virtual:gosolid/routes` exports it. */
   readonly routes: readonly ClientRoute[];
-  /** What renders inside `<RouterProvider>`. It must be what the server entry rendered. Defaults to a lone `<RouterView>`. */
-  readonly app?: Component | undefined;
   /**
    * The app's head, outside every route's, such as `{ titleTemplate: "%s | Acme" }`.
    * See `RouterProviderProps.head`. It must be what the server entry got.
@@ -27,6 +25,11 @@ export interface HydrateAppOptions {
   readonly hot?: HotEvents | undefined;
   /** The element the server rendered the app into. Defaults to `#app`. */
   readonly root?: Element | undefined;
+  /**
+   * Hydrate the whole document, as a server entry with the same flag
+   * rendered it, instead of `root`. See `ServerEntryOptions.unsafeHydrateDocument`.
+   */
+  readonly unsafeHydrateDocument?: boolean | undefined;
   /**
    * The middleware redirected a data load a view holds, as it does when the
    * session expires during a navigation, a `useRevalidator()` call or a
@@ -45,32 +48,34 @@ export interface HydrateAppOptions {
 }
 
 /**
- * Hydrates the app the server rendered. It reads the build ID from the
- * page, so a `/_data` answer from another build loads the page in full,
+ * Hydrates the app the server rendered: a `<RouterView>` inside
+ * `<RouterProvider>`, with the root layout as the page view's first layout,
+ * as `createServerEntry` renders it. It reads the build ID from the page, so a `/_data` answer from another build loads the page in full,
  * follows the browser's history with scroll restoration, loads the current
  * route's modules first so the tree matches the server's, then hydrates and
  * sets `data-hydrated` on `<html>`. Resolves to a function that unmounts the
  * app.
  */
 export async function hydrateApp(options: HydrateAppOptions): Promise<() => void> {
-  const root = options.root ?? document.getElementById("app");
+  const root = options.unsafeHydrateDocument === true ? document : (options.root ?? document.getElementById("app"));
   if (root === null) throw new Error("gosolid[GS506]: no #app to hydrate");
   const buildId = document.querySelector<HTMLMetaElement>(`meta[name="${BUILD_ID_META}"]`)?.content;
   const cache = createSharedDataCache(buildId === undefined ? {} : { buildId });
   const history = createBrowserHistory();
   createScrollManager().attach(history);
   const routes = await preloadRoutes(options.routes, history.location().pathname);
-  const App = options.app;
   const dispose = hydrate(
     () =>
       createComponent(RouterProvider, {
-        // head, hot, onRedirect and onStatus pass straight through.
-        ...options,
+        head: options.head,
+        hot: options.hot,
+        onRedirect: options.onRedirect,
+        onStatus: options.onStatus,
         routes,
         cache,
         history,
         get children() {
-          return App === undefined ? createComponent(RouterView, {}) : createComponent(App, {});
+          return createComponent(RouterView, {});
         },
       }),
     root,

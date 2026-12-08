@@ -1,7 +1,7 @@
 import type { JSX } from "@solidjs/web";
 import { describe, expect, it } from "vitest";
-import type { ClientRoute, RouteModule } from "./router.js";
-import { createServerEntry, Head, Outlet, Scripts, type ClientAssets, type RenderRequest, type ServerHost } from "./server.js";
+import { createMemoryHistory, RouterView, Head as RouterHead, Scripts as RouterScripts, type ClientRoute, type RouteModule } from "./router.js";
+import { createServerEntry, Head, Scripts, type ClientAssets, type DocumentProps, type RenderRequest, type ServerHost } from "./server.js";
 import { cap, param, query, type JsonValue } from "./index.js";
 import type { Machine } from "./fixtures/app.js";
 
@@ -46,22 +46,50 @@ function host(data: JsonValue = { id: "m1", hostname: "m1.lab" }): { host: Serve
   };
 }
 
-function Root(): JSX.Element {
+function Document(props: DocumentProps): JSX.Element {
   return (
     <html lang="fr">
       <head>
         <Head />
         <meta name="theme" content="dark" />
       </head>
-      <body class="custom">
-        <Outlet />
-        <Scripts />
-      </body>
+      <body class="custom">{props.children}</body>
     </html>
   );
 }
 
-const App = (): JSX.Element => <p class="app">from app.tsx</p>;
+// A root layout with a secondary view below the page.
+const shell: RouteModule = {
+  default: (props: { readonly children?: JSX.Element }) => (
+    <>
+      <header class="top">top</header>
+      <main>{props.children}</main>
+      <aside>
+        <RouterView name="side" history={createMemoryHistory(["/about"])} />
+      </aside>
+    </>
+  ),
+};
+
+const shellRoutes: readonly ClientRoute[] = [
+  { id: "/", path: "/", rootLayout: true, layouts: [shell], page: { default: () => <p class="home">home</p> } },
+  { id: "/about", path: "/about", rootLayout: true, layouts: [shell], page: { default: () => <p class="about">about</p> } },
+];
+
+// A root layout that renders the whole document, for unsafeHydrateDocument.
+const htmlShell: RouteModule = {
+  default: (props: { readonly children?: JSX.Element }) => (
+    <html lang="de" data-theme="dark">
+      <head>
+        <RouterHead />
+      </head>
+      <body>
+        {props.children}
+        <RouterScripts />
+      </body>
+    </html>
+  ),
+};
 
 const request = (path: string, matched?: RenderRequest["routes"]): RenderRequest => ({ url: path, buildId: "b1", views: [{ name: "page", path }], routes: matched });
 
@@ -208,14 +236,49 @@ describe("createServerEntry", () => {
     expect([...html.matchAll(/<script/g)].length).toBe([...html.matchAll(/<\/script>/g)].length);
   });
 
-  it("renders the app's own root and app", async () => {
+  it("renders the root layout's Document around #app and the scripts", async () => {
     const h = host();
-    createServerEntry({ routes, assets: { ...assets, scripts: ["/@vite/client"] }, root: Root, app: App, host: h.host })(request("/machines/m1"));
+    createServerEntry({ routes, assets: { ...assets, scripts: ["/@vite/client"] }, layout: { Document }, host: h.host })(request("/machines/m1"));
     const html = await h.html;
     expect(html).toContain('<html lang="fr"');
     expect(html).toContain('<meta name="theme" content="dark"');
-    expect(html).toContain("from app.tsx");
+    expect(html).toContain('<meta name="gosolid-build-id" content="b1"');
+    expect(html).toMatch(/<body class="custom"><div id="app"><main[^>]*><h1[^>]*class="hostname"[^>]*>m1\.lab<\/h1><\/main><\/div><script type="module"/);
     expect(html.indexOf('src="/@vite/client"')).toBeLessThan(html.indexOf('src="/_client/assets/entry-client-abc.js"'));
+    // The document is outside hydration: no hydration key on <html> or <body>.
+    expect(html).not.toMatch(/<(html|body)[^>]*_hk=/);
+  });
+
+  it("renders the default document when the root layout has no Document", async () => {
+    const h = host();
+    createServerEntry({ routes, assets, layout: {}, host: h.host })(request("/machines/m1"));
+    const html = await h.html;
+    expect(html).toMatch(/^<!DOCTYPE html><html lang="en"><head>/);
+    expect(html).toMatch(/<body><div id="app">/);
+  });
+
+  it("renders the root layout once, around the page view and the views inside it", async () => {
+    const h = host();
+    createServerEntry({ routes: shellRoutes, assets, host: h.host })(request("/"));
+    const html = await h.html;
+    expect(html.match(/class="top"/g)).toHaveLength(1);
+    expect(html).toMatch(/<main[^>]*><p[^>]*class="home"[^>]*>home<\/p><\/main>/);
+    // The secondary view renders its page without the root layout.
+    expect(html).toMatch(/<aside[^>]*><p[^>]*class="about"[^>]*>about<\/p><\/aside>/);
+  });
+
+  it("hydrates the whole document with unsafeHydrateDocument", async () => {
+    const h = host();
+    const table: readonly ClientRoute[] = [{ id: "/", path: "/", rootLayout: true, layouts: [htmlShell], page: { default: () => <p class="home">home</p> } }];
+    createServerEntry({ routes: table, assets, layout: { Document }, unsafeHydrateDocument: true, host: h.host })(request("/"));
+    const html = await h.html;
+    expect(html).toMatch(/^<!DOCTYPE html><html[^>]*lang="de"/);
+    expect(html).toMatch(/<html[^>]*_hk=/);
+    // Document goes unused, and there is no #app.
+    expect(html).not.toContain('lang="fr"');
+    expect(html).not.toContain('id="app"');
+    expect(html).toContain('<meta name="gosolid-build-id" content="b1"');
+    expect(html).toMatch(/<body><!--\$--><p[^>]*class="home"[^>]*>home<\/p>.*<script type="module" src="\/_client\/assets\/entry-client-abc\.js"><\/script>.*<\/body><\/html>$/);
   });
 
   it("renders the routes' titles through the app's head", async () => {

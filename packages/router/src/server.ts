@@ -1,44 +1,22 @@
 // The `@lunarhue/gosolid/server` entry: what the server bundle needs to
 // answer Go's QuickJS runtime. `createServerEntry()` installs `__render`,
 // which starts each view's loaders, streams the page with `renderToStream`
-// and hands the HTML back to Go. `<Head>`, `<Outlet>` and `<Scripts>` are the
-// pieces an app's `src/root.tsx` puts in its own `<html>`.
+// and hands the HTML back to Go. `<Head>` and `<Scripts>` are the pieces a
+// root layout's `Document` puts in its own `<html>`.
 //
 // Written with createComponent instead of JSX, like router.ts.
-import { Dynamic, Hydration, HydrationScript, NoHydration, renderToStream, type JSX } from "@solidjs/web";
-import { createComponent, createContext, merge, useContext, type Component } from "solid-js";
+import { Hydration, NoHydration, renderToStream, type JSX } from "@solidjs/web";
+import { createComponent, type Component } from "solid-js";
 import { createSharedDataCache } from "./cache.js";
+import { DocumentContext, el, Head, Scripts, type ClientAssets, type DocumentProps, type DocumentState } from "./document.js";
 import { createMemoryHistory } from "./history.js";
 import type { HeadDescriptor, JsonValue } from "./index.js";
-import { BUILD_ID_META, dataSearch, routeData, type Descriptors } from "./internal.js";
+import { dataSearch, routeData, type Descriptors } from "./internal.js";
 import { matchRoutes, notFoundRoute } from "./match.js";
 import { preloadRoute, RouterProvider, RouterView, type ClientRoute, type RouteModuleSource, type ServerRoute } from "./router.js";
 
 export { BUILD_ID_META } from "./internal.js";
-
-/** The assets of one route: its chunks and their CSS. */
-export interface RouteAssets {
-  readonly css: readonly string[];
-  readonly modulepreload: readonly string[];
-}
-
-/**
- * The browser build as the page links it, which `virtual:gosolid/assets`
- * exports. A production build reads it from the client build's Vite
- * manifest; dev points at Vite's own modules.
- */
-export interface ClientAssets {
-  /** The browser entry's URL. */
-  readonly entry: string;
-  /** Module scripts that go before the entry, such as `/@vite/client` in dev. */
-  readonly scripts: readonly string[];
-  /** The entry's stylesheets. */
-  readonly css: readonly string[];
-  /** The entry and the chunks it imports. */
-  readonly modulepreload: readonly string[];
-  /** Each route's own chunks and stylesheets, by route id, beyond the entry's. */
-  readonly routes: { readonly [id: string]: RouteAssets };
-}
+export { Head, Scripts, type ClientAssets, type DocumentProps, type RouteAssets } from "./document.js";
 
 /** One view Go asks to render. A plain page load has one, named `page`. */
 export interface RenderView {
@@ -84,16 +62,23 @@ export interface ServerEntryOptions {
   /** The browser build, as `virtual:gosolid/assets` exports it. */
   readonly assets: ClientAssets;
   /**
-   * The document: `src/root.tsx`'s default export, which renders `<html>`
-   * with `<Head>`, `<Outlet>` and `<Scripts>` in it. Defaults to a plain
-   * document with those three.
+   * The exports of the root layout, `src/routes/layout.tsx`. Its
+   * `Document`, if it has one, renders the HTML shell: `<html>`, `<head>`
+   * with `<Head />`, and `<body>` with its `children`, the app and
+   * `<Scripts />`. Without one, the page gets a plain document. The layout's
+   * `default` renders inside the page view, as every route's first layout.
    */
-  readonly root?: Component | undefined;
+  readonly layout?: RootLayoutExports | undefined;
   /**
-   * What renders inside `<RouterProvider>`: `src/app.tsx`'s default export.
-   * Defaults to a lone `<RouterView>`. The client entry must render the same.
+   * Hydrate the whole document instead of `<div id="app">`. The root
+   * layout's `default` then renders `<html>`, `<head>` with `<Head />` and
+   * `<body>` with `<Scripts />` itself, `Document` goes unused, and the
+   * client entry must pass the same flag to `hydrateApp`. A browser
+   * extension that adds nodes to `<body>` or `<head>` can then break
+   * hydration, so leave it off unless `<html>` or `<body>` needs reactive
+   * attributes.
    */
-  readonly app?: Component | undefined;
+  readonly unsafeHydrateDocument?: boolean | undefined;
   /**
    * The app's head, outside every route's, such as `{ titleTemplate: "%s | Acme" }`.
    * See `RouterProviderProps.head`. The client entry must pass the same one.
@@ -103,74 +88,13 @@ export interface ServerEntryOptions {
   readonly host?: ServerHost;
 }
 
-interface DocumentState {
-  readonly buildId: string;
-  readonly assets: ClientAssets;
-  /** The id of the route the first view shows, for its assets. */
-  readonly route: string | undefined;
-  readonly app: () => JSX.Element;
+/** What the server entry reads from the root layout module. */
+export interface RootLayoutExports {
+  /** The HTML shell. It only runs on the server; the browser build drops it. */
+  readonly Document?: Component<DocumentProps> | undefined;
 }
 
-const DocumentContext = createContext<DocumentState | undefined>(undefined);
-
-function useDocument(part: string): DocumentState {
-  const doc = useContext(DocumentContext);
-  if (doc === undefined) throw new Error(`gosolid[GS507]: <${part}> must be inside createServerEntry's document`);
-  return doc;
-}
-
-// Dynamic's props are generic over the tag.
-function el(tag: string, props: Record<string, unknown>): JSX.Element {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return createComponent(Dynamic as unknown as Component<Record<string, unknown>>, merge({ component: tag }, props));
-}
-
-const unique = (items: readonly string[]): string[] => [...new Set(items)];
-
-/**
- * The tags GoSolid needs in `<head>`: charset, viewport, the build ID the
- * client checks `/_data` answers against, Solid's hydration script, the
- * stylesheets of the entry and the route, and a `<link rel="modulepreload">`
- * for each chunk the page will import, so the browser fetches them side by
- * side instead of one import at a time.
- */
-export function Head(): JSX.Element {
-  const doc = useDocument("Head");
-  const route = doc.route === undefined ? undefined : doc.assets.routes[doc.route];
-  const css = unique([...doc.assets.css, ...(route?.css ?? [])]);
-  const preload = unique([...doc.assets.modulepreload, ...(route?.modulepreload ?? [])]);
-  return [
-    el("meta", { charset: "utf-8" }),
-    el("meta", { name: "viewport", content: "width=device-width, initial-scale=1" }),
-    el("meta", { name: BUILD_ID_META, content: doc.buildId }),
-    createComponent(HydrationScript, {}),
-    ...css.map((href) => el("link", { rel: "stylesheet", href })),
-    ...preload.map((href) => el("link", { rel: "modulepreload", href })),
-  ];
-}
-
-/** The app: `<div id="app">`, which the client entry hydrates. */
-export function Outlet(): JSX.Element {
-  const doc = useDocument("Outlet");
-  return el("div", {
-    id: "app",
-    get children() {
-      return createComponent(Hydration, {
-        get children() {
-          return doc.app();
-        },
-      });
-    },
-  });
-}
-
-/** The browser entry's `<script type="module">`, and any script it needs first. */
-export function Scripts(): JSX.Element {
-  const { assets } = useDocument("Scripts");
-  return [...assets.scripts, assets.entry].map((src) => el("script", { type: "module", src }));
-}
-
-function DefaultRoot(): JSX.Element {
+function DefaultDocument(props: DocumentProps): JSX.Element {
   return el("html", {
     lang: "en",
     get children() {
@@ -182,7 +106,7 @@ function DefaultRoot(): JSX.Element {
         }),
         el("body", {
           get children() {
-            return [createComponent(Outlet, {}), createComponent(Scripts, {})];
+            return props.children;
           },
         }),
       ];
@@ -190,6 +114,7 @@ function DefaultRoot(): JSX.Element {
   });
 }
 
+const unique = (items: readonly string[]): string[] => [...new Set(items)];
 const pathOf = (path: string): string => path.replace(/[?#].*$/s, "");
 const searchOf = (url: string): string => /^[^?#]*(\?[^#]*)?/s.exec(url)?.[1] ?? "";
 const dataOf = (source: RouteModuleSource | undefined): Descriptors | undefined => (typeof source === "object" ? source.route?.data : undefined);
@@ -198,16 +123,17 @@ const dataOf = (source: RouteModuleSource | undefined): Descriptors | undefined 
  * Installs `__render` on the host for Go's QuickJS runtime, and returns it.
  * Each call takes the route Go matched for each view, starts every loader
  * of those routes through `__goFetch(view, key)` side by side, and streams
- * the page:
- * `<!DOCTYPE html>`, then the root document with the app inside
- * `<RouterProvider>`. A loader read outside `<Loading>` holds the shell
- * until its value is in; one inside streams its fragment later.
+ * the page: `<!DOCTYPE html>`, then the layout's `Document`, or a plain
+ * one, with the app inside `<div id="app">`. The app is a `<RouterView>`
+ * inside `<RouterProvider>`, so the root layout renders as the page view's
+ * first layout. A loader read outside `<Loading>` holds the shell until its
+ * value is in; one inside streams its fragment later.
  */
 export function createServerEntry(options: ServerEntryOptions): (req: RenderRequest) => void {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const host = options.host ?? (globalThis as unknown as ServerHost);
-  const Root = options.root ?? DefaultRoot;
-  const App = options.app;
+  const Document = options.layout?.Document ?? DefaultDocument;
+  const unsafe = options.unsafeHydrateDocument === true;
 
   async function render(req: RenderRequest): Promise<void> {
     const views = req.views.length > 0 ? req.views : [{ name: "page", path: pathOf(req.url) }];
@@ -252,30 +178,44 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
       const matched = req.routes?.[index];
       if (matched !== undefined) serverRoutes.set(pathOf(view.path), matched);
     }
-    const doc: DocumentState = {
-      buildId: req.buildId,
-      assets: options.assets,
-      route: targets[0]?.id,
-      app: () =>
-        createComponent(RouterProvider, {
-          routes,
-          cache,
-          history: createMemoryHistory([req.url]),
-          serverRoutes,
-          context: req.contexts?.[0] ?? undefined,
-          head: options.head,
-          get children() {
-            return App === undefined ? createComponent(RouterView, {}) : createComponent(App, {});
-          },
-        }),
-    };
+    const doc: DocumentState = { buildId: req.buildId, assets: options.assets, route: targets[0]?.id };
+    const app = (): JSX.Element =>
+      createComponent(Hydration, {
+        get children() {
+          return createComponent(RouterProvider, {
+            routes,
+            cache,
+            history: createMemoryHistory([req.url]),
+            serverRoutes,
+            context: req.contexts?.[0] ?? undefined,
+            head: options.head,
+            get children() {
+              return createComponent(RouterView, {});
+            },
+          });
+        },
+      });
+    // The document stays out of hydration, so the app's hydration ids are
+    // its own and match the ones the browser allocates when it hydrates
+    // #app, or the whole document with unsafeHydrateDocument.
     const stream = renderToStream(() =>
       createComponent(NoHydration, {
         get children() {
           return createComponent(DocumentContext, {
             value: doc,
             get children() {
-              return createComponent(Root, {});
+              if (unsafe) return app();
+              return createComponent(Document, {
+                get children() {
+                  const container = el("div", {
+                    id: "app",
+                    get children() {
+                      return app();
+                    },
+                  });
+                  return [container, createComponent(Scripts, {})];
+                },
+              });
             },
           });
         },

@@ -1,8 +1,9 @@
 // The `@lunarhue/gosolid/router` entry: `<RouterProvider>`, `<RouterView>`,
 // `<Link>`, `useNavigate()`, `usePreload()`, `useSearchParam()`,
 // `useBeforeLeave()`, the hooks that read a view's location, params, matched
-// route, navigation, status and revalidation state, and `matchRoutes()` and
-// `preloadRoutes()` for route tables.
+// route, navigation, status and revalidation state, `matchRoutes()` and
+// `preloadRoutes()` for route tables, and `<Head>` and `<Scripts>` for a
+// root layout that renders `<html>` itself under `unsafeHydrateDocument`.
 //
 // Written with createComponent instead of JSX, so the published files hold no
 // compiled DOM or SSR templates and work under any Solid JSX setup, on the
@@ -79,6 +80,7 @@ export {
   type SharedDataCache,
   type SharedDataCacheOptions,
 } from "./cache.js";
+export { Head, Scripts } from "./document.js";
 export { MANAGED_ATTR } from "./head.js";
 export type { HeadDescriptor, HeadLink, HeadMeta } from "./index.js";
 export { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type MatchableRoute } from "./match.js";
@@ -137,6 +139,13 @@ export interface ClientRoute {
    * it, and `useRouteMatches()` gives it as each layout's id.
    */
   readonly layoutIds?: readonly string[];
+  /**
+   * Whether `layouts[0]` is the app's root layout, `src/routes/layout.tsx`.
+   * It renders once, in the outermost view: a `<RouterView>` inside another
+   * view, such as a secondary view the root layout renders, leaves it out.
+   * The Vite plugin sets it.
+   */
+  readonly rootLayout?: boolean | undefined;
   /**
    * The `error.tsx` modules in scope, outermost first. Each one is the error
    * boundary of its level in `errorLevels`: it renders in place of that
@@ -612,11 +621,16 @@ export interface RouterViewProps {
    * `history`. While the history is closed, the view renders nothing.
    */
   readonly history?: RouterHistory | undefined;
-  /** Leave the route's layouts out: all of them for true, or the outermost n for a number. */
+  /**
+   * Leave the route's layouts out: all of them for true, or the outermost n
+   * for a number. A view inside another one, such as a view the root
+   * layout renders, always leaves out the root layout.
+   */
   readonly skipLayout?: boolean | number;
   /**
    * Whether the page's `route.head` sets the document's title and `<meta>`.
-   * Defaults to true without `skipLayout`, so a peek leaves the page's head alone.
+   * Defaults to true for the outermost view without `skipLayout`, so a peek,
+   * or any view inside another one, leaves the page's head alone.
    */
   readonly head?: boolean;
   /** Shown while the first route's chunks load. */
@@ -639,6 +653,8 @@ interface ViewState {
   readonly status: "loading" | "ready" | "not-found" | "stopped" | "closed";
   readonly params: { readonly [name: string]: string };
   readonly layouts: readonly RouteModule[];
+  /** Whether `layouts[0]` is the root layout, which a view inside another view leaves out. */
+  readonly root?: boolean;
   /** The error module whose boundary wraps each level of `[...layouts, page]`. */
   readonly boundaries?: readonly (RouteModule | undefined)[];
   readonly page?: RouteModule;
@@ -817,6 +833,9 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   if (given === undefined) throw new Error("gosolid[GS509]: <RouterView> needs a history");
   const history: RouterHistory = given;
   const name = untrack(() => props.name) ?? "page";
+  // A view inside another one is a secondary view: the root layout around
+  // it already rendered in the outer view.
+  const nested = useContext(ViewContext) !== null;
   let navId = 0;
   let current: ViewState;
   let stopHydrate: (() => void) | undefined;
@@ -903,6 +922,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         status: "ready",
         params: found?.params ?? {},
         layouts: layoutModules,
+        ...(target.rootLayout === true && layoutModules.length > 0 ? { root: true } : {}),
         ...chainOf(target, layoutModules, page),
         boundaries: boundariesOf(layouts.length, modules.slice(layouts.length, layouts.length + errors.length), target.errorLevels),
         route: target,
@@ -934,6 +954,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       httpStatus: status,
       params: resolved.params,
       layouts,
+      ...(resolved.root === true && layouts.length > 0 ? { root: true } : {}),
       matches,
       meta: mergeMeta(matches),
       boundaries: current.boundaries?.slice(0, layouts.length) ?? [],
@@ -1024,10 +1045,12 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     if (current.entry !== undefined) router.cache.release(current.entry);
   });
 
-  // How many of the route's outer layouts the view leaves out.
+  // How many of the route's outer layouts the view leaves out. A nested
+  // view always leaves out the root layout.
   const skipped = (): number => {
-    const { layouts } = state();
-    return props.skipLayout === true ? layouts.length : props.skipLayout === false ? 0 : Math.min(props.skipLayout ?? 0, layouts.length);
+    const { layouts, root } = state();
+    const own = props.skipLayout === true ? layouts.length : props.skipLayout === false ? 0 : Math.min(props.skipLayout ?? 0, layouts.length);
+    return nested && root === true ? Math.max(own, 1) : own;
   };
 
   // The layouts and page whose components and heads render, outermost first.
@@ -1078,7 +1101,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     },
   };
 
-  if (untrack(() => props.head) ?? !untrack(() => props.skipLayout)) {
+  if (untrack(() => props.head) ?? (!nested && !untrack(() => props.skipLayout))) {
     // null while the first route loads, so the server's tags stay until it
     // renders, and while the history is closed, so the page's stay.
     const head = createMemo((): HeadDescriptor | undefined | null => {
