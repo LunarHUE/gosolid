@@ -1,7 +1,8 @@
 // The `@lunarhue/gosolid/router` entry: `<RouterProvider>`, `<RouterView>`,
-// `<Link>`, `useNavigate()`, `usePreload()`, `useSearchParam()`, the hooks that
-// read a view's location, params, navigation, status and revalidation state,
-// and `matchRoutes()` and `preloadRoutes()` for route tables.
+// `<Link>`, `useNavigate()`, `usePreload()`, `useSearchParam()`,
+// `useBeforeLeave()`, the hooks that read a view's location, params,
+// navigation, status and revalidation state, and `matchRoutes()` and
+// `preloadRoutes()` for route tables.
 //
 // Written with createComponent instead of JSX, so the published files hold no
 // compiled DOM or SSR templates and work under any Solid JSX setup, on the
@@ -29,7 +30,7 @@ import {
 import { createSharedDataCache, type DataCacheEntry, type SharedDataCache } from "./cache.js";
 import { getClientCapability } from "./capabilities.js";
 import type { DataLoadResult } from "./data-client.js";
-import type { HistoryLocation, RouterHistory } from "./history.js";
+import type { BeforeLeaveListener, BeforeLeaveOptions, HistoryLocation, RouterHistory } from "./history.js";
 import { applyHead, headTags, mergeHeads } from "./head.js";
 import { appendSearch, buildHref, type HrefArgs, type HrefOptions, type RouteId, type UntypedHrefOptions } from "./href.js";
 import type { DataDescriptor, DataRead, HeadDescriptor, JsonValue, StandardSchemaV1 } from "./index.js";
@@ -40,6 +41,9 @@ import { formatQuery, parseQuery, resolvePath } from "./query.js";
 export {
   createBrowserHistory,
   createMemoryHistory,
+  type BeforeLeaveEvent,
+  type BeforeLeaveListener,
+  type BeforeLeaveOptions,
   type BrowserHistoryOptions,
   type HistoryAction,
   type HistoryLocation,
@@ -1123,6 +1127,30 @@ export function useNavigate(): Navigate {
  */
 export function usePreload(): Preload {
   return useRouter().preload;
+}
+
+/** Settings for `useBeforeLeave`. */
+export interface UseBeforeLeaveOptions extends BeforeLeaveOptions {
+  /** The `<RouterView>` to guard, by name. Defaults to the nearest one, else `page`. */
+  readonly view?: string;
+}
+
+/**
+ * Runs `listener` before the nearest `<RouterView>`, else `page`, leaves its
+ * entry, until the calling component unmounts. The navigation goes ahead
+ * unless the listener calls `event.preventDefault()`, and it may be async.
+ * See `RouterHistory.beforeLeave`. Does nothing during server rendering.
+ *
+ * ```ts
+ * useBeforeLeave((event) => {
+ *   if (dirty() && !confirm("Discard your changes?")) event.preventDefault();
+ * }, { when: dirty });
+ * ```
+ */
+export function useBeforeLeave(listener: BeforeLeaveListener, options?: UseBeforeLeaveOptions): void {
+  if (isServer) return;
+  const view = targetView(useRouter(), useView(), options?.view);
+  onCleanup(view.history.beforeLeave(listener, options));
 }
 
 /** What `useSearchParam` reads. Undefined only when the schema rejects a missing param. */

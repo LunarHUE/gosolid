@@ -53,6 +53,7 @@ import {
   Link,
   RouterProvider,
   RouterView,
+  useBeforeLeave,
   useLocation,
   useNavigate,
   useNavigation,
@@ -152,6 +153,14 @@ export const request: RenderRequest = { url: "/", buildId: "b1", views: [{ name:
 export const hydrated = () => hydrateApp({ routes, app: () => RouterView({}) });
 export const useStatus = () => useViewStatus();
 export const head = (): HeadDescriptor => ({ titleTemplate: (title) => \`\${title} | Acme\`, links: [{ rel: "canonical", href: "/machines" }] });
+export const useLeaveGuard = (dirty: () => boolean, ask: () => Promise<boolean>) =>
+  useBeforeLeave(
+    async (event) => {
+      if (dirty() && !(await ask())) event.preventDefault();
+    },
+    { when: dirty },
+  );
+export const stopGuarding = createMemoryHistory().beforeLeave((event) => event.preventDefault());
 export const useGo = () => {
   const navigate = useNavigate();
   return () => navigate("/machines/[id]", { params: { id: "m2" }, replace: true });
