@@ -5,7 +5,7 @@
 import { Dynamic, type JSX } from "@solidjs/web";
 import { createComponent, merge, type Component } from "solid-js";
 import { cap, defineRoute, param, type DataRead } from "../index.js";
-import { createMemoryHistory, RouterProvider, RouterView, type ClientRoute, type SharedDataCache } from "../router.js";
+import { createMemoryHistory, RouterProvider, RouterView, useRouteMeta, type ClientRoute, type SharedDataCache } from "../router.js";
 
 interface MachineProps {
   readonly params: { readonly id: string };
@@ -13,10 +13,30 @@ interface MachineProps {
   readonly data: { readonly summary: DataRead<{ readonly hostname: string }> };
 }
 
+// Dynamic's props are generic over the tag.
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion
+const Tag = Dynamic as unknown as Component<Record<string, unknown>>;
+
+// A layout that titles its frame from the page's meta.
+function Frame(props: { readonly children: JSX.Element }): JSX.Element {
+  const meta = useRouteMeta();
+  return [
+    createComponent(
+      Tag,
+      merge(
+        { component: "h2", class: "frame" },
+        {
+          get children() {
+            return meta().frame?.title ?? "untitled";
+          },
+        },
+      ),
+    ),
+    props.children,
+  ];
+}
+
 function MachinePage(props: MachineProps): JSX.Element {
-  // Dynamic's props are generic over the tag.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  const Tag = Dynamic as unknown as Component<Record<string, unknown>>;
   return createComponent(
     Tag,
     merge(
@@ -34,9 +54,12 @@ export const routes: readonly ClientRoute[] = [
   {
     id: "/machines/[id]",
     path: "/machines/{id}",
+    layouts: [{ default: Frame, route: defineRoute({ meta: { frame: { title: "Fleet" } } }) }],
+    layoutIds: ["src/routes/layout.tsx"],
     page: {
       default: MachinePage,
       route: defineRoute({
+        meta: { frame: { title: "Machine" } },
         data: { summary: cap("machine.get", { id: param("id") }) },
         head: ({ data }) => ({ title: data.summary.data()?.hostname ?? "Machine" }),
       }),

@@ -15,6 +15,8 @@ import {
   useNavigation,
   useParams,
   useRevalidator,
+  useRouteMatches,
+  useRouteMeta,
   useRouter,
   type ClientRoute,
   type Navigation,
@@ -350,6 +352,125 @@ describe("revalidation", () => {
     expect(page.location().pathname).toBe("/login");
     expect(view.text("output")).toBe("/login|-");
     expect(captured.revalidator?.state()).toBe("idle");
+    view.dispose();
+  });
+});
+
+/** Answers `/admin` with a 403 status frame and every other path with no data. */
+async function forbidAdmin(url: string): Promise<Response> {
+  const path = new URL(url, "http://x").searchParams.get("path");
+  return ndjson(path === "/admin" ? [{ type: "match", buildId: "", route: "/admin", params: {} }, { type: "status", status: 403 }] : [{ type: "done" }]);
+}
+
+describe("route meta hooks", () => {
+  // A layout that draws one frame around every page from the page's meta.
+  const frame = {
+    route: defineRoute({ meta: { frame: { title: "Account", width: "md" } } }),
+    default: (props: { readonly children: JSX.Element }) => {
+      const meta = useRouteMeta();
+      const matches = useRouteMatches();
+      return [
+        el("h2", {
+          get children() {
+            return `${meta().frame?.title ?? "-"}|${meta().frame?.width ?? "-"}`;
+          },
+        }),
+        el("small", {
+          get children() {
+            return matches()
+              .map((match) => `${match.kind}:${match.id}`)
+              .join(",");
+          },
+        }),
+        props.children,
+      ];
+    },
+  };
+  const signIn = { route: defineRoute({ meta: { frame: { title: "Sign in" } } }), default: () => el("p", { children: "sign in" }) };
+  const plain = { default: () => el("p", { children: "plain" }) };
+  const reset = { route: defineRoute({ meta: { frame: { title: "Reset", width: "sm" } } }), default: () => el("p", { children: "reset" }) };
+
+  function mountFrame(page: RouterHistory, options: { readonly slow?: Promise<void>; readonly fetch?: (url: string) => Promise<Response> } = {}) {
+    const { slow } = options;
+    const table: readonly ClientRoute[] = [
+      { id: "/login", path: "/login", layouts: [frame], layoutIds: ["src/routes/(auth)/layout.tsx"], page: signIn },
+      { id: "/welcome", path: "/welcome", layouts: [frame], layoutIds: ["src/routes/(auth)/layout.tsx"], page: plain },
+      {
+        id: "/reset",
+        path: "/reset",
+        layouts: [frame],
+        layoutIds: ["src/routes/(auth)/layout.tsx"],
+        page: slow === undefined ? reset : async () => slow.then(() => reset),
+      },
+      { id: "/admin", path: "/admin", layouts: [frame], page: plain },
+    ];
+    const container = document.createElement("div");
+    document.body.append(container);
+    const fetch = options.fetch ?? (async () => ndjson([{ type: "done" }]));
+    const dispose = render(
+      () =>
+        createComponent(RouterProvider, {
+          routes: table,
+          cache: createSharedDataCache({ fetch }),
+          get children() {
+            return createComponent(RouterView, { history: page });
+          },
+        }),
+      container,
+    );
+    return {
+      text: (selector: string): string => container.querySelector(selector)?.textContent ?? "",
+      dispose: () => {
+        dispose();
+        container.remove();
+      },
+    };
+  }
+
+  it("give a layout the page's meta on top of its own, and follow navigation", async () => {
+    const page = createMemoryHistory(["/login"]);
+    const view = mountFrame(page);
+    await settle();
+    // The page's frame replaces the layout's whole, as routes.json merges it.
+    expect(view.text("h2")).toBe("Sign in|-");
+    expect(view.text("small")).toBe("layout:src/routes/(auth)/layout.tsx,page:/login");
+
+    await page.push("/welcome");
+    await settle();
+    expect(view.text("h2")).toBe("Account|md");
+    expect(view.text("small")).toBe("layout:src/routes/(auth)/layout.tsx,page:/welcome");
+    view.dispose();
+  });
+
+  it("keep the shown route's meta until a lazy page's chunk loads", async () => {
+    const chunk = gate();
+    const page = createMemoryHistory(["/login"]);
+    const view = mountFrame(page, { slow: chunk.promise });
+    await settle();
+
+    void page.push("/reset");
+    await settle();
+    expect(view.text("h2")).toBe("Sign in|-");
+
+    chunk.release();
+    await settle();
+    expect(view.text("h2")).toBe("Reset|sm");
+    expect(view.text("p")).toBe("reset");
+    view.dispose();
+  });
+
+  it("leave the page out while a status shows in its place", async () => {
+    const page = createMemoryHistory(["/login"]);
+    const view = mountFrame(page, { fetch: forbidAdmin });
+    await settle();
+    expect(view.text("h2")).toBe("Sign in|-");
+
+    await page.push("/admin");
+    await settle();
+    expect(view.text("p[role=alert]")).toBe("The server answered 403.");
+    // No layoutIds on this route, so the layout's id is its index.
+    expect(view.text("small")).toBe("layout:layout:0");
+    expect(view.text("h2")).toBe("Account|md");
     view.dispose();
   });
 });
