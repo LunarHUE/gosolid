@@ -152,9 +152,10 @@ export const loaded = () => preloadRoutes(routes, "/machines/m1");
 export const assets: ClientAssets = { entry: "/_client/assets/entry.js", scripts: [], css: [], modulepreload: [], routes: {} };
 export const Status = (props: ViewStatusProps): JSX.Element => \`\${props.status} at \${props.pathname}\`;
 export const Root = (): JSX.Element => [Head(), Outlet(), Scripts()];
-export const render = createServerEntry({ routes, assets, root: Root, app: () => RouterView({ status: Status }) });
+export const appHead: HeadDescriptor = { titleTemplate: "%s | Acme" };
+export const render = createServerEntry({ routes, assets, root: Root, app: () => RouterView({ status: Status }), head: appHead });
 export const request: RenderRequest = { url: "/", buildId: "b1", views: [{ name: "page", path: "/" }] };
-export const hydrated = () => hydrateApp({ routes, app: () => RouterView({}) });
+export const hydrated = () => hydrateApp({ routes, app: () => RouterView({}), head: appHead });
 export const useStatus = () => useViewStatus();
 export const useFrame = () => {
   const meta = useRouteMeta();
@@ -168,7 +169,9 @@ export const useFrame = () => {
     viewMatches: view?.matches,
   };
 };
-export const head = (): HeadDescriptor => ({ titleTemplate: (title) => \`\${title} | Acme\`, links: [{ rel: "canonical", href: "/machines" }] });
+export const head = (): HeadDescriptor => ({ titleTemplate: (title) => (title === undefined ? "Acme" : \`\${title} | Acme\`), links: [{ rel: "canonical", href: "/machines" }] });
+export const optOut: HeadDescriptor = { title: "Sign in", titleTemplate: null };
+export const withHead = (): JSX.Element => RouterProvider({ routes, head: appHead, children: RouterView({}) });
 export const useGo = () => {
   const navigate = useNavigate();
   return () => navigate("/machines/[id]", { params: { id: "m2" }, replace: true });

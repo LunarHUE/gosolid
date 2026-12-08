@@ -361,6 +361,14 @@ export interface RouterProviderProps {
    * the view then stays where it is. It sees the same loads `onStatus` does.
    */
   readonly onRedirect?: ((location: string, path: string) => void) | undefined;
+  /**
+   * The app's head, outside every route's: a default `title`, a
+   * `titleTemplate` for every route's title, and `<meta>` and `<link>` tags
+   * for every page. The routes' heads merge into it as a nested layout's
+   * would. A view that sets the head uses it. `createServerEntry` and
+   * `hydrateApp` take the same option; pass both the same head.
+   */
+  readonly head?: HeadDescriptor | undefined;
   /** How a `<Link>` without `preload` preloads. Defaults to `intent`. */
   readonly defaultPreload?: PreloadMode | undefined;
   /** How long, in milliseconds, the pointer or focus rests on a link before `intent` preloads. Defaults to 50. */
@@ -471,6 +479,7 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
       return route === undefined ? undefined : { route, params: { ...matched.params } };
     },
     notFound: notFoundRoute(routes),
+    head: () => props.head,
     preload: (route, ...[options]) => {
       // PreloadOptions & HrefOptions is UntypedHrefOptions with the route's own keys.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion
@@ -543,6 +552,8 @@ interface InternalView extends ViewHandle {
 interface InternalRouter extends Router {
   /** The route `not-found.tsx` makes, if any. */
   readonly notFound: ClientRoute | undefined;
+  /** The provider's `head`. */
+  head(): HeadDescriptor | undefined;
   /** Preloads a path already built. */
   preloadPath(path: string, mode?: "all" | "chunks"): Promise<void>;
   preloadMode(): PreloadMode;
@@ -1031,7 +1042,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       });
       const code = now.httpStatus;
       if (code !== undefined) heads.push({ title: String(code) });
-      return mergeHeads(heads);
+      return mergeHeads([router.head(), ...heads]);
     });
     if (isServer) useHead(() => headTags(head() ?? undefined));
     createEffect(head, (next) => {

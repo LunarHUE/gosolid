@@ -15,7 +15,9 @@ type Tag = { tag: "title" | "meta" | "link"; props: Attributes };
 /** A tag's attributes, as name to value. */
 type Attributes = { readonly [name: string]: string };
 
-function applyTemplate(template: HeadDescriptor["titleTemplate"], title: string): string {
+type TitleTemplate = NonNullable<HeadDescriptor["titleTemplate"]>;
+
+function applyTemplate(template: TitleTemplate | undefined, title: string): string {
   if (template === undefined) return title;
   return typeof template === "function" ? template(title) : template.split("%s").join(title);
 }
@@ -45,25 +47,39 @@ function byKey<T>(items: readonly T[], key: (item: T) => string | undefined): T[
 /**
  * Folds the heads of a route's layouts and page, outermost first, into one.
  * The innermost title wins, wrapped by the nearest `titleTemplate` above it.
- * Meta and links add up; a deeper tag replaces one with the same `name`,
- * `property` or `http-equiv`, and a deeper canonical link replaces the outer.
- * Undefined when no level has a head.
+ * A template wraps the titles nested below its level, not its own level's
+ * title. A level with `titleTemplate: null` opts itself and the levels below
+ * it out of the templates above. When no level at or below a function
+ * template sets a title, the title is what the template returns for
+ * `undefined`. Meta and links add up; a deeper tag replaces one with the same
+ * `name`, `property` or `http-equiv`, and a deeper canonical link replaces
+ * the outer. Undefined when no level has a head.
  */
 export function mergeHeads(heads: readonly (HeadDescriptor | undefined)[]): HeadDescriptor | undefined {
   let title: string | undefined;
-  let template: HeadDescriptor["titleTemplate"];
+  let template: TitleTemplate | undefined;
+  // Whether a title at or below the level of `template` has been seen.
+  let titled = true;
   const meta: HeadMeta[] = [];
   const links: HeadLink[] = [];
   let any = false;
   for (const head of heads) {
     if (head === undefined) continue;
     any = true;
-    if (head.title !== undefined) title = applyTemplate(template, head.title);
-    if (head.titleTemplate !== undefined) template = head.titleTemplate;
+    if (head.titleTemplate === null) template = undefined;
+    if (head.title !== undefined) {
+      title = applyTemplate(template, head.title);
+      titled = true;
+    }
+    if (head.titleTemplate !== undefined && head.titleTemplate !== null) {
+      template = head.titleTemplate;
+      titled = head.title !== undefined;
+    }
     meta.push(...(head.meta ?? []));
     links.push(...(head.links ?? []));
   }
   if (!any) return undefined;
+  if (!titled && typeof template === "function") title = template(undefined);
   return { ...(title === undefined ? {} : { title }), meta: byKey(meta, metaKey), links: byKey(links, linkKey) };
 }
 
