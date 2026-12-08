@@ -59,12 +59,27 @@ export function appendSearch(query: QueryPair[], key: string, value: unknown): v
   }
 }
 
+function fillRoute(route: string, params: { readonly [name: string]: unknown }): string {
+  const parts = route.split("/");
+  const out: string[] = [];
+  for (const part of parts) {
+    if (part.startsWith("[...") && part.endsWith("]") && part.length > 5) {
+      const name = part.slice(4, -1);
+      out.push(encodeParam(route, name, params[name], true));
+    } else if (part.startsWith("[") && part.endsWith("]") && part.length > 2) {
+      const name = part.slice(1, -1);
+      out.push(encodeParam(route, name, params[name], false));
+    } else {
+      out.push(part);
+    }
+  }
+  return out.join("/");
+}
+
 /** Fills in a route id without checking it against RouteRegistry. */
 export function buildHref(route: string, options: UntypedHrefOptions = {}): string {
   const params = options.params ?? {};
-  const path = route.replace(/\[(\.\.\.)?([^\]]+)\]/g, (_, splat: string | undefined, name: string) =>
-    encodeParam(route, name, params[name], splat !== undefined),
-  );
+  const path = fillRoute(route, params);
   return path + formatSearch(options.search) + formatHash(options.hash);
 }
 
