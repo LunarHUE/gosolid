@@ -83,6 +83,7 @@ Generated for this app:
 Go:
 - `go doc github.com/lunarhue/gosolid/go/gosolid` for the package, `go doc github.com/lunarhue/gosolid/go/gosolid.App` for one symbol.
 - `go doc github.com/lunarhue/gosolid/go/engine/quickjs` for the SSR engine and its `Config`.
+- `go doc github.com/lunarhue/gosolid/go/runtime/ipc` for rendering in a separate worker process when the server is built with `CGO_ENABLED=0`.
 
 Commands (the scaffold's `package.json` has them as `dev` and `build`):
 - `vite`: dev server; with the plugin's `go` option it also builds and restarts the Go server.
