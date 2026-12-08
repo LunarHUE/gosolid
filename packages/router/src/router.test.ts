@@ -457,6 +457,27 @@ describe("generated route tables", () => {
     dispose();
   });
 
+  it("renders an optional catch-all on its base path and below it", async () => {
+    const guide: RouteModule = { default: (props: { readonly params: { readonly slug: string } }) => el("p", {
+          get children() {
+            return `guide [${props.params.slug}]`;
+          },
+        }),
+    };
+    const guides: ClientRoute = { id: "/guides/[[...slug]]", path: "/guides/{slug...}", optionalSplat: true, page: guide };
+    const page = createMemoryHistory(["/guides"]);
+    const { container, dispose } = show([guides, notFound], page);
+    await settle();
+    expect(container.textContent).toBe("guide []");
+    await page.push("/guides/a/b");
+    await settle();
+    expect(container.textContent).toBe("guide [a/b]");
+    await page.push("/guide");
+    await settle();
+    expect(container.textContent).toBe("missing {}");
+    dispose();
+  });
+
   it("needs a history from the view or the provider", () => {
     const container = document.createElement("div");
     const dispose = render(

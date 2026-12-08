@@ -27,6 +27,8 @@ describe("Link", () => {
     expectTypeOf<{ to: "/machines/[id]"; params: { id: string } }>().toExtend<LinkProps<"/machines/[id]">>();
     expectTypeOf<{ to: "/machines/[id]" }>().not.toExtend<LinkProps<"/machines/[id]">>();
     expectTypeOf<{ to: "/" }>().toExtend<LinkProps<"/">>();
+    expectTypeOf<{ to: "/guides/[[...slug]]" }>().toExtend<LinkProps<"/guides/[[...slug]]">>();
+    expectTypeOf<{ to: "/guides/[[...slug]]"; params: { slug: string } }>().toExtend<LinkProps<"/guides/[[...slug]]">>();
     expectTypeOf<{ to: "/"; class: string; target: string }>().toExtend<LinkProps<"/">>();
     // @ts-expect-error not a route
     expectTypeOf<LinkProps<"/nope">>();

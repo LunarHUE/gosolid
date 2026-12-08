@@ -1,6 +1,7 @@
 // Typed URLs for the routes in RouteRegistry. A route's id is its URL with
-// `[name]` for a param and `[...name]` for a splat, so `href` fills the id in
-// with the params and appends the search and hash.
+// `[name]` for a param, `[...name]` for a splat and `[[...name]]` for an
+// optional catch-all, so `href` fills the id in with the params and appends
+// the search and hash.
 //
 // Pure TypeScript: no Solid, no DOM, safe to run anywhere.
 import type { RouteRegistry } from "./index.js";
@@ -62,9 +63,15 @@ export function appendSearch(query: QueryPair[], key: string, value: unknown): v
 /** Fills in a route id without checking it against RouteRegistry. */
 export function buildHref(route: string, options: UntypedHrefOptions = {}): string {
   const params = options.params ?? {};
-  const path = route.replace(/\[(\.\.\.)?([^\]]+)\]/g, (_, splat: string | undefined, name: string) =>
-    encodeParam(route, name, params[name], splat !== undefined),
-  );
+  // An optional catch-all left out or "" drops its segment with the slash before it.
+  const path =
+    route
+      .replace(/\/\[\[\.\.\.([^\]]+)\]\]$/, (_, name: string) => {
+        const value = params[name];
+        return value === undefined || value === "" ? "" : `/${encodeParam(route, name, value, true)}`;
+      })
+      .replace(/\[(\.\.\.)?([^\]]+)\]/g, (_, splat: string | undefined, name: string) => encodeParam(route, name, params[name], splat !== undefined)) ||
+    "/";
   const query: QueryPair[] = [];
   for (const [key, value] of Object.entries(options.search ?? {})) appendSearch(query, key, value);
   const search = formatQuery(query);
@@ -76,6 +83,7 @@ export function buildHref(route: string, options: UntypedHrefOptions = {}): stri
  * The URL of `route` with its params, search and hash:
  * `href("/machines/[id]", { params: { id: "m1" }, search: { tab: "logs" } })`
  * is `/machines/m1?tab=logs`. Params are percent-encoded; a splat keeps its slashes.
+ * An optional catch-all's param may be left out: `href("/docs/[[...slug]]")` is `/docs`.
  */
 export function href<const Route extends RouteId>(route: Route, ...[options]: HrefArgs<Route>): string {
   // HrefOptions is UntypedHrefOptions with the route's own keys.

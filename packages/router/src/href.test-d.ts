@@ -4,7 +4,7 @@ import { defineClientCapability, href, type HrefOptions, type JsonValue, type Ro
 
 describe("href", () => {
   it("takes the ids in RouteRegistry", () => {
-    expectTypeOf<RouteId>().toEqualTypeOf<"/" | "/machines/[id]" | "/docs/[...path]">();
+    expectTypeOf<RouteId>().toEqualTypeOf<"/" | "/machines/[id]" | "/docs/[...path]" | "/guides/[[...slug]]">();
     expectTypeOf<RouteParams<"/machines/[id]">>().toEqualTypeOf<{ readonly id: string }>();
     // @ts-expect-error no such route
     href("/nope");
@@ -18,6 +18,17 @@ describe("href", () => {
     href("/machines/[id]", { search: { tab: "logs" } });
     // @ts-expect-error id is missing
     href("/machines/[id]", { params: {} });
+  });
+
+  it("lets an optional catch-all's param be left out", () => {
+    expectTypeOf(href("/guides/[[...slug]]")).toEqualTypeOf<string>();
+    expectTypeOf(href("/guides/[[...slug]]", { params: {} })).toEqualTypeOf<string>();
+    expectTypeOf(href("/guides/[[...slug]]", { params: { slug: undefined } })).toEqualTypeOf<string>();
+    expectTypeOf(href("/guides/[[...slug]]", { params: { slug: "a/b" } })).toEqualTypeOf<string>();
+    // @ts-expect-error the slug is a string
+    href("/guides/[[...slug]]", { params: { slug: 1 } });
+    // @ts-expect-error a splat is required
+    href("/docs/[...path]");
   });
 
   it("makes options optional when the route has no params", () => {

@@ -10,6 +10,17 @@ describe("href", () => {
     expect(href("/docs/[...path]", { params: { path: "guides/a b" } })).toBe("/docs/guides/a%20b");
   });
 
+  it("drops an optional catch-all left out or empty, with its slash", () => {
+    expect(href("/guides/[[...slug]]")).toBe("/guides");
+    expect(href("/guides/[[...slug]]", { params: {} })).toBe("/guides");
+    expect(href("/guides/[[...slug]]", { params: { slug: undefined } })).toBe("/guides");
+    expect(buildHref("/guides/[[...slug]]", { params: { slug: "" }, search: { q: "x" } })).toBe("/guides?q=x");
+    expect(href("/guides/[[...slug]]", { params: { slug: "a/b c" } })).toBe("/guides/a/b%20c");
+    expect(buildHref("/[[...rest]]")).toBe("/");
+    expect(buildHref("/[[...rest]]", { params: { rest: "a/b" }, hash: "x" })).toBe("/a/b#x");
+    expect(buildHref("/orgs/[org]/[[...rest]]", { params: { org: "o 1" } })).toBe("/orgs/o%201");
+  });
+
   it("writes search and hash", () => {
     expect(href("/machines/[id]", { params: { id: "m1" }, search: { tab: "logs" }, hash: "top" })).toBe("/machines/m1?tab=logs#top");
     expect(href("/", { hash: "#a" })).toBe("/#a");
