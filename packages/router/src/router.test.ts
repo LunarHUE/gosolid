@@ -149,6 +149,49 @@ beforeEach(() => clearClientCapabilities());
 afterEach(() => clearClientCapabilities());
 
 describe("RouterView", () => {
+  it("keeps a shared layout and an unchanged page mounted across navigations", async () => {
+    const { fetch } = fakeFetch();
+    let layoutMounts = 0;
+    let pageMounts = 0;
+    const counted: RouteModule = {
+      default: (props: { readonly children: JSX.Element }) => {
+        layoutMounts += 1;
+        return el("div", {
+          get children() {
+            return props.children;
+          },
+        });
+      },
+    };
+    const page = (name: string): RouteModule => ({
+      default: () => {
+        pageMounts += 1;
+        return el("p", { children: name });
+      },
+    });
+    const history = createMemoryHistory(["/a"]);
+    const view = mount({
+      routes: [
+        { id: "/a", path: "/a", layouts: [themeLayout, counted], page: page("a") },
+        { id: "/b", path: "/b", layouts: [themeLayout, counted], page: page("b") },
+      ],
+      page: history,
+      fetch,
+    });
+    await settle();
+    expect([layoutMounts, pageMounts]).toEqual([1, 1]);
+
+    await history.push("/a?tab=logs");
+    await settle();
+    expect([layoutMounts, pageMounts]).toEqual([1, 1]);
+
+    await history.push("/b");
+    await settle();
+    expect(view.text("page")).toBe("b");
+    expect([layoutMounts, pageMounts]).toEqual([1, 2]);
+    view.dispose();
+  });
+
   it("renders two views over their own histories with standard useContext", async () => {
     const { fetch, paths } = fakeFetch();
     const view = mount({ routes, page: createMemoryHistory(["/machines/m1?tab=logs"]), peek: createMemoryHistory(["/machines/m2"]), fetch });

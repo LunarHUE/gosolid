@@ -1160,6 +1160,11 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   });
 
   function level(index: number): JSX.Element {
+    // The level below is made once while it exists, not on each navigation,
+    // so a layout and the page under it stay mounted while the route they
+    // render doesn't change, as on a navigation that only changes the query.
+    // The layout reading `children` makes it, under its own context.
+    const below = createMemo(() => index + 1 < components().length);
     return renderDynamic(
       merge(pageProps, {
         get component() {
@@ -1169,7 +1174,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
           return levelData(skipped() + index);
         },
         get children() {
-          return index + 1 < components().length ? level(index + 1) : undefined;
+          return below() ? level(index + 1) : undefined;
         },
       }),
     );

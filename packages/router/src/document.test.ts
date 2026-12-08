@@ -97,6 +97,22 @@ describe.each([
     expect(shellState.mounts).toBe(1);
     dispose();
   });
+
+  it("keeps the page's own elements when a navigation only changes the query", async () => {
+    serverDocument(file);
+    const dispose = await hydrateApp({ routes });
+    await settle();
+    const page = document.querySelector("main p.home");
+    expect(page).not.toBeNull();
+
+    // As Back or Forward to an entry with a query of its own.
+    window.history.pushState({ __idx: 1 }, "", "/?p=/about");
+    window.dispatchEvent(new PopStateEvent("popstate", { state: { __idx: 1 } }));
+    await settle();
+    expect(document.querySelector("main p.home")).toBe(page);
+    expect(fetch).not.toHaveBeenCalled();
+    dispose();
+  });
 });
 
 describe("hydrating the whole document with unsafeHydrateDocument", () => {
