@@ -2,8 +2,10 @@ package gosolid_test
 
 import (
 	"encoding/json"
+	"net/http"
 	"slices"
 	"testing"
+	"testing/fstest"
 
 	"github.com/lunarhue/gosolid/go/gosolid"
 )
@@ -98,5 +100,70 @@ func TestMatchSharesNothing(t *testing.T) {
 		string(again.Route.Meta["tag"]) != `"page"` || len(again.Route.Meta) != 1 ||
 		string(again.Route.Data["p"].Input) != `{"id":{"$param":"id"}}` || len(again.Route.Data) != 1 {
 		t.Errorf("changing a match changed the matcher: %+v", again)
+	}
+}
+
+// matchRoutes has a project page, its edit overlay, which meta marks, and
+// a not-found route.
+const matchRoutes = `{"version":1,"routes":[
+{"id":"index","path":"/","params":[],"module":"index","layouts":[],"meta":{},"data":{}},
+{"id":"projects","path":"/projects","params":[],"module":"projects","layouts":[],"meta":{},"data":{}},
+{"id":"project","path":"/projects/{id}","params":["id"],"module":"project","layouts":[],"meta":{},"data":{}},
+{"id":"project-edit","path":"/projects/{id}/edit","params":["id"],"module":"edit","layouts":[],"meta":{"overlay":true},"data":{}},
+{"id":"not-found","path":"/_not-found","params":[],"module":"nf","layouts":[],"meta":{},"data":{}}
+]}`
+
+// overlayViews renders a bare visit to an overlay route over its parent.
+func overlayViews(app *gosolid.App) func(*http.Request) []gosolid.ViewRequest {
+	return func(r *http.Request) []gosolid.ViewRequest {
+		path := r.URL.EscapedPath()
+		m, ok := app.Match(path)
+		if !ok || m.Meta["overlay"] == nil || m.ParentPath == "" {
+			return nil
+		}
+		return []gosolid.ViewRequest{{Name: gosolid.DefaultView, Path: m.ParentPath}, {Name: "overlay", Path: path}}
+	}
+}
+
+func TestAppMatch(t *testing.T) {
+	if _, ok := mustNew(t).Match("/"); ok {
+		t.Error("an App without routes matched")
+	}
+
+	rt := &fakeRuntime{}
+	app := mustNew(t, gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(matchRoutes)}}), gosolid.WithRuntime(rt))
+	app.AllowClientMeta("overlay")
+
+	m, ok := app.Match("/projects/a%20b/edit")
+	if !ok || m.Route.ID != "project-edit" || m.Route.Path != "/projects/{id}/edit" ||
+		m.Params["id"] != "a b" || string(m.Meta["overlay"]) != "true" || m.ParentPath != "/projects/a%20b" {
+		t.Errorf("Match = %+v %v", m, ok)
+	}
+	if m, ok := app.Match("/"); !ok || m.Route.ID != "index" || m.ParentPath != "" {
+		t.Errorf("Match(/) = %+v %v", m, ok)
+	}
+	for _, p := range []string{"/nowhere", "/_not-found", "/%2e%2e/etc", "/projects?x=1", ""} {
+		if m, ok := app.Match(p); ok {
+			t.Errorf("Match(%q) = %+v", p, m)
+		}
+	}
+
+	m.Params["id"] = "x"
+	m.Meta["overlay"][0] = 'X'
+	if again, _ := app.Match("/projects/a%20b/edit"); again.Params["id"] != "a b" || string(again.Meta["overlay"]) != "true" {
+		t.Errorf("changing a match changed the App: %+v", again)
+	}
+
+	app.ResolveViews(overlayViews(app))
+	if rec := serve(t, app, http.MethodGet, "/projects/a%20b/edit"); rec.Code != http.StatusOK {
+		t.Fatalf("GET = %d", rec.Code)
+	}
+	wantViews := []gosolid.ViewRequest{{Name: "page", Path: "/projects/a%20b"}, {Name: "overlay", Path: "/projects/a%20b/edit"}}
+	if !slices.Equal(rt.got.Views, wantViews) || len(rt.got.Routes) != 2 ||
+		rt.got.Routes[0].ID != "project" || rt.got.Routes[0].Params["id"] != "a b" || rt.got.Routes[1].ID != "project-edit" {
+		t.Errorf("render = %+v %+v", rt.got.Views, rt.got.Routes)
+	}
+	if rec := serve(t, app, http.MethodGet, "/projects/p1"); rec.Code != http.StatusOK || len(rt.got.Views) != 1 {
+		t.Errorf("plain page = %d %+v", rec.Code, rt.got.Views)
 	}
 }
