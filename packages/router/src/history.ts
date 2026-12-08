@@ -35,18 +35,45 @@ export interface HistoryUpdate {
 }
 
 /**
+ * A navigation about to leave the current entry, as `beforeLeave` listeners
+ * see it.
+ */
+export interface BeforeLeaveEvent extends HistoryUpdate {
+  /**
+   * Blocks the navigation: `push` and `replace` resolve to false, and Back or
+   * Forward is undone. A call counts until the listener returns or its
+   * promise settles.
+   */
+  preventDefault(): undefined;
+}
+
+/**
+ * Runs before the user leaves the current entry. The navigation goes ahead
+ * unless the listener calls `event.preventDefault()`. It may be async, as
+ * when it waits for a confirmation dialog. One that throws or rejects blocks
+ * the navigation too, and `push` or `replace` rejects with its error.
+ *
+ * It returns nothing. A boolean is a type error, so a guard written for
+ * `guardLeave`, where false blocks, can't be passed here and silently allow.
+ */
+export type BeforeLeaveListener = (event: BeforeLeaveEvent) => undefined | Promise<undefined>;
+
+/**
  * Decides whether the user may leave the current entry. Returning false (or a
  * promise of false) blocks the navigation. A guard that throws blocks it too.
+ *
+ * @deprecated Use a `BeforeLeaveListener`, which blocks by calling
+ * `event.preventDefault()`.
  */
 export type LeaveGuard = (update: HistoryUpdate) => boolean | Promise<boolean>;
 
-/** Settings for `guardLeave`. */
-export interface LeaveGuardOptions {
+/** Settings for `beforeLeave`. */
+export interface BeforeLeaveOptions {
   /**
-   * Whether the guard has anything to protect right now, such as unsaved
+   * Whether the listener has anything to protect right now, such as unsaved
    * changes. The browser history asks before the tab closes or reloads only
-   * while some guard has no `when` or its `when` returns true. In-app
-   * navigations run the guard either way.
+   * while some listener has no `when` or its `when` returns true. In-app
+   * navigations run the listener either way.
    */
   readonly when?: () => boolean;
 }
@@ -66,8 +93,28 @@ export interface RouterHistory {
   go(delta: number): void;
   /** Calls `fn` after each navigation. Returns a function that stops it. */
   listen(fn: (update: HistoryUpdate) => void): () => void;
-  /** Adds a guard. Returns a function that removes it. */
-  guardLeave(guard: LeaveGuard, options?: LeaveGuardOptions): () => void;
+  /**
+   * Runs `listener` before every navigation away from the current entry,
+   * in the order listeners were added. The first one that calls
+   * `event.preventDefault()` blocks the navigation, and the rest don't run.
+   * Returns a function that removes the listener.
+   *
+   * ```ts
+   * const stop = history.beforeLeave((event) => {
+   *   if (dirty() && !confirm("Discard your changes?")) event.preventDefault();
+   * }, { when: dirty });
+   * ```
+   */
+  beforeLeave(listener: BeforeLeaveListener, options?: BeforeLeaveOptions): () => void;
+  /**
+   * Adds a guard that allows the navigation by returning true and blocks it
+   * by returning false. Returns a function that removes it.
+   *
+   * @deprecated Use `beforeLeave`, where the listener blocks by calling
+   * `event.preventDefault()`. A guard `() => !dirty()` becomes
+   * `(event) => { if (dirty()) event.preventDefault(); }`.
+   */
+  guardLeave(guard: LeaveGuard, options?: BeforeLeaveOptions): () => void;
   /** Removes every listener, guard and event handler. */
   dispose(): void;
 }
@@ -128,9 +175,27 @@ function stamp(idx: number, state: unknown): StampedState {
   return { __idx: idx, usr: state };
 }
 
+/** Resolves to true when the navigation may go ahead. */
+type LeaveCheck = (update: HistoryUpdate) => boolean | Promise<boolean>;
+
 interface GuardEntry {
-  readonly guard: LeaveGuard;
+  readonly check: LeaveCheck;
   readonly when?: (() => boolean) | undefined;
+}
+
+/** Runs a listener and allows the navigation unless it called preventDefault in time. */
+function leaveCheck(listener: BeforeLeaveListener): LeaveCheck {
+  return async (update) => {
+    let blocked = false;
+    await listener({
+      ...update,
+      preventDefault: () => {
+        blocked = true;
+        return undefined;
+      },
+    });
+    return !blocked;
+  };
 }
 
 function href(location: Pick<HistoryLocation, "pathname" | "search" | "hash">): string {
@@ -147,14 +212,16 @@ function createRegistry() {
     notify: (update: HistoryUpdate): void => {
       for (const listener of listeners) listener(update);
     },
+    // A guard removed while an earlier one is waiting, as when its component
+    // unmounts, is skipped: Set iteration never visits a deleted entry.
     allow: async (update: HistoryUpdate): Promise<boolean> => {
-      for (const { guard } of guards) {
-        if (!(await guard(update))) return false;
+      for (const { check } of guards) {
+        if (!(await check(update))) return false;
       }
       return true;
     },
-    add: (guard: LeaveGuard, options: LeaveGuardOptions = {}): (() => void) => {
-      const entry: GuardEntry = { guard, when: options.when };
+    add: (check: LeaveCheck, options: BeforeLeaveOptions = {}): (() => void) => {
+      const entry: GuardEntry = { check, when: options.when };
       guards.add(entry);
       return () => {
         guards.delete(entry);
@@ -294,6 +361,15 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
 
   win.addEventListener("popstate", onPopState);
 
+  function guard(check: LeaveCheck, guardOptions?: BeforeLeaveOptions): () => void {
+    const remove = registry.add(check, guardOptions);
+    syncUnload();
+    return () => {
+      remove();
+      syncUnload();
+    };
+  }
+
   return {
     location: () => current,
     push: (to, state) => navigate("push", to, state),
@@ -302,14 +378,8 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
       native.go(delta);
     },
     listen: registry.listen,
-    guardLeave(guard, guardOptions) {
-      const remove = registry.add(guard, guardOptions);
-      syncUnload();
-      return () => {
-        remove();
-        syncUnload();
-      };
-    },
+    beforeLeave: (listener, guardOptions) => guard(leaveCheck(listener), guardOptions),
+    guardLeave: guard,
     dispose() {
       win.removeEventListener("popstate", onPopState);
       registry.clear();
@@ -377,6 +447,7 @@ export function createMemoryHistory(initialEntries: readonly string[] = ["/"]): 
       else void settleGo(id, update);
     },
     listen: registry.listen,
+    beforeLeave: (listener, options) => registry.add(leaveCheck(listener), options),
     guardLeave: registry.add,
     dispose() {
       registry.clear();

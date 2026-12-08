@@ -11,6 +11,7 @@ import {
   RouterProvider,
   RouterView,
   useSearchParam,
+  type BeforeLeaveListener,
   type ClientRoute,
   type RouteModule,
   type RouterHistory,
@@ -291,12 +292,12 @@ describe("useSearchParam", () => {
     view.dispose();
   });
 
-  it("goes through guardLeave", async () => {
+  it("goes through beforeLeave", async () => {
     const page = createMemoryHistory(["/list"]);
     const view = mount({ page });
     await settle();
-    const guard = vi.fn<() => boolean>(() => false);
-    page.guardLeave(guard);
+    const guard = vi.fn<BeforeLeaveListener>((event) => event.preventDefault());
+    page.beforeLeave(guard);
 
     view.click("#open");
     await settle();

@@ -1,6 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createBrowserHistory, createMemoryHistory, type HistoryUpdate, type LeaveGuard, type RouterHistory } from "./history.js";
+import {
+  createBrowserHistory,
+  createMemoryHistory,
+  type BeforeLeaveEvent,
+  type BeforeLeaveListener,
+  type HistoryUpdate,
+  type LeaveGuard,
+  type RouterHistory,
+} from "./history.js";
 
 // jsdom runs history traversal on a later task, like a browser.
 function nextPop(): Promise<void> {
@@ -16,6 +24,9 @@ function deferred<T>() {
   });
   return { promise, resolve: (value: T) => settle.resolve?.(value) };
 }
+
+const allow: BeforeLeaveListener = () => undefined;
+const block: BeforeLeaveListener = (event) => event.preventDefault();
 
 function beforeUnloadBlocked(): boolean {
   const event = new Event("beforeunload", { cancelable: true });
@@ -99,10 +110,10 @@ describe("createBrowserHistory", () => {
     await expect(history.push("https://elsewhere.test/")).rejects.toThrow(/another origin/);
   });
 
-  describe("guardLeave", () => {
-    it("blocks a push or replace when a sync guard returns false", async () => {
-      const guard = vi.fn<LeaveGuard>(() => false);
-      history.guardLeave(guard);
+  describe("beforeLeave", () => {
+    it("blocks a push or replace when a sync listener calls preventDefault", async () => {
+      const listener = vi.fn<BeforeLeaveListener>(block);
+      history.beforeLeave(listener);
       const length = window.history.length;
 
       await expect(history.push("/a")).resolves.toBe(false);
@@ -111,14 +122,24 @@ describe("createBrowserHistory", () => {
       expect(window.location.pathname).toBe("/start");
       expect(window.history.state).toEqual({ __idx: 0, usr: { from: "app" } });
       expect(updates).toEqual([]);
-      expect(guard).toHaveBeenCalledWith(
+      expect(listener).toHaveBeenCalledWith(
         expect.objectContaining({ action: "push", delta: 1, location: expect.objectContaining({ pathname: "/a", idx: 1 }) }),
       );
     });
 
-    it("waits for an async guard and lets the push through", async () => {
+    it("lets a push through when a sync listener doesn't call preventDefault", async () => {
+      const listener = vi.fn<BeforeLeaveListener>(() => undefined);
+      history.beforeLeave(listener);
+      await expect(history.push("/a")).resolves.toBe(true);
+      expect(history.location()).toMatchObject({ pathname: "/a", idx: 1 });
+      expect(listener).toHaveBeenCalledOnce();
+    });
+
+    it("waits for an async listener that confirms", async () => {
       const answer = deferred<boolean>();
-      history.guardLeave(() => answer.promise);
+      history.beforeLeave(async (event) => {
+        if (!(await answer.promise)) event.preventDefault();
+      });
       const pushed = history.push("/a");
       expect(window.location.pathname).toBe("/start");
       answer.resolve(true);
@@ -126,15 +147,86 @@ describe("createBrowserHistory", () => {
       expect(history.location()).toMatchObject({ pathname: "/a", idx: 1 });
     });
 
-    it("blocks on an async false", async () => {
-      history.guardLeave(async () => false);
-      await expect(history.push("/a")).resolves.toBe(false);
+    it("blocks when an async listener cancels", async () => {
+      const answer = deferred<boolean>();
+      history.beforeLeave(async (event) => {
+        if (!(await answer.promise)) event.preventDefault();
+      });
+      const pushed = history.push("/a");
+      answer.resolve(false);
+      await expect(pushed).resolves.toBe(false);
       expect(history.location().pathname).toBe("/start");
+    });
+
+    it("ignores preventDefault once the listener has settled", async () => {
+      let late: BeforeLeaveEvent | undefined;
+      history.beforeLeave((event) => {
+        late = event;
+        return undefined;
+      });
+      await expect(history.push("/a")).resolves.toBe(true);
+      late?.preventDefault();
+      await expect(history.push("/b")).resolves.toBe(true);
+      expect(history.location().pathname).toBe("/b");
+    });
+
+    it("runs listeners in order and stops at the first that blocks", async () => {
+      const calls: string[] = [];
+      history.beforeLeave(() => void calls.push("first"));
+      const second = history.beforeLeave((event) => {
+        calls.push("second");
+        event.preventDefault();
+      });
+      history.beforeLeave(() => void calls.push("third"));
+
+      await expect(history.push("/a")).resolves.toBe(false);
+      expect(calls).toEqual(["first", "second"]);
+
+      second();
+      calls.length = 0;
+      await expect(history.push("/a")).resolves.toBe(true);
+      expect(calls).toEqual(["first", "third"]);
+    });
+
+    it("skips a listener removed while an earlier one waits", async () => {
+      const answer = deferred<boolean>();
+      history.beforeLeave(async () => {
+        await answer.promise;
+        return undefined;
+      });
+      const stale = vi.fn<BeforeLeaveListener>(block);
+      const remove = history.beforeLeave(stale);
+
+      const pushed = history.push("/a");
+      remove();
+      answer.resolve(true);
+      await expect(pushed).resolves.toBe(true);
+      expect(stale).not.toHaveBeenCalled();
+    });
+
+    it("blocks and rejects the push when a listener throws or rejects, then recovers", async () => {
+      const remove = history.beforeLeave(() => {
+        throw new Error("sync boom");
+      });
+      await expect(history.push("/a")).rejects.toThrow("sync boom");
+      remove();
+
+      const removeAsync = history.beforeLeave(() => Promise.reject(new Error("async boom")));
+      await expect(history.replace("/b")).rejects.toThrow("async boom");
+      expect(history.location()).toMatchObject({ pathname: "/start", idx: 0 });
+      expect(updates).toEqual([]);
+      removeAsync();
+
+      await expect(history.push("/c")).resolves.toBe(true);
+      expect(history.location()).toMatchObject({ pathname: "/c", idx: 1 });
     });
 
     it("drops a push that a newer navigation overtook", async () => {
       const first = deferred<boolean>();
-      const remove = history.guardLeave(() => first.promise);
+      const remove = history.beforeLeave(async () => {
+        await first.promise;
+        return undefined;
+      });
       const slow = history.push("/slow");
       remove();
       await history.push("/fast");
@@ -144,7 +236,7 @@ describe("createBrowserHistory", () => {
     });
 
     it("stops guarding once removed", async () => {
-      const remove = history.guardLeave(() => false);
+      const remove = history.beforeLeave(block);
       remove();
       await expect(history.push("/a")).resolves.toBe(true);
     });
@@ -153,14 +245,14 @@ describe("createBrowserHistory", () => {
       await history.push("/a");
       await history.push("/b");
       updates = [];
-      const guard = vi.fn<LeaveGuard>(() => false);
-      const remove = history.guardLeave(guard);
+      const listener = vi.fn<BeforeLeaveListener>(block);
+      const remove = history.beforeLeave(listener);
       const go = vi.spyOn(window.history, "go");
 
       const back = nextPop();
       history.go(-2);
       await back;
-      expect(guard).toHaveBeenCalledWith(expect.objectContaining({ action: "pop", delta: -2 }));
+      expect(listener).toHaveBeenCalledWith(expect.objectContaining({ action: "pop", delta: -2 }));
       await vi.waitFor(() => expect(go).toHaveBeenLastCalledWith(2));
       await vi.waitFor(() => expect(window.location.pathname).toBe("/b"));
       expect(window.history.state).toMatchObject({ __idx: 2 });
@@ -180,7 +272,7 @@ describe("createBrowserHistory", () => {
       const back = nextPop();
       window.history.back();
       await back;
-      history.guardLeave(() => false);
+      history.beforeLeave(block);
       const go = vi.spyOn(window.history, "go");
 
       const forward = nextPop();
@@ -191,10 +283,12 @@ describe("createBrowserHistory", () => {
       expect(history.location().idx).toBe(0);
     });
 
-    it("commits a pop once an async guard agrees", async () => {
+    it("commits a pop once an async listener confirms", async () => {
       await history.push("/a");
       const answer = deferred<boolean>();
-      history.guardLeave(() => answer.promise);
+      history.beforeLeave(async (event) => {
+        if (!(await answer.promise)) event.preventDefault();
+      });
       updates = [];
 
       const back = nextPop();
@@ -206,14 +300,64 @@ describe("createBrowserHistory", () => {
       expect(updates).toMatchObject([{ action: "pop", delta: -1 }]);
     });
 
-    it("rolls back after an async guard refuses", async () => {
+    it("rolls back after an async listener cancels", async () => {
       await history.push("/a");
-      history.guardLeave(async () => false);
+      history.beforeLeave(async (event) => {
+        await Promise.resolve();
+        event.preventDefault();
+      });
       const back = nextPop();
       window.history.back();
       await back;
       await vi.waitFor(() => expect(window.location.pathname).toBe("/a"));
       expect(history.location().idx).toBe(1);
+    });
+  });
+
+  describe("guardLeave (deprecated)", () => {
+    it("blocks on false, sync or async", async () => {
+      const guard = vi.fn<LeaveGuard>(() => false);
+      const remove = history.guardLeave(guard);
+      await expect(history.push("/a")).resolves.toBe(false);
+      expect(guard).toHaveBeenCalledWith(expect.objectContaining({ action: "push", delta: 1 }));
+      remove();
+
+      history.guardLeave(async () => false);
+      await expect(history.replace("/b")).resolves.toBe(false);
+      expect(history.location().pathname).toBe("/start");
+    });
+
+    it("allows on true, sync or async", async () => {
+      history.guardLeave(() => true);
+      const answer = deferred<boolean>();
+      history.guardLeave(() => answer.promise);
+      const pushed = history.push("/a");
+      answer.resolve(true);
+      await expect(pushed).resolves.toBe(true);
+      expect(history.location().pathname).toBe("/a");
+    });
+
+    it("rolls back a Back it refuses", async () => {
+      await history.push("/a");
+      history.guardLeave(() => false);
+      const back = nextPop();
+      window.history.back();
+      await back;
+      await vi.waitFor(() => expect(window.location.pathname).toBe("/a"));
+      expect(history.location().idx).toBe(1);
+    });
+
+    it("runs alongside beforeLeave listeners, in the order they were added", async () => {
+      const calls: string[] = [];
+      history.beforeLeave(() => void calls.push("listener"));
+      const remove = history.guardLeave(() => {
+        calls.push("guard");
+        return false;
+      });
+      await expect(history.push("/a")).resolves.toBe(false);
+      expect(calls).toEqual(["listener", "guard"]);
+      remove();
+      expect(beforeUnloadBlocked()).toBe(true);
     });
   });
 
@@ -223,8 +367,8 @@ describe("createBrowserHistory", () => {
       const remove = vi.spyOn(window, "removeEventListener");
       expect(beforeUnloadBlocked()).toBe(false);
 
-      const first = history.guardLeave(() => true);
-      const second = history.guardLeave(() => true);
+      const first = history.beforeLeave(allow);
+      const second = history.beforeLeave(allow);
       expect(add.mock.calls.filter(([type]) => type === "beforeunload")).toHaveLength(1);
       expect(beforeUnloadBlocked()).toBe(true);
 
@@ -237,7 +381,7 @@ describe("createBrowserHistory", () => {
 
     it("asks only while a guard's when() returns true", () => {
       let dirty = false;
-      history.guardLeave(() => !dirty, { when: () => dirty });
+      history.beforeLeave(allow, { when: () => dirty });
       expect(beforeUnloadBlocked()).toBe(false);
       dirty = true;
       expect(beforeUnloadBlocked()).toBe(true);
@@ -246,22 +390,22 @@ describe("createBrowserHistory", () => {
     });
 
     it("asks while any guard lacks a when", () => {
-      history.guardLeave(() => true, { when: () => false });
-      const plain = history.guardLeave(() => true);
+      history.beforeLeave(allow, { when: () => false });
+      const plain = history.beforeLeave(allow);
       expect(beforeUnloadBlocked()).toBe(true);
       plain();
       expect(beforeUnloadBlocked()).toBe(false);
     });
 
     it("still runs a guard whose when() is false on in-app navigation", async () => {
-      const guard = vi.fn<LeaveGuard>(() => false);
-      history.guardLeave(guard, { when: () => false });
+      const listener = vi.fn<BeforeLeaveListener>((event) => event.preventDefault());
+      history.beforeLeave(listener, { when: () => false });
       expect(await history.push("/next")).toBe(false);
-      expect(guard).toHaveBeenCalledOnce();
+      expect(listener).toHaveBeenCalledOnce();
     });
 
     it("is detached on dispose", () => {
-      history.guardLeave(() => true);
+      history.beforeLeave(allow);
       history.dispose();
       expect(beforeUnloadBlocked()).toBe(false);
     });
@@ -269,7 +413,7 @@ describe("createBrowserHistory", () => {
     it("can be turned off", () => {
       history.dispose();
       history = createBrowserHistory({ beforeUnload: false });
-      history.guardLeave(() => false);
+      history.beforeLeave((event) => event.preventDefault());
       expect(beforeUnloadBlocked()).toBe(false);
     });
   });
@@ -316,8 +460,8 @@ describe("createMemoryHistory", () => {
 
   it("guards push, replace and go", async () => {
     const history = createMemoryHistory(["/", "/a"]);
-    const guard = vi.fn<LeaveGuard>((update) => update.action === "replace");
-    const remove = history.guardLeave(guard);
+    const guard = vi.fn<BeforeLeaveListener>((event) => (event.action === "replace" ? undefined : event.preventDefault()));
+    const remove = history.beforeLeave(guard);
 
     await expect(history.push("/b")).resolves.toBe(false);
     await expect(history.replace("/c")).resolves.toBe(true);
@@ -334,18 +478,42 @@ describe("createMemoryHistory", () => {
   it("waits for an async guard on go", async () => {
     const history = createMemoryHistory(["/", "/a"]);
     const answer = deferred<boolean>();
-    history.guardLeave(() => answer.promise);
+    history.beforeLeave(async (event) => {
+      if (!(await answer.promise)) event.preventDefault();
+    });
     history.go(-1);
     expect(history.location().pathname).toBe("/a");
     answer.resolve(true);
     await vi.waitFor(() => expect(history.location().pathname).toBe("/"));
   });
 
+  it("keeps the entry when an async listener cancels go", async () => {
+    const history = createMemoryHistory(["/", "/a"]);
+    const answer = deferred<boolean>();
+    const settled = deferred<undefined>();
+    history.beforeLeave(async (event) => {
+      if (!(await answer.promise)) event.preventDefault();
+      settled.resolve(undefined);
+      return undefined;
+    });
+    history.go(-1);
+    answer.resolve(false);
+    await settled.promise;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(history.location().pathname).toBe("/a");
+  });
+
+  it("still runs a deprecated guardLeave guard", async () => {
+    const history = createMemoryHistory(["/"]);
+    history.guardLeave(() => false);
+    await expect(history.push("/a")).resolves.toBe(false);
+  });
+
   it("stops notifying after dispose", async () => {
     const history = createMemoryHistory();
     const listener = vi.fn<(update: HistoryUpdate) => void>();
     history.listen(listener);
-    history.guardLeave(() => false);
+    history.beforeLeave((event) => event.preventDefault());
     history.dispose();
     await expect(history.push("/a")).resolves.toBe(true);
     expect(listener).not.toHaveBeenCalled();

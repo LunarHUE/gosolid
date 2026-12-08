@@ -108,6 +108,7 @@ export function createPeekHistory(base: RouterHistory, index: number): RouterHis
         fn({ action: update.action, location: next, previous, delta: update.delta });
       });
     },
+    beforeLeave: (listener, options) => base.beforeLeave(listener, options),
     guardLeave: (guard, options) => base.guardLeave(guard, options),
     // base belongs to the page view.
     dispose: () => undefined,
@@ -143,6 +144,7 @@ export function createPageHistory(base: RouterHistory): RouterHistory {
         fn({ action: update.action, location: next, previous, delta: update.delta });
       });
     },
+    beforeLeave: (listener, options) => base.beforeLeave(listener, options),
     guardLeave: (guard, options) => base.guardLeave(guard, options),
     // base belongs to the entry.
     dispose: () => undefined,
