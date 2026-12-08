@@ -184,6 +184,20 @@ export default function MachinePage(props: PageProps) {
 
 `href()`, `<Link>` and `useNavigate()` check `search` against the target route's schema.
 
+To change the query of the page on screen, such as for pagination or a sort order, pass `.` as the route. The view keeps its pathname and params. `search` replaces the query, or as a function gets the current one and returns the next. Keys it sets to `undefined`, `null` or `""` drop out of the URL:
+
+```tsx
+import { Link, useNavigate } from "@lunarhue/gosolid/router";
+
+<Link to="." search={(prev) => ({ ...prev, page: Number(prev.page ?? 1) + 1 })}>Next</Link>;
+
+const navigate = useNavigate();
+void navigate(".", { search: (prev) => ({ ...prev, sort: "desc", cursor: undefined }), replace: true });
+void navigate(".", { search: (prev) => ({ ...prev, q }), view: "peek" });
+```
+
+`prev` holds the params the page's schema reads, parsed, and every other param of the URL as a string, so `{ ...prev }` keeps `utm_source` and the like. With `.` it is typed as `{ readonly [key: string]: unknown }`. A route id takes an updater too, and there `prev` and the result are typed with that route's search. Without `search`, `.` keeps the query, and the hash is only what `hash` says. A `<Link>` builds its href from the location its view shows, on the server and in the browser, and follows it. `navigate()` starts from the view's history entry, so two calls in a row both count.
+
 A filter that only one component cares about doesn't have to live in the route file. `useSearchParam` reads and writes one param of the view the component is in:
 
 ```tsx

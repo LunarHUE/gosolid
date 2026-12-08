@@ -53,8 +53,8 @@ Each pair is the wrong way, then the right way.
 - Right: `gosolid.NewMiddleware(func(ctx, r, rule R) (S, C, error))`. Loaders read the server value `S` with `mw.FromContext(ctx)`; only `C` reaches `props.context` and the generated types. Use `gosolid.NoClient` for `C` when the page needs nothing.
 
 **Search schemas are sync Standard Schema.**
-- Wrong: an async refinement, or parsing `location.search` by hand. (GS508)
-- Right: a sync Valibot, Zod or ArkType schema as `route.search`, read with `props.search()` or `useSearchParam`.
+- Wrong: an async refinement, or parsing `location.search` by hand, or building a query string with `URLSearchParams` to push. (GS508)
+- Right: a sync Valibot, Zod or ArkType schema as `route.search`, read with `props.search()` or `useSearchParam`, and changed with `navigate(".", { search: (prev) => ({ ...prev, page: 2 }) })` or `<Link to="." search={...}>`.
 
 **Generated files are outputs.**
 - Wrong: editing `.gosolid/**` (including `capabilities.gen.d.ts`) or `dist/routes.json`.
