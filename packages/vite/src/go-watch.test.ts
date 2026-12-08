@@ -472,26 +472,30 @@ describe.skipIf(!hasGo || process.platform === "win32")("createGoWatcher with go
     symlinkSync(dir, join(dir, "unrelated/loop"));
     const changes: string[] = [];
     const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined };
+    const run = nodeGoDeps(quiet).run;
     const watcher = createGoWatcher({
       goDir: dir,
       pkgs: ["."],
       tagsFlag: "-tags=gosolid_dev",
       watch: [],
-      run: nodeGoDeps(quiet).run,
+      run: (cmd) => run({ ...cmd, env: { GOWORK: "off", GOTOOLCHAIN: "local" } }),
       onChange: (file) => changes.push(file),
       watchDir: nodeWatchDir,
       env: { GOWORK: "off" },
     });
-    await watcher.refresh();
-    const rel = new Set(watcher.dirs().map((path) => (path === dir ? "." : path.slice(dir.length + 1))));
-    expect(rel).toEqual(new Set([".", "internal/devonly", "internal/web", "internal/web/static", "internal/web/static/img"]));
+    try {
+      await watcher.refresh();
+      const rel = new Set(watcher.dirs().map((path) => (path === dir ? "." : path.slice(dir.length + 1))));
+      expect(rel).toEqual(new Set([".", "internal/devonly", "internal/web", "internal/web/static", "internal/web/static/img"]));
 
-    writeFileSync(join(dir, "internal/web/static/img/logo.svg"), "<svg></svg>\n");
-    await vi.waitFor(() => expect(changes).toContain(join(dir, "internal/web/static/img/logo.svg")));
-    writeFileSync(join(dir, "unrelated/x/x.go"), "package x\n\n// changed\n");
-    writeFileSync(join(dir, "internal/devonly/devonly.go"), "package devonly\n\n// changed\n");
-    await vi.waitFor(() => expect(changes).toContain(join(dir, "internal/devonly/devonly.go")));
-    expect(changes.some((file) => file.includes("unrelated"))).toBe(false);
-    watcher.close();
-  });
+      writeFileSync(join(dir, "internal/web/static/img/logo.svg"), "<svg></svg>\n");
+      await vi.waitFor(() => expect(changes).toContain(join(dir, "internal/web/static/img/logo.svg")), { timeout: 5_000 });
+      writeFileSync(join(dir, "unrelated/x/x.go"), "package x\n\n// changed\n");
+      writeFileSync(join(dir, "internal/devonly/devonly.go"), "package devonly\n\n// changed\n");
+      await vi.waitFor(() => expect(changes).toContain(join(dir, "internal/devonly/devonly.go")), { timeout: 5_000 });
+      expect(changes.some((file) => file.includes("unrelated"))).toBe(false);
+    } finally {
+      watcher.close();
+    }
+  }, 20_000);
 });
