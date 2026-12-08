@@ -1,3 +1,5 @@
+//go:build cgo
+
 package clib
 
 // -w silences warnings in the vendored sources, which we don't patch.

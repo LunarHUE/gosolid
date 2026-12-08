@@ -1,3 +1,5 @@
+//go:build cgo
+
 // Package quickjs is the default [gosolid.Runtime]: it renders the Solid
 // server bundle (dist/ssr.js) inside pooled quickjs-ng engines.
 //

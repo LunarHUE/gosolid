@@ -1,3 +1,5 @@
+//go:build cgo
+
 package quickjs
 
 // Callbacks from bridge.c. This file's preamble may only declare, never

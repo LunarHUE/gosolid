@@ -169,11 +169,24 @@ export const resolved = resolveOptions(options);
 export default defineConfig({ plugins: [plugin] });
 `;
 
+// Shaped like a custom entry-client / entry-server referencing @lunarhue/gosolid-vite/client.
+const virtualTypesConsumer = `
+/// <reference types="@lunarhue/gosolid-vite/client" />
+import { hydrateApp } from "@lunarhue/gosolid/client";
+import { createServerEntry } from "@lunarhue/gosolid/server";
+import assets from "virtual:gosolid/assets";
+import { routes } from "virtual:gosolid/routes";
+
+export const server = createServerEntry({ routes, assets });
+export const client = () => hydrateApp({ routes });
+`;
+
 const consumers: readonly Consumer[] = [
   // valibot is the app's own dependency, not a peer: the router reads search
   // schemas through Standard Schema, so its declarations must not need it.
   { name: "router", source: routerConsumer, installs: ["router"], deps: ["valibot"] },
   { name: "vite", source: viteConsumer, installs: ["vite"] },
+  { name: "vite-client-types", source: virtualTypesConsumer, installs: ["router", "vite"] },
 ];
 
 const packageName: Readonly<Record<Package, string>> = { router: "@lunarhue/gosolid", vite: "@lunarhue/gosolid-vite" };

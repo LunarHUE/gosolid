@@ -137,7 +137,7 @@ export function generateRouteTypes(scanned: ScannedRoutes, options: TypegenOptio
   for (const [dir, { layouts, layout, page, clientPage, notFound, error }] of folders) {
     const path = inGenerated(dir === "" ? `types/${typesFileName}` : `types/${dir}/${typesFileName}`);
     const lines = [header];
-    if (layout !== undefined) lines.push(`import type { JSX } from "solid-js";\n`);
+    if (layout !== undefined) lines.push(`import type { JSX } from "@solidjs/web";\n`);
     const gosolid = [...(page !== undefined || notFound !== undefined || layout !== undefined ? ["InferData"] : []), ...(page !== undefined || notFound !== undefined ? ["InferSearch"] : [])];
     if (gosolid.length > 0) lines.push(`import type { ${gosolid.join(", ")} } from "@lunarhue/gosolid";\n`);
     lines.push(`import type { InferContext } from ${JSON.stringify(specifier(path, contextPath))};\n`);
