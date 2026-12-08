@@ -1,5 +1,13 @@
 # @lunarhue/gosolid
 
+## 0.1.4
+
+### Patch Changes
+
+- [#142](https://github.com/LunarHUE/gosolid/pull/142) [`cd10319`](https://github.com/LunarHUE/gosolid/commit/cd103196b36737f1851ca671b47c3271477aa986) Thanks [@tristendillon](https://github.com/tristendillon)! - A route can opt out of the `titleTemplate` above it with `titleTemplate: null`, so `{ title: "Sign in", titleTemplate: null }` renders "Sign in", and the routes inside it are opted out too. A function template now gets `undefined` when no route inside it sets a title, so ``(title) => (title === undefined ? "Acme" : `${title} · Acme`)`` gives untitled pages a default. Its type is now `(title?: string) => string`, so a template typed `(title: string) => string` has to handle the missing title. `<RouterProvider>`, `createServerEntry` and `hydrateApp` take a `head` option for the app's own head, which the routes' heads merge into as a nested layout's would. The server's `<title>` and the client's `document.title` come from the same merge.
+
+- [#143](https://github.com/LunarHUE/gosolid/pull/143) [`4bc1846`](https://github.com/LunarHUE/gosolid/commit/4bc18467df67823a850c04a935dafb0ef0a71ee3) Thanks [@tristendillon](https://github.com/tristendillon)! - Layouts can read the matched page's `route.meta`. `useRouteMeta()` returns the meta of the route's layouts and page merged the way routes.json merges it, typed from `AppMeta` and your middleware rules, so an `(auth)` layout can title its card from `meta().frame?.title` on each page. `useRouteMatches()` lists the layouts and page outermost first, each with its own meta, and `ViewHandle` gains `matches` and `meta`. Both work in server renders and hydration and update on navigation. `virtual:gosolid/routes` now names each layout by its file in `layoutIds`, and leaves a `page.client.tsx` page's meta out in the browser too.
+
 ## 0.1.3
 
 No changes in this release.
