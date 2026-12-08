@@ -48,6 +48,7 @@ import { hydrateApp } from "@lunarhue/gosolid/client";
 import { createDataClient, DataStreamError, withChunkSkewFallback } from "@lunarhue/gosolid/data";
 import {
   createMemoryHistory,
+  createQueryViewHistory,
   createSharedDataCache,
   isLinkActive,
   Link,
@@ -68,6 +69,7 @@ import {
   preloadRoutes,
   type ClientRoute,
   type PreloadMode,
+  type QueryViewHistory,
   type HeadDescriptor,
   type RouteMatchEntry,
   type ViewStatusProps,
@@ -185,6 +187,14 @@ export const useGo = () => {
   const navigate = useNavigate();
   return () => navigate("/machines/[id]", { params: { id: "m2" }, replace: true });
 };
+export const drawer: QueryViewHistory = createQueryViewHistory(createMemoryHistory(["/?p=/machines/m1"]), "p");
+export const drawerPath: string | undefined = drawer.path();
+export const closeDrawer = (): Promise<boolean> => drawer.close({ replace: true });
+export const withDrawer = (): JSX.Element =>
+  RouterProvider({
+    routes,
+    children: [RouterView({ name: "secondary", history: drawer, skipLayout: true }), Link({ to: "/machines/[id]", params: { id: "m2" }, view: "secondary" })],
+  });
 `;
 
 // Shaped like an app's vite.config.ts, which installs vite beside the plugin.

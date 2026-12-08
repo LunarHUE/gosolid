@@ -51,6 +51,7 @@ import { formatQuery, parseQuery, resolvePath } from "./query.js";
 export {
   createBrowserHistory,
   createMemoryHistory,
+  createQueryViewHistory,
   type BeforeLeaveEvent,
   type BeforeLeaveListener,
   type BeforeLeaveOptions,
@@ -60,6 +61,7 @@ export {
   type HistoryUpdate,
   type HistoryWindow,
   type LeaveGuard,
+  type QueryViewHistory,
   type RouterHistory,
 } from "./history.js";
 export {
@@ -606,7 +608,8 @@ export interface RouterViewProps {
   readonly name?: string;
   /**
    * The history the view follows: the browser's, a memory history, or a
-   * peek's `?p=` adapter. Defaults to the provider's `history`.
+   * `createQueryViewHistory` over a query param. Defaults to the provider's
+   * `history`. While the history is closed, the view renders nothing.
    */
   readonly history?: RouterHistory | undefined;
   /** Leave the route's layouts out: all of them for true, or the outermost n for a number. */
@@ -632,8 +635,8 @@ export interface RouterViewProps {
 
 interface ViewState {
   readonly location: HistoryLocation;
-  /** `stopped`: the middleware answered the path with `httpStatus`. */
-  readonly status: "loading" | "ready" | "not-found" | "stopped";
+  /** `stopped`: the middleware answered the path with `httpStatus`. `closed`: the history points nowhere. */
+  readonly status: "loading" | "ready" | "not-found" | "stopped" | "closed";
   readonly params: { readonly [name: string]: string };
   readonly layouts: readonly RouteModule[];
   /** The error module whose boundary wraps each level of `[...layouts, page]`. */
@@ -651,6 +654,15 @@ interface ViewState {
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 const NO_META: MetaInput = {};
+
+const bare = (location: HistoryLocation, status: "loading" | "not-found" | "closed"): ViewState => ({
+  location,
+  status,
+  params: {},
+  layouts: [],
+  matches: [],
+  meta: NO_META,
+});
 
 // The chain of `route`, outermost first, and its meta merged key by key, the
 // way the Vite plugin merges it into routes.json for Go.
@@ -866,7 +878,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     const found = router.match(location.pathname);
     // An app's own notFound component wins over the not-found route.
     const target = found?.route ?? (untrack(() => props.notFound) === undefined ? router.notFound : undefined);
-    if (target === undefined) return { state: { location, status: "not-found", params: {}, layouts: [], matches: [], meta: NO_META } };
+    if (target === undefined) return { state: bare(location, "not-found") };
     const layouts = target.layouts ?? [];
     const errors = target.errors ?? [];
     const loaded = [...layouts, ...errors, target.page].map((source) => router.load(source));
@@ -940,11 +952,11 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     if (previous.entry !== undefined && previous.entry !== next.entry) router.cache.release(previous.entry);
   }
 
-  const initial = resolve(history.location());
+  // A closed history, such as a query view's without its param, shows nothing and loads nothing.
+  const closed = (): boolean => history.closed?.() === true;
+  const initial = closed() ? undefined : resolve(history.location());
   current =
-    initial.state instanceof Promise
-      ? { location: history.location(), status: "loading", params: {}, layouts: [], matches: [], meta: NO_META }
-      : initial.state;
+    initial === undefined ? bare(history.location(), "closed") : initial.state instanceof Promise ? bare(history.location(), "loading") : initial.state;
   const [state, setState] = createSignal<ViewState>(current, { ownedWrite: true });
   const [pending, setPending] = createSignal<HistoryLocation | undefined>(undefined, { ownedWrite: true });
   stopHydrate = hydrateFrom(current);
@@ -955,6 +967,11 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   async function navigate(location: HistoryLocation, started?: ReturnType<typeof resolve>, quiet = false): Promise<void> {
     navId += 1;
     const id = navId;
+    if (closed()) {
+      setPending(undefined);
+      commit(bare(location, "closed"), setState);
+      return;
+    }
     if (!quiet) setPending(location);
     const next = started ?? resolve(location);
     let resolved: ViewState;
@@ -977,7 +994,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     commit(resolved, setState);
   }
 
-  if (initial.state instanceof Promise) void navigate(history.location(), initial);
+  if (initial?.state instanceof Promise) void navigate(history.location(), initial);
 
   // A path loaded from `/_data` carries its own context. One the server
   // rendered, or one still waiting on its middleware, uses the router's.
@@ -1062,10 +1079,11 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   };
 
   if (untrack(() => props.head) ?? !untrack(() => props.skipLayout)) {
-    // null while the first route loads, so the server's tags stay until it renders.
+    // null while the first route loads, so the server's tags stay until it
+    // renders, and while the history is closed, so the page's stay.
     const head = createMemo((): HeadDescriptor | undefined | null => {
       const now = state();
-      if (now.status === "loading") return null;
+      if (now.status === "loading" || now.status === "closed") return null;
       const heads = modules().map((module, i) => {
         const own = module.route?.head;
         // The args type is the route's own; the router builds them for any route.
@@ -1601,7 +1619,8 @@ export function Link<const Route extends NavigateTo>(props: LinkProps<Route>): J
   );
   const active = createMemo(() => {
     const view = props.view === undefined ? (nearest ?? router.view()) : router.view(props.view);
-    return view !== undefined && isLinkActive(target(), view.location(), props.activeOptions);
+    // A closed view shows no route, so no link to it is active.
+    return view !== undefined && isLinkActive(target(), view.location(), props.activeOptions) && view.history.closed?.() !== true;
   });
   const mode = (): PreloadMode => props.preload ?? router.preloadMode();
   let running = false;

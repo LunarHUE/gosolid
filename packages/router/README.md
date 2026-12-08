@@ -120,6 +120,59 @@ When middleware turns a navigation away with a status, such as 403, the view mov
 
 The cache keeps one `/_data` load per pathname. When the page moves to the path the peek shows, it renders from the peek's data without a request. An entry nobody shows stays fresh for `ttl` (10 seconds by default), which is what preloading fills. With `hot={import.meta.hot}`, a Go server restart in dev reloads the data on screen.
 
+### Views in a query param
+
+`createQueryViewHistory(parent, param)` keeps a view's entries in one query param of another history, so a drawer can sit beside the page at `/machines?p=/machines/m1`. Give it to a named `<RouterView>` and keep that view mounted:
+
+```tsx
+import { createQueryViewHistory, Link, RouterView, useRouter } from "@lunarhue/gosolid/router";
+import { createSignal, onCleanup } from "solid-js";
+
+function App() {
+  const drawer = createQueryViewHistory(useRouter().history!, "p");
+  const [open, setOpen] = createSignal(!drawer.closed(), { ownedWrite: true });
+  onCleanup(drawer.listen(() => setOpen(!drawer.closed())));
+  onCleanup(() => drawer.dispose());
+
+  return (
+    <>
+      <RouterView />
+      <aside hidden={!open()}>
+        <button onClick={() => void drawer.close()}>Close</button>
+        <RouterView name="drawer" history={drawer} skipLayout />
+      </aside>
+    </>
+  );
+}
+
+// Anywhere in the page:
+<Link to="/machines/[id]" params={{ id: "m1" }} view="drawer">m1</Link>;
+```
+
+`push` and `replace` set the param on the parent and leave its other params and its hash alone. Slashes stay readable, and a path's own query and hash are encoded into the value: `?p=/machines/m1%3Ftab%3Dlogs`. Every move is a move of the parent, so Back and Forward open, move and close the drawer. `close()` takes the param off and `path()` reads it.
+
+The view is closed while the param is missing or holds anything but a same-origin path. The check is the one Go's `ValidatePath` makes: no `//` start, backslash, control character or `..` segment, encoded or not. A closed view renders nothing and loads nothing. It stays registered, so `<Link view="drawer">`, `navigate(route, { view: "drawer" })` and `useBeforeLeave(listener, { view: "drawer" })` reach it. A link to a closed view is never active.
+
+Leave listeners on the drawer run when it moves or closes, and not when the page moves with the param kept. On a close, `event.location` is `event.previous`. The page's own view still hears every change of the param, as a navigation on the same route. A scroll manager on the parent scrolls to the top when the drawer opens unless its `shouldScroll` says no, such as `(update) => update.location.pathname !== update.previous.pathname`.
+
+A `<Link view="drawer">` renders the drawer's path as its `href`, so a middle click opens the route as a full page. `drawer.href(path)` gives the URL that opens the drawer instead.
+
+On the server, the generated entry's memory history carries the request's query, so the drawer renders at its path. For Go to load the drawer's data in the same request, add it as a view:
+
+```go
+app.ResolveViews(func(r *http.Request) []gosolid.ViewRequest {
+	views := []gosolid.ViewRequest{{Name: gosolid.DefaultView, Path: r.URL.EscapedPath()}}
+	u, err := url.Parse(r.URL.Query().Get("p"))
+	if err != nil || u.Scheme != "" || u.Host != "" {
+		return views
+	}
+	if path, err := gosolid.ValidatePath(u.EscapedPath()); err == nil {
+		views = append(views, gosolid.ViewRequest{Name: "drawer", Path: path})
+	}
+	return views
+})
+```
+
 ### Preloading
 
 Every `<Link>` preloads its route's chunks and data once the pointer rests on it, or it holds focus, for 50 ms. Leaving or blurring before then cancels it, so sweeping across a navbar sends no requests. `preload` picks another mode per link, and `defaultPreload` and `defaultPreloadDelay` on `<RouterProvider>` change the defaults:
