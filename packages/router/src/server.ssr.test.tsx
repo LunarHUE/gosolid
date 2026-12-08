@@ -1,7 +1,7 @@
 import type { JSX } from "@solidjs/web";
 import { describe, expect, it } from "vitest";
 import { createMemoryHistory, RouterView, Head as RouterHead, Scripts as RouterScripts, type ClientRoute, type RouteModule } from "./router.js";
-import { createServerEntry, Head, Scripts, type ClientAssets, type DocumentProps, type RenderRequest, type ServerHost } from "./server.js";
+import { createServerEntry, Head, type ClientAssets, type DocumentProps, type RenderRequest, type ServerHost } from "./server.js";
 import { cap, param, query, type JsonValue } from "./index.js";
 import type { Machine } from "./fixtures/app.js";
 

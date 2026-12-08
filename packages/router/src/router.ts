@@ -80,7 +80,7 @@ export {
   type SharedDataCache,
   type SharedDataCacheOptions,
 } from "./cache.js";
-export { Head, Scripts } from "./document.js";
+export { Head, Scripts, type DocumentProps } from "./document.js";
 export { MANAGED_ATTR } from "./head.js";
 export type { HeadDescriptor, HeadLink, HeadMeta } from "./index.js";
 export { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type MatchableRoute } from "./match.js";
