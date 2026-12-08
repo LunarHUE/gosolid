@@ -307,7 +307,7 @@ gosolid({
 Once Vite is listening, the plugin:
 - runs `gosolid gen` (from `PATH`, or via `go run github.com/lunarhue/gosolid/go/cmd/gosolid gen`) into `.gosolid/capabilities.gen.d.ts`;
 - builds the Go package with `-tags=gosolid_dev,<go.tags>` to `<dir>/.gosolid/tmp/server` and starts it with `GOSOLID_DEV=http://127.0.0.1:<port>` and `GOSOLID_LOG_FORMAT=json`;
-- watches `**/*.go` under `dir` (excluding `*_test.go`, `.git`, `node_modules`, `.gosolid`, `dist`) plus `go.watch`, re-running codegen and cleanly restarting the Go process on changes (keeping the old server alive if a build fails);
+- watches the `.go` files (excluding `*_test.go`) of the local packages `go list -deps` reports for `pkg` and `gen.pkg`, each package folder non-recursively, plus their `//go:embed` files, `go.mod`, `go.sum`, `go.work` and `go.watch` (skipping `.gitignore`d folders and never following symlinks), refreshing that list after every rebuild, re-running codegen and cleanly restarting the Go process on changes (keeping the old server alive if a build fails);
 - stops the Go server when Vite exits or receives `SIGINT`/`SIGTERM`;
 - proxies all non-Vite paths to `addr` (or `external`).
 

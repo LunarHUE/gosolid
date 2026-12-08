@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ViteDevServer } from "vite";
 import { codegenWatch, createCodegenRunner, type CodegenRunner } from "./dev.js";
+import { createGoWatcher, type GoWatcher } from "./go-watch.js";
 import { formatBlock, formatDone, formatEvent, formatGoLine, formatMs, resolveLogOptions, type GoStream, type LogMark, type ResolvedLogOptions } from "./logger.js";
 
 /** How the dev server builds, runs and restarts the Go server. */
@@ -29,9 +30,13 @@ export interface GoGoSolidOptions {
    */
   readonly tags?: readonly string[] | string;
   /**
-   * More files whose changes rebuild the server, as globs or folders
-   * relative to `dir`, such as `templates/**\/*.tmpl`. Every `.go` file under
-   * `dir` other than tests is always watched.
+   * More files whose changes rebuild the server, as globs, folders or files
+   * relative to `dir`, such as `templates/**\/*.tmpl`, for files the server
+   * reads at runtime. The `.go` files of every local package `pkg` (and
+   * `gen.pkg`) build from, as `go list -deps` reports them, their
+   * `//go:embed` files, `go.mod`, `go.sum` and `go.work` are always watched.
+   * Folders `.gitignore` in `dir` ignores are skipped, and symlinks are never
+   * followed.
    */
   readonly watch?: readonly string[];
   /**
@@ -183,6 +188,24 @@ const pkgTarget = (pkg: string): string => {
   return slashed === "." || isAbsolute(pkg) || slashed.startsWith("./") || slashed.startsWith("../") ? pkg : `./${slashed}`;
 };
 
+/** The built-in `gosolid gen`'s settings: `{}` for `true`, the object itself, or undefined for a custom command or none. */
+const builtinGen = (go: Pick<ResolvedGoOptions, "gen">): GoGenOptions | undefined => (typeof go.gen === "object" ? go.gen : go.gen === true ? {} : undefined);
+
+/** The file the built-in `gosolid gen` writes: the `gen` object's `out` against the root, or `fallback`. */
+export function resolveGenOut(root: string, go: Pick<ResolvedGoOptions, "gen">, fallback: string): string {
+  const out = builtinGen(go)?.out;
+  return out === undefined ? fallback : resolve(root, out);
+}
+
+/**
+ * The packages whose `go list -deps` graph the dev server watches, as `go
+ * list` targets: `pkg`, and `gen.pkg` when codegen analyzes another package.
+ */
+export function watchedPackages(go: Pick<ResolvedGoOptions, "pkg" | "gen">): string[] {
+  const genPkg = builtinGen(go)?.pkg;
+  return [...new Set([pkgTarget(go.pkg), ...(genPkg === undefined ? [] : [pkgTarget(genPkg)])])];
+}
+
 /** Settings for `createGoDev`. */
 export interface GoDevOptions {
   readonly root: string;
@@ -195,13 +218,15 @@ export interface GoDevOptions {
   readonly delay?: number;
   /** Whether lifecycle lines are colored. Defaults to no color. */
   readonly log?: Pick<ResolvedLogOptions, "color">;
+  /** Runs after every cycle, built or not, before `idle` resolves. `installGoDev` refreshes its watched folders here. */
+  readonly afterCycle?: () => Promise<void> | void;
 }
 
 /** What `createGoDev` returns. */
 export interface GoDev {
-  /** Whether a change to `file` (absolute) should rebuild. */
+  /** Whether a change to `file` (absolute) could rebuild: any `.go` file under `dir` or a `watch` glob. `installGoDev` narrows this to the package graph. */
   readonly matches: (file: string) => boolean;
-  /** The folders to watch. */
+  /** The folders `matches` covers, recursively. `installGoDev` doesn't watch these; it watches the package graph's folders one by one. */
   readonly dirs: readonly string[];
   /** Asks for codegen, a build and a restart once changes settle. `file` is the change that asked, for the log. */
   readonly trigger: (file?: string) => void;
@@ -222,9 +247,8 @@ export interface GoDev {
 export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
   const { go, root } = options;
   const watch = codegenWatch(go.dir, ["**/*.go", ...go.watch]);
-  // The built-in gosolid gen: true, or an object naming the package or file.
-  const builtin = typeof go.gen === "object" || go.gen === true ? (typeof go.gen === "object" ? go.gen : {}) : undefined;
-  const genOut = builtin?.out === undefined ? options.genOut : resolve(root, builtin.out);
+  const builtin = builtinGen(go);
+  const genOut = resolveGenOut(root, go, options.genOut);
   const matches = (file: string): boolean => {
     const rel = relative(go.dir, file);
     if (file === genOut || file.endsWith("_test.go")) return false;
@@ -340,7 +364,21 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
     runner.trigger();
   };
 
-  const runner: CodegenRunner = createCodegenRunner({ command: "go", cwd: go.dir, delay: options.delay ?? 100, run: cycle });
+  const run = async (): Promise<number> => {
+    try {
+      return await cycle();
+    } finally {
+      if (!closed) {
+        try {
+          await options.afterCycle?.();
+        } catch {
+          // Refreshing what's watched is best effort.
+        }
+      }
+    }
+  };
+
+  const runner: CodegenRunner = createCodegenRunner({ command: "go", cwd: go.dir, delay: options.delay ?? 100, run });
   return {
     matches,
     dirs: watch.dirs,
@@ -486,6 +524,7 @@ export function installGoDev(
     return;
   }
   let dev: GoDev | undefined;
+  let watcher: GoWatcher | undefined;
   const onSignal = (signal: NodeJS.Signals): void => {
     // The server is in its own process group, so the terminal's signal didn't reach it.
     dev?.kill("SIGTERM");
@@ -499,11 +538,25 @@ export function installGoDev(
     const address = http.address();
     if (address === null || typeof address === "string") return;
     const devUrl = devUrlFor(address);
-    dev = createGoDev({ root, go, devUrl, genOut: resolve(root, generatedDir, CAPABILITIES_FILE), log }, used);
-    server.watcher.add([...dev.dirs]);
+    const genOut = resolveGenOut(root, go, resolve(root, generatedDir, CAPABILITIES_FILE));
+    // Only the package graph's folders are watched, each on its own, rather
+    // than handing all of go.dir to Vite's recursive watcher.
+    const goWatcher = createGoWatcher({
+      goDir: go.dir,
+      pkgs: watchedPackages(go),
+      tagsFlag: devTagsFlag(go),
+      watch: go.watch,
+      genOut,
+      run: (cmd) => used.run(cmd),
+      onChange: (file) => dev?.trigger(file),
+    });
+    watcher = goWatcher;
+    dev = createGoDev({ root, go, devUrl, genOut, log, afterCycle: () => goWatcher.refresh() }, used);
+    void goWatcher.refresh();
+    // Vite still reports changes to Go files under its own root.
     const changed = (file: string): void => {
       const path = resolve(root, file);
-      if (dev?.matches(path) === true) dev.trigger(path);
+      if (goWatcher.matches(path)) dev?.trigger(path);
     };
     server.watcher.on("add", changed).on("change", changed).on("unlink", changed);
     process.on("SIGINT", onSignal).on("SIGTERM", onSignal).on("exit", onExit);
@@ -517,6 +570,7 @@ export function installGoDev(
   server.close = async () => {
     process.off("SIGINT", onSignal).off("SIGTERM", onSignal).off("exit", onExit);
     http.off("listening", begin);
+    watcher?.close();
     await Promise.all([dev?.close(), close()]);
   };
 }
