@@ -26,9 +26,9 @@ describe("routesModule", () => {
     expect(code).toContain(`const m0 = () => import("/app/src/routes/layout.tsx");`);
     expect(code.match(/import\("\/app\/src\/routes\/layout\.tsx"\)/g)).toHaveLength(1);
     expect(code).toContain(
-      `{ id: "/machines/[id]", path: "/machines/{id}", layouts: [m0, m3], errors: [m1], errorLevels: [1], page: m4 },`,
+      `{ id: "/machines/[id]", path: "/machines/{id}", layouts: [m0, m3], layoutIds: ["src/routes/layout.tsx", "src/routes/(authed)/layout.tsx"], errors: [m1], errorLevels: [1], page: m4 },`,
     );
-    expect(code).toContain(`{ id: "not-found", path: "/_not-found", layouts: [m0], errors: [m1], errorLevels: [1], page: m5 },`);
+    expect(code).toContain(`{ id: "not-found", path: "/_not-found", layouts: [m0], layoutIds: ["src/routes/layout.tsx"], errors: [m1], errorLevels: [1], page: m5 },`);
   });
 
   it("imports each module statically for the server bundle", () => {
@@ -45,7 +45,7 @@ describe("routesModule with page.client", () => {
     const code = routesModule(client, path, true);
     expect(code).toContain(`import { clientOnly as __clientOnly } from "@lunarhue/gosolid";`);
     expect(code).toContain(
-      `const m2 = () => import("/app/src/routes/term/page.client.tsx").then(async (m) => { const page = __clientOnly(() => Promise.resolve(m)); await page.preload(); return { ...m, default: page, data: undefined }; });`,
+      `const m2 = () => import("/app/src/routes/term/page.client.tsx").then(async (m) => { const page = __clientOnly(() => Promise.resolve(m)); await page.preload(); return { ...m, default: page, data: undefined, route: m.route && { ...m.route, meta: undefined } }; });`,
     );
     expect(code).toContain(`const m1 = () => import("/app/src/routes/page.tsx");`);
   });
@@ -54,7 +54,7 @@ describe("routesModule with page.client", () => {
     const code = routesModule(client, path, false);
     expect(code).not.toContain("page.client");
     expect(code).toContain(`const m2 = { default: __clientOnly() };`);
-    expect(code).toContain(`{ id: "/term", path: "/term", layouts: [m0], errors: [], errorLevels: [], page: m2 },`);
+    expect(code).toContain(`{ id: "/term", path: "/term", layouts: [m0], layoutIds: ["src/routes/layout.tsx"], errors: [], errorLevels: [], page: m2 },`);
   });
 
   it("imports nothing extra without one", () => {
