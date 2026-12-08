@@ -240,6 +240,34 @@ await hydrateApp({
 });
 ```
 
+### Page meta in layouts
+
+A layout can read the `route.meta` of the page it wraps. `useRouteMeta()` merges the meta of the route's layouts, outermost first, and puts the page's on top, key by key, the same merge routes.json gets for Go. So a layout can draw one frame for many pages, each declaring its own title:
+
+```tsx
+// src/routes/(auth)/login/page.tsx
+export const route = defineRoute({ meta: { frame: { title: "Sign in", width: "sm" } } });
+
+// src/routes/(auth)/layout.tsx
+import { useRouteMeta } from "@lunarhue/gosolid/router";
+
+export default function AuthLayout(props: LayoutProps) {
+  const meta = useRouteMeta();
+  return (
+    <section class={`card ${meta().frame?.width ?? "md"}`}>
+      <h1>{meta().frame?.title}</h1>
+      {props.children}
+    </section>
+  );
+}
+```
+
+Declare `frame` on `AppMeta` and `meta().frame` is typed. Go fails a request whose meta has a key no middleware owns, so call `app.AllowClientMeta("frame")` in Go too. The page's `frame` replaces the layout's whole, since the merge goes one key deep.
+
+`useRouteMatches()` lists the layouts and page one by one, outermost first, as `{ id, kind, meta }`. A page's id is its route id; a layout's is its file, such as `src/routes/(auth)/layout.tsx`. `useView()?.matches()` and `useView()?.meta()` read the same for one view.
+
+Both are reactive. They change when a navigation commits, so the old page's meta stays until the new route's chunks load. The server renders with the route's modules loaded and the browser hydrates with the same ones, so the frame never flashes empty. While a status shows in place of the page, the list ends at the shared layouts and the meta is theirs. A `page.client.tsx` page's meta stays out, as it does in routes.json.
+
 ## Head
 
 `route.head` sets a route's title, `<meta>` and `<link>` tags. It is the tags themselves, or a function of `{ params, search, data, context }` that returns them. A page's head reads the page's data and a layout's head the layout's own. A layout's `titleTemplate` wraps the titles of the pages inside it:
