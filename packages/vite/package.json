@@ -14,8 +14,12 @@
     "directory": "packages/vite"
   },
   "files": [
-    "dist"
+    "dist",
+    "client.d.ts"
   ],
+  "bin": {
+    "gosolid-vite": "./dist/cli.js"
+  },
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -24,7 +28,13 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./client": {
+      "types": "./client.d.ts"
+    },
     "./package.json": "./package.json"
+  },
+  "engines": {
+    "node": ">=20"
   },
   "peerDependencies": {
     "vite": "^8.0.0"

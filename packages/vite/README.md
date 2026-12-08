@@ -65,7 +65,7 @@ Two optional files beside the routes folder shape the generated entries:
 
 Adding or removing a route, `app.tsx` or `root.tsx` in dev reloads the browser with the new modules.
 
-To own an entry, write `src/entry-client.tsx` or `src/entry-server.tsx`; the plugin builds it instead and still serves the virtual modules:
+To own an entry, write `src/entry-client.tsx` or `src/entry-server.tsx`; the plugin builds it instead and still serves the virtual modules. Add `/// <reference types="@lunarhue/gosolid-vite/client" />` (or include `"@lunarhue/gosolid-vite/client"` in `tsconfig.json`'s `types`) so TypeScript types `virtual:gosolid/routes` and `virtual:gosolid/assets` without custom `.d.ts` shims:
 
 ```ts
 // src/entry-client.tsx
@@ -111,7 +111,14 @@ export default function MachinePage(props: PageProps) {
 }
 ```
 
-Besides `gosolid` and its option types, the package exports only `scanRoutes`, `buildRouteManifest`, `serializeRouteManifest`, `generateRouteTypes` and `writeRouteTypes`, with their types, for tools that need the route table without a Vite build:
+Besides `gosolid` and its option types, the package ships a `gosolid-vite` CLI for generating `.gosolid/` route types in CI or editor tasks without starting Vite:
+
+```sh
+bunx gosolid-vite types
+bunx gosolid-vite types --routes app/routes --out .gosolid
+```
+
+It also exports `scanRoutes`, `buildRouteManifest`, `serializeRouteManifest`, `generateRouteTypes` and `writeRouteTypes`, with their types, for tools that need the route table without a Vite build:
 
 ```ts
 import { buildRouteManifest, scanRoutes, serializeRouteManifest } from "@lunarhue/gosolid-vite";

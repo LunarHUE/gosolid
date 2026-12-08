@@ -29,9 +29,9 @@ declare module "@lunarhue/gosolid" {
   }
 }
 `,
-  // Stand in for solid-js and @solidjs/web, with what the generated types
-  // and clientOnly() in @lunarhue/gosolid use.
-  "solid-js.d.ts": `export declare namespace JSX { type Element = string | null }
+  // Stand in for solid-js and @solidjs/web, matching Solid 2.0 where JSX
+  // lives in @solidjs/web and is NOT exported from solid-js.
+  "solid-js.d.ts": `import type { JSX } from "@solidjs/web";
 export type Component<P = {}> = (props: P) => JSX.Element;
 export type ComponentProps<T> = T extends Component<infer P> ? P : never;
 export declare function createComponent<P>(component: Component<P>, props: P): JSX.Element;
@@ -42,10 +42,16 @@ export declare function omit<T, K extends keyof T>(props: T, ...keys: K[]): Omit
 export declare function onSettled(fn: () => void): void;
 export declare function untrack<T>(fn: () => T): T;
 `,
-  "solid-web.d.ts": `export type { JSX } from "solid-js";\nexport declare const isServer: boolean;\n`,
+  "solid-web.d.ts": `export declare namespace JSX { type Element = string | null }
+export declare const isServer: boolean;
+`,
   "src/routes/layout.ts": `
+import type { JSX } from "@solidjs/web";
 import type { LayoutProps } from "./$types";
-export default (props: LayoutProps) => props.children;
+export default (props: LayoutProps): JSX.Element => {
+  const child: JSX.Element = props.children;
+  return child;
+};
 `,
   "src/routes/(authed)/layout.ts": `
 import { cap, defineRoute, query } from "@lunarhue/gosolid";

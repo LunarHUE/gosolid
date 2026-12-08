@@ -1,3 +1,5 @@
+//go:build cgo
+
 package quickjs_test
 
 import (

@@ -1,3 +1,5 @@
+//go:build cgo
+
 // Package clib compiles the vendored quickjs-ng amalgamation with cgo. It
 // has no Go API beyond [Version]: package quickjs blank-imports it for the C
 // symbols and includes quickjs.h from this directory.
