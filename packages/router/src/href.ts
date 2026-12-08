@@ -35,9 +35,9 @@ export type HrefArgs<Route extends RouteId, Extra = {}> = {} extends RouteParams
 
 /** The parts of HrefOptions `buildHref` reads, without the route typing. */
 export interface UntypedHrefOptions {
-  readonly params?: { readonly [name: string]: unknown };
-  readonly search?: { readonly [name: string]: unknown };
-  readonly hash?: string;
+  readonly params?: { readonly [name: string]: unknown } | undefined;
+  readonly search?: { readonly [name: string]: unknown } | undefined;
+  readonly hash?: string | undefined;
 }
 
 function encodeParam(route: string, name: string, value: unknown, splat: boolean): string {
@@ -65,11 +65,20 @@ export function buildHref(route: string, options: UntypedHrefOptions = {}): stri
   const path = route.replace(/\[(\.\.\.)?([^\]]+)\]/g, (_, splat: string | undefined, name: string) =>
     encodeParam(route, name, params[name], splat !== undefined),
   );
+  return path + formatSearch(options.search) + formatHash(options.hash);
+}
+
+/** `search` as a query string with its `?`, or empty when it writes no pairs. */
+export function formatSearch(search: { readonly [name: string]: unknown } = {}): string {
   const query: QueryPair[] = [];
-  for (const [key, value] of Object.entries(options.search ?? {})) appendSearch(query, key, value);
-  const search = formatQuery(query);
-  const hash = options.hash === undefined || options.hash === "" ? "" : options.hash.startsWith("#") ? options.hash : `#${options.hash}`;
-  return path + (search === "" ? "" : `?${search}`) + hash;
+  for (const [key, value] of Object.entries(search)) appendSearch(query, key, value);
+  const text = formatQuery(query);
+  return text === "" ? "" : `?${text}`;
+}
+
+/** `hash` with its `#`, or empty. */
+export function formatHash(hash: string | undefined): string {
+  return hash === undefined || hash === "" ? "" : hash.startsWith("#") ? hash : `#${hash}`;
 }
 
 /**

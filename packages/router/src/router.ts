@@ -31,7 +31,17 @@ import { getClientCapability } from "./capabilities.js";
 import type { DataLoadResult } from "./data-client.js";
 import type { HistoryLocation, RouterHistory } from "./history.js";
 import { applyHead, headTags, mergeHeads } from "./head.js";
-import { appendSearch, buildHref, type HrefArgs, type HrefOptions, type RouteId, type UntypedHrefOptions } from "./href.js";
+import {
+  appendSearch,
+  buildHref,
+  formatHash,
+  formatSearch,
+  type HrefArgs,
+  type HrefOptions,
+  type RouteId,
+  type RouteParams,
+  type UntypedHrefOptions,
+} from "./href.js";
 import type { DataDescriptor, DataRead, HeadDescriptor, JsonValue, StandardSchemaV1 } from "./index.js";
 import { dataSearch, layoutData, layoutKey, resolveInput, routeData, type Descriptors, type LayoutData } from "./internal.js";
 import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute } from "./match.js";
@@ -504,6 +514,8 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
 interface InternalView extends ViewHandle {
   /** Resolves the view's location again, with data from a new load. */
   reload(): Promise<void>;
+  /** Parses a query string with the schema of the page on screen. Reactive. */
+  parseSearch(search: string): unknown;
 }
 
 interface InternalRouter extends Router {
@@ -883,6 +895,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     pending,
     context,
     status: () => state().httpStatus,
+    parseSearch: (search) => parseSearch(state().page?.route?.search, search),
     reload: async () => (current.status === "ready" ? navigate(history.location(), undefined, true) : undefined),
   };
   const unregister = router.register(view);
@@ -1091,8 +1104,82 @@ export interface NavigateOptions {
   readonly view?: string;
 }
 
-/** Moves a view to a route. Resolves to false if a guard blocked it. */
-export type Navigate = <const Route extends RouteId>(route: Route, ...args: HrefArgs<Route, NavigateOptions>) => Promise<boolean>;
+/** Where `navigate()` and `<Link>` go: a route id, or `.` for the path the view shows. */
+export type NavigateTo = RouteId | ".";
+
+/**
+ * The search a `search` updater gets: the query of the view's URL, with the
+ * params the page's schema reads parsed and the rest as strings, or string
+ * arrays for a repeated key.
+ */
+export type CurrentSearch = { readonly [key: string]: unknown };
+
+/**
+ * A `search` value, or a function of the view's current search that returns
+ * one: `(prev) => ({ ...prev, page: 2 })`. Keys the function sets to
+ * undefined, null or `""` are left out of the URL.
+ */
+export type SearchUpdate<Search> = Search | ((prev: Search & CurrentSearch) => Search);
+
+/**
+ * The URL parts of a navigation to `Route`: `HrefOptions`, where `search`
+ * may be an updater. For `.`, the view keeps its pathname, and its query too
+ * unless `search` is given. The hash is only what `hash` says.
+ */
+export type NavigateHrefOptions<Route extends NavigateTo> = Route extends RouteId
+  ? Omit<HrefOptions<Route>, "search"> & { readonly search?: SearchUpdate<NonNullable<HrefOptions<Route>["search"]>> }
+  : { readonly params?: never; readonly search?: SearchUpdate<CurrentSearch>; readonly hash?: string };
+
+/** The rest arguments after `to`: optional unless the route has params. */
+export type NavigateArgs<Route extends NavigateTo, Extra = {}> = Route extends RouteId
+  ? {} extends RouteParams<Route>
+    ? [options?: NavigateHrefOptions<Route> & Extra]
+    : [options: NavigateHrefOptions<Route> & Extra]
+  : [options?: NavigateHrefOptions<Route> & Extra];
+
+/**
+ * Moves a view to a route, or with `.` to new search params on the path it
+ * shows: `navigate(".", { search: (prev) => ({ ...prev, page: 2 }), replace: true })`.
+ * Resolves to false if a guard blocked it.
+ */
+export type Navigate = <const Route extends NavigateTo>(route: Route, ...args: NavigateArgs<Route, NavigateOptions>) => Promise<boolean>;
+
+/** NavigateHrefOptions without the route typing. */
+interface UntypedNavigateOptions extends Omit<UntypedHrefOptions, "search"> {
+  readonly search?: UntypedHrefOptions["search"] | ((prev: CurrentSearch) => UntypedHrefOptions["search"]);
+}
+
+/** Where `.` and a `search` updater start from. */
+interface Here {
+  readonly location: HistoryLocation;
+  readonly search: CurrentSearch;
+}
+
+// `location` of `view`, with its search as the page parses it laid over the
+// raw query, so params the schema leaves out stay.
+function here(view: ViewHandle, location: HistoryLocation): Here {
+  // Every view the router knows is a RouterView's InternalView.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  const parsed = (view as InternalView).parseSearch(location.search);
+  return { location, search: { ...searchObject(location.search), ...(typeof parsed === "object" && parsed !== null ? parsed : {}) } };
+}
+
+const dropEmpty = (search: UntypedHrefOptions["search"]): UntypedHrefOptions["search"] =>
+  Object.fromEntries(Object.entries(search ?? {}).filter(([, value]) => value !== undefined && value !== null && value !== ""));
+
+/**
+ * The href of a navigation to `to`. `at` is only called for `.` or a `search`
+ * updater. Reads only the keys it needs, since `options` may be a component's props.
+ */
+function targetHref(to: string, options: UntypedNavigateOptions | undefined, at: () => Here): string {
+  const search = options?.search;
+  const hash = options?.hash;
+  if (to !== "." && typeof search !== "function") return buildHref(to, { params: options?.params, search, hash });
+  const { location, search: prev } = at();
+  const next = typeof search === "function" ? dropEmpty(search(prev)) : search;
+  if (to !== ".") return buildHref(to, { params: options?.params, search: next, hash });
+  return location.pathname + (next === undefined ? location.search : formatSearch(next)) + formatHash(hash);
+}
 
 function targetView(router: Router, nearest: ViewHandle | null, name: string | undefined): ViewHandle {
   const view = name === undefined ? (nearest ?? router.view()) : router.view(name);
@@ -1104,15 +1191,20 @@ function go(view: ViewHandle, to: string, options: NavigateOptions | undefined):
   return options?.replace === true ? view.history.replace(to, options.state) : view.history.push(to, options?.state);
 }
 
-/** A typed `navigate(route, { params, search, hash, replace, view })` for the calling component. */
+/**
+ * A typed `navigate(route, { params, search, hash, replace, view })` for the
+ * calling component. `.` and a `search` updater start from the history entry
+ * the view is at, even one it is still loading.
+ */
 export function useNavigate(): Navigate {
   const router = useRouter();
   const nearest = useView();
   return (route, ...[options]) => {
-    // NavigateOptions & HrefOptions is UntypedHrefOptions with the route's own keys.
+    // NavigateHrefOptions & NavigateOptions is UntypedNavigateOptions with the route's own keys.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    const untyped = options as (UntypedHrefOptions & NavigateOptions) | undefined;
-    return go(targetView(router, nearest, untyped?.view), buildHref(route, untyped), untyped);
+    const untyped = options as (UntypedNavigateOptions & NavigateOptions) | undefined;
+    const view = targetView(router, nearest, untyped?.view);
+    return go(view, targetHref(route, untyped, () => here(view, view.history.location())), untyped);
   };
 }
 
@@ -1276,8 +1368,11 @@ export function isLinkActive(href: string, location: HistoryLocation, options: L
   return parseQuery(link.search).every((pair) => current.has(JSON.stringify(pair)));
 }
 
-/** Props of `<Link>`: the route, its URL parts, and any `<a>` attribute but `href`. */
-export type LinkProps<Route extends RouteId> = { readonly to: Route } & HrefOptions<Route> &
+/**
+ * Props of `<Link>`: the route, or `.` for the path its view shows, its URL
+ * parts, and any `<a>` attribute but `href`.
+ */
+export type LinkProps<Route extends NavigateTo> = { readonly to: Route } & NavigateHrefOptions<Route> &
   NavigateOptions & {
     /** When to load the route ahead of a click. Defaults to the provider's `defaultPreload`. See `PreloadMode`. */
     readonly preload?: PreloadMode;
@@ -1344,16 +1439,22 @@ function ownsClick(event: ClickLike): boolean {
  * An `<a>` to a route. An unmodified left click moves the nearest view (or
  * the one `view` names) through its history instead of loading the page.
  * While that view shows the link's route, the `<a>` gets `aria-current="page"`,
- * `data-active` and `activeClass`; see `LinkActiveOptions`.
+ * `data-active` and `activeClass`; see `LinkActiveOptions`. With `to="."` or
+ * a `search` updater, the href follows the location the view shows.
  */
-export function Link<const Route extends RouteId>(props: LinkProps<Route>): JSX.Element {
+export function Link<const Route extends NavigateTo>(props: LinkProps<Route>): JSX.Element {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const router = useRouter() as InternalRouter;
   const nearest = useView();
-  // LinkProps is UntypedHrefOptions & NavigateOptions with the route's own keys.
+  // LinkProps is UntypedNavigateOptions & NavigateOptions with the route's own keys.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  const untyped = props as unknown as UntypedHrefOptions & NavigateOptions & { readonly to: string };
-  const target = createMemo(() => buildHref(untyped.to, untyped));
+  const untyped = props as unknown as UntypedNavigateOptions & NavigateOptions & { readonly to: string };
+  const target = createMemo(() =>
+    targetHref(untyped.to, untyped, () => {
+      const view = targetView(router, nearest, props.view);
+      return here(view, view.location());
+    }),
+  );
   const active = createMemo(() => {
     const view = props.view === undefined ? (nearest ?? router.view()) : router.view(props.view);
     return view !== undefined && isLinkActive(target(), view.location(), props.activeOptions);

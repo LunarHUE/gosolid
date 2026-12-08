@@ -15,11 +15,14 @@ import {
   type HeadDescriptor,
   type HeadLink,
   type HeadMeta,
+  type CurrentSearch,
   type LinkProps,
   type Navigate,
+  type NavigateHrefOptions,
   type Preload,
   type PreloadMode,
   type RouteModule,
+  type SearchUpdate,
 } from "./router.js";
 
 describe("Link", () => {
@@ -56,6 +59,44 @@ describe("typed search", () => {
     expectTypeOf<{ to: "/"; search: { tab: "logs" } }>().toExtend<LinkProps<"/">>();
     expectTypeOf<{ to: "/machines/[id]"; params: { id: string }; search: { tab: "logs" } }>().toExtend<LinkProps<"/machines/[id]">>();
     expectTypeOf<{ to: "/machines/[id]"; params: { id: string }; search: { tab: "metrics" } }>().not.toExtend<LinkProps<"/machines/[id]">>();
+  });
+});
+
+describe("search updates", () => {
+  it("takes . with an untyped search or updater", () => {
+    const navigate = useNavigate();
+    void navigate(".");
+    void navigate(".", { hash: "top", view: "peek" });
+    void navigate(".", { search: { page: 2 } });
+    void navigate(".", {
+      search: (prev) => {
+        expectTypeOf(prev).toEqualTypeOf<CurrentSearch>();
+        return { ...prev, page: 2, tab: undefined };
+      },
+      replace: true,
+    });
+    // @ts-expect-error . keeps the view's params
+    void navigate(".", { params: { id: "m1" } });
+    expectTypeOf<{ to: "."; search: (prev: CurrentSearch) => CurrentSearch; replace: true }>().toExtend<LinkProps<".">>();
+    expectTypeOf<{ to: "."; params: { id: string } }>().not.toExtend<LinkProps<".">>();
+  });
+
+  it("types an explicit route's updater with its search", () => {
+    const navigate = useNavigate();
+    void navigate("/machines/[id]", {
+      params: { id: "m1" },
+      search: (prev) => {
+        expectTypeOf(prev.tab).toEqualTypeOf<"overview" | "logs" | undefined>();
+        return { ...prev, tab: "logs" };
+      },
+    });
+    // @ts-expect-error not a tab
+    void navigate("/machines/[id]", { params: { id: "m1" }, search: (prev) => ({ ...prev, tab: "metrics" }) });
+    // @ts-expect-error the route needs its params
+    void navigate("/machines/[id]", { search: (prev) => prev });
+    expectTypeOf<NonNullable<NavigateHrefOptions<"/machines/[id]">["search"]>>().toEqualTypeOf<
+      SearchUpdate<{ readonly tab?: "overview" | "logs" }>
+    >();
   });
 });
 
