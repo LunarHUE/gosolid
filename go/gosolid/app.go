@@ -382,10 +382,63 @@ func (a *App) BuildID() string { return a.buildID }
 // ResolveViews sets the function that splits a request into router views,
 // e.g. a background page plus a peek drawer read from ?p=. Without it every
 // request renders a single "page" view of the request path.
+//
+// fn can call [App.Match] to pick views from the route a path matches, its
+// meta and its parent page, for example to render a bare visit to an
+// overlay route over its parent:
+//
+//	app.ResolveViews(func(r *http.Request) []gosolid.ViewRequest {
+//		path := r.URL.EscapedPath()
+//		m, ok := app.Match(path)
+//		if !ok || m.Meta["overlay"] == nil || m.ParentPath == "" {
+//			return nil // the default single view
+//		}
+//		return []gosolid.ViewRequest{
+//			{Name: gosolid.DefaultView, Path: m.ParentPath},
+//			{Name: "overlay", Path: path},
+//		}
+//	})
+//
+// In dev mode the App refreshes the route manifest from the dev server
+// before it calls fn, so Match sees the routes the page will render with.
 func (a *App) ResolveViews(fn func(*http.Request) []ViewRequest) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.resolve = fn
+}
+
+// PathMatch is what [App.Match] returns: the route a path matched and the
+// path of the page above it.
+type PathMatch struct {
+	RouteMatch
+	// ParentPath is the nearest path above the matched one that another
+	// route matches, with the matched path's escaped param values kept:
+	// "/projects/abc" for "/projects/abc/edit" when "/projects/{id}" is a
+	// route. It is "" when no such path exists. See [Matcher.ParentPath].
+	ParentPath string
+}
+
+// Match matches rawPath against the App's routes. rawPath is an escaped
+// URL path without a query, such as r.URL.EscapedPath() or a view's Path.
+// The result holds the route (its ID and path pattern in Route), the
+// unescaped Params, the merged Meta of the route and its layouts, and
+// ParentPath. Every {"$search": name} in its Data binds to "".
+//
+// Match reports false when no route matches rawPath, when rawPath is unsafe
+// (see [ValidatePath]), and when the App has no routes. The not-found route
+// never matches. The result shares no memory with the App, so changing it
+// changes nothing else.
+//
+// Match uses the same routes as page requests: the build's routes.json, or
+// in dev mode the manifest last fetched from the dev server, which the App
+// refreshes before calling the [App.ResolveViews] function.
+func (a *App) Match(rawPath string) (PathMatch, bool) {
+	mx := a.matcher()
+	rm, ok, err := mx.Match(rawPath)
+	if err != nil || !ok {
+		return PathMatch{}, false
+	}
+	return PathMatch{RouteMatch: rm, ParentPath: mx.ParentPath(rawPath)}, true
 }
 
 // Views returns the views for r, unchecked. A view's Path is an escaped URL

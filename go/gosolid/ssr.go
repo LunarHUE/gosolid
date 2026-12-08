@@ -55,12 +55,14 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 		return
 	}
+	// Sync first, so a resolver that calls App.Match sees the dev
+	// server's current routes.
+	a.timedDevSync(r.Context(), t)
 	views, err := a.resolveRequestViews(r)
 	if err != nil {
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 		return
 	}
-	a.timedDevSync(r.Context(), t)
 
 	ctx, headers := withResponseHeaders(r.Context())
 	r = r.WithContext(ctx)

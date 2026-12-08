@@ -21,7 +21,9 @@ const NotFoundRouteID = "not-found"
 // fill. Test with errors.Is.
 var ErrMissingParam = errors.New("gosolid[GS816]: data input references a missing param")
 
-// RouteMatch is the result of matching one path.
+// RouteMatch is the result of matching one path. It shares no maps,
+// slices or bytes with the [Matcher] that returned it, so changing it
+// doesn't change later matches.
 type RouteMatch struct {
 	// Route is the matched entry.
 	Route RouteEntry
@@ -203,28 +205,90 @@ func (mx *Matcher) MatchQuery(rawPath string, query url.Values) (RouteMatch, boo
 	if mx == nil {
 		return RouteMatch{}, false, nil
 	}
-	u, err := url.Parse(clean)
+	idx, req, err := mx.find(clean)
 	if err != nil {
 		return RouteMatch{}, false, fmt.Errorf("%w: %q: %w", ErrBadPath, rawPath, err)
 	}
-	c := &capture{idx: -1}
-	req := (&http.Request{Method: http.MethodGet, URL: u, Header: http.Header{}, Host: "gosolid"}).
-		WithContext(context.WithValue(context.Background(), captureKey{}, c))
-	mx.mux.ServeHTTP(discardWriter{}, req)
-	if c.idx < 0 {
-		// No route, or ServeMux wanted to redirect to another path.
+	if idx < 0 {
 		return RouteMatch{}, false, nil
 	}
-	cr := &mx.routes[c.idx]
+	cr := &mx.routes[idx]
 	params := make(map[string]string, len(cr.entry.Params))
 	for _, name := range cr.entry.Params {
-		params[name] = c.req.PathValue(name)
+		params[name] = req.PathValue(name)
 	}
 	rm, err := cr.match(params, query)
 	if err != nil {
 		return RouteMatch{}, false, fmt.Errorf("route %q: %w", cr.entry.ID, err)
 	}
 	return rm, true, nil
+}
+
+// find returns the index of the route that clean, a path [ValidatePath]
+// returned, matches, and the request ServeMux filled with its path values.
+// The index is -1 when no route matches.
+func (mx *Matcher) find(clean string) (int, *http.Request, error) {
+	u, err := url.Parse(clean)
+	if err != nil {
+		return -1, nil, err
+	}
+	c := &capture{idx: -1}
+	req := (&http.Request{Method: http.MethodGet, URL: u, Header: http.Header{}, Host: "gosolid"}).
+		WithContext(context.WithValue(context.Background(), captureKey{}, c))
+	mx.mux.ServeHTTP(discardWriter{}, req)
+	// c.idx stays -1 on no route, or when ServeMux wanted to redirect to
+	// another path.
+	return c.idx, c.req, nil
+}
+
+// ParentPath returns the path of the nearest page above rawPath, an
+// escaped URL path as [Matcher.Match] takes it. It drops the last segment
+// of rawPath, then the one before, and returns the first of those
+// prefixes that a route other than rawPath's own matches, or "" when none
+// does. "/" is the last prefix tried, and the parent of "/" is "".
+//
+// The prefixes keep rawPath's escaped segments as they are, so the parent
+// of "/projects/a%20b/edit" is "/projects/a%20b" when "/projects/{id}"
+// is a route. A trailing slash on rawPath is ignored. A prefix that only
+// matches with a trailing slash, such as "/settings/" for a route at
+// "/settings/", comes back with it.
+//
+// A catch-all route is a page at every path it matches, but it is never
+// its own parent: for "/docs/a/b" matched by "/docs/{slug...}", the parent
+// skips "/docs/a" and, when the catch-all is optional, "/docs". rawPath
+// doesn't have to match a route itself. An unsafe rawPath, one that
+// [ValidatePath] rejects, gives "".
+//
+// A nil *Matcher returns "".
+func (mx *Matcher) ParentPath(rawPath string) string {
+	clean, err := ValidatePath(rawPath)
+	if err != nil || mx == nil {
+		return ""
+	}
+	self, _, err := mx.find(clean)
+	if err != nil {
+		return ""
+	}
+	return mx.parentOf(clean, self)
+}
+
+// parentOf walks up clean, a path ValidatePath returned, and returns the
+// first prefix a route other than routes[self] matches.
+func (mx *Matcher) parentOf(clean string, self int) string {
+	p := strings.TrimSuffix(clean, "/")
+	for p != "" {
+		p = p[:strings.LastIndexByte(p, '/')]
+		cands := []string{p, p + "/"}
+		if p == "" {
+			cands = []string{"/"}
+		}
+		for _, cand := range cands {
+			if idx, _, err := mx.find(cand); err == nil && idx >= 0 && idx != self {
+				return cand
+			}
+		}
+	}
+	return ""
 }
 
 // NotFound returns the route with ID [NotFoundRouteID], if the manifest has
@@ -248,9 +312,9 @@ func (mx *Matcher) NotFoundQuery(query url.Values) (RouteMatch, bool) {
 
 func (cr *compiledRoute) match(params map[string]string, query url.Values) (RouteMatch, error) {
 	rm := RouteMatch{
-		Route:     cr.entry,
+		Route:     cloneEntry(cr.entry),
 		Params:    params,
-		Meta:      maps.Clone(cr.meta),
+		Meta:      cloneMeta(cr.meta),
 		MetaOrder: slices.Clone(cr.metaOrder),
 		Data:      make([]ResolvedData, 0, len(cr.data)),
 	}
@@ -268,6 +332,36 @@ func (cr *compiledRoute) match(params map[string]string, query url.Values) (Rout
 		rm.Data = append(rm.Data, rd)
 	}
 	return rm, nil
+}
+
+// cloneEntry returns a copy of e that shares no maps, slices or
+// RawMessage bytes with it, so a caller that changes a match can't change
+// the matcher.
+func cloneEntry(e RouteEntry) RouteEntry {
+	e.Params = slices.Clone(e.Params)
+	e.Layouts = slices.Clone(e.Layouts)
+	e.Meta = cloneMeta(e.Meta)
+	if e.Data != nil {
+		data := make(map[string]DataDescriptor, len(e.Data))
+		for k, d := range e.Data {
+			d.Input = bytes.Clone(d.Input)
+			data[k] = d
+		}
+		e.Data = data
+	}
+	return e
+}
+
+// cloneMeta returns a copy of m with every value's bytes copied too.
+func cloneMeta(m map[string]json.RawMessage) map[string]json.RawMessage {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]json.RawMessage, len(m))
+	for k, v := range m {
+		out[k] = bytes.Clone(v)
+	}
+	return out
 }
 
 // bindRefs returns a copy of the input template v with every
