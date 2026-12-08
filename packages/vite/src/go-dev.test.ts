@@ -344,6 +344,29 @@ describe("createGoDev", () => {
     ].filter((file) => dev.matches(file));
     expect(matched).toEqual(["/app/main.go", "/app/internal/x.go", "/app/templates/a/page.tmpl"]);
   });
+
+  it("runs afterCycle after every cycle, built or not, before idle resolves", async () => {
+    const { deps, state } = fakeDeps();
+    const after = vi.fn<() => Promise<void>>(() => Promise.resolve());
+    const dev = createGoDev({ ...options(), afterCycle: after }, deps);
+    dev.trigger();
+    await dev.idle();
+    expect(after).toHaveBeenCalledTimes(1);
+    state.buildFails = true;
+    dev.trigger("/app/main.go");
+    await dev.idle();
+    expect(after).toHaveBeenCalledTimes(2);
+
+    // A failing hook doesn't break the next cycle.
+    after.mockImplementationOnce(() => Promise.reject(new Error("boom")));
+    state.buildFails = false;
+    dev.trigger();
+    await dev.idle();
+    dev.trigger();
+    await dev.idle();
+    expect(after).toHaveBeenCalledTimes(4);
+    await dev.close();
+  });
 });
 
 describe("installGoDev", () => {
@@ -375,6 +398,20 @@ describe("installGoDev", () => {
     await server.close();
     expect(started.every((proc) => proc.stopped)).toBe(true);
     expect(process.listeners("SIGTERM")).toEqual(listeners);
+  });
+
+  it("lists the package graph of pkg and gen.pkg with the dev tags instead of watching go.dir", async () => {
+    dir = mkdtempSync(join(tmpdir(), "gosolid-go-dev-"));
+    const { deps, log, started } = fakeDeps();
+    const server = await createServer({ root: dir, configFile: false, logLevel: "silent", server: { port: 0, host: "127.0.0.1", ws: false } });
+    const add = vi.spyOn(server.watcher, "add");
+    installGoDev(server, resolveGoOptions(dir, { pkg: "cmd/api", tags: ["sqlite"], gen: { pkg: "webui" } }, {}), deps);
+    await server.listen();
+    await vi.waitFor(() => expect(started).toHaveLength(1));
+    await vi.waitFor(() => expect(log.filter((line) => line.startsWith("run go list")).length).toBeGreaterThanOrEqual(2));
+    expect(log.find((line) => line.startsWith("run go list"))).toBe("run go list -deps -e -json=Dir,Standard,Module,EmbedFiles,EmbedPatterns -tags=gosolid_dev,sqlite ./cmd/api ./webui");
+    expect(add).not.toHaveBeenCalledWith(expect.arrayContaining([dir]));
+    await server.close();
   });
 
   it("does nothing in middleware mode", async () => {
