@@ -53,6 +53,13 @@ export interface ScannedRoute {
 /** What the scanner found, sorted by id so the output is the same on every machine. */
 export interface ScannedRoutes {
   readonly routes: readonly ScannedRoute[];
+  /**
+   * The root layout, `layout.tsx` at the top of the routes folder, relative
+   * to the app root. Every route's first layout when it exists. It renders
+   * once, above every view, and may export the `Document` the server
+   * renders around the app.
+   */
+  readonly layout?: string;
 }
 
 /**
@@ -63,7 +70,7 @@ export interface ScannedRoutes {
  */
 export function scopeRoutes(scanned: ScannedRoutes, ids: readonly string[] | undefined): ScannedRoutes {
   if (ids === undefined) return scanned;
-  return { routes: scanned.routes.filter((route) => route.id === NOT_FOUND_ROUTE_ID || ids.includes(route.id)) };
+  return { ...scanned, routes: scanned.routes.filter((route) => route.id === NOT_FOUND_ROUTE_ID || ids.includes(route.id)) };
 }
 
 /** Where the scanner looks. */
@@ -245,7 +252,8 @@ export function routesFromFiles(files: readonly string[], routesDir: string): Sc
   }
   routes.sort((a, b) => compareText(a.id, b.id) || compareText(a.module, b.module));
   checkConflicts(routes);
-  return { routes };
+  const layout = folders.get("")?.files.layout;
+  return layout === undefined ? { routes } : { routes, layout: modulePath(layout) };
 }
 
 /**

@@ -316,7 +316,7 @@ describe("scanRoutes", () => {
       "src/routes/(authed)/machines/[id]/page.tsx",
       "src/routes/not-found.tsx",
     ]);
-    expect(scanRoutes(join(dir, "src/routes"), { root: dir })).toEqual({ routes });
+    expect(scanRoutes(join(dir, "src/routes"), { root: dir })).toEqual({ routes, layout: "src/routes/layout.tsx" });
   });
 
   it("throws when the folder is missing", () => {

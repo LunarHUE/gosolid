@@ -348,14 +348,38 @@ describe("client/server boundaries", () => {
     await expect(build(dir)).rejects.toThrow("gosolid[GS102]: the browser build imports the server-only module src/db.server.ts from src/entry-client.ts.");
   });
 
-  it("fails when the browser build imports src/root.tsx", async () => {
+  it("fails when the browser build imports the server entry", async () => {
     const dir = app({
-      "src/root.tsx": `export default () => "root";\n`,
-      "src/entry-server.ts": render(`() => "ok"`),
-      "src/entry-client.ts": `import Root from "./root";\nconsole.log(Root);\n`,
+      "src/entry-server.ts": `export const secret = "SECRET";\n${render(`() => "ok"`)}`,
+      "src/entry-client.ts": `import { secret } from "./entry-server";\nconsole.log(secret);\n`,
     });
-    await expect(build(dir)).rejects.toThrow("gosolid[GS102]: the browser build imports the server-only module src/root.tsx from src/entry-client.ts.");
+    await expect(build(dir)).rejects.toThrow("gosolid[GS102]: the browser build imports the server-only module src/entry-server.ts from src/entry-client.ts.");
   });
+
+  it("drops the root layout's Document, and what only it imports, from the browser build", async () => {
+    const dir = app(
+      {
+        "src/db.server.ts": `export const secret = "SECRET";\n`,
+        "src/routes/layout.ts": [
+          `import { Head, type DocumentProps } from "@lunarhue/gosolid/server";`,
+          `import { secret } from "../db.server.ts";`,
+          `export function Document(props: DocumentProps) {`,
+          `  return [Head(), secret, props.children];`,
+          `}`,
+          `export default (props: { children: unknown }) => ["LAYOUT_MARKER", props.children];`,
+          "",
+        ].join("\n"),
+        "src/routes/page.ts": `export default () => "home";\n`,
+      },
+      true,
+    );
+    await build(dir, {}, source);
+    expect(readFileSync(join(dir, "dist/ssr.js"), "utf8")).toContain("SECRET");
+    const client = clientJs(dir);
+    expect(client).toContain("LAYOUT_MARKER");
+    expect(client).not.toContain("SECRET");
+    expect(client).not.toContain("createServerEntry");
+  }, 60_000);
 
   it("lets import type cross either way", async () => {
     const dir = app({

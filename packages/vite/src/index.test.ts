@@ -136,23 +136,46 @@ describe("gosolid buildStart", () => {
     expect(await base("build")).toBe("/");
   });
 
-  it("serves the generated route table and client entry in dev", async () => {
-    const dir = app("src/routes/page.tsx", "src/app.tsx");
-    const server = await createServer({ root: dir, configFile: false, logLevel: "silent", plugins: [gosolid()], server: { middlewareMode: true, ws: false } });
+  const devServer = async (dir: string, options: Parameters<typeof gosolid>[0], check: (load: (env: "client" | "ssr", id: string) => Promise<string>, at: string) => Promise<void>) => {
+    const server = await createServer({ root: dir, configFile: false, logLevel: "silent", plugins: [gosolid(options)], server: { middlewareMode: true, ws: false } });
     try {
-      const environment = server.environments.client;
-      const load = async (id: string): Promise<string> => {
-        const loaded = await environment.pluginContainer.load(`\0${id}`);
+      const load = async (env: "client" | "ssr", id: string): Promise<string> => {
+        const loaded = await server.environments[env].pluginContainer.load(`\0${id}`);
         return typeof loaded === "string" ? loaded : (loaded?.code ?? "");
       };
-      const at = server.config.root;
-      expect(await load("virtual:gosolid/routes")).toContain(`const m0 = () => import("${at}/src/routes/page.tsx");`);
-      const entry = await load("virtual:gosolid/entry-client.tsx");
-      expect(entry).toContain(`import App from "${at}/src/app.tsx";`);
-      expect(entry).toContain("hydrateApp({ routes, app: App, hot: import.meta.hot });");
+      await check(load, server.config.root);
     } finally {
       await server.close();
     }
+  };
+
+  it("serves the generated route table and entries in dev", async () => {
+    await devServer(app("src/routes/layout.tsx", "src/routes/page.tsx"), undefined, async (load, at) => {
+      expect(await load("client", "virtual:gosolid/routes")).toContain(`const m1 = () => import("${at}/src/routes/page.tsx");`);
+      expect(await load("client", "virtual:gosolid/entry-client.tsx")).toContain("hydrateApp({ routes, hot: import.meta.hot });");
+      const server = await load("ssr", "virtual:gosolid/entry-server.tsx");
+      expect(server).toContain(`import * as layout from "${at}/src/routes/layout.tsx";`);
+      expect(server).toContain("createServerEntry({ routes, assets, layout });");
+    });
+  });
+
+  it("fails when src/root.tsx or src/app.tsx is left over", async () => {
+    for (const legacy of ["src/root.tsx", "src/app.tsx"]) {
+      await devServer(app("src/routes/page.tsx", legacy), undefined, async (load) => {
+        await expect(load("client", "virtual:gosolid/entry-client.tsx")).rejects.toThrow(`gosolid[GS413]: ${legacy} is no longer read`);
+        await expect(load("ssr", "virtual:gosolid/entry-server.tsx")).rejects.toThrow("GS413");
+      });
+    }
+  });
+
+  it("fails on unsafeHydrateDocument without a root layout", async () => {
+    await devServer(app("src/routes/page.tsx"), { unsafeHydrateDocument: true }, async (load) => {
+      await expect(load("client", "virtual:gosolid/entry-client.tsx")).rejects.toThrow("gosolid[GS414]");
+    });
+    await devServer(app("src/routes/layout.tsx", "src/routes/page.tsx"), { unsafeHydrateDocument: true }, async (load) => {
+      expect(await load("client", "virtual:gosolid/entry-client.tsx")).toContain("unsafeHydrateDocument: true");
+      expect(await load("ssr", "virtual:gosolid/entry-server.tsx")).toContain("unsafeHydrateDocument: true");
+    });
   });
 
   it("reloads the browser when a route is added, and not for other files", async () => {

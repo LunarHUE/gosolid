@@ -2,8 +2,11 @@
 //
 // - `*.client.ts(x)` modules hold browser-only code, so the server bundle
 //   may not import them.
-// - `*.server.ts(x)` modules, `src/root.tsx` and the server entry only run
-//   in QuickJS, so the browser build may not import them.
+// - `*.server.ts(x)` modules and the server entry only run in QuickJS, so
+//   the browser build may not import them.
+// - The root layout's `Document` export only renders on the server, so the
+//   browser build drops it, along with the imports only it uses, such as
+//   `<Head />` from `@lunarhue/gosolid/server`.
 // - `clientOnly(() => import("./Widget"))` loses its loader in the server
 //   bundle, so the widget never enters ssr.js even though that bundle is one
 //   file with every dynamic import inlined.
@@ -126,13 +129,57 @@ export function stripClientOnlyLoaders(code: string, file: string): string | und
     if (isNode(first)) ranges.push([first.start, node.end - 1]);
   });
   if (ranges.length === 0) return undefined;
+  return blank(code, ranges);
+}
+
+// The blanked copy of `code`: each range turned to spaces, newlines kept, so
+// every other line and column stays where it was.
+function blank(code: string, ranges: readonly (readonly [number, number])[]): string {
   let out = "";
   let at = 0;
-  // oxlint-disable-next-line unicorn/no-array-sort -- ranges is this function's own
-  for (const [start, end] of ranges.sort((a, b) => a[0] - b[0])) {
+  for (const [start, end] of [...ranges].sort((a, b) => a[0] - b[0])) {
     if (start < at) continue;
     out += code.slice(at, start) + code.slice(start, end).replace(/[^\n\r]/g, " ");
     at = end;
   }
   return out + code.slice(at);
+}
+
+const mentions = (code: string, local: string): boolean => new RegExp(`(?<![\\w$])${local.replaceAll("$", "\\$")}(?![\\w$])`).test(code);
+
+/**
+ * The root layout `code` without its `Document` export, written as
+ * `export function Document` or `export const Document`, or undefined when
+ * it has none. Import declarations whose every binding only `Document`
+ * mentioned go too, so the browser build never loads
+ * `@lunarhue/gosolid/server` for it. What goes becomes spaces, newlines
+ * kept, so the module needs no new source map. `file` picks the parser's
+ * language by its extension.
+ */
+export function stripDocument(code: string, file: string): string | undefined {
+  if (!code.includes("Document")) return undefined;
+  const { program } = parseSync(file.split("?")[0] ?? file, code);
+  const documents: (readonly [number, number])[] = [];
+  const imports: { readonly range: readonly [number, number]; readonly locals: readonly string[] }[] = [];
+  for (const statement of program.body) {
+    if (statement.type === "ImportDeclaration") {
+      const locals = statement.specifiers.map((specifier) => specifier.local.name);
+      if (locals.length > 0) imports.push({ range: [statement.start, statement.end], locals });
+      continue;
+    }
+    if (statement.type !== "ExportNamedDeclaration") continue;
+    const declaration = statement.declaration;
+    const named =
+      declaration?.type === "FunctionDeclaration"
+        ? declaration.id?.name === "Document"
+        : declaration?.type === "VariableDeclaration" &&
+          declaration.declarations.length === 1 &&
+          name(declaration.declarations[0]?.id) === "Document";
+    if (named) documents.push([statement.start, statement.end]);
+  }
+  if (documents.length === 0) return undefined;
+  const inDocument = documents.map(([start, end]) => code.slice(start, end)).join("\n");
+  const rest = blank(code, [...documents, ...imports.map((entry) => entry.range)]);
+  const unused = imports.filter(({ locals }) => locals.every((local) => mentions(inDocument, local) && !mentions(rest, local)));
+  return blank(code, [...documents, ...unused.map((entry) => entry.range)]);
 }
