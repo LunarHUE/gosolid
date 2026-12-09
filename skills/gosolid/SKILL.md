@@ -14,8 +14,9 @@ This file says how the pieces fit and where to look. It does not list the API. R
 3. `@lunarhue/gosolid-vite` scans the routes, writes `.gosolid/` route types, and on `vite build` writes `dist/routes.json`, the client assets and `ssr.js`.
 4. `gosolid gen` reads the Go `app.Handle` / `app.Use` calls and writes `.gosolid/capabilities.gen.d.ts`, so `cap("name", input)` is typed from the Go structs.
 5. The Go binary embeds `dist/`. On a page request it runs the route's middleware, runs the loaders the route declares, and renders `ssr.js` in QuickJS, streaming slow loaders in later.
-6. Solid hydrates `#app` in the browser. Client navigations fetch `/_data?path=...`, an NDJSON stream of `match`, `context`, `data`, then `done` frames, or a lone `redirect` or `status` frame when middleware denies the request.
-7. In dev, Vite serves the browser and `/__gosolid/*`, and the Go server (`WithDevProxy`) reloads `routes.json` and `ssr.js` from it. Dev mode exists only in binaries built with `-tags gosolid_dev`, which the Vite plugin passes. A production binary given a non-empty `GOSOLID_DEV` fails at `gosolid.New` (GS818).
+6. The root `src/routes/layout.tsx` is the whole app shell. Its default export renders once around the page and every `<RouterView>` it holds, and stays mounted across navigations. Its optional `export function Document` renders `<html>` around `#app` on the server only. There is no `root.tsx` or `app.tsx` (GS413), and no entry files unless the app writes its own.
+7. Solid hydrates `#app` in the browser. Client navigations fetch `/_data?path=...`, an NDJSON stream of `match`, `context`, `data`, then `done` frames, or a lone `redirect` or `status` frame when middleware denies the request.
+8. In dev, Vite serves the browser and `/__gosolid/*`, and the Go server (`WithDevProxy`) reloads `routes.json` and `ssr.js` from it. Dev mode exists only in binaries built with `-tags gosolid_dev`, which the Vite plugin passes. A production binary given a non-empty `GOSOLID_DEV` fails at `gosolid.New` (GS818).
 
 Go is the only backend. Pages never fetch their own data. They declare it, and Go loads it.
 
@@ -26,6 +27,10 @@ Each pair is the wrong way, then the right way.
 **Server bundle runs in QuickJS, not Node or a browser.**
 - Wrong: `import fs from "node:fs"`, reading `window` at module scope, or reading `window` inside the first function of Solid 2's `createEffect(compute, effect)` (Solid 2 runs `compute` during SSR via `serverEffect`). (GS103, GS806, GS820, GS821, GS822)
 - Right: put server work in a Go capability. Put browser side effects in `onSettled()` or the second function of `createEffect()`; wrap inline browser-only JSX in `<ClientOnly>`; guard branches with `isServer` from `@solidjs/web`; load browser-only modules with `clientOnly(() => import("./x.client"))` or `page.client.tsx`. Use Solid's `createUniqueId()` (not `crypto.randomUUID()`) for hydrated DOM IDs.
+
+**The document is the root layout's `Document`, not the layout.**
+- Wrong: rendering `<html>` in the root layout's default export, or reactive state in `Document`. Hydration covers `#app` only, and `Document` never runs in the browser.
+- Right: `export function Document(props: DocumentProps)` with `<Head />` and `{props.children}`, from `@lunarhue/gosolid/router`. For reactive `<html>` attributes, set `unsafeHydrateDocument: true` on the plugin and render `<html>`, `<Head />` and `<Scripts />` in the default export.
 
 **`.client` and `.server` are import boundaries.**
 - Wrong: a static import of `chart.client.tsx` from a page, or of `db.server.ts` from browser code. (GS101, GS102)
@@ -69,7 +74,7 @@ Read these instead of trusting memory. Paths are from the app root; in a pnpm mo
 TypeScript API, with doc comments:
 - `node_modules/@lunarhue/gosolid/dist/index.d.ts`: route authoring (`defineRoute`, `cap`, `param`, `query`, `clientOnly`, wire types).
 - `node_modules/@lunarhue/gosolid/dist/router.d.ts`: `<Link>`, `useNavigate`, `useSearchParam`, `useParams`, views, guards, revalidation.
-- `node_modules/@lunarhue/gosolid/dist/server.d.ts` and `client.d.ts`: `createServerEntry`, `<Head>`, `<Outlet>`, `<Scripts>`, `hydrateApp`.
+- `node_modules/@lunarhue/gosolid/dist/server.d.ts` and `client.d.ts`: `createServerEntry`, `<Head>`, `<Scripts>`, `DocumentProps`, `hydrateApp`.
 - `node_modules/@lunarhue/gosolid/dist/data.d.ts`: the data client, `DataLoadError`, NDJSON parsing.
 - `node_modules/@lunarhue/gosolid-vite/dist/index.d.ts`: `gosolid()` plugin options (`routesDir`, `ssrEntry`, `clientEntry`, `go`, ...).
 - `node_modules/@lunarhue/gosolid/README.md` and `node_modules/@lunarhue/gosolid-vite/README.md`: how the parts are meant to be used.
@@ -83,10 +88,12 @@ Generated for this app:
 Go:
 - `go doc github.com/lunarhue/gosolid/go/gosolid` for the package, `go doc github.com/lunarhue/gosolid/go/gosolid.App` for one symbol.
 - `go doc github.com/lunarhue/gosolid/go/engine/quickjs` for the SSR engine and its `Config`.
+- `go doc github.com/lunarhue/gosolid/go/runtime/ipc` for rendering in a separate worker process when the server is built with `CGO_ENABLED=0`.
 
 Commands (the scaffold's `package.json` has them as `dev` and `build`):
 - `vite`: dev server; with the plugin's `go` option it also builds and restarts the Go server.
 - `go run github.com/lunarhue/gosolid/go/cmd/gosolid gen`: rewrites `.gosolid/capabilities.gen.d.ts` from Go.
+- `go run github.com/lunarhue/gosolid/go/cmd/gosolid stop`: stops a dev Go server a killed `vite` left holding its port. `vite` does this itself on start.
 - `vite build && go build`: `dist/` first, because the Go binary embeds it.
 
 Errors:

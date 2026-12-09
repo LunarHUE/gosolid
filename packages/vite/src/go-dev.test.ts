@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "vite";
@@ -16,6 +16,7 @@ import {
   type GoDevDeps,
   type ResolvedGoOptions,
 } from "./go-dev.js";
+import { PID_FILE, type StopResult } from "./server-pid.js";
 
 interface FakeProcess {
   readonly cmd: GoCommand;
@@ -28,12 +29,17 @@ interface FakeProcess {
 function fakeDeps(options: { gosolid?: boolean } = {}) {
   const log: string[] = [];
   const started: FakeProcess[] = [];
-  const state: { buildFails: boolean; genOutput: string; buildGate?: Promise<void> | undefined } = {
+  const state: { buildFails: boolean; genOutput: string; buildGate?: Promise<void> | undefined; stale: StopResult } = {
     buildFails: false,
+    stale: { outcome: "missing" },
     genOutput: "unchanged /app/web/.gosolid/capabilities.gen.d.ts\n",
   };
   const deps: GoDevDeps = {
     hasGosolid: () => options.gosolid ?? true,
+    stopStale(pidFile) {
+      log.push(`stopStale ${pidFile}`);
+      return Promise.resolve(state.stale);
+    },
     info: (message) => log.push(`info ${message}`),
     warn: (message) => log.push(`warn ${message}`),
     error: (message) => log.push(`error ${message}`),
@@ -210,10 +216,11 @@ describe("createGoDev", () => {
     const binary = join("/app", SERVER_BINARY);
     expect(log.filter((line) => !line.startsWith("info"))).toEqual([
       "run gosolid gen --pkg . --out /app/web/.gosolid/capabilities.gen.d.ts",
+      `stopStale ${join("/app", PID_FILE)}`,
       `run go build -tags=gosolid_dev -ldflags=-s -w -o ${binary} .`,
       `start ${binary} --addr 127.0.0.1:8080`,
     ]);
-    expect(started[0]?.cmd).toMatchObject({ cwd: "/app", env: { GOSOLID_DEV: "http://127.0.0.1:5174", GOSOLID_LOG_FORMAT: "json" } });
+    expect(started[0]?.cmd).toMatchObject({ cwd: "/app", env: { GOSOLID_DEV: "http://127.0.0.1:5174", GOSOLID_LOG_FORMAT: "json" }, pidFile: join("/app", PID_FILE) });
     await dev.close();
     expect(started[0]?.stopped).toBe(true);
   });
@@ -303,6 +310,35 @@ describe("createGoDev", () => {
     await dev.idle();
     expect(started).toHaveLength(2);
     await dev.close();
+  });
+
+  it("stops a server an earlier run left behind once, before the first build", async () => {
+    const { deps, log, state } = fakeDeps();
+    state.stale = { outcome: "stopped", pid: 4242 };
+    const dev = createGoDev(options(), deps);
+    dev.trigger();
+    await dev.idle();
+    dev.trigger();
+    await dev.idle();
+    expect(log.filter((line) => line.startsWith("stopStale"))).toHaveLength(1);
+    expect(log).toContain("info   go    ○ stopped the server an earlier run left running (pid 4242)");
+    await dev.close();
+  });
+
+  it("warns when the leftover server won't stop, and says nothing about a dead or foreign one", async () => {
+    for (const [stale, want] of [
+      [{ outcome: "stuck", pid: 7 }, ["warn   go    ✗ gosolid[GS415]: the server an earlier run left running (pid 7) didn't stop"]],
+      [{ outcome: "dead", pid: 7 }, []],
+      [{ outcome: "foreign", pid: 7 }, []],
+    ] as const) {
+      const { deps, log, state } = fakeDeps();
+      state.stale = stale;
+      const dev = createGoDev(options(), deps);
+      dev.trigger();
+      await dev.idle();
+      expect(log.filter((line) => line.includes("earlier run"))).toEqual(want);
+      await dev.close();
+    }
   });
 
   it("reports a server that exits on its own", async () => {
@@ -443,6 +479,20 @@ describe.skipIf(process.platform === "win32")("nodeGoDeps", () => {
     await vi.waitFor(() => expect(lines).toEqual(["  go    INFO  up"]));
     await proc.stop(5000);
     expect(await proc.exited).toBeNull();
+  });
+
+  it("records the server's PID while it runs", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gosolid-go-dev-"));
+    try {
+      const pidFile = join(dir, "server.pid");
+      const deps = nodeGoDeps(quiet);
+      const proc = deps.start({ command: "sh", args: ["-c", "exec sleep 30"], cwd: dir, pidFile });
+      expect(JSON.parse(readFileSync(pidFile, "utf8"))).toEqual({ pid: expect.any(Number), binary: "sh" });
+      await proc.stop(5000);
+      expect(existsSync(pidFile)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("logs the server's plain stderr as errors under the go badge", async () => {

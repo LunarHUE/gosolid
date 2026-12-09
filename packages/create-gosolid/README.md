@@ -25,9 +25,9 @@ create-gosolid [dir] [--template base|monorepo] [--pm bun|pnpm|npm] [--no-src]
 | ------------ | --------------------------------------------------------------- |
 | `--template` | `base` (the default) is one app. `monorepo` puts it in `apps/web` and adds `packages/ui`. |
 | `--pm`       | The package manager the workspace and scripts are written for. Defaults to the one running the command, or Bun. |
-| `--no-src`   | Puts `app.tsx` and `routes/` in the app folder instead of `src/`. |
+| `--no-src`   | Puts `routes/` in the app folder instead of `src/`. |
 | `--module`   | The Go module path in `go.mod`. Defaults to the folder's name.  |
-| `--tailwind` | Adds Tailwind CSS 4 through `@tailwindcss/vite`, imported from `app.tsx`. |
+| `--tailwind` | Adds Tailwind CSS 4 through `@tailwindcss/vite`, imported from `routes/layout.tsx`. |
 | `--yes`      | Takes the defaults for anything the flags leave out, without asking. |
 | `--force`    | Writes into a folder that already has files. Files with the same name are overwritten. |
 
@@ -51,8 +51,7 @@ The `base` app:
 | `main.go`                  | The server: embeds `dist/`, runs SSR in QuickJS, shuts down on SIGTERM. |
 | `app.go`                   | Registers the `site.info` loader the home page reads.          |
 | `vite.config.ts`           | The GoSolid plugin, which runs the Go server in dev.           |
-| `src/app.tsx`              | The `<RouterView>` both entries render.                        |
-| `src/routes/layout.tsx`    | Wraps every page.                                              |
+| `src/routes/layout.tsx`    | The root layout. It wraps every page and stays mounted across navigations. |
 | `src/routes/page.tsx`      | `/`, which loads `site.info` from Go.                          |
 | `src/routes/not-found.tsx` | What Go answers 404 with.                                      |
 
@@ -81,7 +80,7 @@ the `replace`, and the CLI renames `gosolid-app` to the app's name.
 
 An add-on changes the files in memory after the template is laid out. It
 gets an `AddonContext`: the files, the `TargetLayout` that says where the
-app's `package.json`, Vite config, `app.tsx` and `app.css` are, the package
+app's `package.json`, Vite config, root layout and `app.css` are, the package
 manager, the template and the version ranges. `tailwind` is the only one so
 far.
 

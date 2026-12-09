@@ -26,9 +26,11 @@ describe("routesModule", () => {
     expect(code).toContain(`const m0 = () => import("/app/src/routes/layout.tsx");`);
     expect(code.match(/import\("\/app\/src\/routes\/layout\.tsx"\)/g)).toHaveLength(1);
     expect(code).toContain(
-      `{ id: "/machines/[id]", path: "/machines/{id}", layouts: [m0, m3], layoutIds: ["src/routes/layout.tsx", "src/routes/(authed)/layout.tsx"], errors: [m1], errorLevels: [1], page: m4 },`,
+      `{ id: "/machines/[id]", path: "/machines/{id}", layouts: [m0, m3], layoutIds: ["src/routes/layout.tsx", "src/routes/(authed)/layout.tsx"], rootLayout: true, errors: [m1], errorLevels: [1], page: m4 },`,
     );
-    expect(code).toContain(`{ id: "not-found", path: "/_not-found", layouts: [m0], layoutIds: ["src/routes/layout.tsx"], errors: [m1], errorLevels: [1], page: m5 },`);
+    expect(code).toContain(
+      `{ id: "not-found", path: "/_not-found", layouts: [m0], layoutIds: ["src/routes/layout.tsx"], rootLayout: true, errors: [m1], errorLevels: [1], page: m5 },`,
+    );
   });
 
   it("marks an optional catch-all route", () => {
@@ -61,7 +63,7 @@ describe("routesModule with page.client", () => {
     const code = routesModule(client, path, false);
     expect(code).not.toContain("page.client");
     expect(code).toContain(`const m2 = { default: __clientOnly() };`);
-    expect(code).toContain(`{ id: "/term", path: "/term", layouts: [m0], layoutIds: ["src/routes/layout.tsx"], errors: [], errorLevels: [], page: m2 },`);
+    expect(code).toContain(`{ id: "/term", path: "/term", layouts: [m0], layoutIds: ["src/routes/layout.tsx"], rootLayout: true, errors: [], errorLevels: [], page: m2 },`);
   });
 
   it("imports nothing extra without one", () => {
@@ -69,27 +71,40 @@ describe("routesModule with page.client", () => {
   });
 });
 
+describe("routesModule without a root layout", () => {
+  it("marks no route's first layout as the root layout", () => {
+    const code = routesModule(routesFromFiles(["page.tsx", "(authed)/layout.tsx", "(authed)/admin/page.tsx"], "src/routes"), path, true);
+    expect(code).toContain(`layoutIds: ["src/routes/(authed)/layout.tsx"], errors: []`);
+    expect(code).not.toContain("rootLayout");
+  });
+});
+
 describe("entry modules", () => {
-  it("hydrates with the routes and app.tsx, and the dev modules in dev", () => {
-    expect(entryClientModule({ app: "/app/src/app.tsx" }, ["virtual:gosolid/dev-styles", "virtual:gosolid/dev-console"])).toBe(
+  it("hydrates #app with the routes, and the dev modules in dev", () => {
+    expect(entryClientModule({ layout: "/app/src/routes/layout.tsx" }, ["virtual:gosolid/dev-styles", "virtual:gosolid/dev-console"])).toBe(
       [
         `import "virtual:gosolid/dev-styles";`,
         `import "virtual:gosolid/dev-console";`,
         `import { hydrateApp } from "@lunarhue/gosolid/client";`,
         `import { routes } from "virtual:gosolid/routes";`,
-        `import App from "/app/src/app.tsx";`,
-        `hydrateApp({ routes, app: App, hot: import.meta.hot });`,
+        `hydrateApp({ routes, hot: import.meta.hot });`,
         "",
       ].join("\n"),
     );
-    expect(entryClientModule({})).toContain(`hydrateApp({ routes, hot: import.meta.hot });`);
   });
 
-  it("renders root.tsx and app.tsx when they exist", () => {
-    expect(entryServerModule({ root: "/app/src/root.tsx", app: "/app/src/app.tsx" })).toContain(
-      `createServerEntry({ routes, assets, root: Root, app: App });`,
-    );
+  it("hydrates the whole document with unsafeHydrateDocument", () => {
+    expect(entryClientModule({ unsafeHydrateDocument: true })).toContain(`hydrateApp({ routes, hot: import.meta.hot, unsafeHydrateDocument: true });`);
+  });
+
+  it("hands the server entry the root layout's exports, for its Document", () => {
+    const code = entryServerModule({ layout: "/app/src/routes/layout.tsx" });
+    expect(code).toContain(`import * as layout from "/app/src/routes/layout.tsx";`);
+    expect(code).toContain(`createServerEntry({ routes, assets, layout });`);
     expect(entryServerModule({})).toContain(`createServerEntry({ routes, assets });`);
+    expect(entryServerModule({ layout: "/app/src/routes/layout.tsx", unsafeHydrateDocument: true })).toContain(
+      `createServerEntry({ routes, assets, layout, unsafeHydrateDocument: true });`,
+    );
   });
 });
 
@@ -166,12 +181,11 @@ describe("devStyles", () => {
   it("splits the entry's stylesheets from each route's, in import order", () => {
     const styles = devStyles(
       graph({
-        [entry]: ["/app/src/root.tsx", "\0virtual:gosolid/routes", "/app/src/app.tsx"],
-        "/app/src/app.tsx": ["/app/src/app.css", "/app/src/nav.tsx", "/app/src/inline.css?inline", "/app/src/raw.css?raw"],
+        [entry]: ["\0virtual:gosolid/routes", "/app/src/routes/layout.tsx"],
+        "/app/src/routes/layout.tsx": ["/app/src/app.css", "/app/src/nav.tsx", "/app/src/inline.css?inline", "/app/src/raw.css?raw"],
         "/app/src/nav.tsx": ["/app/src/nav.css"],
         "\0virtual:gosolid/routes": ["/app/src/routes/layout.tsx", "/app/src/routes/page.tsx", "/app/src/routes/about/page.tsx"],
-        "/app/src/routes/layout.tsx": ["/app/src/nav.tsx", "/app/src/routes/layout.css"],
-        "/app/src/routes/page.tsx": [],
+        "/app/src/routes/page.tsx": ["/app/src/routes/page.css"],
         "/app/src/routes/about/page.tsx": ["/app/src/routes/about/about.css", "/app/src/app.css"],
       }),
       entry,
@@ -179,12 +193,11 @@ describe("devStyles", () => {
       (module) => `/app/${module}`,
       "/app",
     );
+    // The server entry imports the root layout itself, so its stylesheets are the entry's.
     expect(styles.css).toEqual(["/src/app.css?direct", "/src/nav.css?direct"]);
     expect(styles.routes).toEqual({
-      "/": { css: ["/src/routes/layout.css?direct"], modulepreload: [] },
-      "/about": { css: ["/src/routes/layout.css?direct", "/src/routes/about/about.css?direct"], modulepreload: [] },
-      // A page.client.tsx isn't in the server bundle, but its layouts are.
-      "/term": { css: ["/src/routes/layout.css?direct"], modulepreload: [] },
+      "/": { css: ["/src/routes/page.css?direct"], modulepreload: [] },
+      "/about": { css: ["/src/routes/about/about.css?direct"], modulepreload: [] },
     });
   });
 
@@ -192,13 +205,12 @@ describe("devStyles", () => {
     const styles = devStyles(
       graph(
         {
-          [entry]: ["/app/src/entry.css", "/app/src/root.tsx", "/app/src/app.tsx"],
-          "/app/src/root.tsx": ["/app/src/root.css", "/app/src/shell.tsx"],
-          "/app/src/shell.tsx": ["/app/src/shell.css"],
-          "/app/src/app.tsx": ["/app/src/db.server.ts", "/app/src/app.css"],
+          [entry]: ["/app/src/entry.css", "/app/src/shell.server.tsx", "/app/src/routes/layout.tsx"],
+          "/app/src/shell.server.tsx": ["/app/src/shell.css"],
+          "/app/src/routes/layout.tsx": ["/app/src/db.server.ts", "/app/src/app.css"],
           "/app/src/db.server.ts": ["/app/src/db.css"],
         },
-        ["/app/src/root.tsx", "/app/src/db.server.ts"],
+        ["/app/src/shell.server.tsx", "/app/src/db.server.ts"],
       ),
       entry,
       undefined,

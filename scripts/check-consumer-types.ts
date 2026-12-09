@@ -67,6 +67,9 @@ import {
   useRouteMeta,
   useView,
   useViewStatus,
+  Head as RouterHeadPart,
+  Scripts as RouterScriptsPart,
+  type DocumentProps as RouterDocumentProps,
   matchRoutes,
   preloadRoutes,
   type ClientRoute,
@@ -76,7 +79,7 @@ import {
   type RouteMatchEntry,
   type ViewStatusProps,
 } from "@lunarhue/gosolid/router";
-import { createServerEntry, Head, Outlet, Scripts, type ClientAssets, type RenderRequest } from "@lunarhue/gosolid/server";
+import { createServerEntry, Head, Scripts, type ClientAssets, type DocumentProps, type RenderRequest } from "@lunarhue/gosolid/server";
 
 export interface Machine {
   readonly id: string;
@@ -158,11 +161,15 @@ export const matched = matchRoutes(routes, "/machines/m1")?.params;
 export const loaded = () => preloadRoutes(routes, "/machines/m1");
 export const assets: ClientAssets = { entry: "/_client/assets/entry.js", scripts: [], css: [], modulepreload: [], routes: {} };
 export const Status = (props: ViewStatusProps): JSX.Element => \`\${props.status} at \${props.pathname}\`;
-export const Root = (): JSX.Element => [Head(), Outlet(), Scripts()];
+export const Document = (props: DocumentProps): JSX.Element => [Head(), props.children, Scripts()];
+export const RouterHead = (props: RouterDocumentProps): JSX.Element => [RouterHeadPart(), props.children, RouterScriptsPart()];
 export const appHead: HeadDescriptor = { titleTemplate: "%s | Acme" };
-export const render = createServerEntry({ routes, assets, root: Root, app: () => RouterView({ status: Status }), head: appHead });
+export const render = createServerEntry({ routes, assets, layout: { Document }, head: appHead });
+export const renderDocument = createServerEntry({ routes, assets, layout: {}, unsafeHydrateDocument: true });
 export const request: RenderRequest = { url: "/", buildId: "b1", views: [{ name: "page", path: "/" }] };
-export const hydrated = () => hydrateApp({ routes, app: () => RouterView({}), head: appHead });
+export const hydrated = () => hydrateApp({ routes, head: appHead });
+export const hydratedDocument = () => hydrateApp({ routes, unsafeHydrateDocument: true });
+export const statusView = () => RouterView({ name: "drawer", status: Status, skipLayout: true });
 export const useStatus = () => useViewStatus();
 export const useFrame = () => {
   const meta = useRouteMeta();

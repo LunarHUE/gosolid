@@ -46,7 +46,7 @@ export interface CreateOptions {
   readonly template?: TemplateShape | undefined;
   /** Defaults to the one running the command. */
   readonly pm?: PackageManager | undefined;
-  /** Keep app.tsx and routes/ in src/. Defaults to true. */
+  /** Keep routes/ in src/. Defaults to true. */
   readonly srcDir?: boolean | undefined;
   readonly addons?: readonly AddonName[] | undefined;
   /** Write into a folder that already has files in it. */
@@ -72,7 +72,7 @@ each setting.
 
   --template <name>  base (one app) or monorepo (apps/web + packages/ui); default base
   --pm <name>        bun, pnpm or npm; default: the one running this
-  --no-src           put app.tsx and routes/ in the app folder, not src/
+  --no-src           put routes/ in the app folder, not src/
   --module <path>    Go module path for go.mod (default: the folder's name)
   --tailwind         add Tailwind CSS
   -y, --yes          take the defaults for anything not given, without asking
@@ -247,7 +247,7 @@ export async function promptOptions(args: ParsedArgs, cwd: string, userAgent?: s
           ],
         }),
       );
-    const srcDir = args.srcDir ?? answer(await p.confirm({ message: "Keep app.tsx and routes/ in a src/ folder?", initialValue: true }));
+    const srcDir = args.srcDir ?? answer(await p.confirm({ message: "Keep routes/ in a src/ folder?", initialValue: true }));
     const name = basename(resolve(cwd, dir));
     const module =
       args.module ??

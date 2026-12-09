@@ -212,7 +212,22 @@ Cause: The `go` option needs Vite's own HTTP server, and Vite runs in middleware
 Fix: Drop the `go` option there, or run Vite as its own server.
 Source: packages/vite/src/go-dev.ts
 
-## GS413 @lunarhue/gosolid-intl not installed
+## GS413 root.tsx or app.tsx left over
+Cause: `src/root.tsx` or `src/app.tsx` exists while gosolid generates the entries. Since 0.2.0 it reads neither.
+Fix: Move the providers, CSS imports and secondary `<RouterView>`s into the default export of `src/routes/layout.tsx`, around `props.children`. Move a custom `<html>` into `export function Document(props: DocumentProps)` in the same file. Then delete the old file.
+Source: packages/vite/src/index.ts
+
+## GS414 unsafeHydrateDocument without a root layout
+Cause: The `unsafeHydrateDocument` option is on, and the app has no `src/routes/layout.tsx` to render `<html>`.
+Fix: Add `src/routes/layout.tsx` whose default export renders `<html>` with `<Head />` and `<Scripts />`, or turn the option off.
+Source: packages/vite/src/index.ts
+
+## GS415 leftover go server didn't stop
+Cause: A Go dev server an earlier `vite` run left running, as `.gosolid/tmp/server.pid` records it, outlived SIGTERM and SIGKILL, so the new server may find its port taken.
+Fix: Check that process (`ps -p <pid>`), stop it by hand, and run `gosolid stop` to clear the record.
+Source: packages/vite/src/go-dev.ts
+
+## GS416 @lunarhue/gosolid-intl not installed
 Cause: `gosolid({ intl: { locales: [...] } })` was configured, but `@lunarhue/gosolid-intl` could not be resolved from the app root.
 Fix: Install `@lunarhue/gosolid-intl` (for example `bun add @lunarhue/gosolid-intl`), or remove the `intl` option and format values in Go.
 Source: packages/vite/src/index.ts
@@ -249,9 +264,9 @@ Fix: Render `<Outlet>` in the server document, which writes `<div id="app">`, or
 Source: packages/router/src/client.ts
 
 ## GS507 document part outside the document
-Cause: `<Head>`, `<Outlet>` or `<Scripts>` rendered outside `createServerEntry`'s document.
-Fix: Render it inside the document function passed to `createServerEntry`.
-Source: packages/router/src/server.ts
+Cause: `<Head>` or `<Scripts>` rendered on the server outside `createServerEntry`'s document.
+Fix: Render it in the root layout's `Document`, or in its default export with `unsafeHydrateDocument`.
+Source: packages/router/src/document.ts
 
 ## GS508 async search schema
 Cause: A route's search schema returned a Promise. Search parsing runs on every navigation and must be sync.

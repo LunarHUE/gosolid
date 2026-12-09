@@ -1,0 +1,106 @@
+// The parts of the HTML document GoSolid writes: `<Head>` and `<Scripts>`.
+// The server entry renders them inside its document. Both render inside
+// `<NoHydration>`, so the browser leaves their tags alone: a root layout
+// that renders `<html>` itself with `unsafeHydrateDocument` can import them
+// from `@lunarhue/gosolid/router` and hydrate the whole document.
+//
+// Written with createComponent instead of JSX, like router.ts.
+import { Dynamic, HydrationScript, isServer, NoHydration, type JSX } from "@solidjs/web";
+import { createComponent, createContext, merge, useContext, type Component } from "solid-js";
+import { BUILD_ID_META } from "./internal.js";
+
+/** The assets of one route: its chunks and their CSS. */
+export interface RouteAssets {
+  readonly css: readonly string[];
+  readonly modulepreload: readonly string[];
+}
+
+/**
+ * The browser build as the page links it, which `virtual:gosolid/assets`
+ * exports. A production build reads it from the client build's Vite
+ * manifest; dev points at Vite's own modules.
+ */
+export interface ClientAssets {
+  /** The browser entry's URL. */
+  readonly entry: string;
+  /** Module scripts that go before the entry, such as `/@vite/client` in dev. */
+  readonly scripts: readonly string[];
+  /** The entry's stylesheets. */
+  readonly css: readonly string[];
+  /** The entry and the chunks it imports. */
+  readonly modulepreload: readonly string[];
+  /** Each route's own chunks and stylesheets, by route id, beyond the entry's. */
+  readonly routes: { readonly [id: string]: RouteAssets };
+}
+
+/**
+ * Props of the `Document` a root layout, `src/routes/layout.tsx`, may export.
+ * `children` is the app: GoSolid's `<div id="app">`, which the browser
+ * hydrates, and `<Scripts />`. Put it in `<body>`.
+ */
+export interface DocumentProps {
+  readonly children?: JSX.Element;
+}
+
+/** What the server entry knows about the page it renders. */
+export interface DocumentState {
+  readonly buildId: string;
+  readonly assets: ClientAssets;
+  /** The id of the route the first view shows, for its assets. */
+  readonly route: string | undefined;
+}
+
+export const DocumentContext = createContext<DocumentState | undefined>(undefined);
+
+// The browser never has the server's document: it keeps the tags the server wrote.
+function useDocument(part: string): DocumentState | undefined {
+  const doc = useContext(DocumentContext);
+  if (doc === undefined && isServer) throw new Error(`gosolid[GS507]: <${part}> must be inside createServerEntry's document`);
+  return doc;
+}
+
+// Dynamic's props are generic over the tag.
+export function el(tag: string, props: Record<string, unknown>): JSX.Element {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return createComponent(Dynamic as unknown as Component<Record<string, unknown>>, merge({ component: tag }, props));
+}
+
+const unique = (items: readonly string[]): string[] => [...new Set(items)];
+
+/**
+ * The tags GoSolid needs in `<head>`: charset, viewport, the build ID the
+ * client checks `/_data` answers against, Solid's hydration script, the
+ * stylesheets of the entry and the route, and a `<link rel="modulepreload">`
+ * for each chunk the page will import, so the browser fetches them side by
+ * side instead of one import at a time.
+ */
+export function Head(): JSX.Element {
+  return createComponent(NoHydration, {
+    get children() {
+      const doc = useDocument("Head");
+      if (doc === undefined) return undefined;
+      const route = doc.route === undefined ? undefined : doc.assets.routes[doc.route];
+      const css = unique([...doc.assets.css, ...(route?.css ?? [])]);
+      const preload = unique([...doc.assets.modulepreload, ...(route?.modulepreload ?? [])]);
+      return [
+        el("meta", { charset: "utf-8" }),
+        el("meta", { name: "viewport", content: "width=device-width, initial-scale=1" }),
+        el("meta", { name: BUILD_ID_META, content: doc.buildId }),
+        createComponent(HydrationScript, {}),
+        ...css.map((href) => el("link", { rel: "stylesheet", href })),
+        ...preload.map((href) => el("link", { rel: "modulepreload", href })),
+      ];
+    },
+  });
+}
+
+/** The browser entry's `<script type="module">`, and any script it needs first. */
+export function Scripts(): JSX.Element {
+  return createComponent(NoHydration, {
+    get children() {
+      const doc = useDocument("Scripts");
+      if (doc === undefined) return undefined;
+      return [...doc.assets.scripts, doc.assets.entry].map((src) => el("script", { type: "module", src }));
+    },
+  });
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clientModuleMarker, clientModulesIn, moduleSide, stripClientOnlyLoaders } from "./boundaries.js";
+import { clientModuleMarker, clientModulesIn, moduleSide, stripClientOnlyLoaders, stripDocument } from "./boundaries.js";
 
 describe("moduleSide", () => {
   it("reads .client and .server from the file name", () => {
@@ -69,5 +69,46 @@ describe("clientModuleMarker", () => {
     expect(clientModulesIn(`var a = 1;${marker}`)).toEqual(["src/widget.client.ts"]);
     expect(clientModulesIn(`globalThis.__gosolid_client_module="__gosolid_client_module:src/a.client.tsx"`)).toEqual(["src/a.client.tsx"]);
     expect(clientModulesIn(`var a = 1;`)).toEqual([]);
+  });
+});
+
+describe("stripDocument", () => {
+  const layout = [
+    `import "./app.css";`,
+    `import { Head, Scripts, type DocumentProps } from "@lunarhue/gosolid/server";`,
+    `import { theme } from "./theme";`,
+    `export function Document(props: DocumentProps) {`,
+    `  return <html data-theme={theme}><head><Head /></head><body>{props.children}<Scripts /></body></html>;`,
+    `}`,
+    `export default function Layout(props: { children?: unknown }) {`,
+    `  return <div class={theme}>{props.children}</div>;`,
+    `}`,
+    "",
+  ].join("\n");
+
+  it("blanks Document and the imports only it uses, keeping every line", () => {
+    const code = stripDocument(layout, "/app/src/routes/layout.tsx");
+    expect(code?.split("\n")).toHaveLength(layout.split("\n").length);
+    expect(code).toContain(`import "./app.css";`);
+    expect(code).toContain(`import { theme } from "./theme";`);
+    expect(code).toContain("export default function Layout");
+    expect(code).not.toContain("gosolid/server");
+    expect(code).not.toContain("Document");
+  });
+
+  it("blanks export const Document", () => {
+    const code = stripDocument(`import { Head } from "@lunarhue/gosolid/router";\nexport const Document = () => <Head />;\nexport default () => null;\n`, "layout.tsx");
+    expect(code).not.toContain("Head");
+    expect(code).toContain("export default () => null;");
+  });
+
+  it("keeps an import the rest of the module also uses", () => {
+    const code = stripDocument(`import { Head } from "./head";\nexport function Document() { return Head(); }\nexport default () => Head();\n`, "layout.ts");
+    expect(code).toContain(`import { Head } from "./head";`);
+  });
+
+  it("returns undefined without a Document export", () => {
+    expect(stripDocument(`export default () => null;\n`, "layout.tsx")).toBeUndefined();
+    expect(stripDocument(`const Document = 1;\nexport default () => Document;\n`, "layout.tsx")).toBeUndefined();
   });
 });

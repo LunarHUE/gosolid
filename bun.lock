@@ -78,7 +78,7 @@
     },
     "packages/cli": {
       "name": "@lunarhue/gosolid-cli",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "bin": {
         "gosolid": "./bin/gosolid.js",
       },
@@ -86,17 +86,17 @@
         "@types/node": "catalog:",
       },
       "optionalDependencies": {
-        "@lunarhue/gosolid-cli-darwin-arm64": "0.1.5",
-        "@lunarhue/gosolid-cli-darwin-x64": "0.1.5",
-        "@lunarhue/gosolid-cli-linux-arm64": "0.1.5",
-        "@lunarhue/gosolid-cli-linux-x64": "0.1.5",
-        "@lunarhue/gosolid-cli-win32-arm64": "0.1.5",
-        "@lunarhue/gosolid-cli-win32-x64": "0.1.5",
+        "@lunarhue/gosolid-cli-darwin-arm64": "0.1.6",
+        "@lunarhue/gosolid-cli-darwin-x64": "0.1.6",
+        "@lunarhue/gosolid-cli-linux-arm64": "0.1.6",
+        "@lunarhue/gosolid-cli-linux-x64": "0.1.6",
+        "@lunarhue/gosolid-cli-win32-arm64": "0.1.6",
+        "@lunarhue/gosolid-cli-win32-x64": "0.1.6",
       },
     },
     "packages/create-gosolid": {
       "name": "@lunarhue/create-gosolid",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "bin": {
         "create-gosolid": "./dist/cli.js",
       },
@@ -153,7 +153,7 @@
     },
     "packages/intl": {
       "name": "@lunarhue/gosolid-intl",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "dependencies": {
         "@formatjs/intl-datetimeformat": "8.2.3",
         "@formatjs/intl-displaynames": "8.0.6",
@@ -170,7 +170,7 @@
     },
     "packages/router": {
       "name": "@lunarhue/gosolid",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "devDependencies": {
         "@solidjs/vite-plugin": "catalog:",
         "@solidjs/web": "catalog:",
@@ -186,7 +186,7 @@
     },
     "packages/vite": {
       "name": "@lunarhue/gosolid-vite",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "devDependencies": {
         "@lunarhue/gosolid": "workspace:*",
         "@solidjs/web": "catalog:",

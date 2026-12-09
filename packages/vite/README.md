@@ -61,14 +61,15 @@ While the routes folder exists, the plugin serves these, so the app writes no ro
 | `virtual:gosolid/entry-client.tsx`  | The browser entry, used when `clientEntry` doesn't exist. It calls `hydrateApp()` from `@lunarhue/gosolid/client`. |
 | `virtual:gosolid/entry-server.tsx`  | The server entry, used when `ssrEntry` doesn't exist. It calls `createServerEntry()` from `@lunarhue/gosolid/server`. |
 
-Two optional files beside the routes folder shape the generated entries:
+The root layout, `src/routes/layout.tsx`, shapes both generated entries. Its default export renders once around every view, and the page view keeps it mounted across navigations. Its optional `export function Document(props: DocumentProps)` renders the `<html>` around `#app` on the server; the plugin drops `Document`, and the imports only it uses, from the browser build. See the [router's README](../router/README.md#the-root-layout-and-the-document).
 
-| File           | What it does                                                                                                                 |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `src/app.tsx`  | Its default export renders inside `<RouterProvider>` on both sides, in place of a lone `<RouterView />`. It takes no props; use `useRouter()`. |
-| `src/root.tsx` | Its default export renders the document: `<html>`, `<head>` with `<Head />`, and `<body>` with `<Outlet />` and `<Scripts />` from `@lunarhue/gosolid/server`. |
+| Option                  | What it does                                                                                                     |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `unsafeHydrateDocument` | Hydrates the whole `document` instead of `#app`. The root layout's default export renders `<html>` with `<Head />` and `<Scripts />`, and `Document` is ignored. Fails with GS414 without a root layout. |
 
-Adding or removing a route, `app.tsx` or `root.tsx` in dev reloads the browser with the new modules.
+GoSolid 0.1's `src/root.tsx` and `src/app.tsx` are no longer read. While either exists beside the routes folder, the generated entries fail with GS413 and say where its content goes.
+
+Adding or removing a route in dev reloads the browser with the new modules.
 
 To own an entry, write `src/entry-client.tsx` or `src/entry-server.tsx`; the plugin builds it instead and still serves the virtual modules. Add `/// <reference types="@lunarhue/gosolid-vite/client" />` (or include `"@lunarhue/gosolid-vite/client"` in `tsconfig.json`'s `types`) so TypeScript types `virtual:gosolid/routes` and `virtual:gosolid/assets` without custom `.d.ts` shims:
 
@@ -76,10 +77,12 @@ To own an entry, write `src/entry-client.tsx` or `src/entry-server.tsx`; the plu
 // src/entry-client.tsx
 import { hydrateApp } from "@lunarhue/gosolid/client";
 import { routes } from "virtual:gosolid/routes";
-import App from "./app.tsx";
 
-void hydrateApp({ routes, app: App, hot: import.meta.hot });
+// Anything the browser must do before it hydrates goes here.
+void hydrateApp({ routes, hot: import.meta.hot });
 ```
+
+A custom `src/entry-server.tsx` passes the root layout's exports itself: `import * as layout from "./routes/layout.tsx"`, then `createServerEntry({ routes, assets, layout })`.
 
 ## Route types
 
@@ -155,7 +158,7 @@ QuickJS has no DOM. The plugin keeps browser code out of `ssr.js`, and server co
 | Module                                        | Rule                                                                                                 |
 | --------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `*.client.ts`, `*.client.tsx`                 | Browser only. A static import from the server bundle or a route module fails the build or dev request. |
-| `*.server.ts`, `*.server.tsx`, `src/root.tsx`, the server entry | Server only. An import from the browser build fails the build or dev request.        |
+| `*.server.ts`, `*.server.tsx`, the server entry | Server only. An import from the browser build fails the build or dev request. The root layout's `Document` export is dropped from the browser build. |
 
 `import type` crosses either way. Without `"use client"` / `"use server"` directives, GoSolid uses six clear rules for the SSR boundary:
 
@@ -191,7 +194,7 @@ In the server bundle the plugin removes the loader from each `clientOnly()` call
 
 The server bundle's pages link the hashed entry with `<script type="module">`, its CSS with `<link rel="stylesheet">`, and every chunk the entry and the matched route's layouts and page import with `<link rel="modulepreload">`, so a cold cache fetches them side by side. Go serves everything under `assets/` as immutable.
 
-In dev, the page links each stylesheet the browser will load, as `<path>?direct`, which Vite answers with the compiled CSS, so a full reload paints styled. The plugin reads the list from the dev `ssr.js` build's module graph: what the entry, `src/app.tsx` and the components they import bring in, then what each route's layouts, error modules and page add. Like a production build it leaves out stylesheets that `src/root.tsx`, the server entry and `*.server` modules import themselves, and `?inline`, `?raw` and `?url` imports. A `page.client.tsx` isn't in `ssr.js`, so its own stylesheets load with it in the browser. The client entry imports `virtual:gosolid/dev-styles` first, which removes each `?direct` link once Vite has injected its `<style>` for the same file, so CSS hot updates aren't shadowed by the copy the server rendered.
+In dev, the page links each stylesheet the browser will load, as `<path>?direct`, which Vite answers with the compiled CSS, so a full reload paints styled. The plugin reads the list from the dev `ssr.js` build's module graph: what the entry, the root layout and the components they import bring in, then what each route's layouts, error modules and page add. Like a production build it leaves out stylesheets that `*.server` modules import themselves, and `?inline`, `?raw` and `?url` imports. A `page.client.tsx` isn't in `ssr.js`, so its own stylesheets load with it in the browser. The client entry imports `virtual:gosolid/dev-styles` first, which removes each `?direct` link once Vite has injected its `<style>` for the same file, so CSS hot updates aren't shadowed by the copy the server rendered.
 
 Without a server entry or a routes folder the plugin leaves the build config alone.
 
@@ -219,7 +222,11 @@ With the `go` option, `vite` runs the whole dev loop:
 gosolid({ go: { pkg: "./cmd/web", args: ["--addr", "127.0.0.1:8080"] } });
 ```
 
-Once Vite is listening, the dev server runs `gosolid gen` into `.gosolid/capabilities.gen.d.ts`, builds the package to `.gosolid/tmp/server` and starts it with `GOSOLID_DEV` set to Vite's bound address and `GOSOLID_LOG_FORMAT=json`. Go's log lines come out through Vite's logger (see [Dev logging](#dev-logging)). When a watched file changes it does all three again, sends the old server SIGTERM (SIGKILL after 5 seconds) and starts the new one. A failed build is logged and the old server keeps running. The server stops when Vite closes or gets SIGINT or SIGTERM. Every request Vite doesn't serve itself is proxied to Go, so open Vite's port.
+Once Vite is listening, the dev server runs `gosolid gen` into `.gosolid/capabilities.gen.d.ts`, builds the package to `.gosolid/tmp/server` and starts it with `GOSOLID_DEV` set to Vite's bound address and `GOSOLID_LOG_FORMAT=json`. Go's log lines come out through Vite's logger (see [Dev logging](#dev-logging)). When a watched file changes it does all three again, sends the old server SIGTERM (SIGKILL after 5 seconds) and starts the new one. A failed build is logged and the old server keeps running. The server stops when Vite closes or gets SIGINT or SIGTERM.
+
+While the server runs, its PID and binary path are in `.gosolid/tmp/server.pid`. If Vite dies without stopping it (`SIGKILL`, a closed terminal, a cancelled task), the server keeps the port and the next `vite` would fail with `bind: address already in use`. So before the first build, the plugin reads that file and stops the server it names, SIGTERM to its process group and SIGKILL after 5 seconds. It checks first that the PID still runs `.gosolid/tmp/server`, through `/proc/<pid>/exe` on Linux and `ps` elsewhere, so a PID the system has since given to another program is never signalled. `gosolid stop` does the same by hand. Neither works on Windows, where the plugin doesn't write the file.
+
+Every request Vite doesn't serve itself is proxied to Go, so open Vite's port.
 
 | `go` option | Default          | What it sets                                                                                                   |
 | ----------- | ---------------- | -------------------------------------------------------------------------------------------------------------- |

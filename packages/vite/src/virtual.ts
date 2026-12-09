@@ -60,8 +60,8 @@ export type ViteManifest = { readonly [key: string]: ManifestChunk };
 /**
  * The source of `virtual:gosolid/routes`: `export const routes`, one entry
  * per scanned route with its id, Go pattern, layouts, the layouts' files as
- * routes.json lists them, error modules, the level each error module wraps,
- * and page.
+ * routes.json lists them, whether the first layout is the root layout,
+ * error modules, the level each error module wraps, and page.
  * `paths` turns a module path relative to the app root into the specifier to
  * import it by. With `lazy`, every module is a `() => import()`.
  *
@@ -101,41 +101,50 @@ export function routesModule(scanned: ScannedRoutes, paths: (module: string) => 
     const page = ref(route.module);
     const levels = route.errorLevels.join(", ");
     const optional = route.optionalSplat === true ? " optionalSplat: true," : "";
-    return `  { id: ${JSON.stringify(route.id)}, path: ${JSON.stringify(route.path)},${optional} layouts: [${layouts}], layoutIds: [${layoutIds}], errors: [${errors}], errorLevels: [${levels}], page: ${page} },`;
+    const root = scanned.layout !== undefined && route.layouts[0] === scanned.layout ? " rootLayout: true," : "";
+    return `  { id: ${JSON.stringify(route.id)}, path: ${JSON.stringify(route.path)},${optional} layouts: [${layouts}], layoutIds: [${layoutIds}],${root} errors: [${errors}], errorLevels: [${levels}], page: ${page} },`;
   });
   return [...lines, "export const routes = [", ...entries, "];", ""].join("\n");
 }
 
-/** The modules an app may add next to its routes folder. */
+/** What the generated entries render. */
 export interface AppModules {
-  /** `src/root.tsx`, as an import specifier, if it exists. */
-  readonly root?: string | undefined;
-  /** `src/app.tsx`, as an import specifier, if it exists. */
-  readonly app?: string | undefined;
+  /** The root layout, `src/routes/layout.tsx`, as an import specifier, if it exists. */
+  readonly layout?: string | undefined;
+  /** Hydrate the whole document instead of `#app`. */
+  readonly unsafeHydrateDocument?: boolean | undefined;
 }
 
 /** The source of `virtual:gosolid/entry-client.tsx`. `devImports` are the dev-only modules it imports first. */
 export function entryClientModule(modules: AppModules, devImports: readonly string[] = []): string {
+  const unsafe = modules.unsafeHydrateDocument === true ? ", unsafeHydrateDocument: true" : "";
   return [
     ...devImports.map((module) => `import ${JSON.stringify(module)};`),
     `import { hydrateApp } from "@lunarhue/gosolid/client";`,
     `import { routes } from ${JSON.stringify(ROUTES_ID)};`,
-    ...(modules.app === undefined ? [] : [`import App from ${JSON.stringify(modules.app)};`]),
-    `hydrateApp({ routes${modules.app === undefined ? "" : ", app: App"}, hot: import.meta.hot });`,
+    `hydrateApp({ routes, hot: import.meta.hot${unsafe} });`,
     "",
   ].join("\n");
 }
 
-/** The source of `virtual:gosolid/entry-server.tsx`. `ssrImports` are server-only setup modules imported first. */
+/**
+ * The source of `virtual:gosolid/entry-server.tsx`. It hands the server
+ * entry the root layout's exports, for its `Document`. `ssrImports` are
+ * server-only setup modules imported first.
+ */
 export function entryServerModule(modules: AppModules, ssrImports: readonly string[] = []): string {
-  const options = ["routes", "assets", ...(modules.root === undefined ? [] : ["root: Root"]), ...(modules.app === undefined ? [] : ["app: App"])];
+  const options = [
+    "routes",
+    "assets",
+    ...(modules.layout === undefined ? [] : ["layout"]),
+    ...(modules.unsafeHydrateDocument === true ? ["unsafeHydrateDocument: true"] : []),
+  ];
   return [
     ...ssrImports.map((module) => `import ${JSON.stringify(module)};`),
     `import { createServerEntry } from "@lunarhue/gosolid/server";`,
     `import { routes } from ${JSON.stringify(ROUTES_ID)};`,
     `import assets from ${JSON.stringify(ASSETS_ID)};`,
-    ...(modules.root === undefined ? [] : [`import Root from ${JSON.stringify(modules.root)};`]),
-    ...(modules.app === undefined ? [] : [`import App from ${JSON.stringify(modules.app)};`]),
+    ...(modules.layout === undefined ? [] : [`import * as layout from ${JSON.stringify(modules.layout)};`]),
     `createServerEntry({ ${options.join(", ")} });`,
     "",
   ].join("\n");

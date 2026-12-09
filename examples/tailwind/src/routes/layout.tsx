@@ -1,5 +1,10 @@
 import { cap, defineRoute } from "@lunarhue/gosolid";
-import { Link } from "@lunarhue/gosolid/router";
+import { Head, Link, type DocumentProps } from "@lunarhue/gosolid/router";
+// The stylesheet is imported for its side effect: Tailwind on every page.
+// The production build links the hashed stylesheet, and the dev server
+// links /src/app.css?direct.
+// oxlint-disable-next-line import/no-unassigned-import
+import "../app.css";
 import type { LayoutProps } from "./$types";
 
 export const route = defineRoute({
@@ -13,6 +18,20 @@ export const route = defineRoute({
 const nav = "rounded-md px-3 py-1.5 text-sm font-medium transition-colors";
 const idle = "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100";
 const active = "bg-zinc-900 text-white dark:bg-white dark:text-zinc-900";
+
+// The <html> around every page, rendered on the server only. The app
+// hydrates inside the <div id="app"> that props.children holds, so this
+// markup can't drift from what the browser expects.
+export function Document(props: DocumentProps) {
+  return (
+    <html lang="en" class="bg-zinc-50 dark:bg-zinc-950">
+      <head>
+        <Head />
+      </head>
+      <body>{props.children}</body>
+    </html>
+  );
+}
 
 export default function RootLayout(props: LayoutProps) {
   const workspace = () => props.data.workspace.data();

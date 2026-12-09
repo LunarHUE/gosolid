@@ -35,14 +35,13 @@ Open http://127.0.0.1:5173. Vite rebuilds and restarts the Go server when a `.go
 
 On the server, `webui.Views` is the `app.ResolveViews` function. It returns the page view at the request's path and a `peek-0`, `peek-1` and so on for each `?p=` value. Each value must be a same-origin path that `gosolid.ValidatePath` accepts. The first one that isn't ends the stack, and there are at most three. GoSolid then runs the data of every view side by side and renders them all into the first response, so a cold load of `/?p=/machines/m1` arrives with the fleet table and the machine both in the HTML.
 
-On the client, `src/peek.ts` gives each view its own history over the browser's:
+On the client, the root layout, `src/routes/layout.tsx`, renders once around the page view: the header, the page, then one drawer per `?p=` value. It stays mounted while peeks come and go. The page view follows the browser's history, `?p=` included, but none of the page's data reads `?p=`, so opening a peek keeps the page's route, data and DOM.
 
-- The page view's history hides `?p=` and ignores navigations that change only `?p=`. That is why the page stays mounted while peeks come and go.
-- A peek's history reads and writes its own `?p=` value. A `<Link>` inside a peek moves that peek and closes the ones above it, and Back and Forward step through peeks like any other navigation.
+Each drawer holds a `<RouterView>` of its own, with a history from `src/peek.ts` that reads and writes one `?p=` value. A `<Link>` inside a peek moves that peek and closes the ones above it, and Back and Forward step through peeks like any other navigation.
 
 Every view sits under one `<RouterProvider>` and shares its data cache, which keeps one entry per path. **Open as page** pushes the peek's path as the page URL. The page view finds `/machines/m1` already in the cache and renders without a `/_data` request.
 
-`<PeekContext>` and `<PeekIndex>` are plain Solid contexts that `app.tsx` provides above the views. `useContext` reaches them from inside a peek like from anywhere else. `<PeekLink>` uses them to open a drawer from the page, or to stack one when it's already inside a drawer.
+`<PeekContext>` and `<PeekIndex>` are plain Solid contexts that the root layout provides above the page and the drawers. `useContext` reaches them from inside a peek like from anywhere else. `<PeekLink>` uses them to open a drawer from the page, or to stack one when it's already inside a drawer.
 
 A page sets its drawer with `route.meta.peek`, which `src/meta.ts` adds to `AppMeta`:
 
@@ -52,7 +51,7 @@ export const route = defineRoute({ meta: { peek: { width: "md", title: "Machine"
 
 Go never reads it. `app.AllowClientMeta("peek")` tells the middleware chain to skip the key.
 
-`src/entry-client.tsx` replaces the generated client entry for two reasons. It loads the route modules of every `?p=` peek before hydrating, because the server rendered those too, and its scroll manager leaves the page where it is when only `?p=` changes.
+`src/entry-client.tsx` replaces the generated client entry, which is the place for anything the browser must do before it hydrates. It has two reasons. It loads the route modules of every `?p=` peek before hydrating, because the server rendered those too, and its scroll manager leaves the page where it is when only `?p=` changes.
 
 ## GraphQL
 
@@ -76,8 +75,8 @@ export const route = defineRoute({
 | `cmd/api/main.go` | A stand-alone GraphQL server over the same in-process backend. |
 | `backend/` | The `Backend` interface, `InProcessBackend` (graph-gophers/graphql-go over an in-memory fleet), `RemoteBackend` and the HTTP `Handler`. |
 | `webui/webui.go` | `webui.New(backend, opts...)`: the `?p=` views, the `graphql` capability and `AllowClientMeta("peek")`. `gosolid gen --pkg ./webui` reads it. |
-| `src/app.tsx` | The page view, one drawer per peek, and the contexts they share. |
-| `src/peek.ts` | `?p=` parsing, the page and peek histories, `PeekContext` and `PeekIndex`. |
+| `src/routes/layout.tsx` | The root layout: the header, the page, one drawer per peek, and the contexts they share. |
+| `src/peek.ts` | `?p=` parsing, the peek histories, `PeekContext` and `PeekIndex`. |
 | `src/graphql.ts` | `gql()`, the `hydrate` hook, the normalized cache and `useQuery()`. |
 | `src/entry-client.tsx` | Hydration that loads peek routes first and doesn't scroll on `?p=` changes. |
 | `src/routes/` | The fleet table, the alerts list, and the machine and alert pages that open as peeks. |
