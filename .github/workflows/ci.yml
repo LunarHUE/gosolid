@@ -87,12 +87,13 @@ jobs:
       # throw a RangeError there instead of crashing the process.
       - if: steps.setup.outputs.docs-only != 'true'
         run: bash -c 'ulimit -s unlimited && go test -run TestStack ./engine/quickjs'
-      # The create-gosolid templates point their go.mod at ../go.
+      # The create-gosolid templates point their go.mod at ../go. The
+      # monorepo has one go.mod, at its root.
       - if: steps.setup.outputs.docs-only != 'true'
         working-directory: packages/create-gosolid/templates/base
         run: go vet ./...
       - if: steps.setup.outputs.docs-only != 'true'
-        working-directory: packages/create-gosolid/templates/monorepo/apps/web
+        working-directory: packages/create-gosolid/templates/monorepo
         run: go vet ./...
       - if: steps.setup.outputs.docs-only != 'true'
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
@@ -106,6 +107,35 @@ jobs:
           version: v2.15.0
           working-directory: go
           args: --build-tags=gosolid_dev ./...
+
+  # Every create-gosolid template, topology and add-on combination, created
+  # side by side and checked with gosolid gen, vite build, tsc, oxlint, go
+  # vet, go build and go test. Offline: the apps link this checkout's
+  # node_modules and go/.
+  templates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The docs-only check needs the merge base with the base branch.
+          fetch-depth: 0
+          persist-credentials: false
+      - id: setup
+        uses: ./.github/actions/setup
+      - if: steps.setup.outputs.docs-only == 'true'
+        run: echo "Only docs changed, so there is nothing to check."
+      # The runner's gcc covers cgo for the quickjs-ng engine.
+      - if: steps.setup.outputs.docs-only != 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.mod
+      # The apps import the packages' dist/, as an installed app would.
+      - if: steps.setup.outputs.docs-only != 'true'
+        run: bun run build
+      - if: steps.setup.outputs.docs-only != 'true'
+        run: bun run check:templates
 
   e2e:
     runs-on: ubuntu-latest
@@ -162,7 +192,7 @@ jobs:
         run: bun run build && bun run typecheck
       - if: steps.setup.outputs.docs-only != 'true'
         working-directory: packages/create-gosolid/templates/monorepo
-        run: bun run --cwd apps/web build && bun run --cwd apps/web typecheck && bun run --cwd packages/ui typecheck
+        run: bun run --cwd apps/web build && bun run --cwd apps/web typecheck && bun run --cwd packages/ui typecheck && go build ./... && go test ./...
       # New apps from the built CLI, installed from this checkout's tarballs,
       # then built, type-checked and vetted.
       - if: steps.setup.outputs.docs-only != 'true'
