@@ -53,3 +53,5 @@ func (a *App) renderRuntime(context.Context, *requestTrace, []ViewMatch) (Runtim
 func (*App) writeDevRenderError(w http.ResponseWriter, _ *http.Request, _ string, _ error) {
 	http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 }
+
+func (*App) symbolicateError(_ context.Context, err error, _ []string) error { return err }

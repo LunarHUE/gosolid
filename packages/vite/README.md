@@ -26,6 +26,8 @@ export default defineConfig({
 | `outDir`       | `dist`                 | The build output folder.                         |
 | `ssrEntry`     | `src/entry-server.tsx` | The server entry, bundled into `ssr.js`. A generated one when the file doesn't exist. |
 | `clientEntry`  | `src/entry-client.tsx` | The browser entry. A generated one when the file doesn't exist. |
+| `intl`         | off                    | Opt-in ECMA-402 `Intl` polyfills for QuickJS SSR (requires `@lunarhue/gosolid-intl`). |
+| `ssrGlobals`   | `"warn"`               | Static SSR browser-global check (`GS104`): `"warn"`, `"error"`, or `"off"`. |
 | `go`           | off                    | Builds, runs and proxies to the Go server in dev. See below. |
 
 ## File routes
@@ -158,13 +160,25 @@ QuickJS has no DOM. The plugin keeps browser code out of `ssr.js`, and server co
 | `*.client.ts`, `*.client.tsx`                 | Browser only. A static import from the server bundle or a route module fails the build or dev request. |
 | `*.server.ts`, `*.server.tsx`, the server entry | Server only. An import from the browser build fails the build or dev request. The root layout's `Document` export is dropped from the browser build. |
 
-`import type` crosses either way. There are three ways to use a browser-only module from code both sides run:
+`import type` crosses either way. Without `"use client"` / `"use server"` directives, GoSolid uses six clear rules for the SSR boundary:
+
+1. Code runs on both server and browser unless scoped.
+2. Browser side effects go in `onSettled()` or the **second** function of `createEffect(compute, effect)` (Solid 2 runs the first `compute` function during SSR via `serverEffect`; `createRenderEffect` runs both).
+3. Inline browser-only JSX goes inside `<ClientOnly fallback={...}>` (or checks `createHydrated()`).
+4. Modules that read browser globals at import time are loaded with `clientOnly(() => import("./x.client"))` (the Vite plugin strips the loader from `ssr.js`).
+5. An entirely browser-rendered route is named `page.client.tsx`.
+6. Server-only code lives in `*.server.ts`, `src/root.tsx`, or a Go capability.
 
 ```tsx
-import { clientOnly } from "@lunarhue/gosolid";
+import { ClientOnly, clientOnly } from "@lunarhue/gosolid";
 import { isServer } from "@solidjs/web";
 
-// A component: the server and the hydrating client render the fallback, then the browser loads it.
+// Inline browser-only JSX: server and hydrating client render the fallback.
+<ClientOnly fallback={<div class="skeleton" />}>
+  <Sparkline width={window.innerWidth} />
+</ClientOnly>;
+
+// A browser-only module: the loader is stripped from ssr.js so the import never runs on the server.
 const Terminal = clientOnly(() => import("./Terminal.client"));
 
 // Any code: isServer is the constant true in ssr.js, so this branch and its import are dropped.
@@ -176,7 +190,7 @@ if (!isServer) {
 // A whole route: name it page.client.tsx.
 ```
 
-In the server bundle the plugin removes the loader from each `clientOnly()` call, so the module it imports never enters `ssr.js`. A dynamic import of a `*.client` module that the bundler can't drop fails the build too. In dev, the Go server adds a hint to the log when a render fails on `window`, `document`, `navigator`, `localStorage` or `sessionStorage`, which usually means a package reads them at import time.
+In the server bundle the plugin removes the loader from each `clientOnly()` call, so the module it imports never enters `ssr.js`. A dynamic import of a `*.client` module that the bundler can't drop fails the build too. When a render fails on a browser-only (`GS820`), Node (`GS821`), or omitted Web Platform (`GS822`) global, Go attaches a one-line diagnosis to the log and dev error overlay, distinguishing `createEffect` (`serverEffect`) reads from import-time reads. Note also: use Solid's `createUniqueId()` rather than `crypto.randomUUID()` for hydrated element IDs, and pass an explicit `timeZone` when formatting dates so SSR and client output match.
 
 The server bundle's pages link the hashed entry with `<script type="module">`, its CSS with `<link rel="stylesheet">`, and every chunk the entry and the matched route's layouts and page import with `<link rel="modulepreload">`, so a cold cache fetches them side by side. Go serves everything under `assets/` as immutable.
 
@@ -194,6 +208,7 @@ Go's dev mode (`GOSOLID_DEV=http://127.0.0.1:5173`) reads these from the Vite de
 | `GET /__gosolid/ssr.js`           | The server bundle, built the same way as `dist/ssr.js`. 404 while there is neither an `ssrEntry` nor a routes folder. |
 | `GET /__gosolid/ssr.js?route=<id>` | The same bundle with only the routes named, one `route` parameter per route id, plus the not-found route. Go asks for this one. |
 | `POST /__gosolid/server-ready`    | Sends browsers the `gosolid:server-restarted` HMR event, with `{ timestamp }`, and answers 204.            |
+| `POST /__gosolid/symbolicate`     | Rewrites QuickJS `ssr.js:L:C` stack frames to original source paths using the dev bundle's in-memory source map. |
 
 Every change to a file Vite watches, apart from `generatedDir` and `outDir`, starts a new revision. Both GET endpoints send it as `X-GoSolid-SSR-Rev` and as the `ETag`, and answer 304 when `If-None-Match` names the current one. The bundle is built on the first request after a change, not on every save.
 

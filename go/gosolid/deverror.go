@@ -64,6 +64,9 @@ func splitJSError(err error) (message, stack string) {
 // shows the error, and Vite's overlay on top of it.
 func (a *App) writeDevRenderError(w http.ResponseWriter, r *http.Request, route string, err error) {
 	message, stack := splitJSError(err)
+	if d, ok := DiagnoseRenderError(err); ok && !strings.Contains(message, "gosolid["+d.Code+"]:") {
+		message = message + "\n\ngosolid[" + d.Code + "]: " + d.Hint
+	}
 	data := struct {
 		Err   devRenderError
 		URL   string

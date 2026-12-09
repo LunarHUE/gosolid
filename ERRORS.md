@@ -35,6 +35,12 @@ Cause: The SSR bundle imports a Node built-in (`fs`, `node:path`, ...). QuickJS 
 Fix: Do the work in a Go capability and read it through `data`, or keep the import out of code the server entry reaches.
 Source: packages/vite/src/index.ts
 
+## GS104 browser global read during SSR
+Cause: Static analysis of an SSR module found an unguarded browser global read at module top-level scope, or inside the first function of Solid 2's `createEffect`, `createRenderEffect`, or `createMemo` (which runs during SSR).
+Fix: Guard with `isServer` or `typeof <global> !== "undefined"`, move side effects to `onSettled()` or the second function of `createEffect()`, wrap inline JSX in `<ClientOnly>`, or load the module with `clientOnly(() => import("./x.client"))`. Configure via `gosolid({ ssrGlobals: "warn" | "error" | "off" })`.
+Source: packages/vite/src/ssr-globals.ts
+Related: GS820
+
 ## GS201 invalid route folder
 Cause: A folder under the routes directory isn't a valid literal, `[param]`, `[...splat]`, `[[...optional]]` or `(group)` segment.
 Fix: Rename the folder. Param names must be identifiers, and literals can't hold `[]{}()%?#`, spaces or backslashes.
@@ -220,6 +226,12 @@ Source: packages/vite/src/index.ts
 Cause: A Go dev server an earlier `vite` run left running, as `.gosolid/tmp/server.pid` records it, outlived SIGTERM and SIGKILL, so the new server may find its port taken.
 Fix: Check that process (`ps -p <pid>`), stop it by hand, and run `gosolid stop` to clear the record.
 Source: packages/vite/src/go-dev.ts
+
+## GS416 @lunarhue/gosolid-intl not installed
+Cause: `gosolid({ intl: { locales: [...] } })` was configured, but `@lunarhue/gosolid-intl` could not be resolved from the app root.
+Fix: Install `@lunarhue/gosolid-intl` (for example `bun add @lunarhue/gosolid-intl`), or remove the `intl` option and format values in Go.
+Source: packages/vite/src/index.ts
+Related: GS822
 
 ## GS501 createBrowserHistory without a window
 Cause: `createBrowserHistory()` ran where there is no `window`, such as during SSR.
@@ -438,6 +450,23 @@ Cause: `WithDevProxy` got a URL whose host isn't `localhost`, `127.0.0.1` or `[:
 Fix: Point `GOSOLID_DEV` at the dev server on a loopback address. To work on another machine, forward a local port to it.
 Source: go/gosolid/devproxy.go
 Related: GS808
+
+## GS820 browser global read during SSR
+Cause: Server rendering in QuickJS threw a `ReferenceError` for a browser-only or DOM global (`window`, `document`, `navigator`, `localStorage`, `ResizeObserver`, etc.). In Solid 2, the first function of `createEffect(compute, effect)` runs on the server via `serverEffect`.
+Fix: Read browser globals inside `onSettled()`, the second function of `createEffect()`, or a `<ClientOnly>` boundary; guard conditional code with `isServer`; or load modules that read browser globals at import time with `clientOnly(() => import("./x.client"))` or `page.client.tsx`.
+Source: go/gosolid/ssrhint.go
+Related: GS101
+
+## GS821 Node global read during SSR
+Cause: Server rendering in QuickJS threw a `ReferenceError` for a Node-only global (`process`, `Buffer`, `require`, `module`, `global`, `__dirname`, `__filename`). QuickJS has no Node runtime.
+Fix: Use `import.meta.env` for build-time config, `Uint8Array` / `TextEncoder` / `atob` instead of `Buffer`, and Go capabilities for server I/O.
+Source: go/gosolid/ssrhint.go
+Related: GS103
+
+## GS822 omitted Web Platform global read during SSR
+Cause: Server rendering in QuickJS threw a `ReferenceError` for a Web API intentionally omitted by default (`fetch`, `Request`, `Response`, `Intl`, or Streams/Blob APIs).
+Fix: For data fetching (`fetch`/`Request`/`Response`), declare capabilities in `route.data` and load them in Go. For `Intl`, format values in Go or opt in with `@lunarhue/gosolid-intl` and `gosolid({ intl: { locales: [...] } })`.
+Source: go/gosolid/ssrhint.go
 
 ## GS901 bad path
 Cause: A request path is unsafe: empty, scheme-relative, with `..`, a control character or a backslash. `errors.Is(err, gosolid.ErrBadPath)`.

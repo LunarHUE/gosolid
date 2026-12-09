@@ -1,0 +1,111 @@
+{
+  "name": "@lunarhue/gosolid-intl",
+  "license": "MIT",
+  "version": "0.1.6",
+  "description": "Opt-in ECMA-402 Intl polyfills and per-locale CLDR/timezone installers for GoSolid's QuickJS SSR engine.",
+  "keywords": [
+    "intl",
+    "ecma-402",
+    "cldr",
+    "quickjs",
+    "ssr",
+    "solid",
+    "go"
+  ],
+  "homepage": "https://github.com/LunarHUE/gosolid#readme",
+  "bugs": "https://github.com/LunarHUE/gosolid/issues",
+  "type": "module",
+  "sideEffects": [
+    "./dist/core.js",
+    "./dist/list-format.js",
+    "./dist/relative-time-format.js",
+    "./dist/display-names.js",
+    "./src/core.ts",
+    "./src/list-format.ts",
+    "./src/relative-time-format.ts",
+    "./src/display-names.ts"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LunarHUE/gosolid.git",
+    "directory": "packages/intl"
+  },
+  "files": [
+    "dist"
+  ],
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "@lunarhue/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./core": {
+      "@lunarhue/source": "./src/core.ts",
+      "types": "./dist/core.d.ts",
+      "default": "./dist/core.js"
+    },
+    "./list-format": {
+      "@lunarhue/source": "./src/list-format.ts",
+      "types": "./dist/list-format.d.ts",
+      "default": "./dist/list-format.js"
+    },
+    "./relative-time-format": {
+      "@lunarhue/source": "./src/relative-time-format.ts",
+      "types": "./dist/relative-time-format.d.ts",
+      "default": "./dist/relative-time-format.js"
+    },
+    "./display-names": {
+      "@lunarhue/source": "./src/display-names.ts",
+      "types": "./dist/display-names.d.ts",
+      "default": "./dist/display-names.js"
+    },
+    "./resolve": {
+      "@lunarhue/source": "./src/resolve.ts",
+      "types": "./dist/resolve.d.ts",
+      "default": "./dist/resolve.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@formatjs/intl-datetimeformat": "8.2.3",
+    "@formatjs/intl-displaynames": "8.0.6",
+    "@formatjs/intl-getcanonicallocales": "4.0.0",
+    "@formatjs/intl-listformat": "9.1.3",
+    "@formatjs/intl-locale": "5.5.3",
+    "@formatjs/intl-numberformat": "10.2.1",
+    "@formatjs/intl-pluralrules": "7.2.1",
+    "@formatjs/intl-relativetimeformat": "13.0.6"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "check:package": "publint --strict --pack npm && attw --pack . --profile esm-only",
+    "size": "size-limit"
+  },
+  "size-limit": [
+    {
+      "name": ".",
+      "path": "dist/index.js",
+      "import": "*",
+      "ignore": [
+        "@formatjs/intl-datetimeformat",
+        "@formatjs/intl-displaynames",
+        "@formatjs/intl-getcanonicallocales",
+        "@formatjs/intl-listformat",
+        "@formatjs/intl-locale",
+        "@formatjs/intl-numberformat",
+        "@formatjs/intl-pluralrules",
+        "@formatjs/intl-relativetimeformat"
+      ],
+      "limit": "4 kB"
+    }
+  ]
+}

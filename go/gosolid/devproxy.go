@@ -5,6 +5,7 @@ package gosolid
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -170,6 +171,62 @@ func (a *App) NotifyDevServerReady(ctx context.Context) error {
 
 func (d *devServer) url(path string) string {
 	return strings.TrimSuffix(d.target.String(), "/") + path
+}
+
+type symbolicatedError struct {
+	orig error
+	msg  string
+}
+
+func (e *symbolicatedError) Error() string { return e.msg }
+func (e *symbolicatedError) Unwrap() error { return e.orig }
+
+// symbolicateError asks Vite's /__gosolid/symbolicate endpoint to rewrite
+// `ssr.js:L:C` frames in err to source file locations. Failures fall back to
+// err unchanged so error reporting never stalls.
+func (a *App) symbolicateError(ctx context.Context, err error, routeIDs []string) error {
+	d := a.dev
+	if d == nil || err == nil {
+		return err
+	}
+	raw := err.Error()
+	if !strings.Contains(raw, "ssr.js:") {
+		return err
+	}
+	payload, mErr := json.Marshal(struct {
+		Stack  string   `json:"stack"`
+		Routes []string `json:"routes,omitempty"`
+	}{Stack: raw, Routes: routeIDs})
+	if mErr != nil {
+		return err
+	}
+	sctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	req, rErr := http.NewRequestWithContext(sctx, http.MethodPost, d.url(DevSymbolicatePath), bytes.NewReader(payload))
+	if rErr != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, doErr := d.client.Do(req)
+	if doErr != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+		return err
+	}
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if readErr != nil {
+		return err
+	}
+	var out struct {
+		Stack string `json:"stack"`
+	}
+	if json.Unmarshal(body, &out) != nil || out.Stack == "" || out.Stack == raw {
+		return err
+	}
+	return &symbolicatedError{orig: err, msg: out.Stack}
 }
 
 // timedDevSync runs devSync and records how long it took as the request's

@@ -15,6 +15,7 @@ import {
 } from "vite";
 import { buildRouteManifest, type RouteManifest, type RouteModuleExports } from "./manifest.js";
 import type { ScannedRoutes } from "./routes.js";
+import { symbolicateStack, type RawSourceMap } from "./sourcemap.js";
 
 /** Where the client and server builds read from and write to, relative to the Vite root. */
 export interface BuildOptions {
@@ -277,7 +278,11 @@ export interface SsrBundler {
    * not-found route, so the build reads only their modules.
    */
   readonly bundle: (routes?: readonly string[]) => Promise<string>;
+  /** Rewrites `ssr.js:L:C` frames in `stack` using the latest in-memory dev source map. */
+  readonly symbolicate: (stack: string, routes?: readonly string[]) => string;
 }
+
+const scopeKey = (routes: readonly string[] | undefined): string => (routes === undefined ? "*" : JSON.stringify(routes));
 
 /**
  * An `SsrBundler` for the app `config` belongs to. It sets up its Vite
@@ -288,9 +293,23 @@ export function createSsrBundler(config: ResolvedConfig): SsrBundler {
   let builder: Promise<ViteBuilder> | undefined;
   const scope: DevBundleScope = { routes: undefined };
   const marker: Plugin<DevBundleScope> = { name: devBundleName, api: scope };
+  const maps = new Map<string, RawSourceMap>();
+  let lastMap: RawSourceMap | undefined;
+
   const build = async (routes: readonly string[] | undefined): Promise<string> => {
+    const existingSsr = config.inlineConfig.environments?.ssr;
     builder ??= createBuilder(
-      internalConfig(config, { build: { ...config.inlineConfig.build, write: false }, plugins: [...(config.inlineConfig.plugins ?? []), marker] }),
+      internalConfig(config, {
+        build: { ...config.inlineConfig.build, write: false },
+        environments: {
+          ...config.inlineConfig.environments,
+          ssr: {
+            ...existingSsr,
+            build: { ...existingSsr?.build, sourcemap: "hidden" },
+          },
+        },
+        plugins: [...(config.inlineConfig.plugins ?? []), marker],
+      }),
       null,
     );
     let ready: ViteBuilder;
@@ -309,7 +328,18 @@ export function createSsrBundler(config: ResolvedConfig): SsrBundler {
     for (const output of outputs) {
       if (!("output" in output)) continue;
       for (const file of output.output) {
-        if (file.type === "chunk" && file.fileName === SSR_FILE) return file.code;
+        if (file.type === "chunk" && file.fileName === SSR_FILE) {
+          if (file.map !== null && file.map !== undefined) {
+            const rawMap: RawSourceMap = {
+              sources: file.map.sources,
+              mappings: file.map.mappings,
+              ...(file.map.names === undefined ? {} : { names: file.map.names }),
+            };
+            maps.set(scopeKey(routes), rawMap);
+            lastMap = rawMap;
+          }
+          return file.code;
+        }
       }
     }
     throw new Error(`gosolid[GS403]: the ssr build produced no ${SSR_FILE}.`);
@@ -321,6 +351,10 @@ export function createSsrBundler(config: ResolvedConfig): SsrBundler {
       const next = queue.then(() => build(routes));
       queue = next.catch(() => undefined);
       return next;
+    },
+    symbolicate(stack, routes) {
+      const map = (routes === undefined ? undefined : maps.get(scopeKey(routes))) ?? lastMap;
+      return symbolicateStack(stack, map, config.root);
     },
   };
 }

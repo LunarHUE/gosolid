@@ -18,13 +18,18 @@ import (
 // at the render in progress, if any. Host functions run synchronously on
 // the render goroutine, inside a cgo call, so they use st without locks.
 type worker struct {
-	e  *engine
-	st *renderState
+	e   *engine
+	st  *renderState
+	log *slog.Logger
 }
 
 // boot creates an engine, registers the raw host functions the prelude
 // wraps, and runs the prelude and the bundle.
 func (r *Runtime) boot() (*worker, error) {
+	preludes, err := loadPreludeBytecode()
+	if err != nil {
+		return nil, fmt.Errorf("compile prelude: %w", err)
+	}
 	e, err := newEngine(engineConfig{
 		memoryLimit:  r.limits.MemoryLimitBytes,
 		maxStackSize: r.limits.MaxStackSizeBytes,
@@ -32,7 +37,7 @@ func (r *Runtime) boot() (*worker, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &worker{e: e}
+	w := &worker{e: e, log: r.log}
 	hosts := []struct {
 		name string
 		fn   hostFunc
@@ -43,6 +48,7 @@ func (r *Runtime) boot() (*worker, error) {
 		{"__qjsTimer", w.hostTimer},
 		{"__qjsClearTimer", w.hostClearTimer},
 		{"__qjsLog", r.hostLog},
+		{"__qjsRandom", r.hostRandom},
 	}
 	for _, h := range hosts {
 		if err := e.register(h.name, h.fn); err != nil {
@@ -50,9 +56,11 @@ func (r *Runtime) boot() (*worker, error) {
 			return nil, err
 		}
 	}
-	if _, err := e.eval(prelude, "prelude.js"); err != nil {
-		e.close()
-		return nil, fmt.Errorf("run prelude: %w", err)
+	for _, p := range preludes {
+		if err := e.evalBytecode(p.code); err != nil {
+			e.close()
+			return nil, fmt.Errorf("run %s: %w", p.name, err)
+		}
 	}
 	if err := e.evalBytecode(r.code); err != nil {
 		e.close()
@@ -66,6 +74,26 @@ func (r *Runtime) boot() (*worker, error) {
 	if err := e.lockGlobal("__render"); err != nil {
 		e.close()
 		return nil, fmt.Errorf("lock __render: %w", err)
+	}
+	// If the bundle installed an opt-in Intl polyfill (e.g. @lunarhue/gosolid-intl),
+	// lock globalThis.Intl and freeze the Intl namespace so a render can't swap
+	// formatters out. Never call lockGlobal when Intl is undefined, or
+	// qjs_lock_global would define an own undefined property.
+	if hasIntl, err := e.eval("typeof Intl !== 'undefined'", "boot.js"); err == nil && hasIntl == "true" {
+		if err := e.lockGlobal("Intl"); err != nil {
+			e.close()
+			return nil, fmt.Errorf("lock Intl: %w", err)
+		}
+		if _, err := e.eval("if (typeof Intl === 'object' && Intl !== null) Object.freeze(Intl)", "boot.js"); err != nil {
+			e.close()
+			return nil, fmt.Errorf("freeze Intl: %w", err)
+		}
+	}
+	if !r.fresh && r.log != nil {
+		if used := e.heapSize(); used > r.limits.HeapRecycleWatermarkBytes {
+			r.log.Warn("quickjs: engine heap after bundle load exceeds HeapRecycleWatermarkBytes; pooled engines will be discarded after every render (raise quickjs.Limits.HeapRecycleWatermarkBytes)",
+				"heap_bytes", used, "watermark_bytes", r.limits.HeapRecycleWatermarkBytes)
+		}
 	}
 	return w, nil
 }
@@ -363,7 +391,10 @@ func errorCode(err error) gosolid.ErrorCode {
 func (w *worker) hostTimer(arg string) (string, error) {
 	st := w.st
 	if st == nil {
-		return "", errNoRender
+		if w.log != nil {
+			w.log.Warn("quickjs: timer scheduled during bundle load was ignored")
+		}
+		return "noop", nil
 	}
 	var t struct {
 		ID int64   `json:"id"`

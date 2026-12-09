@@ -3,7 +3,7 @@
   "baseBranch": "main",
   "access": "public",
   "ignore": [],
-  "fixed": [["@lunarhue/gosolid", "@lunarhue/gosolid-vite", "@lunarhue/create-gosolid", "@lunarhue/gosolid-cli"]],
+  "fixed": [["@lunarhue/gosolid", "@lunarhue/gosolid-vite", "@lunarhue/gosolid-intl", "@lunarhue/create-gosolid", "@lunarhue/gosolid-cli"]],
   "linked": [],
   "privatePackages": {
     "version": false,

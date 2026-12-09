@@ -24,9 +24,9 @@ Go is the only backend. Pages never fetch their own data. They declare it, and G
 
 Each pair is the wrong way, then the right way.
 
-**Server bundle runs in QuickJS, not Node.**
-- Wrong: `import fs from "node:fs"` or reading `window` at module scope in a page. (GS103, GS806)
-- Right: put server work in a Go capability. Guard browser code with `isServer` from `@solidjs/web`, or load it with `clientOnly(() => import("./x.client"))`.
+**Server bundle runs in QuickJS, not Node or a browser.**
+- Wrong: `import fs from "node:fs"`, reading `window` at module scope, or reading `window` inside the first function of Solid 2's `createEffect(compute, effect)` (Solid 2 runs `compute` during SSR via `serverEffect`). (GS103, GS806, GS820, GS821, GS822)
+- Right: put server work in a Go capability. Put browser side effects in `onSettled()` or the second function of `createEffect()`; wrap inline browser-only JSX in `<ClientOnly>`; guard branches with `isServer` from `@solidjs/web`; load browser-only modules with `clientOnly(() => import("./x.client"))` or `page.client.tsx`. Use Solid's `createUniqueId()` (not `crypto.randomUUID()`) for hydrated DOM IDs.
 
 **The document is the root layout's `Document`, not the layout.**
 - Wrong: rendering `<html>` in the root layout's default export, or reactive state in `Document`. Hydration covers `#app` only, and `Document` never runs in the browser.

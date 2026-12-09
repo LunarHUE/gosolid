@@ -224,9 +224,10 @@ func (d *devServer) buildRuntime(ctx context.Context, ids []string) (Runtime, er
 	}
 	rt, err := d.factory(RuntimeConfig{Bundle: bundle, Logger: d.app.logger})
 	if err != nil {
+		err = d.app.symbolicateError(ctx, err, ids)
 		// A browser global read while the bundle loads fails here, not in a render.
-		if hint := browserGlobalHint(err); hint != "" {
-			return nil, fmt.Errorf("%s: build runtime: %w (hint: %s)", DevSSRPath, err, hint)
+		if d, ok := DiagnoseRenderError(err); ok {
+			return nil, fmt.Errorf("%s: build runtime: %w (gosolid[%s]: %s)", DevSSRPath, err, d.Code, d.Hint)
 		}
 		return nil, fmt.Errorf("%s: build runtime: %w", DevSSRPath, err)
 	}

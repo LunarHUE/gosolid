@@ -26,6 +26,46 @@ const view = (memo: () => unknown): JSX.Element => memo as unknown as JSX.Elemen
 type Loaded<T> = { readonly component: T } | { readonly error: unknown };
 
 /**
+ * Returns an accessor that is `false` on the server and while the client
+ * hydrates, then flips to `true` once hydration settles. Outside hydration
+ * (such as client-side SPA navigations) it starts `true` immediately so there
+ * is no fallback flash.
+ */
+export function createHydrated(): () => boolean {
+  const browser = !isServer;
+  const hydrating = isHydrating();
+  const [hydrated, setHydrated] = createSignal(browser && !hydrating);
+  if (browser && hydrating) {
+    onSettled(() => {
+      setHydrated(true);
+    });
+  }
+  return hydrated;
+}
+
+/** Props for `<ClientOnly>`. */
+export interface ClientOnlyBoundaryProps {
+  /** Renders on the server and while the client hydrates. */
+  readonly fallback?: JSX.Element;
+  /** Evaluated and rendered only in the browser, after hydration. */
+  readonly children: JSX.Element;
+}
+
+/**
+ * Renders `children` only in the browser after hydration, showing `fallback`
+ * during SSR and hydration so markup matches. Solid passes `children` as a
+ * getter, so browser reads inside `children` never run on the server.
+ *
+ * `<ClientOnly>` protects render-time code only; it does not remove static
+ * imports from `ssr.js`. For modules that read browser globals at import time,
+ * use `clientOnly(() => import("./x.client"))` instead.
+ */
+export function ClientOnly(props: ClientOnlyBoundaryProps): JSX.Element {
+  const hydrated = createHydrated();
+  return view(createMemo(() => (hydrated() ? props.children : props.fallback)));
+}
+
+/**
  * Wraps a component that needs the browser, such as an editor or a map, so
  * it never runs in QuickJS:
  *
@@ -58,7 +98,7 @@ export function clientOnly<T extends Component<any>>(loader: () => Promise<{ rea
 
   // The server and the client run the same primitives in the same order, so
   // both hand out the same hydration ids to the fallback and what follows it.
-  const ClientOnly = (props: ClientOnlyProps<T>): JSX.Element => {
+  const LazyClientOnly = (props: ClientOnlyProps<T>): JSX.Element => {
     // The Vite plugin strips the loader from the server bundle.
     // oxlint-disable-next-line typescript/no-unnecessary-condition
     const browser = !isServer && loader !== undefined;
@@ -81,7 +121,7 @@ export function clientOnly<T extends Component<any>>(loader: () => Promise<{ rea
       }),
     );
   };
-  return Object.assign(ClientOnly, {
+  return Object.assign(LazyClientOnly, {
     preload: async (): Promise<void> => {
       // oxlint-disable-next-line typescript/no-unnecessary-condition
       if (isServer || loader === undefined) return;
