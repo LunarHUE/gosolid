@@ -148,9 +148,9 @@ func setVal(m map[string]string, k, v string) map[string]string {
 // target is a compiled to argument of [WithRedirect] or [WithRewrite].
 type target struct {
 	// origin is "scheme://host" for an absolute URL, "" for a path.
-	origin   string
-	host     string
-	hostname string
+	origin string
+	scheme string
+	host   string
 	// tmpl is the path, split around its {name} references: literals at
 	// even indexes, names at odd ones.
 	tmpl []string
@@ -187,8 +187,8 @@ func compileTarget(to string, from pathPattern, external bool) (target, error) {
 			return t, fmt.Errorf("target %q: {name} is only allowed in the path", to)
 		}
 		if parsed, err := url.Parse(t.origin); err == nil {
+			t.scheme = parsed.Scheme
 			t.host = parsed.Host
-			t.hostname = parsed.Hostname()
 		}
 	} else if rest == "" || rest[0] != '/' {
 		return t, fmt.Errorf("target %q must be a path starting with /, or an http(s) URL", to)
@@ -256,13 +256,18 @@ func (t *target) expandPath(vals map[string]string) string {
 	return b.String()
 }
 
-// build returns the full target for one request.
-func (t *target) build(vals map[string]string, reqQuery string) string {
-	s := t.origin + t.expandPath(vals)
+// buildSuffix returns path + query + fragment without the origin.
+func (t *target) buildSuffix(vals map[string]string, reqQuery string) string {
+	s := t.expandPath(vals)
 	if q := t.mergeQuery(reqQuery); q != "" {
 		s += "?" + q
 	}
 	return s + t.fragment
+}
+
+// build returns the full target for one request.
+func (t *target) build(vals map[string]string, reqQuery string) string {
+	return t.origin + t.buildSuffix(vals, reqQuery)
 }
 
 // mergeQuery combines the target's query with the request's. A target
@@ -458,30 +463,43 @@ func (a *App) applyRules(w http.ResponseWriter, r *http.Request) *http.Request {
 			continue
 		}
 		t.claim(KindHTTP, "")
-		loc := rd.to.build(vals, r.URL.RawQuery)
-		u, parseErr := url.Parse(loc)
-		if parseErr != nil || u.Hostname() != rd.to.hostname || u.Host != rd.to.host {
-			err := parseErr
-			if err == nil {
-				err = fmt.Errorf("%w: %q leaves %s", ErrBadRedirect, loc, rd.to.origin)
-			}
-			a.logger.WarnContext(r.Context(), "gosolid: redirect target rejected", "path", clean, "err", err)
-			t.fail(err)
-			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
-			return nil
-		}
+		suffix := rd.to.buildSuffix(vals, r.URL.RawQuery)
+		loc := rd.to.origin + suffix
 		if err := checkBuilt(&rd.to, loc); err != nil {
 			a.logger.WarnContext(r.Context(), "gosolid: redirect target rejected", "path", clean, "err", err)
 			t.fail(err)
 			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 			return nil
 		}
-		if rd.to.host == "" && (!strings.HasPrefix(loc, "/") || strings.HasPrefix(loc, "//") || strings.HasPrefix(loc, `/\`)) {
-			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
-			return nil
+		var dest string
+		if rd.to.origin == "" {
+			safeLoc := strings.ReplaceAll(suffix, `\`, "/")
+			safeURL, err := url.Parse(safeLoc)
+			if err != nil || safeURL.Scheme != "" || safeURL.Host != "" || !strings.HasPrefix(safeURL.Path, "/") || strings.HasPrefix(safeURL.Path, "//") {
+				if err == nil {
+					err = fmt.Errorf("%w: %q is not a same-origin path", ErrBadRedirect, suffix)
+				}
+				a.logger.WarnContext(r.Context(), "gosolid: redirect target rejected", "path", clean, "err", err)
+				t.fail(err)
+				http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+				return nil
+			}
+			dest = safeURL.RequestURI()
+			if safeURL.Fragment != "" {
+				dest += "#" + safeURL.EscapedFragment()
+			}
+		} else {
+			if suffix != "" && suffix[0] != '/' && suffix[0] != '?' && suffix[0] != '#' {
+				err := fmt.Errorf("%w: %q leaves %s", ErrBadRedirect, loc, rd.to.origin)
+				a.logger.WarnContext(r.Context(), "gosolid: redirect target rejected", "path", clean, "err", err)
+				t.fail(err)
+				http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+				return nil
+			}
+			dest = rd.to.scheme + "://" + rd.to.host + suffix
 		}
-		t.update(func(ev *RequestEvent) { ev.Redirect = loc })
-		w.Header().Set("Location", loc)
+		t.update(func(ev *RequestEvent) { ev.Redirect = dest })
+		w.Header().Set("Location", dest)
 		w.WriteHeader(rd.status)
 		return nil
 	}
