@@ -1,18 +1,25 @@
 name: Go release
 
 # Pushing a go/v* tag builds the gosolid CLI for every supported platform and
-# attaches the archives to a GitHub Release for that tag. A manual run builds
-# the same archives as a workflow artifact and publishes nothing, as a dry run.
+# attaches the archives to a GitHub Release for that tag. A manual run without
+# a tag input builds the same archives as a workflow artifact and publishes
+# nothing, as a dry run; passing an existing go/v* tag input publishes the
+# GitHub Release for that tag (useful if a multi-tag push skipped the webhook).
 on:
   push:
     tags: ["go/v*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional existing go/v* tag to release (leave blank for a dry run)"
+        required: false
+        type: string
 
 # Every job asks for what it needs and nothing more.
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -21,9 +28,40 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      release_tag: ${{ steps.meta.outputs.release_tag }}
     steps:
+      - name: Resolve release tag
+        id: meta
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" = tag ]; then
+            release_tag="$REF_NAME"
+          elif [ -n "${INPUT_TAG:-}" ]; then
+            case "$INPUT_TAG" in
+              go/v[0-9]*)
+                if [[ ! "$INPUT_TAG" =~ ^go/v[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9._-]+)?$ ]]; then
+                  echo "tag input must be a valid go/vX.Y.Z tag (got: $INPUT_TAG)" >&2
+                  exit 1
+                fi
+                release_tag="$INPUT_TAG"
+                ;;
+              *)
+                echo "tag input must start with go/v (got: $INPUT_TAG)" >&2
+                exit 1
+                ;;
+            esac
+          else
+            release_tag=""
+          fi
+          echo "release_tag=$release_tag" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ steps.meta.outputs.release_tag != '' && format('refs/tags/{0}', steps.meta.outputs.release_tag) || '' }}
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -34,12 +72,11 @@ jobs:
       # The CLI has no cgo, so one runner cross-compiles every platform.
       - name: Build archives
         env:
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
         run: |
           set -euo pipefail
-          if [ "$REF_TYPE" = tag ]; then
-            tag="${REF_NAME#go/}"
+          if [ -n "$RELEASE_TAG" ]; then
+            tag="${RELEASE_TAG#go/}"
           else
             tag="v0.0.0-dev.${GITHUB_SHA::7}"
           fi
@@ -76,8 +113,8 @@ jobs:
   release:
     needs: build
     # Forks get a copy of this workflow; only the real repo publishes, and only
-    # for a tag.
-    if: github.repository == 'LunarHUE/gosolid' && github.ref_type == 'tag'
+    # when a release tag was resolved (tag push or manual tag input).
+    if: github.repository == 'LunarHUE/gosolid' && needs.build.outputs.release_tag != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -90,7 +127,7 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.build.outputs.release_tag }}
         run: |
           set -euo pipefail
           # A rerun after a partial upload replaces the assets already there.

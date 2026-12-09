@@ -117,13 +117,13 @@ Maintainers do these, by hand for now.
    ```sh
    npm login
    bun run release
-   git push --follow-tags
    ```
 
 `bun run release` builds, packs each package and publishes the tarballs in
-dependency order. It skips versions already on npm, so it is safe to run again
-after a failure. Never run `npm publish` inside a package folder. That ships
-`workspace:` versions nobody can install.
+dependency order with `--no-git-tag`, so it doesn't create five per-package
+tags on top of the Go release tag below. It skips versions already on npm, so
+it is safe to run again after a failure. Never run `npm publish` inside a
+package folder. That ships `workspace:` versions nobody can install.
 
 To see what would ship without publishing, pack into an empty folder:
 
@@ -157,12 +157,17 @@ git tag go/v0.1.0
 git push origin go/v0.1.0
 ```
 
-`go get github.com/lunarhue/gosolid/go@v0.1.0` then resolves it. The tag also
+`go get github.com/lunarhue/gosolid/go@v0.1.0` then resolves it. Always push
+the `go/v*` tag by itself (`git push origin go/vX.Y.Z`), never bundled with
+`git push --tags` or `--follow-tags`: GitHub Actions silently skips tag
+workflow triggers when a single push creates more than three tags. The tag
 runs `.github/workflows/go-release.yml`, which builds the `gosolid` CLI for
 Linux, macOS and Windows on x64 and arm64 and attaches the archives and
 `checksums.txt` to a GitHub release named after the tag. A tag with a `-`,
 such as `go/v0.2.0-rc.1`, makes a prerelease. Run the workflow by hand from
-the Actions tab to build the archives without releasing them. Until 1.0,
+the Actions tab with no `tag` input to build the archives as a dry run, or
+pass an existing `go/v*` tag (such as `go/v0.2.0`) to publish or re-upload
+that tag's GitHub release. Until 1.0,
 bump the minor for a breaking change and the patch for anything else. A tag
 is permanent once the Go module proxy has seen it, so never move or reuse one.
 
