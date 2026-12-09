@@ -327,7 +327,7 @@ describe("createGoDev", () => {
 
   it("warns when the leftover server won't stop, and says nothing about a dead or foreign one", async () => {
     for (const [stale, want] of [
-      [{ outcome: "stuck", pid: 7 }, ["warn   go    ✗ gosolid[GS413]: the server an earlier run left running (pid 7) didn't stop"]],
+      [{ outcome: "stuck", pid: 7 }, ["warn   go    ✗ gosolid[GS415]: the server an earlier run left running (pid 7) didn't stop"]],
       [{ outcome: "dead", pid: 7 }, []],
       [{ outcome: "foreign", pid: 7 }, []],
     ] as const) {

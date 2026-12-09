@@ -17,6 +17,8 @@ it when a `.go` file changes. Open the URL Vite prints.
 - `app.go` registers the Go loaders pages read with `cap()`.
 - `src/routes/` holds the pages: `page.tsx` is `/`, `layout.tsx` wraps
   every page, and `not-found.tsx` answers paths no route matches.
+  To change `<html>`, `<head>` or `<body>`, export `function Document`
+  from `layout.tsx`. The app hydrates inside the `#app` it is given.
 
 ## Build
 

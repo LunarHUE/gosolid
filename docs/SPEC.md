@@ -188,6 +188,8 @@ Scans `src/routes/` with first-class **route groups** (`(authed)/`, `(public)/`,
 3. **`dist/routes.json`** — static route table, merged `meta` policies, and declared `data` capability descriptors consumed by Go.
 4. **`dist/ssr.js`** (`generate: "ssr"`, `hydratable: true`) + **`dist/client/`** (`generate: "dom"`, `hydratable: true`, code-split per route).
 
+The root `src/routes/layout.tsx` is the app shell, and the plugin generates both entries from it. Its default export renders once above the page view and any `<RouterView>` it holds, and stays mounted across navigations. Its optional `export function Document(props: DocumentProps)` renders `<html>`, `<head>` and `<body>` around `<div id="app">` on the server, outside hydration; the plugin strips it from the client bundle. Without it the server renders a default document. The browser hydrates `#app` only, unless the plugin's `unsafeHydrateDocument: true` asks it to hydrate the whole `document`, with the root layout rendering `<html>` itself.
+
 ---
 
 ## 5. TypeScript Authoring API (`@lunarhue/gosolid`)

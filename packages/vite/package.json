@@ -1,7 +1,7 @@
 {
   "name": "@lunarhue/gosolid-vite",
   "license": "MIT",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "The Vite plugin that builds GoSolid apps: file routes, routes.json and route types.",
   "keywords": ["vite", "vite-plugin", "solid", "solid-js", "router", "go"],
   "homepage": "https://github.com/LunarHUE/gosolid#readme",
@@ -62,7 +62,7 @@
       "path": "dist/index.js",
       "import": "*",
       "ignore": ["vite", "node:child_process", "node:fs", "node:http", "node:module", "node:path"],
-      "limit": "19.5 kB"
+      "limit": "20.5 kB"
     }
   ]
 }

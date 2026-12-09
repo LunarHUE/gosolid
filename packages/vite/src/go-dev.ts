@@ -281,7 +281,7 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
     try {
       const { outcome, pid } = await deps.stopStale(pidFile);
       if (outcome === "stopped") deps.info(line("○", `stopped the server an earlier run left running (pid ${pid})`));
-      if (outcome === "stuck") deps.warn(line("✗", `gosolid[GS413]: the server an earlier run left running (pid ${pid}) didn't stop`));
+      if (outcome === "stuck") deps.warn(line("✗", `gosolid[GS415]: the server an earlier run left running (pid ${pid}) didn't stop`));
     } catch {
       // The new server reports a port still in use.
     }

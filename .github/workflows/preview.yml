@@ -35,8 +35,17 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
       - run: bun install --frozen-lockfile
       - run: bun run build
+      # Cross-compile the pure-Go gosolid CLI platform packages so @lunarhue/gosolid-cli
+      # preview installs resolve to this PR/commit's Go binaries via optionalDependencies.
+      - run: bun run release:cli --out-dir cli-preview
+        env:
+          GOTOOLCHAIN: local
       # --bun packs with `bun pm pack`, which resolves `catalog:` versions; npm pack would not.
-      # Private packages under packages/ are skipped.
-      - run: bun run pkg-pr-new publish --bun --commentWithSha './packages/*'
+      # Private packages under packages/ are skipped. Using a non-dot directory (cli-preview)
+      # ensures pkg-pr-new's glob matches every platform package and rewrites optionalDependencies.
+      - run: bun run pkg-pr-new publish --bun --commentWithSha './packages/*' './cli-preview/*'
