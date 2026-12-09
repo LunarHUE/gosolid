@@ -37,6 +37,9 @@ var (
 	// ErrFetchLimit means the bundle called __goFetch more than
 	// [Limits.MaxFetchesPerRender] times.
 	ErrFetchLimit = errors.New("quickjs: render fetch limit exceeded")
+	// ErrHostCallLimit means the bundle called extension host methods
+	// more than [Limits.MaxHostCallsPerRender] times.
+	ErrHostCallLimit = errors.New("quickjs: render host call limit exceeded")
 )
 
 // Limits are the ceilings each engine and each render runs under. A zero
@@ -74,6 +77,16 @@ type Limits struct {
 	// make in total, refused ones included. Past it Render returns
 	// [ErrFetchLimit].
 	MaxFetchesPerRender int
+	// MaxHostCallBytes caps the argument and the result of one call to an
+	// [Extension] method, in bytes after base64 decoding for raw methods.
+	// A call over it throws in JS (or rejects its Promise); the render
+	// goes on.
+	MaxHostCallBytes int
+	// MaxHostCallsPerRender caps how many [Extension] method calls one
+	// render may make, sync and async together. Past it Render returns
+	// [ErrHostCallLimit]. Calls at module scope, outside a render, don't
+	// count.
+	MaxHostCallsPerRender int
 	// PoolAcquireTimeout bounds how long Render waits for an engine. Past
 	// it Render returns [ErrPoolBusy] instead of queuing.
 	PoolAcquireTimeout time.Duration
@@ -92,6 +105,8 @@ func DefaultLimits() Limits {
 		MaxOutputBytes:            4 << 20,
 		MaxTimersPerRender:        256,
 		MaxFetchesPerRender:       256,
+		MaxHostCallBytes:          1 << 20,
+		MaxHostCallsPerRender:     256,
 		PoolAcquireTimeout:        time.Second,
 		HeapRecycleWatermarkBytes: 16 << 20,
 	}
@@ -117,6 +132,12 @@ func (l Limits) withDefaults() Limits {
 	}
 	if l.MaxFetchesPerRender <= 0 {
 		l.MaxFetchesPerRender = d.MaxFetchesPerRender
+	}
+	if l.MaxHostCallBytes <= 0 {
+		l.MaxHostCallBytes = d.MaxHostCallBytes
+	}
+	if l.MaxHostCallsPerRender <= 0 {
+		l.MaxHostCallsPerRender = d.MaxHostCallsPerRender
 	}
 	if l.PoolAcquireTimeout <= 0 {
 		l.PoolAcquireTimeout = d.PoolAcquireTimeout

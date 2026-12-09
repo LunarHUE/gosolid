@@ -124,7 +124,7 @@
     });
 
   const raw = create(null);
-  const hostNames = ["Write", "Done", "Fetch", "Timer", "ClearTimer", "Log", "Random", "Digest"];
+  const hostNames = ["Write", "Done", "Fetch", "Timer", "ClearTimer", "Log", "Random", "Digest", "Ext"];
   for (let i = 0; i < hostNames.length; i++) {
     const k = hostNames[i];
     raw[k] = g["__qjs" + k];
@@ -214,12 +214,24 @@
     });
   });
 
+  // A pending entry is [resolve, reject] for __goFetch, or [resolve,
+  // reject, decode, toError] for an extension's async host call.
   define("__hostSettle", (id, ok, payload) => {
     const p = apply(mapGet, pending, [id]);
     if (!p) return;
     apply(mapDelete, pending, [id]);
-    if (ok) p[0](parse(payload));
-    else p[1](failure(payload));
+    if (!ok) {
+      p[1](p[3] ? p[3](payload) : failure(payload));
+      return;
+    }
+    let value;
+    try {
+      value = p[2] ? p[2](payload) : parse(payload);
+    } catch (e) {
+      p[1](e);
+      return;
+    }
+    p[0](value);
   });
 
   const maxDelay = 2 ** 31 - 1;
@@ -347,6 +359,10 @@
     lateFrozen,
     freezeAtLockdown: (obj) => {
       apply(arrayPush, lateFrozen, [obj]);
+    },
+    nextId: () => ++seq,
+    track: (id, entry) => {
+      apply(mapSet, pending, [id, entry]);
     },
     scheduleOnce: (fn, ms) => scheduleTimer(fn, ms, [], false),
     clearTimer,

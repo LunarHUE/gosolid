@@ -170,6 +170,8 @@ func (r *Runtime) digestReply(sum []byte, err error) string {
 		return "N" + err.Error()
 	case err != nil:
 		return "E" + err.Error()
+	case len(sum) > r.limits.MaxHostCallBytes:
+		return fmt.Sprintf("Ecrypto.subtle.digest: digest is over MaxHostCallBytes (%d)", r.limits.MaxHostCallBytes)
 	}
 	return "+" + base64.StdEncoding.EncodeToString(sum)
 }

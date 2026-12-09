@@ -1,6 +1,7 @@
 // Prototype lockdown: tame commonly-shadowed properties, freeze core
 // prototypes, every added Web class and crypto/crypto.subtle, and remove the
 // temporary __qjsPrelude scratch object before the server bundle evaluates.
+// Extension preludes run just before this script.
 (() => {
   "use strict";
   const g = globalThis;
@@ -73,7 +74,7 @@
     freeze(ctor);
   }
 
-  // Seal what earlier prelude scripts left open for extension.
+  // Extension preludes have run; seal what they were allowed to extend.
   for (let i = 0; i < lateFrozen.length; i++) {
     freeze(lateFrozen[i]);
   }
