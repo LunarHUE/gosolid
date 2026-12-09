@@ -40,8 +40,12 @@ var preludeOrder = []string{
 	"prelude/url.js",
 	"prelude/crypto.js",
 	"prelude/misc.js",
-	"prelude/lockdown.js",
+	"prelude/ext.js",
+	lockdownPrelude,
 }
+
+// lockdownPrelude seals the sandbox. Extension preludes run just before it.
+const lockdownPrelude = "prelude/lockdown.js"
 
 type compiledPrelude struct {
 	name string
@@ -106,6 +110,14 @@ type Config struct {
 	// survives from one request to the next. It costs an engine boot per
 	// render. PoolSize still caps how many run at once.
 	FreshContextPerRequest bool
+	// Crypto is the randomness behind crypto.getRandomValues and
+	// crypto.randomUUID, and, when it implements [DigestCrypto], the
+	// hashing behind crypto.subtle.digest. Defaults to crypto/rand and
+	// [StdDigest].
+	Crypto Crypto
+	// Extensions add Go host methods and JS preludes to every engine. See
+	// [Extension].
+	Extensions []Extension
 }
 
 // Runtime renders pages with a pool of quickjs-ng engines. It is safe for
@@ -116,6 +128,8 @@ type Runtime struct {
 	limits Limits
 	fresh  bool
 	reset  string // the global recycle calls; tests swap it
+	crypto Crypto
+	ext    extensionSet
 
 	idle chan *worker
 	slot chan struct{} // one token per engine that may still be created
@@ -165,6 +179,10 @@ func New(cfg Config) (*Runtime, error) {
 	} else {
 		code = slices.Clone(code)
 	}
+	ext, err := buildExtensions(cfg.Extensions)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.PoolSize < 1 {
 		cfg.PoolSize = runtime.GOMAXPROCS(0)
 	}
@@ -177,6 +195,8 @@ func New(cfg Config) (*Runtime, error) {
 		limits: cfg.Limits.withDefaults(),
 		fresh:  cfg.FreshContextPerRequest,
 		reset:  "__hostReset",
+		crypto: cfg.Crypto,
+		ext:    ext,
 		idle:   make(chan *worker, cfg.PoolSize),
 		slot:   make(chan struct{}, cfg.PoolSize),
 	}
