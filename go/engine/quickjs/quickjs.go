@@ -35,6 +35,7 @@ var preludeFS embed.FS
 
 var preludeOrder = []string{
 	"prelude/host.js",
+	"prelude/clock.js",
 	"prelude/events.js",
 	"prelude/encoding.js",
 	"prelude/url.js",
@@ -115,6 +116,10 @@ type Config struct {
 	// hashing behind crypto.subtle.digest. Defaults to crypto/rand and
 	// [StdDigest].
 	Crypto Crypto
+	// Clock is the wall-clock time behind Date.now(), new Date(), Date(),
+	// performance.now() and performance.timeOrigin. Nil leaves them on the
+	// system clock at native speed. See [Clock].
+	Clock Clock
 	// Extensions add Go host methods and JS preludes to every engine. See
 	// [Extension].
 	Extensions []Extension
@@ -129,6 +134,7 @@ type Runtime struct {
 	fresh  bool
 	reset  string // the global recycle calls; tests swap it
 	crypto Crypto
+	clock  Clock // nil means the system clock
 	ext    extensionSet
 
 	idle chan *worker
@@ -196,6 +202,7 @@ func New(cfg Config) (*Runtime, error) {
 		fresh:  cfg.FreshContextPerRequest,
 		reset:  "__hostReset",
 		crypto: cfg.Crypto,
+		clock:  cfg.Clock,
 		ext:    ext,
 		idle:   make(chan *worker, cfg.PoolSize),
 		slot:   make(chan struct{}, cfg.PoolSize),
