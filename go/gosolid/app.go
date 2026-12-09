@@ -62,6 +62,11 @@ type App struct {
 	closed bool
 	// dev is non-nil when a dev proxy is set.
 	dev *devServer
+	// redirects, proxies and rewrites hold the WithRedirect, WithProxy and
+	// WithRewrite rules in the order given. Nothing changes them after New.
+	redirects []redirectRule
+	proxies   []*proxyRule
+	rewrites  []rewriteRule
 
 	mu          sync.RWMutex
 	caps        map[string]capEntry
@@ -591,6 +596,10 @@ func (a *App) RunMiddleware(ctx context.Context, name string, r *http.Request, r
 //     server, and the App only fetches them itself.
 //   - with a dev proxy (see [WithDevProxy]): Vite's client modules, HMR
 //     WebSocket and /_client/ assets, forwarded to Vite
+//   - with any [WithRedirect], [WithProxy] or [WithRewrite] rule: a path
+//     [ValidatePath] rejects gets 400. Then the first matching redirect
+//     answers, else the first matching proxy forwards the request, else
+//     the first matching rewrite changes the path the steps below see.
 //   - /_client/... from the build's "client" directory (see [WithDist]), with a strong ETag per
 //     encoding: a pre-compressed .br or .gz sibling, or gzip made on the
 //     fly, when Accept-Encoding allows it
@@ -617,13 +626,18 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.dev.serveProxy(w, r)
 		return
 	}
-	if a.buildID != "" {
-		w.Header().Set(HeaderBuildID, a.buildID)
-	}
 	if a.tracing() && traceFrom(r.Context()) == nil {
 		t, tw, tr := a.beginTrace(w, r)
 		defer a.endTrace(t, tw, tr)
 		w, r = tw, tr
+	}
+	if a.hasRules() {
+		if r = a.applyRules(w, r); r == nil {
+			return
+		}
+	}
+	if a.buildID != "" {
+		w.Header().Set(HeaderBuildID, a.buildID)
 	}
 	a.mux.ServeHTTP(w, r)
 }

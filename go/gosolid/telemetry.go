@@ -20,7 +20,7 @@ const (
 	// KindAsset is a static file under /_client/ or at the site root.
 	KindAsset = "asset"
 	// KindHTTP is a request [App.LogMiddleware] saw that the App didn't
-	// serve itself.
+	// serve itself, or one a [WithRedirect] or [WithProxy] rule answered.
 	KindHTTP = "http"
 )
 
