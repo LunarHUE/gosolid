@@ -8,24 +8,31 @@ import {
   addonNames,
   addons,
   goModule,
+  layoutFor,
   packageManagers,
   runCommand,
   templateFiles,
   templateShapes,
+  topologies,
   type AddonName,
   type PackageManager,
   type TemplateOptions,
   type TemplateShape,
+  type Topology,
 } from "./templates.js";
 
 export {
+  addonFiles,
   addonNames,
   addons,
+  air,
   layoutFor,
+  monorepoScripts,
   packageManagers,
   tailwind,
   templateFiles,
   templateShapes,
+  topologies,
   versions,
   type Addon,
   type AddonContext,
@@ -34,6 +41,7 @@ export {
   type TargetLayout,
   type TemplateOptions,
   type TemplateShape,
+  type Topology,
 } from "./templates.js";
 
 /** The settings for a new app. Each one left out gets its default. */
@@ -44,6 +52,8 @@ export interface CreateOptions {
   readonly module?: string | undefined;
   /** Defaults to `base`. */
   readonly template?: TemplateShape | undefined;
+  /** Defaults to `all-in-one`. */
+  readonly topology?: Topology | undefined;
   /** Defaults to the one running the command. */
   readonly pm?: PackageManager | undefined;
   /** Keep routes/ in src/. Defaults to true. */
@@ -70,11 +80,16 @@ export const usage = `Usage: create-gosolid [dir] [options]
 Creates a GoSolid app in <dir>. Without <dir>, on a terminal, it asks for
 each setting.
 
-  --template <name>  base (one app) or monorepo (apps/web + packages/ui); default base
+  --template <name>  base (one app) or monorepo (apps/web, apps/api and
+                     packages/ui); default base
+  --topology <name>  all-in-one (pages and API from one Go server) or
+                     split-api (the web server calls an API at API_URL;
+                     in a monorepo, apps/api on :8081); default all-in-one
   --pm <name>        bun, pnpm or npm; default: the one running this
   --no-src           put routes/ in the app folder, not src/
   --module <path>    Go module path for go.mod (default: the folder's name)
   --tailwind         add Tailwind CSS
+  --air              run the API under air for live reload (monorepo split-api)
   -y, --yes          take the defaults for anything not given, without asking
   --force            write into <dir> even if it has files in it
   -h, --help         show this help
@@ -91,6 +106,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs | undefined {
   let dir: string | undefined;
   let module: string | undefined;
   let template: TemplateShape | undefined;
+  let topology: Topology | undefined;
   let pm: PackageManager | undefined;
   let srcDir: boolean | undefined;
   let chosen: AddonName[] | undefined;
@@ -106,19 +122,21 @@ export function parseArgs(argv: readonly string[]): ParsedArgs | undefined {
       return v;
     };
     if (flag === "-h" || flag === "--help") return undefined;
-    if (flag === "--tailwind") chosen = [...(chosen ?? []), "tailwind"];
+    const addon = addonNames.find((name) => flag === `--${name}`);
+    if (addon !== undefined) chosen = [...(chosen ?? []), addon];
     else if (flag === "--no-src") srcDir = false;
     else if (flag === "--src") srcDir = true;
     else if (flag === "--force") force = true;
     else if (flag === "-y" || flag === "--yes") yes = true;
     else if (flag === "--module") module = value();
     else if (flag === "--template") template = oneOf(flag, value(), templateShapes);
+    else if (flag === "--topology") topology = oneOf(flag, value(), topologies);
     else if (flag === "--pm") pm = oneOf(flag, value(), packageManagers);
     else if (arg.startsWith("-")) throw new CreateError(`unknown option ${arg}`);
     else if (dir === undefined) dir = arg;
     else throw new CreateError(`unexpected argument ${arg}: give one folder`);
   }
-  return { dir, module, template, pm, srcDir, addons: chosen, force, yes };
+  return { dir, module, template, topology, pm, srcDir, addons: chosen, force, yes };
 }
 
 // A name npm accepts for an unscoped package, which also works as a Go
@@ -163,14 +181,21 @@ function hasFiles(dir: string, shown: string): boolean {
 /** The full settings for `options`, with every default filled in. */
 export function resolveOptions(options: CreateOptions, cwd: string = process.cwd(), userAgent?: string): TemplateOptions {
   const name = appNameOf(resolve(cwd, options.dir));
-  return {
+  const settings: TemplateOptions = {
     name,
     module: checkModule(options.module ?? name),
     template: options.template ?? "base",
+    topology: options.topology ?? "all-in-one",
     pm: options.pm ?? detectPackageManager(userAgent),
     srcDir: options.srcDir ?? true,
     addons: [...new Set(options.addons ?? [])],
   };
+  const layout = layoutFor(settings.template, settings.srcDir, settings.topology);
+  for (const addon of settings.addons) {
+    const why = addons[addon].unsupported?.(layout);
+    if (why !== undefined) throw new CreateError(`--${addon}: ${why}`);
+  }
+  return settings;
 }
 
 /** Writes the app and returns the files it wrote, relative to its folder. */
@@ -243,7 +268,23 @@ export async function promptOptions(args: ParsedArgs, cwd: string, userAgent?: s
           initialValue: "base",
           options: [
             { value: "base", label: "base", hint: "one Go + Solid app" },
-            { value: "monorepo", label: "monorepo", hint: "apps/web plus a shared packages/ui" },
+            { value: "monorepo", label: "monorepo", hint: "apps/web, apps/api and a shared packages/ui" },
+          ],
+        }),
+      );
+    const topology =
+      args.topology ??
+      answer(
+        await p.select<Topology>({
+          message: "Server topology",
+          initialValue: "all-in-one",
+          options: [
+            { value: "all-in-one", label: "all-in-one", hint: template === "monorepo" ? "apps/api serves the API and the pages on one port" : "one Go server" },
+            {
+              value: "split-api",
+              label: "split-api",
+              hint: template === "monorepo" ? "apps/api on :8081, apps/web calls it at API_URL" : "the web server calls your API at API_URL",
+            },
           ],
         }),
       );
@@ -259,16 +300,19 @@ export async function promptOptions(args: ParsedArgs, cwd: string, userAgent?: s
           validate: (value) => (value === undefined || value === "" ? undefined : errorOf(() => checkModule(value))),
         }),
       );
+    // Only the add-ons that fit the app's layout.
+    const layout = layoutFor(template, srcDir, topology);
+    const offered = addonNames.filter((value) => addons[value].unsupported?.(layout) === undefined);
     const chosen =
       args.addons ??
       answer(
         await p.multiselect<AddonName>({
           message: "Add-ons",
           required: false,
-          options: addonNames.map((value) => ({ value, label: addons[value].label, ...(addons[value].hint === undefined ? {} : { hint: addons[value].hint }) })),
+          options: offered.map((value) => ({ value, label: addons[value].label, ...(addons[value].hint === undefined ? {} : { hint: addons[value].hint }) })),
         }),
       );
-    return { dir, module, template, pm, srcDir, addons: chosen, force };
+    return { dir, module, template, topology, pm, srcDir, addons: chosen, force };
   } catch (error) {
     if (error !== cancelled) throw error;
     p.cancel("Cancelled.");
@@ -297,10 +341,10 @@ export interface MainOptions {
 /** What to run after creating the app. */
 export function nextSteps(options: CreateOptions, settings: TemplateOptions): string {
   const run = runCommand(settings.pm);
-  const goGet = `go get ${goModule}@latest`;
   return [
     `cd ${options.dir}`,
-    settings.template === "monorepo" ? `(cd apps/web && ${goGet})` : goGet,
+    `go get ${goModule}@latest`,
+    ...(settings.addons.includes("air") ? ["go install github.com/air-verse/air@latest"] : []),
     `${settings.pm} install`,
     `${run} dev`,
   ]
@@ -332,7 +376,7 @@ export async function main(argv: readonly string[], options: MainOptions = {}): 
     const settings = resolveOptions(create, cwd, userAgent);
     createApp(create, cwd, userAgent);
     const extras = settings.addons.map((name) => addons[name].label);
-    out.log(`Created ${create.dir} (${settings.template}${extras.length > 0 ? ` with ${extras.join(", ")}` : ""}). Next:
+    out.log(`Created ${create.dir} (${settings.template}, ${settings.topology}${extras.length > 0 ? ` with ${extras.join(", ")}` : ""}). Next:
 
 ${nextSteps(create, settings)}
 `);

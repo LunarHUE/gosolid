@@ -1,0 +1,20 @@
+# air (https://github.com/air-verse/air) rebuilds and restarts the API when
+# a .go file changes. The dev script runs it from this folder.
+root = "."
+tmp_dir = "tmp"
+
+[build]
+  cmd = "go build -o ./tmp/api ."
+  bin = "./tmp/api"
+  include_ext = ["go"]
+  exclude_dir = ["tmp"]
+  exclude_regex = ["_test\\.go$"]
+  delay = 200
+  send_interrupt = true
+  kill_delay = "5s"
+
+[log]
+  main_only = true
+
+[misc]
+  clean_on_exit = true
