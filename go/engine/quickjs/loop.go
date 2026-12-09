@@ -39,10 +39,11 @@ func (r *Runtime) boot() (*worker, error) {
 		return nil, err
 	}
 	w := &worker{e: e, log: r.log, timeout: r.limits.RenderTimeout}
-	hosts := []struct {
+	type host struct {
 		name string
 		fn   hostFunc
-	}{
+	}
+	hosts := []host{
 		{"__qjsWrite", w.hostWrite},
 		{"__qjsDone", w.hostDone},
 		{"__qjsFetch", w.hostFetch},
@@ -56,6 +57,11 @@ func (r *Runtime) boot() (*worker, error) {
 			return r.hostDigest(ctx, arg)
 		}},
 		{"__qjsExt", func(arg string) (string, error) { return r.hostExt(w, arg) }},
+	}
+	// prelude/clock.js wraps Date only when __qjsNow exists, so without a
+	// Clock, Date and performance stay native.
+	if r.clock != nil {
+		hosts = append(hosts, host{"__qjsNow", r.hostNow})
 	}
 	for _, h := range hosts {
 		if err := e.register(h.name, h.fn); err != nil {

@@ -124,7 +124,7 @@
     });
 
   const raw = create(null);
-  const hostNames = ["Write", "Done", "Fetch", "Timer", "ClearTimer", "Log", "Random", "Digest", "Ext"];
+  const hostNames = ["Write", "Done", "Fetch", "Timer", "ClearTimer", "Log", "Random", "Digest", "Ext", "Now"];
   for (let i = 0; i < hostNames.length; i++) {
     const k = hostNames[i];
     raw[k] = g["__qjs" + k];

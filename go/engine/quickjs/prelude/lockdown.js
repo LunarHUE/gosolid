@@ -1,5 +1,5 @@
 // Prototype lockdown: tame commonly-shadowed properties, freeze core
-// prototypes, every added Web class and crypto/crypto.subtle, and remove the
+// prototypes and Date, every added Web class and crypto/crypto.subtle, and remove the
 // temporary __qjsPrelude scratch object before the server bundle evaluates.
 // Extension preludes run just before this script.
 (() => {
@@ -53,6 +53,7 @@
     [Number.prototype, common],
     [Boolean.prototype, common],
     [RegExp.prototype, common],
+    [Date.prototype, ["constructor", "toString", "valueOf", "toJSON"]],
   ];
   if (typeof g.DOMException === "function") {
     intrinsics.push([g.DOMException.prototype, ["constructor", "toString", "message", "name", "code"]]);
@@ -65,6 +66,9 @@
   if (typeof g.DOMException === "function") {
     freeze(g.DOMException);
   }
+  // clock.js may have swapped Date for a Clock-backed wrapper; either way
+  // the bundle can't replace Date.now.
+  freeze(g.Date);
 
   const webCommon = ["constructor", "toString", "toJSON"];
   for (let i = 0; i < sealedClasses.length; i++) {

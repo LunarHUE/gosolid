@@ -27,7 +27,7 @@
     toStringTag,
   } = P;
 
-  const nativePerfNow = g.performance && typeof g.performance.now === "function" ? g.performance.now.bind(g.performance) : () => 0;
+  const perfNow = P.perfNow;
   const weakMapGet = WeakMap.prototype.get;
   const weakMapSet = WeakMap.prototype.set;
   const weakMapHas = WeakMap.prototype.has;
@@ -68,7 +68,7 @@
         eventPhase: 0,
         stopPropagation: false,
         stopImmediatePropagation: false,
-        timeStamp: nativePerfNow(),
+        timeStamp: perfNow(),
         isTrusted: false,
       });
     }

@@ -109,7 +109,7 @@ const routes = {
       "Event", "CustomEvent", "EventTarget", "AbortController", "AbortSignal",
       "structuredClone", "performance", "atob", "btoa", "DOMException",
       "queueMicrotask", "WeakRef", "FinalizationRegistry", "reportError",
-      "setInterval", "clearInterval",
+      "setInterval", "clearInterval", "Date",
     ];
     const changed = [];
     for (const n of names) {
@@ -128,6 +128,8 @@ const routes = {
     }
     try { crypto.randomUUID = () => "bad"; } catch {}
     try { performance.now = () => -1; } catch {}
+    try { Date.now = () => -1; } catch {}
+    try { Date.prototype.getTime = () => -1; } catch {}
     try { crypto.subtle.digest = () => "bad"; } catch {}
     try { crypto.subtle.sign = () => "bad"; } catch {}
     try { crypto.subtle = {}; } catch {}
@@ -138,6 +140,9 @@ const routes = {
     else signed.catch(() => {});
     if (!Object.isFrozen(crypto) || !Object.isFrozen(crypto.subtle)) protoMutable.push("unfrozen:crypto");
     if (performance.now() < 0) changed.push("performance.now");
+    if (Date.now() < 0) changed.push("Date.now");
+    if (new Date(5).getTime() !== 5) changed.push("Date.prototype.getTime");
+    if (!Object.isFrozen(Date) || !Object.isFrozen(Date.prototype)) protoMutable.push("unfrozen:Date");
     const visible = names.filter((n) => Object.keys(globalThis).includes(n));
     __hostWrite("changed=" + (changed.join(",") || "none") + " proto=" + (protoMutable.join(",") || "none") + " enum=" + (visible.join(",") || "none"));
   },
