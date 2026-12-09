@@ -6,6 +6,7 @@ import type { ViteDevServer } from "vite";
 import { codegenWatch, createCodegenRunner, type CodegenRunner } from "./dev.js";
 import { createGoWatcher, type GoWatcher } from "./go-watch.js";
 import { formatBlock, formatDone, formatEvent, formatGoLine, formatMs, resolveLogOptions, type GoStream, type LogMark, type ResolvedLogOptions } from "./logger.js";
+import { PID_FILE, removePidFile, stopRecordedServer, writePidFile, type StopResult } from "./server-pid.js";
 
 /** How the dev server builds, runs and restarts the Go server. */
 export interface GoGoSolidOptions {
@@ -73,6 +74,8 @@ export interface GoCommand {
   readonly env?: Readonly<Record<string, string>>;
   /** Runs `command` through a shell, ignoring `args`. */
   readonly shell?: boolean;
+  /** For `start`: where to record the server's PID while it runs. */
+  readonly pidFile?: string;
 }
 
 /** A Go server started by `GoDevDeps.start`. */
@@ -100,6 +103,8 @@ export interface GoDevDeps {
   readonly start: (cmd: GoCommand) => GoProcess;
   /** Whether `gosolid` is on the `PATH`. */
   readonly hasGosolid: () => boolean;
+  /** Stops a server an earlier run left behind, as `pidFile` records it. */
+  readonly stopStale: (pidFile: string) => Promise<StopResult>;
   readonly info: (message: string) => void;
   readonly warn: (message: string) => void;
   readonly error: (message: string) => void;
@@ -265,6 +270,22 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
   const log = options.log ?? { color: false };
   const line = (mark: LogMark, text: string): string => formatEvent("go", mark, text, log);
   const binary = join(go.dir, SERVER_BINARY);
+  const pidFile = join(go.dir, PID_FILE);
+  let staleChecked = false;
+
+  // A Vite that was killed, or a crashed terminal, can leave the last
+  // server running and holding its port.
+  const stopStale = async (): Promise<void> => {
+    if (staleChecked) return;
+    staleChecked = true;
+    try {
+      const { outcome, pid } = await deps.stopStale(pidFile);
+      if (outcome === "stopped") deps.info(line("○", `stopped the server an earlier run left running (pid ${pid})`));
+      if (outcome === "stuck") deps.warn(line("✗", `gosolid[GS415]: the server an earlier run left running (pid ${pid}) didn't stop`));
+    } catch {
+      // The new server reports a port still in use.
+    }
+  };
 
   const genCommand = (): GoCommand | undefined => {
     if (typeof go.gen === "string") return { command: go.gen, args: [], cwd: root, shell: true };
@@ -326,6 +347,7 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
     } catch {
       // go build reports a folder it can't write to.
     }
+    await stopStale();
     // A dev binary needs no symbol table or DWARF, and leaving them out
     // makes the link step close to twice as fast. Without gosolid_dev the
     // binary has no dev proxy and fails on GOSOLID_DEV.
@@ -340,6 +362,7 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
       args: go.args,
       cwd: go.dir,
       env: { GOSOLID_DEV: options.devUrl, GOSOLID_LOG_FORMAT: "json" },
+      pidFile,
     });
     server = started;
     const took = formatMs(performance.now() - began);
@@ -442,6 +465,7 @@ export function nodeGoDeps(
     });
   return {
     ...log,
+    stopStale: (pidFile) => stopRecordedServer(pidFile, STOP_TIMEOUT),
     hasGosolid: () => (process.env.PATH ?? "").split(delimiter).some((dir) => dir !== "" && existsSync(join(dir, process.platform === "win32" ? "gosolid.exe" : "gosolid"))),
     run: (cmd) =>
       new Promise((done, fail) => {
@@ -457,6 +481,8 @@ export function nodeGoDeps(
       }),
     start(cmd) {
       const child = spawn(cmd.command, [...cmd.args], { cwd: cmd.cwd, env: env(cmd), detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
+      const { pid } = child;
+      if (cmd.pidFile !== undefined && pid !== undefined) writePidFile(cmd.pidFile, { pid, binary: cmd.command });
       forwardLines(child.stdout, (line) => show(line, "stdout"));
       forwardLines(child.stderr, (line) => show(line, "stderr"));
       const exited = new Promise<number | null>((done) => {
@@ -464,7 +490,10 @@ export function nodeGoDeps(
           log.error(formatEvent("go", "✗", `gosolid[GS411]: starting the server failed: ${err.message}`, options));
           done(null);
         });
-        child.on("exit", (code) => done(code));
+        child.on("exit", (code) => {
+          if (cmd.pidFile !== undefined && pid !== undefined) removePidFile(cmd.pidFile, pid);
+          done(code);
+        });
       });
       return {
         exited,

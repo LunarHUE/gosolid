@@ -27,6 +27,10 @@ func TestRun(t *testing.T) {
 		{"dev is gone", []string{"dev"}, 2, "", `unknown command "dev"`},
 		{"gen extra arg", []string{"gen", "x"}, 2, "", `unexpected argument "x"`},
 		{"gen bad flag", []string{"gen", "--nope"}, 2, "", "flag provided but not defined"},
+		{"help stop", []string{"help", "stop"}, 0, "gosolid stop: stop the dev server", ""},
+		{"stop extra arg", []string{"stop", "x"}, 2, "", `unexpected argument "x"`},
+		{"stop bad timeout", []string{"stop", "--timeout", "0s"}, 2, "", "--timeout must be positive"},
+		{"stop --help", []string{"stop", "--help"}, 0, "", "Usage: gosolid stop"},
 		{"build is gone", []string{"build"}, 2, "", `unknown command "build"`},
 		{"unknown", []string{"frob"}, 2, "", `unknown command "frob"`},
 	}
@@ -57,15 +61,15 @@ func TestUsageListsEveryCommand(t *testing.T) {
 	}
 }
 
-func TestUsageListsOnlyGen(t *testing.T) {
+func TestUsageListsTheCommands(t *testing.T) {
 	var b bytes.Buffer
 	usage(&b)
 	var names []string
 	for _, c := range commands() {
 		names = append(names, c.name)
 	}
-	if got := strings.Join(names, " "); got != "gen version help" {
-		t.Errorf("commands = %q, want gen, version and help", got)
+	if got := strings.Join(names, " "); got != "gen stop version help" {
+		t.Errorf("commands = %q, want gen, stop, version and help", got)
 	}
 }
 

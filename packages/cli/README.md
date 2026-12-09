@@ -1,7 +1,7 @@
 # @lunarhue/gosolid-cli
 
 The [GoSolid](https://github.com/LunarHUE/gosolid) CLI from npm, so a
-JavaScript project can run `gosolid gen` without a Go install for the CLI
+JavaScript project can run `gosolid gen` and `gosolid stop` without a Go install for the CLI
 itself. Building the app's server still needs Go.
 
 ```sh

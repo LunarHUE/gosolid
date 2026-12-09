@@ -1,11 +1,13 @@
 // Command gosolid is the GoSolid CLI.
 //
 //	gosolid gen      write capabilities.gen.d.ts from the app's registrations
+//	gosolid stop     stop the dev server the Vite plugin started
 //	gosolid version  print the version
 //	gosolid help     print usage
 //
 // Dev supervision lives in the Vite plugin: gosolid({ go: { ... } }) in
-// vite.config.ts builds, runs and restarts the Go server.
+// vite.config.ts builds, runs and restarts the Go server. gosolid stop
+// stops a server that plugin left running, such as after Vite was killed.
 package main
 
 import (
@@ -28,6 +30,7 @@ type command struct {
 func commands() []command {
 	return []command{
 		{"gen", "write capabilities.gen.d.ts from the app's registrations", runGen},
+		{"stop", "stop the dev server the Vite plugin started", runStop},
 		{"version", "print the version", runVersion},
 		{"help", "print usage, or help for one command", runHelp},
 	}

@@ -313,6 +313,7 @@ Once Vite is listening, the plugin:
 - builds the Go package with `-tags=gosolid_dev,<go.tags>` to `<dir>/.gosolid/tmp/server` and starts it with `GOSOLID_DEV=http://127.0.0.1:<port>` and `GOSOLID_LOG_FORMAT=json`;
 - watches the `.go` files (excluding `*_test.go`) of the local packages `go list -deps` reports for `pkg` and `gen.pkg`, each package folder non-recursively, plus their `//go:embed` files, `go.mod`, `go.sum`, `go.work` and `go.watch` (skipping `.gitignore`d folders and never following symlinks), refreshing that list after every rebuild, re-running codegen and cleanly restarting the Go process on changes (keeping the old server alive if a build fails);
 - stops the Go server when Vite exits or receives `SIGINT`/`SIGTERM`;
+- records the running server in `<dir>/.gosolid/tmp/server.pid` (`{"pid":123,"binary":"/abs/<dir>/.gosolid/tmp/server"}`, Unix only) and, before its first build, stops a server an earlier run left there, after checking the PID still runs that binary (`/proc/<pid>/exe` on Linux, `ps` elsewhere). `gosolid stop [--dir] [--timeout]` does the same from the command line;
 - proxies all non-Vite paths to `addr` (or `external`).
 
 Production builds do not use the `go` option: `gosolid gen && vite build && go build` produces the single deployable binary.
@@ -383,7 +384,7 @@ gosolid/
 ├── go/
 │   ├── go.mod                 # module github.com/lunarhue/gosolid/go (zero external deps in core; Go tags: go/vX.Y.Z)
 │   ├── .golangci.yml          # golangci-lint v2
-│   ├── cmd/gosolid/           # CLI (`gosolid gen`)
+│   ├── cmd/gosolid/           # CLI (`gosolid gen`, `gosolid stop`)
 │   ├── cmd/gosolid-ssr/       # SSR worker process for CGO_ENABLED=0 app servers (needs cgo)
 │   ├── gosolid/               # Core Go SDK (`import "github.com/lunarhue/gosolid/go/gosolid"`, zero CGO)
 │   ├── codegen/               # Go -> capabilities.gen.d.ts analyzer/emitter
