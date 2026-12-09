@@ -148,7 +148,9 @@ func setVal(m map[string]string, k, v string) map[string]string {
 // target is a compiled to argument of [WithRedirect] or [WithRewrite].
 type target struct {
 	// origin is "scheme://host" for an absolute URL, "" for a path.
-	origin string
+	origin   string
+	host     string
+	hostname string
 	// tmpl is the path, split around its {name} references: literals at
 	// even indexes, names at odd ones.
 	tmpl []string
@@ -183,6 +185,10 @@ func compileTarget(to string, from pathPattern, external bool) (target, error) {
 		}
 		if strings.ContainsAny(t.origin, "{}") {
 			return t, fmt.Errorf("target %q: {name} is only allowed in the path", to)
+		}
+		if parsed, err := url.Parse(t.origin); err == nil {
+			t.host = parsed.Host
+			t.hostname = parsed.Hostname()
 		}
 	} else if rest == "" || rest[0] != '/' {
 		return t, fmt.Errorf("target %q must be a path starting with /, or an http(s) URL", to)
@@ -453,9 +459,24 @@ func (a *App) applyRules(w http.ResponseWriter, r *http.Request) *http.Request {
 		}
 		t.claim(KindHTTP, "")
 		loc := rd.to.build(vals, r.URL.RawQuery)
+		u, parseErr := url.Parse(loc)
+		if parseErr != nil || u.Hostname() != rd.to.hostname || u.Host != rd.to.host {
+			err := parseErr
+			if err == nil {
+				err = fmt.Errorf("%w: %q leaves %s", ErrBadRedirect, loc, rd.to.origin)
+			}
+			a.logger.WarnContext(r.Context(), "gosolid: redirect target rejected", "path", clean, "err", err)
+			t.fail(err)
+			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+			return nil
+		}
 		if err := checkBuilt(&rd.to, loc); err != nil {
 			a.logger.WarnContext(r.Context(), "gosolid: redirect target rejected", "path", clean, "err", err)
 			t.fail(err)
+			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+			return nil
+		}
+		if rd.to.host == "" && (!strings.HasPrefix(loc, "/") || strings.HasPrefix(loc, "//") || strings.HasPrefix(loc, `/\`)) {
 			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 			return nil
 		}
