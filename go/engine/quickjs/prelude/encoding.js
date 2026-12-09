@@ -32,8 +32,9 @@
     toStringTag,
   } = P;
 
-  const toBytes = (input) => {
-    if (input === undefined) return new SafeUint8Array(0);
+  // bufferBytes returns a Uint8Array over the bytes of an ArrayBuffer or
+  // ArrayBufferView, or null for anything else.
+  const bufferBytes = (input) => {
     if (input instanceof SafeArrayBuffer) {
       const len = apply(arrayBufferByteLengthGet, input, []);
       return new SafeUint8Array(input, 0, len);
@@ -52,7 +53,16 @@
         apply(typedArrayByteLengthGet, input, []),
       );
     }
-    throw new SafeTypeError("TextDecoder.decode: input must be an ArrayBuffer or ArrayBufferView");
+    return null;
+  };
+
+  const toBytes = (input) => {
+    if (input === undefined) return new SafeUint8Array(0);
+    const bytes = bufferBytes(input);
+    if (bytes === null) {
+      throw new SafeTypeError("TextDecoder.decode: input must be an ArrayBuffer or ArrayBufferView");
+    }
+    return bytes;
   };
 
   class TextEncoder {
@@ -338,4 +348,5 @@
   registerClass(TextDecoder);
   P.TextEncoder = TextEncoder;
   P.TextDecoder = TextDecoder;
+  P.bufferBytes = bufferBytes;
 })();

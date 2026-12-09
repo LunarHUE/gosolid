@@ -18,9 +18,10 @@ import (
 // at the render in progress, if any. Host functions run synchronously on
 // the render goroutine, inside a cgo call, so they use st without locks.
 type worker struct {
-	e   *engine
-	st  *renderState
-	log *slog.Logger
+	e       *engine
+	st      *renderState
+	log     *slog.Logger
+	timeout time.Duration // bounds host calls made outside a render
 }
 
 // boot creates an engine, registers the raw host functions the prelude
@@ -37,7 +38,7 @@ func (r *Runtime) boot() (*worker, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &worker{e: e, log: r.log}
+	w := &worker{e: e, log: r.log, timeout: r.limits.RenderTimeout}
 	hosts := []struct {
 		name string
 		fn   hostFunc
@@ -49,6 +50,11 @@ func (r *Runtime) boot() (*worker, error) {
 		{"__qjsClearTimer", w.hostClearTimer},
 		{"__qjsLog", r.hostLog},
 		{"__qjsRandom", r.hostRandom},
+		{"__qjsDigest", func(arg string) (string, error) {
+			ctx, cancel := w.callContext()
+			defer cancel()
+			return r.hostDigest(ctx, arg)
+		}},
 	}
 	for _, h := range hosts {
 		if err := e.register(h.name, h.fn); err != nil {
@@ -96,6 +102,15 @@ func (r *Runtime) boot() (*worker, error) {
 		}
 	}
 	return w, nil
+}
+
+// callContext is the context a synchronous host call gets: the render's,
+// or outside a render (at module scope) one bounded by RenderTimeout.
+func (w *worker) callContext() (context.Context, context.CancelFunc) {
+	if w.st != nil {
+		return w.st.ctx, func() {}
+	}
+	return context.WithTimeoutCause(context.Background(), w.timeout, ErrRenderTimeout)
 }
 
 type fetchResult struct {

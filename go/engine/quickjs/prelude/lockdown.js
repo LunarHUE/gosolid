@@ -1,11 +1,12 @@
 // Prototype lockdown: tame commonly-shadowed properties, freeze core
-// prototypes and every added Web class, and remove the temporary __qjsPrelude
-// scratch object before the server bundle evaluates.
+// prototypes, every added Web class and crypto/crypto.subtle, and remove the
+// temporary __qjsPrelude scratch object before the server bundle evaluates.
 (() => {
   "use strict";
   const g = globalThis;
   const P = g.__qjsPrelude;
-  const { defineProperty, freeze, getOwnPropertyDescriptor, ownKeys, sealedClasses, SafeTypeError, SafeString } = P;
+  const { defineProperty, freeze, getOwnPropertyDescriptor, ownKeys, sealedClasses, lateFrozen, SafeTypeError, SafeString } =
+    P;
 
   // A frozen prototype makes its data properties read-only for every
   // object that inherits them, so `this.name = "NotFound"` in an Error
@@ -70,6 +71,11 @@
     tame(ctor.prototype, extra || webCommon);
     freeze(ctor.prototype);
     freeze(ctor);
+  }
+
+  // Seal what earlier prelude scripts left open for extension.
+  for (let i = 0; i < lateFrozen.length; i++) {
+    freeze(lateFrozen[i]);
   }
 
   delete g.__qjsPrelude;
