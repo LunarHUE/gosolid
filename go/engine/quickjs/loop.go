@@ -48,7 +48,7 @@ func (r *Runtime) boot() (*worker, error) {
 		{"__qjsFetch", w.hostFetch},
 		{"__qjsTimer", w.hostTimer},
 		{"__qjsClearTimer", w.hostClearTimer},
-		{"__qjsLog", r.hostLog},
+		{"__qjsLog", w.hostLog},
 		{"__qjsRandom", r.hostRandom},
 		{"__qjsDigest", func(arg string) (string, error) {
 			ctx, cancel := w.callContext()
@@ -381,7 +381,7 @@ func (w *worker) hostFetch(arg string) (string, error) {
 		if err != nil {
 			code := errorCode(err)
 			if code != gosolid.ErrCodeTimeout || ctx.Err() == nil {
-				log.Error("quickjs: loader failed", "view", call.View, "key", call.Key, "code", code, "err", err)
+				log.ErrorContext(ctx, "quickjs: loader failed", "view", call.View, "key", call.Key, "code", code, "err", err)
 			}
 			res.payload = []byte(code)
 		} else {
@@ -451,7 +451,10 @@ func (w *worker) hostClearTimer(arg string) (string, error) {
 	return "", nil
 }
 
-func (r *Runtime) hostLog(arg string) (string, error) {
+// hostLog logs a console call with the render's context, so a handler
+// can read request-scoped values such as a trace ID from it. At module
+// scope, outside a render, the context is context.Background().
+func (w *worker) hostLog(arg string) (string, error) {
 	var m struct {
 		Level string `json:"level"`
 		Msg   string `json:"msg"`
@@ -468,7 +471,11 @@ func (r *Runtime) hostLog(arg string) (string, error) {
 	case "error":
 		level = slog.LevelError
 	}
-	r.log.LogAttrs(context.Background(), level, "js console", slog.String("message", m.Msg), slog.String("source", "ssr"))
+	ctx := context.Background()
+	if w.st != nil {
+		ctx = w.st.ctx
+	}
+	w.log.LogAttrs(ctx, level, "js console", slog.String("message", m.Msg), slog.String("source", "ssr"))
 	return "", nil
 }
 
