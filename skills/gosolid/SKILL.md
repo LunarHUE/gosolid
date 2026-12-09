@@ -1,6 +1,6 @@
 ---
 name: gosolid
-description: Build, debug and change GoSolid apps, where Solid 2.0 pages render in a Go server through QuickJS. Use when code imports @lunarhue/gosolid, @lunarhue/gosolid/router, @lunarhue/gosolid-vite or github.com/lunarhue/gosolid/go/gosolid; when editing file-system routes (page.tsx, page.client.tsx, layout.tsx, error.tsx, not-found.tsx, [param], [...splat], [[...optional]], (group)), export const route = defineRoute({ meta, search, data, head }), cap(), param(), query(), .gosolid/capabilities.gen.d.ts or other .gosolid/ types; when wiring app.Handle, app.Use, NewLoader or NewMiddleware in Go; or when a build, dev server, test or log shows an error starting with gosolid[GSnnn], such as gosolid[GS101] or gosolid[GS901].
+description: Build, debug and change GoSolid apps, where Solid 2.0 pages render in a Go server through QuickJS. Use when code imports @lunarhue/gosolid, @lunarhue/gosolid/router, @lunarhue/gosolid-vite or github.com/lunarhue/gosolid/go/gosolid; when editing file-system routes (page.tsx, page.client.tsx, layout.tsx, error.tsx, not-found.tsx, [param], [...splat], [[...optional]], (group)), export const route = defineRoute({ meta, search, data, head }), cap(), param(), query(), .gosolid/capabilities.gen.d.ts or other .gosolid/ types; when wiring app.Handle, app.Use, NewLoader, NewMiddleware, WithRedirect, WithRewrite or WithProxy in Go; or when a build, dev server, test or log shows an error starting with gosolid[GSnnn], such as gosolid[GS101] or gosolid[GS901].
 ---
 
 # GoSolid
@@ -56,6 +56,10 @@ Each pair is the wrong way, then the right way.
 **Middleware keeps server state out of the page.**
 - Wrong: returning a session token, a database handle or a full user record as the value the page gets, since `props.context` is serialized into the HTML and the `/_data` context frame.
 - Right: `gosolid.NewMiddleware(func(ctx, r, rule R) (S, C, error))`. Loaders read the server value `S` with `mw.FromContext(ctx)`; only `C` reaches `props.context` and the generated types. Use `gosolid.NoClient` for `C` when the page needs nothing.
+
+**Redirects, rewrites and API proxies are `gosolid.New` options.**
+- Wrong: wrapping the App in a handler that edits `r.URL.Path`, proxying `/api` with a hand-built `ReverseProxy` and `Director`, or a catch-all route whose middleware redirects. Each copy drifts between dev and production, and a hand-written redirect is an open-redirect risk.
+- Right: `gosolid.WithRedirect(from, to, status)`, `gosolid.WithProxy(prefix, target, gosolid.ProxyConfig{...})` and `gosolid.WithRewrite(from, to)`. After path validation (GS901) they run in that order, first match wins in each list, before `/_client`, `/_data` and SSR. Rules skip `/_data` and `/_client/` unless they name them. A rewrite changes what Go renders but not the browser URL the client router matches. (GS823, GS824, GS825, GS902)
 
 **Search schemas are sync Standard Schema.**
 - Wrong: an async refinement, or parsing `location.search` by hand, or building a query string with `URLSearchParams` to push. (GS508)
