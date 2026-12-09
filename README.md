@@ -220,6 +220,50 @@ ENTRYPOINT ["/app/server", "--addr", "0.0.0.0:8080"]
 Pass `--addr 0.0.0.0:8080` (or your server's equivalent) in a container. The
 default `127.0.0.1` is unreachable from outside it.
 
+### Servers built without cgo
+
+A server that must build with `CGO_ENABLED=0`, such as a FIPS build, can render
+in a separate worker process instead. The app server uses the pure-Go client in
+`go/runtime/ipc`:
+
+```go
+ssr, err := ipc.NewClient(ipc.ClientConfig{Socket: "/run/myapp/ssr.sock"})
+if err != nil {
+	log.Fatal(err)
+}
+defer ssr.Close()
+
+app, err := gosolid.New(
+	gosolid.WithDist(dist),
+	gosolid.WithRuntime(ssr),
+)
+```
+
+The worker is `go/cmd/gosolid-ssr`, built with cgo, pointed at the same build's
+`ssr.js`:
+
+```sh
+gosolid-ssr -bundle dist/ssr.js -socket /run/myapp/ssr.sock -socket-mode 0660
+```
+
+Loaders still run in the app server: the worker asks for each route's data over
+the socket. Under systemd, socket activation keeps the socket open while the
+worker restarts, so requests in that window wait instead of failing:
+
+```ini
+# myapp-ssr.socket
+[Socket]
+ListenStream=/run/myapp/ssr.sock
+SocketMode=0660
+
+# myapp-ssr.service
+[Service]
+ExecStart=/usr/local/bin/gosolid-ssr -bundle /srv/myapp/ssr.js
+```
+
+To embed the bundle or set up logging yourself, call `worker.Run` from
+`go/runtime/ipc/worker` in your own `main`.
+
 ## For AI agents
 
 `@lunarhue/gosolid` ships an [Agent Skill](https://agentskills.io) and the error catalog, so a coding agent in your app can read them from `node_modules`:

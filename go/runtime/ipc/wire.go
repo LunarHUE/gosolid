@@ -1,0 +1,125 @@
+package ipc
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/lunarhue/gosolid/go/gosolid"
+)
+
+// renderMsg is a render frame's payload: the fields of a
+// [gosolid.RenderRequest].
+type renderMsg struct {
+	URL      string                `json:"url"`
+	BuildID  string                `json:"buildId"`
+	Views    []gosolid.ViewRequest `json:"views"`
+	Contexts []map[string]any      `json:"contexts,omitempty"`
+	Routes   []gosolid.RenderRoute `json:"routes,omitempty"`
+}
+
+func (m *renderMsg) request() gosolid.RenderRequest {
+	return gosolid.RenderRequest{URL: m.URL, BuildID: m.BuildID, Views: m.Views, Contexts: m.Contexts, Routes: m.Routes}
+}
+
+// decodeRender parses a render frame. Numbers in the contexts stay
+// json.Number, so they reach the runtime digit for digit.
+func decodeRender(payload []byte) (renderMsg, error) {
+	var m renderMsg
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	dec.UseNumber()
+	err := dec.Decode(&m)
+	return m, err
+}
+
+// fetchMsg asks the client to run its DataFunc.
+type fetchMsg struct {
+	ID   uint64 `json:"id"`
+	View int    `json:"view"`
+	Key  string `json:"key"`
+}
+
+// dataMsg answers a fetchMsg with the JSON value or an error.
+type dataMsg struct {
+	ID    uint64          `json:"id"`
+	Value json.RawMessage `json:"value,omitempty"`
+	Error *wireError      `json:"error,omitempty"`
+}
+
+// wireError is an error on the wire. Kind names the sentinel the error
+// matched where it happened, so errors.Is still works on the other side.
+type wireError struct {
+	Message string `json:"message"`
+	Kind    string `json:"kind,omitempty"`
+	Busy    bool   `json:"busy,omitempty"`
+}
+
+// Error kinds. Each one maps to the sentinel a [RemoteError] unwraps to.
+const (
+	kindCanceled             = "canceled"
+	kindDeadline             = "deadline"
+	kindUnknownCapability    = "unknown_capability"
+	kindUndeclaredCapability = "undeclared_capability"
+)
+
+// maxErrorMessage caps the message an error carries over the wire.
+const maxErrorMessage = 8 << 10
+
+func encodeError(err error) *wireError {
+	w := &wireError{Message: err.Error()}
+	if len(w.Message) > maxErrorMessage {
+		w.Message = w.Message[:maxErrorMessage] + "…"
+	}
+	switch {
+	case errors.Is(err, gosolid.ErrUnknownCapability):
+		w.Kind = kindUnknownCapability
+	case errors.Is(err, gosolid.ErrUndeclaredCapability):
+		w.Kind = kindUndeclaredCapability
+	case errors.Is(err, context.DeadlineExceeded):
+		w.Kind = kindDeadline
+	case errors.Is(err, context.Canceled):
+		w.Kind = kindCanceled
+	}
+	var b interface{ Busy() bool }
+	w.Busy = errors.Is(err, gosolid.ErrRuntimeBusy) || (errors.As(err, &b) && b.Busy())
+	return w
+}
+
+// RemoteError is an error that crossed the socket: a failed render on the
+// client side, or a failed loader on the worker side. It matches with
+// errors.Is the sentinel the original error matched, among
+// context.Canceled, context.DeadlineExceeded,
+// [gosolid.ErrUnknownCapability] and [gosolid.ErrUndeclaredCapability],
+// and its Busy method reports a busy runtime, so a [gosolid.App] answers
+// 503 for a worker whose engines are all in use.
+type RemoteError struct {
+	// Message is the original error's message.
+	Message string
+	kind    string
+	busy    bool
+}
+
+func (w *wireError) err() *RemoteError {
+	return &RemoteError{Message: w.Message, kind: w.Kind, busy: w.Busy}
+}
+
+func (e *RemoteError) Error() string { return e.Message }
+
+// Busy reports whether the runtime on the other side had no free engine.
+func (e *RemoteError) Busy() bool { return e.busy }
+
+// Unwrap returns the sentinel the original error matched, or nil.
+func (e *RemoteError) Unwrap() error {
+	switch e.kind {
+	case kindCanceled:
+		return context.Canceled
+	case kindDeadline:
+		return context.DeadlineExceeded
+	case kindUnknownCapability:
+		return gosolid.ErrUnknownCapability
+	case kindUndeclaredCapability:
+		return gosolid.ErrUndeclaredCapability
+	}
+	return nil
+}
