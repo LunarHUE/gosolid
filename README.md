@@ -157,6 +157,33 @@ with `--dir`, `--pkg`, `--out` and `--watch`), `gosolid stop` (which stops a
 dev server Vite left running, as `.gosolid/tmp/server.pid` records it, and
 leaves the PID alone if it now runs another program) and `gosolid version`.
 
+### Calling Go from SSR
+
+Loaders cover route data. For helpers the render itself needs, such as
+markdown or syntax highlighting, add a `quickjs.Extension`. Its methods are
+plain Go functions, and its prelude decides what the bundle sees:
+
+```go
+markdown := quickjs.DefineExtension("markdown", func(ext *quickjs.Ext) error {
+	quickjs.HandleSync(ext, "render", func(ctx context.Context, src string) (string, error) {
+		return renderMarkdown(src), nil
+	})
+	ext.Prelude(`host.defineGlobal("markdown", { render: (s) => host.callSync("render", s) });`)
+	return nil
+})
+
+quickjs.Factory(quickjs.Config{Extensions: []quickjs.Extension{markdown}})
+```
+
+`HandleAsync` methods return a Promise and run on their own goroutine.
+`HandleSyncRaw` and `HandleAsyncRaw` pass bytes with no JSON step. Every call
+gets the render's context and counts against `quickjs.Limits`
+(`MaxHostCallsPerRender`, `MaxHostCallBytes`). A prelude runs before the
+sandbox is locked, so it can also add methods such as `crypto.subtle.sign` to
+`crypto.subtle`. `quickjs.Config.Crypto` swaps the randomness behind
+`crypto.getRandomValues` and `crypto.randomUUID`, and can take over
+`crypto.subtle.digest`.
+
 ## Installing the gosolid CLI
 
 The Vite plugin runs `gosolid gen` through `go run`, so an app needs nothing
