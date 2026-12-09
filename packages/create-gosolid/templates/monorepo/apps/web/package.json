@@ -5,8 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "go run github.com/lunarhue/gosolid/go/cmd/gosolid gen && vite build && go build -o bin/server .",
-    "start": "./bin/server",
+    "build": "go run github.com/lunarhue/gosolid/go/cmd/gosolid gen && vite build",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {

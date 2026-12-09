@@ -1,8 +1,10 @@
 // Creates apps with the built CLI and builds them the way a new user would:
-// install, `build` (gosolid gen, vite build, go build) and `typecheck`. The
+// install, `build` (gosolid gen, vite build, go build), `typecheck`, then
+// go vet and go test, which runs ssr_test.go against the build. The
 // apps install @lunarhue/gosolid and @lunarhue/gosolid-vite from tarballs
 // of this checkout, and go.mod points at its go/ folder, so the check runs
 // before a release. Needs Go, Bun and the network for third-party packages.
+// scripts/verify-templates.ts checks more combinations, faster and offline.
 //
 //   bun run build && bun packages/create-gosolid/scripts/smoke.ts
 import { execFileSync } from "node:child_process";
@@ -33,14 +35,17 @@ for (const [name, dir] of [
   tarballs[name] = `file:${join(packs, file)}`;
 }
 
-const apps: { readonly args: readonly string[]; readonly appDir: string }[] = [
-  { args: ["base-app"], appDir: "." },
-  { args: ["flat-app", "--no-src", "--tailwind"], appDir: "." },
-  { args: ["mono-app", "--template", "monorepo", "--tailwind"], appDir: "apps/web" },
+// Every app has one go.mod, at its root.
+const apps: readonly (readonly string[])[] = [
+  ["base-app"],
+  ["split-app", "--topology", "split-api"],
+  ["flat-app", "--no-src", "--tailwind"],
+  ["mono-app", "--template", "monorepo", "--tailwind"],
+  ["mono-split-app", "--template", "monorepo", "--topology", "split-api", "--air"],
 ];
 
 try {
-  for (const { args, appDir } of apps) {
+  for (const args of apps) {
     const name = args[0] ?? "";
     run("node", [join(pkg, "dist/cli.js"), ...args, "--pm", "bun", "--yes"], work);
     const root = join(work, name);
@@ -49,12 +54,12 @@ try {
       const text = readFileSync(path, "utf8");
       writeFileSync(path, text.replace(/"(@lunarhue\/gosolid(?:-vite)?)": "[^"]+"/g, (_, dep: string) => `"${dep}": "${tarballs[dep]}"`));
     }
-    const app = join(root, appDir);
-    run("go", ["mod", "edit", "-require=github.com/lunarhue/gosolid/go@v0.0.0", `-replace=github.com/lunarhue/gosolid/go=${join(repo, "go")}`], app);
+    run("go", ["mod", "edit", "-require=github.com/lunarhue/gosolid/go@v0.0.0", `-replace=github.com/lunarhue/gosolid/go=${join(repo, "go")}`], root);
     run("bun", ["install"], root);
     run("bun", ["run", "build"], root);
     run("bun", ["run", "typecheck"], root);
-    run("go", ["vet", "./..."], app);
+    run("go", ["vet", "./..."], root);
+    run("go", ["test", "./..."], root);
     console.log(`ok ${args.join(" ")}`);
   }
 } finally {

@@ -1,10 +1,9 @@
-// Command gosolid-app is one Go binary that embeds its Vite build and serves
-// pages, /_data and /_client from it.
+// Command web is the GoSolid web server. It embeds its Vite build, serves
+// pages, /_data and /_client, and reads its data from apps/api at API_URL.
 package main
 
 import (
 	"context"
-	"embed"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,20 +15,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/lunarhue/gosolid/go/engine/quickjs"
 	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
-// dist holds routes.json, ssr.js and client/ from vite build. A fresh
-// checkout has only .gitkeep files here, so the package builds before the
-// frontend does.
-//
-//go:embed all:dist
-var dist embed.FS
-
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "gosolid-app:", err)
+		fmt.Fprintln(os.Stderr, "gosolid-app web:", err)
 		os.Exit(1)
 	}
 }
@@ -43,17 +34,14 @@ func run() error {
 	// routes.json and ssr.js, and dist/ is ignored. A production build
 	// has no dev mode and fails here if GOSOLID_DEV is set.
 	dev := os.Getenv("GOSOLID_DEV")
-	app, err := gosolid.New(
-		gosolid.WithDist(dist),
+	app, err := New(newRemoteBackend(os.Getenv("API_URL")),
 		gosolid.WithDevProxy(dev),
-		gosolid.WithRuntimeFactory(quickjs.Factory(quickjs.Config{})),
 		gosolid.WithLogger(gosolid.LoggerConfig{SetDefault: true}),
 	)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = app.Close() }()
-	register(app)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

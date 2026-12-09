@@ -1,7 +1,7 @@
-// Reads the templates/ folder and turns its files from workspace members into
-// files a new app can install. The build runs the same steps to write
-// dist/templates/, so the published package and the tests read the same
-// output.
+// Reads the templates/, topologies/ and addons/ folders and turns their files
+// from workspace members into files a new app can install. The build runs the
+// same steps to write dist/templates/, dist/topologies/ and dist/addons/, so
+// the published package and the tests read the same output.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -39,11 +39,19 @@ export function versionsFrom(catalog: Readonly<Record<string, string>>, own: str
 
 const readJson = (url: URL): unknown => JSON.parse(readFileSync(url, "utf8"));
 
-// The build writes dist/templates/ next to dist/index.js. From src/, the
-// templates are one folder up and still need preparing.
+/**
+ * The folders of files a new app is made from: whole apps in templates/,
+ * files a server topology swaps in under topologies/<topology>/<template>/,
+ * and the files of the add-ons that add any under addons/<name>/.
+ */
+export const fileKinds = ["templates", "topologies", "addons"] as const;
+export type FileKind = (typeof fileKinds)[number];
+
+// The build writes dist/templates/ and its siblings next to dist/index.js.
+// From src/, they are one folder up and still need preparing.
 const builtRoot = new URL("./templates/", import.meta.url);
-const sourceRoot = new URL("../templates/", import.meta.url);
 const built = existsSync(builtRoot);
+const rootOf = (kind: FileKind): URL => new URL(built ? `./${kind}/` : `../${kind}/`, import.meta.url);
 
 /** Reads the workspace's versions: the root catalog and this package's own version. */
 export function workspaceVersions(): Record<string, string> {
@@ -124,12 +132,17 @@ export function prepareFile(path: string, content: string, ranges: Versions): st
 /** npm drops .gitignore from a tarball, so the build writes it under this name. */
 export const packedGitignore = "_gitignore";
 
-/** Every file of a template, prepared, by path relative to the app. */
-export function loadTemplate(shape: string): Map<string, string> {
+/**
+ * Every file under `<kind>/<name>/`, prepared, by path relative to that
+ * folder. `name` may have slashes, as in `split-api/monorepo`.
+ */
+export function loadFiles(kind: FileKind, name: string): Map<string, string> {
+  const files = readTree(fileURLToPath(new URL(`${name}/`, rootOf(kind))));
   if (built) {
-    const files = readTree(fileURLToPath(new URL(`${shape}/`, builtRoot)));
     return new Map([...files].map(([path, content]) => [basename(path) === packedGitignore ? `${path.slice(0, -packedGitignore.length)}.gitignore` : path, content]));
   }
-  const files = readTree(fileURLToPath(new URL(`${shape}/`, sourceRoot)));
   return new Map([...files].map(([path, content]) => [path, prepareFile(path, content, versions)]));
 }
+
+/** Every file of a template, prepared, by path relative to the app. */
+export const loadTemplate = (shape: string): Map<string, string> => loadFiles("templates", shape);

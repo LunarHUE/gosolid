@@ -45,6 +45,7 @@
     "build": "tsdown && tsc -p tsconfig.build.json && bun scripts/build-templates.ts",
     "typecheck": "tsc -p tsconfig.json",
     "check:package": "publint --strict --pack npm && attw --pack . --profile esm-only",
-    "smoke": "bun scripts/smoke.ts"
+    "smoke": "bun scripts/smoke.ts",
+    "check:templates": "bun scripts/verify-templates.ts"
   }
 }

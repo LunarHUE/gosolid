@@ -37,7 +37,8 @@ containers.
 
 `create-gosolid` writes a runnable app with one Go loader and three routes.
 Run it without a folder to pick the package manager, a single app or a
-monorepo, and add-ons such as Tailwind CSS 4.
+monorepo, one Go server or a web server with a separate API
+(`--topology split-api`), and add-ons such as Tailwind CSS 4.
 
 ```sh
 bun create @lunarhue/gosolid my-app   # or: npx @lunarhue/create-gosolid my-app
