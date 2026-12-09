@@ -489,14 +489,26 @@ func (a *App) applyRules(w http.ResponseWriter, r *http.Request) *http.Request {
 				dest += "#" + safeURL.EscapedFragment()
 			}
 		} else {
-			if suffix != "" && suffix[0] != '/' && suffix[0] != '?' && suffix[0] != '#' {
+			switch {
+			case suffix == "":
+				dest = rd.to.scheme + "://" + rd.to.host
+			case suffix[0] == '/':
+				dest = rd.to.scheme + "://" + rd.to.host + "/" + suffix[1:]
+			case suffix[0] == '?':
+				dest = rd.to.scheme + "://" + rd.to.host + "?" + suffix[1:]
+			case suffix[0] == '#':
+				dest = rd.to.scheme + "://" + rd.to.host + "#" + suffix[1:]
+			default:
 				err := fmt.Errorf("%w: %q leaves %s", ErrBadRedirect, loc, rd.to.origin)
 				a.logger.WarnContext(r.Context(), "gosolid: redirect target rejected", "path", clean, "err", err)
 				t.fail(err)
 				http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 				return nil
 			}
-			dest = rd.to.scheme + "://" + rd.to.host + suffix
+		}
+		if !isValidRedirect(dest, &rd.to) {
+			http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+			return nil
 		}
 		t.update(func(ev *RequestEvent) { ev.Redirect = dest })
 		w.Header().Set("Location", dest)
@@ -525,6 +537,11 @@ func (a *App) applyRules(w http.ResponseWriter, r *http.Request) *http.Request {
 		return next
 	}
 	return r
+}
+
+// isValidRedirect reports whether dest passes all redirect safety checks for t.
+func isValidRedirect(dest string, t *target) bool {
+	return checkBuilt(t, dest) == nil
 }
 
 // checkBuilt validates a redirect target built from request values. A
