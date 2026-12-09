@@ -84,6 +84,7 @@ type DataFunc func(ctx context.Context, view int, key string) (any, error)
 - **Go resolves SSR data:** `RenderRequest.Routes` carries the route ID and params Go matched for each view, and the runtime asks for data by `(view, key)`. Go looks up the capability and binds its input (`$param`, and `$search` from the request's query for the view on the request's own path) from its own `routes.json`, then runs it under that view's middleware context. JS never names a capability or supplies arbitrary inputs.
 - **Default engine:** `quickjs-ng` (CGO, C amalgamation isolated in `go/engine/quickjs/clib` so normal Go edits rebuild in ~2 s).
 - **Swappable backends:** Any JS runtime or out-of-process transport (such as a Unix-socket worker) can implement `Runtime` without changing framework or application code.
+- **Out-of-process SSR (`go/runtime/ipc`):** A Go server built with `CGO_ENABLED=0` (FIPS, hardened images) renders through `ipc.Client`, a pure-Go `Runtime` that talks to a QuickJS worker process (`cmd/gosolid-ssr`, or your own `main` calling `runtime/ipc/worker.Run`) over a Unix socket. Frames are length-prefixed (`uint32` length, type, render sequence number) with a per-side size cap (16 MiB by default) checked before any allocation. One connection carries one render at a time: the worker streams `chunk` frames that the client writes and flushes as they arrive, and sends `fetch {view, key}` frames that the client answers by running the app's own `DataFunc`, so loaders, middleware context and telemetry never leave the app server. `done` or `error` ends the render. Errors keep their busy flag (503 with `Retry-After`) and their `context`/`ErrUnknownCapability`/`ErrUndeclaredCapability` sentinels. The client cancels by closing the connection, pools connections, and retries once on a new connection when one breaks before the worker answers. The worker listens on a socket path or on systemd socket-activated sockets (`LISTEN_FDS`), supports `FreshContextPerRequest`, and shuts down gracefully on `SIGTERM`.
 - **Safety:** `ctx.Done()` triggers `JS_SetInterruptHandler` to halt runaway JS; errored or cancelled engines are discarded from the pool. Optional `.qjsb` bytecode precompilation (`quickjs.Compile`) avoids re-parsing `ssr.js` on startup or in fresh-context mode.
 
 ### Registering Capabilities & Middlewares
@@ -320,6 +321,7 @@ Production builds do not use the `go` option: `gosolid gen && vite build && go b
 1. **Supervised (`vite` with `go` set):** Vite runs codegen, rebuilds and restarts your Go binary on `*.go` edits (~2 s), and proxies app requests to it.
 2. **Bring-your-own Go runner or debugger:** Set `go.external` or `GOSOLID_GO_SERVER=http://127.0.0.1:8080` and run Go with your own tool (`air`, `wgo`, Delve, IDE debugger, etc.) built with `-tags gosolid_dev` and `GOSOLID_DEV` pointing at Vite. Vite still proxies and runs codegen without building or spawning Go. Without the `go` option at all, Go sits in front and proxies Vite's paths while you run `gosolid gen --watch` or a pre-build hook.
 3. **Split dev vs. production backend:** Wire your GoSolid handlers against a small Go `Backend` interface. In local development, inject an HTTP-backed `RemoteBackend` pointing at a staging or remote API server (so you can develop the UI without running the full backend stack locally); in production, inject an `InProcessBackend` for direct in-process Go calls with zero network hop.
+4. **Out-of-process SSR for `CGO_ENABLED=0` builds:** The app server, built without cgo, uses `gosolid.WithRuntime(ipcClient)` from `go/runtime/ipc`. A separate `gosolid-ssr -bundle dist/ssr.js -socket /run/app/ssr.sock` process, built with cgo, runs the QuickJS pool. Run it under systemd socket activation to keep the socket open across worker restarts. Dev mode is unchanged: it still builds in-process runtimes from the dev server's live bundle.
 
 ---
 
@@ -382,11 +384,15 @@ gosolid/
 │   ├── go.mod                 # module github.com/lunarhue/gosolid/go (zero external deps in core; Go tags: go/vX.Y.Z)
 │   ├── .golangci.yml          # golangci-lint v2
 │   ├── cmd/gosolid/           # CLI (`gosolid gen`)
+│   ├── cmd/gosolid-ssr/       # SSR worker process for CGO_ENABLED=0 app servers (needs cgo)
 │   ├── gosolid/               # Core Go SDK (`import "github.com/lunarhue/gosolid/go/gosolid"`, zero CGO)
 │   ├── codegen/               # Go -> capabilities.gen.d.ts analyzer/emitter
-│   └── engine/
-│       └── quickjs/           # quickjs-ng Runtime + pool + event loop
-│           └── clib/          # Isolated quickjs-ng C amalgamation (~2 s incremental Go builds)
+│   ├── engine/
+│   │   └── quickjs/           # quickjs-ng Runtime + pool + event loop
+│   │       └── clib/          # Isolated quickjs-ng C amalgamation (~2 s incremental Go builds)
+│   └── runtime/
+│       └── ipc/               # Unix-socket SSR transport: pure-Go Client (a Runtime) + Server (zero CGO)
+│           └── worker/        # QuickJS worker built on ipc.Server (needs cgo)
 │
 ├── packages/
 │   ├── router/                # @lunarhue/gosolid (ESM-only Solid 2.0 router)
@@ -401,4 +407,4 @@ gosolid/
 ```
 
 - **Quality gates:** `go test -race ./...`, `bun run test:fuzz`, `golangci-lint run`, `vitest run`, `oxlint`, `tsc`, `publint`, `attw`, `size-limit`, `check:consumer-types`, and `e2e`.
-- **Roadmap & release plan:** See [ROADMAP.md](../ROADMAP.md) for current `0.1.x` milestones, planned `0.2.0` out-of-process SSR isolation (`go/runtime/ipc`), and the path to `1.0`.
+- **Roadmap & release plan:** See [ROADMAP.md](../ROADMAP.md) for current `0.1.x` milestones, `0.2.0` out-of-process SSR isolation (`go/runtime/ipc`), and the path to `1.0`.

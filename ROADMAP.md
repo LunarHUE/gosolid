@@ -39,7 +39,7 @@ GoSolid follows a milestone roadmap leading to an **API freeze at `0.7.0`** and 
 - [ ] Provide generic `createQueryViewHistory(parentHistory, param)` for URL-synced secondary views — `#128`
 
 ### `0.2.0` — Out-of-Process SSR, Topologies & Prod Proxying
-- [ ] Out-of-process SSR worker transport (`go/runtime/ipc`) for `CGO_ENABLED=0` / FIPS Go binaries — `#129`
+- [x] Out-of-process SSR worker transport (`go/runtime/ipc`) for `CGO_ENABLED=0` / FIPS Go binaries — `#129`
 - [ ] `create-gosolid` server topology selection (`all-in-one` single Go binary vs `split-api` connected to a separate Go API), file-backed `addons/` directory, and `air` live-reload add-on — `#97`
 - [ ] First-class Go `WithProxy` / `WithRedirect` / `WithRewrite` helpers so `/api/*` proxying and redirects have a single source of truth across both dev and prod
 - [ ] Dev server PID tracking, stale-orphan cleanup & `gosolid stop` command — `#111`
