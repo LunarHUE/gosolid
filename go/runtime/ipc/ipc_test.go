@@ -364,7 +364,10 @@ func TestCancel(t *testing.T) {
 		t.Errorf("timeout = %v, want ErrRenderTimeout", err)
 	}
 	select {
-	case <-ended:
+	case werr := <-ended:
+		if !errors.Is(werr, context.Canceled) {
+			t.Errorf("worker cancel err = %v", werr)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the worker's render wasn't canceled after the client timed out")
 	}
@@ -392,7 +395,10 @@ func TestCancelReachesLoader(t *testing.T) {
 		t.Errorf("Render = %v", err)
 	}
 	select {
-	case <-loaderDone:
+	case lerr := <-loaderDone:
+		if !errors.Is(lerr, context.Canceled) {
+			t.Errorf("loader err = %v", lerr)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("loader context not canceled")
 	}
