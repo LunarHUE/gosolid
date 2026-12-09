@@ -26,9 +26,9 @@ export interface TargetLayout {
   readonly appPackageJson: string;
   readonly uiPackageJson: string;
   readonly viteConfig: string;
-  /** The component both entries render: app.tsx. */
-  readonly appEntry: string;
-  /** Where a stylesheet for every page goes: app.css beside app.tsx. */
+  /** The root layout, which wraps every page: routes/layout.tsx. */
+  readonly rootLayout: string;
+  /** Where a stylesheet for every page goes: app.css beside the routes folder. */
   readonly cssEntry: string;
 }
 
@@ -42,7 +42,7 @@ export function layoutFor(template: TemplateShape, srcDir: boolean): TargetLayou
       appPackageJson: "package.json",
       uiPackageJson: "package.json",
       viteConfig: "vite.config.ts",
-      appEntry: `${src}app.tsx`,
+      rootLayout: `${src}routes/layout.tsx`,
       cssEntry: `${src}app.css`,
     };
   }
@@ -52,7 +52,7 @@ export function layoutFor(template: TemplateShape, srcDir: boolean): TargetLayou
     appPackageJson: "apps/web/package.json",
     uiPackageJson: "packages/ui/package.json",
     viteConfig: "apps/web/vite.config.ts",
-    appEntry: `apps/web/${src}app.tsx`,
+    rootLayout: `apps/web/${src}routes/layout.tsx`,
     cssEntry: `apps/web/${src}app.css`,
   };
 }
@@ -121,7 +121,7 @@ const relative = (from: string, to: string): string => posix.relative(from, to);
 
 /**
  * Tailwind CSS 4 through its Vite plugin. It adds the packages, the plugin and
- * app.css, which app.tsx imports so every page gets it. In a monorepo,
+ * app.css, which the root layout imports so every page gets it. In a monorepo,
  * app.css also scans packages/ui for class names.
  */
 export const tailwind: Addon = {
@@ -139,9 +139,9 @@ export const tailwind: Addon = {
       css += `@source "${relative(posix.dirname(layout.cssEntry), layout.uiDir)}";\n`;
     }
     files.set(layout.cssEntry, css);
-    const cssImport = `./${relative(posix.dirname(layout.appEntry), layout.cssEntry)}`;
-    const routerImport = 'import { RouterView } from "@lunarhue/gosolid/router";\n';
-    replaceIn(files, layout.appEntry, routerImport, `${routerImport}// Imported for its side effect: Tailwind on every page.\nimport "${cssImport}";\n`);
+    const cssImport = relative(posix.dirname(layout.rootLayout), layout.cssEntry);
+    const routerImport = 'import { Link } from "@lunarhue/gosolid/router";\n';
+    replaceIn(files, layout.rootLayout, routerImport, `${routerImport}// Imported for its side effect: Tailwind on every page.\nimport "${cssImport}";\n`);
   },
 };
 
@@ -164,7 +164,7 @@ export interface TemplateOptions {
   readonly module: string;
   readonly template: TemplateShape;
   readonly pm: PackageManager;
-  /** Keep app.tsx and routes/ in src/. False puts them in the app's folder. */
+  /** Keep routes/ in src/. False puts it in the app's folder. */
   readonly srcDir: boolean;
   readonly addons: readonly AddonName[];
 }
@@ -188,9 +188,8 @@ export function templateFiles(o: TemplateOptions): Map<string, string> {
 }
 
 /**
- * Moves app.tsx and routes/ from src/ into the app's folder. The Vite plugin
- * finds app.tsx beside the routes folder, so routesDir is the only setting it
- * needs. Generated types live in .gosolid/ either way.
+ * Moves routes/ from src/ into the app's folder, so routesDir is the only
+ * setting the Vite plugin needs. Generated types live in .gosolid/ either way.
  */
 function dropSrc(files: Map<string, string>, layout: TargetLayout): void {
   const prefix = layout.appDir === "." ? "" : `${layout.appDir}/`;

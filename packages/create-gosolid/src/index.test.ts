@@ -118,7 +118,6 @@ const baseFiles = [
   "go.mod",
   "main.go",
   "package.json",
-  "src/app.tsx",
   "src/routes/layout.tsx",
   "src/routes/not-found.tsx",
   "src/routes/page.tsx",
@@ -136,7 +135,6 @@ const monorepoFiles = [
   "apps/web/go.mod",
   "apps/web/main.go",
   "apps/web/package.json",
-  "apps/web/src/app.tsx",
   "apps/web/src/routes/layout.tsx",
   "apps/web/src/routes/not-found.tsx",
   "apps/web/src/routes/page.tsx",
@@ -181,7 +179,7 @@ describe("base", () => {
     }
     expect(read("my-app/app.go")).toContain('SiteInfo{Name: "my-app"');
     expect(read("my-app/src/routes/page.tsx")).toContain('?? "my-app"');
-    expect(read("my-app/src/app.tsx")).not.toContain("app.css");
+    expect(read("my-app/src/routes/layout.tsx")).not.toContain("app.css");
     expect(read("my-app/vite.config.ts")).not.toContain("tailwind");
     expect(read("my-app/README.md")).toMatch(/^# my-app\n/);
     expect(read("my-app/.gitignore")).toContain("\n.gosolid/\n");
@@ -204,12 +202,12 @@ describe("base", () => {
   });
 
   it.each([
-    ["src", true, "src/app.css", "src/app.tsx"],
-    ["no src", false, "app.css", "app.tsx"],
-  ])("adds Tailwind with --tailwind (%s)", (_, srcDir, css, entry) => {
+    ["src", true, "src/app.css", "src/routes/layout.tsx"],
+    ["no src", false, "app.css", "routes/layout.tsx"],
+  ])("adds Tailwind with --tailwind (%s)", (_, srcDir, css, layout) => {
     const out = files({ srcDir, addons: ["tailwind"] });
     expect(get(out, css)).toBe('@import "tailwindcss";\n');
-    expect(get(out, entry)).toContain('\nimport "./app.css";\n');
+    expect(get(out, layout)).toContain('\nimport "../app.css";\n');
     const vite = get(out, "vite.config.ts");
     expect(vite).toContain('import tailwindcss from "@tailwindcss/vite";\nimport { defineConfig } from "vite";');
     expect(vite).toContain("solid({ ssr: true }), tailwindcss()]");
@@ -252,7 +250,7 @@ describe("monorepo", () => {
     expect(get(out, "README.md")).toContain(`${pm} run dev`);
 
     expect(out.get("apps/web/src/app.css")).toBe(withTailwind ? '@import "tailwindcss";\n@source "../../../packages/ui/src";\n' : undefined);
-    expect(get(out, "apps/web/src/app.tsx").includes('import "./app.css";')).toBe(withTailwind);
+    expect(get(out, "apps/web/src/routes/layout.tsx").includes('import "../app.css";')).toBe(withTailwind);
     expect(get(out, "apps/web/vite.config.ts").includes("tailwind")).toBe(withTailwind);
     expect("tailwindcss" in (web.devDependencies ?? {})).toBe(withTailwind);
   });
@@ -293,7 +291,7 @@ describe("every combination", () => {
     expect(offenders(out, (path, content) => path.endsWith("go.mod") && /replace|require/.test(content))).toEqual([]);
     expect(offenders(out, (path, content) => path.endsWith(".json") && !parsesAsJson(content))).toEqual([]);
     const layout = layoutFor(template, srcDir);
-    expect(out.has(layout.appEntry)).toBe(true);
+    expect(out.has(layout.rootLayout)).toBe(true);
     expect(out.has(layout.appPackageJson)).toBe(true);
     expect(out.has(layout.viteConfig)).toBe(true);
     expect(out.has(layout.cssEntry)).toBe(tailwind);
@@ -405,7 +403,7 @@ describe("prompts", () => {
       "Where should the app go?",
       "Package manager",
       "Template",
-      "Keep app.tsx and routes/ in a src/ folder?",
+      "Keep routes/ in a src/ folder?",
       "Go module path",
       "Add-ons",
     ]);

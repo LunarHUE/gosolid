@@ -26,6 +26,7 @@ import {
   moduleSide,
   serverImportError,
   stripClientOnlyLoaders,
+  stripDocument,
 } from "./boundaries.js";
 import {
   DEV_CONSOLE_ID,
@@ -107,6 +108,16 @@ export interface GoSolidPluginOptions extends BuildOptions {
    */
   readonly go?: GoGoSolidOptions;
   /**
+   * Hydrate the whole document instead of `<div id="app">`. The root
+   * layout, `src/routes/layout.tsx`, then renders `<html>`, `<head>` with
+   * `<Head />` and `<body>` with `<Scripts />` itself, both from
+   * `@lunarhue/gosolid/router`, and its `Document` goes unused. A browser
+   * extension that adds nodes to the page can then break hydration, so
+   * leave it off unless `<html>` or `<body>` needs reactive attributes.
+   * Off by default.
+   */
+  readonly unsafeHydrateDocument?: boolean;
+  /**
    * What the dev server prints: request timing detail
    * (`GOSOLID_LOG_TIMINGS` wins over it), whether asset requests show, and
    * whether the browser's console is forwarded to the terminal.
@@ -156,9 +167,10 @@ async function buildApp(builder: ViteBuilder): Promise<void> {
  * `virtual:gosolid/assets`, the URLs of the client build. While the routes
  * folder exists, an app without `src/entry-client.tsx` or
  * `src/entry-server.tsx` gets `virtual:gosolid/entry-client.tsx` and
- * `virtual:gosolid/entry-server.tsx` instead, which render `src/root.tsx`
- * and `src/app.tsx` when those exist. `vite build` then builds `/_client/`
- * as its base unless the config sets one.
+ * `virtual:gosolid/entry-server.tsx` instead. Both render the routes under
+ * the root layout, `src/routes/layout.tsx`, and the server entry renders
+ * its `Document` around them, which the browser build drops. `vite build`
+ * then builds `/_client/` as its base unless the config sets one.
  *
  * With a server entry, `vite build` builds the browser build in
  * `<outDir>/client/` first, then `<outDir>/ssr.js` for quickjs-ng, which
@@ -188,13 +200,30 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
   const goEnabled = (): boolean => options.go !== undefined || Boolean(process.env.GOSOLID_GO_SERVER);
   const scan = (): ScannedRoutes | undefined =>
     existsSync(resolve(root, resolved.routesDir)) ? scanRoutes(resolved.routesDir, { root }) : undefined;
-  // root.tsx and app.tsx sit beside the routes folder: src/ by default.
-  const appFile = (name: string): string => resolve(root, dirname(resolved.routesDir), `${name}.tsx`);
-  const existing = (name: string): string | undefined => (existsSync(appFile(name)) ? normalizePath(appFile(name)) : undefined);
-  const appModules = (): AppModules => ({ root: existing("root"), app: existing("app") });
   const modulePath = (module: string): string => normalizePath(resolve(root, module));
+  const rootLayout = (): string | undefined => {
+    const layout = (scanned ??= scan())?.layout;
+    return layout === undefined ? undefined : modulePath(layout);
+  };
+  const appModules = (): AppModules => ({ layout: rootLayout(), unsafeHydrateDocument: options.unsafeHydrateDocument === true });
+  // GoSolid 0.1's root.tsx and app.tsx, beside the routes folder: src/ by default.
+  const legacyFiles = (): string[] =>
+    ["root", "app"].map((name) => resolve(root, dirname(resolved.routesDir), `${name}.tsx`)).filter((file) => existsSync(file));
+  // The generated entries render the root layout, so they can't render a
+  // leftover root.tsx or app.tsx, and a whole document needs a root layout.
+  const checkAppFiles = (): void => {
+    const [legacy] = legacyFiles();
+    if (legacy !== undefined) {
+      throw new Error(
+        `gosolid[GS413]: ${shortPath(legacy)} is no longer read. Move what it renders into src/routes/layout.tsx: providers, CSS imports and secondary <RouterView>s go in its default export around {props.children}, and a custom <html> goes in export function Document(props: DocumentProps).`,
+      );
+    }
+    if (options.unsafeHydrateDocument === true && rootLayout() === undefined) {
+      throw new Error(`gosolid[GS414]: unsafeHydrateDocument needs a root layout, ${resolved.routesDir}/layout.tsx, whose default export renders <html>.`);
+    }
+  };
   // Modules that only run in QuickJS, besides *.server.ts(x).
-  const serverOnly = (): string[] => [normalizePath(appFile("root")), modulePath(build.ssrEntry)];
+  const serverOnly = (): string[] => [modulePath(build.ssrEntry)];
   const isServerOnly = (id: string): boolean => {
     const file = id.split("?")[0] ?? id;
     return moduleSide(file) === "server" || serverOnly().includes(file);
@@ -297,18 +326,21 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
           if (dev) return client || !building ? assetsModule(devAssets(clientUrl())) : devAssetsModule();
           return assetsModule(buildAssets(readManifest(resolve(root, build.outDir, CLIENT_DIR, ".vite/manifest.json")), config.base, (scanned ??= scan())));
         case ENTRY_CLIENT_ID:
+          checkAppFiles();
           return entryClientModule(appModules(), client && !isInternal(config) ? devImports() : []);
         case ENTRY_SERVER_ID:
+          checkAppFiles();
           return entryServerModule(appModules());
         default:
           return undefined;
       }
     },
     // On the server, clientOnly() loses its loader, so what it imports stays
-    // out of ssr.js. The dev stylesheet handoff and the dev console ride on
-    // the client entry, so they reach pages Go renders too. Builds never add
-    // them. The imports go on the first line, without a newline, so the
-    // entry's line numbers stay right. The virtual entry imports them itself.
+    // out of ssr.js. In the browser, the root layout loses its Document. The
+    // dev stylesheet handoff and the dev console ride on the client entry,
+    // so they reach pages Go renders too. Builds never add them. The imports
+    // go on the first line, without a newline, so the entry's line numbers
+    // stay right. The virtual entry imports them itself.
     transform(code, id) {
       const config = this.environment.config;
       if (config.consumer === "server") {
@@ -316,6 +348,10 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
         const stripped = stripClientOnlyLoaders(code, id);
         const marker = this.environment.mode === "build" && moduleSide(id) === "client" ? clientModuleMarker(shortPath(id.split("?")[0] ?? id)) : "";
         return stripped === undefined && marker === "" ? undefined : { code: (stripped ?? code) + marker, map: null };
+      }
+      if (config.consumer === "client" && (id.split("?")[0] ?? id) === rootLayout()) {
+        const stripped = stripDocument(code, id);
+        return stripped === undefined ? undefined : { code: stripped, map: null };
       }
       const imports = devImports();
       if (imports.length === 0 || config.consumer !== "client" || isInternal(config)) return undefined;
@@ -375,10 +411,10 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
     configureServer(server) {
       if (isInternal(server.config)) return;
       const routesDir = resolve(root, resolved.routesDir);
-      const appFiles = [appFile("root"), appFile("app")];
+      const appFiles = ["root", "app"].map((name) => resolve(root, dirname(resolved.routesDir), `${name}.tsx`));
       const logOptions = resolveLogOptions(options.log);
-      // The generated modules read the routes folder, root.tsx and app.tsx.
-      // Once those change, browsers load them again.
+      // The generated modules read the routes folder, and fail while a 0.1
+      // root.tsx or app.tsx exists. Once those change, browsers load them again.
       const regenerate = (): void => {
         for (const environment of Object.values(server.environments)) {
           for (const id of VIRTUAL_IDS) {

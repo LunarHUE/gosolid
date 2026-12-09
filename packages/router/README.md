@@ -51,6 +51,39 @@ declare module "@lunarhue/gosolid" {
 }
 ```
 
+## The root layout and the document
+
+The root `src/routes/layout.tsx` is the root layout. Its default export wraps every route, the not-found route included, and renders once, above the page and above any `<RouterView>` it holds. A navigation, in the page or in a secondary view, never unmounts it, so providers, CSS imports and drawers go there. The file is optional: without it the app gets a passthrough layout.
+
+Without help, the server renders a default document around the app: `<html lang="en">`, a `<head>` with `<Head />`, and a `<body>` that holds `<div id="app">` and the entry's scripts. The browser hydrates `#app` only. To change the document, export `Document` from the root layout:
+
+```tsx
+// src/routes/layout.tsx
+import { Head, type DocumentProps } from "@lunarhue/gosolid/router";
+import type { LayoutProps } from "./$types";
+import "../app.css";
+
+export function Document(props: DocumentProps) {
+  return (
+    <html lang="de" class="dark">
+      <head>
+        <Head />
+        <link rel="icon" href="/favicon.svg" />
+      </head>
+      <body>{props.children}</body>
+    </html>
+  );
+}
+
+export default function RootLayout(props: LayoutProps) {
+  return <main>{props.children}</main>;
+}
+```
+
+`Document` runs on the server only, outside hydration, and the Vite plugin drops it and the imports only it uses from the browser build. `props.children` is the `#app` element and the scripts, so the markup around them can't drift from what the browser hydrates. `<Head />` writes the charset and viewport, the build ID, Solid's hydration script, the stylesheets and a `<link rel="modulepreload">` for every chunk the entry and the route need. `<Scripts />` is the module script that loads the entry; `Document` gets it inside `props.children`.
+
+With `unsafeHydrateDocument: true` on the Vite plugin, the browser hydrates the whole `document` instead, and the root layout's default export renders `<html>` itself, with `<Head />` and `<Scripts />`. Reactive attributes on `<html>` and `<body>` then work, but anything that edits the document before hydration, such as a browser extension, can break it. `Document` is ignored in that mode.
+
 ## Entries
 
 `@lunarhue/gosolid-vite` writes both entries for you. Write your own only to change what they do:
@@ -60,36 +93,14 @@ declare module "@lunarhue/gosolid" {
 import { createServerEntry } from "@lunarhue/gosolid/server";
 import assets from "virtual:gosolid/assets";
 import { routes } from "virtual:gosolid/routes";
-import App from "./app.tsx";
-import Root from "./root.tsx";
+import * as layout from "./routes/layout.tsx";
 
-createServerEntry({ routes, assets, root: Root, app: App });
+createServerEntry({ routes, assets, layout });
 ```
 
-`createServerEntry` installs `__render` for Go's QuickJS runtime. Each render starts every loader of each requested view's route through Go at once, writes `<!DOCTYPE html>`, and streams the document with the app inside `<RouterProvider>`, over a memory history at the request URL and with the middleware context Go passed. `hydrateApp({ routes, app, head, hot, onRedirect, onStatus })` from `@lunarhue/gosolid/client` is the other half: it reads the build ID for the `/_data` skew check, follows the browser history with scroll restoration, loads the current route's modules and hydrates `#app`.
+`createServerEntry` installs `__render` for Go's QuickJS runtime. Each render starts every loader of each requested view's route through Go at once, writes `<!DOCTYPE html>`, and streams the document with a `<RouterView>` inside `<RouterProvider>`, over a memory history at the request URL and with the middleware context Go passed. `layout` gives it the root layout's `Document`. `hydrateApp({ routes, head, hot, onRedirect, onStatus })` from `@lunarhue/gosolid/client` is the other half: it reads the build ID for the `/_data` skew check, follows the browser history with scroll restoration, loads the current route's modules and hydrates `#app`. Pass `unsafeHydrateDocument: true` to both for a whole-document app.
 
-A custom document goes in `src/root.tsx`:
-
-```tsx
-import { Head, Outlet, Scripts } from "@lunarhue/gosolid/server";
-
-export default function Root() {
-  return (
-    <html lang="en">
-      <head>
-        <Head />
-        <link rel="icon" href="/favicon.svg" />
-      </head>
-      <body>
-        <Outlet />
-        <Scripts />
-      </body>
-    </html>
-  );
-}
-```
-
-`<Head />` writes the charset and viewport, the build ID, Solid's hydration script, the stylesheets and a `<link rel="modulepreload">` for every chunk the entry and the route need. `<Outlet />` is the `#app` the client hydrates, and `<Scripts />` the module script that loads the entry.
+A `src/entry-client.tsx` of your own is the place for what the browser must do before it hydrates, such as loading more route modules or setting up a scroll manager of its own.
 
 ## Views and links
 
@@ -108,7 +119,7 @@ const cache = createSharedDataCache();
 <Link to="/machines/[id]" params={{ id: "m1" }}>m1</Link>;
 ```
 
-A view without `history` follows the provider's. The generated entries give the provider a memory history at the request URL on the server and the browser's history on the client.
+A view without `history` follows the provider's. The generated entries give the provider a memory history at the request URL on the server and the browser's history on the client. A `<RouterView>` inside another view, such as a drawer in the root layout, never renders the root layout a second time, and leaves the head alone unless it gets `head`.
 
 A view with no route for the path renders the `not-found` route, the one `not-found.tsx` makes, unless it has a `notFound` component of its own. Each layout and the page sit in the error boundary of their nearest `error.tsx`. An `error.tsx` catches what renders below its own folder's layout, so when a page or nested layout throws, the error view renders in its place and the layouts above it stay. The error view gets `error`, `params` and `reset`. `reset()` loads the route's failed data keys again and renders the boundary's content again.
 
@@ -116,6 +127,19 @@ When middleware turns a navigation away with a status, such as 403, the view mov
 
 ```tsx
 <RouterView status={(props) => <p role="alert">The server answered {props.status}.</p>} />
+```
+
+The page view the entries render takes no props. A layout shows its own message instead, from `useViewStatus()`:
+
+```tsx
+export default function AuthedLayout(props: LayoutProps) {
+  const status = useViewStatus();
+  return (
+    <Show when={status()} fallback={props.children}>
+      {(code) => <p role="alert">{code() === 403 ? "You can't open this page." : `The server answered ${code()}.`}</p>}
+    </Show>
+  );
+}
 ```
 
 The cache keeps one `/_data` load per pathname. When the page moves to the path the peek shows, it renders from the peek's data without a request. An entry nobody shows stays fresh for `ttl` (10 seconds by default), which is what preloading fills. With `hot={import.meta.hot}`, a Go server restart in dev reloads the data on screen.
@@ -128,7 +152,8 @@ The cache keeps one `/_data` load per pathname. When the page moves to the path 
 import { createQueryViewHistory, Link, RouterView, useRouter } from "@lunarhue/gosolid/router";
 import { createSignal, onCleanup } from "solid-js";
 
-function App() {
+// src/routes/layout.tsx
+export default function RootLayout(props: LayoutProps) {
   const drawer = createQueryViewHistory(useRouter().history!, "p");
   const [open, setOpen] = createSignal(!drawer.closed(), { ownedWrite: true });
   onCleanup(drawer.listen(() => setOpen(!drawer.closed())));
@@ -136,7 +161,7 @@ function App() {
 
   return (
     <>
-      <RouterView />
+      <main>{props.children}</main>
       <aside hidden={!open()}>
         <button onClick={() => void drawer.close()}>Close</button>
         <RouterView name="drawer" history={drawer} skipLayout />
@@ -291,11 +316,9 @@ Every load a view holds ends the same way, whether a navigation, `revalidate()`,
 // src/entry-client.tsx
 import { hydrateApp } from "@lunarhue/gosolid/client";
 import { routes } from "virtual:gosolid/routes";
-import App from "./app";
 
 await hydrateApp({
   routes,
-  app: App,
   hot: import.meta.hot,
   onRedirect(location, path) {
     saveDraft();
@@ -377,7 +400,7 @@ head: { title: "Sign in to Acme", titleTemplate: null },
 
 The server and the client merge heads the same way, so the `<title>` a page loads with matches the `document.title` a navigation to it sets.
 
-A template for the whole app goes in the root `src/routes/layout.tsx`, which wraps every route, the not-found route included. `src/root.tsx` takes no `head`: it only runs on the server (GS102 keeps it out of the browser build), so a client-side navigation would never see it. An app with hand-written entries can pass the head to `createServerEntry({ head })` and `hydrateApp({ head })`, or to `<RouterProvider head>`. The routes' heads merge into it as a nested layout's would. Pass the same head on both sides, or the title changes when the page hydrates.
+A template for the whole app goes in the root `src/routes/layout.tsx`, which wraps every route, the not-found route included. Its `Document` takes no `head`: it only runs on the server, so a client-side navigation would never see it. An app with hand-written entries can pass the head to `createServerEntry({ head })` and `hydrateApp({ head })`, or to `<RouterProvider head>`. The routes' heads merge into it as a nested layout's would. Pass the same head on both sides, or the title changes when the page hydrates.
 
 The server renders them into `<head>` with Solid's `useHead`, so the server entry has to render the whole document. On the client the router sets `document.title` and replaces the `<meta>` and `<link>` tags it marked with `data-gosolid-head`. A link both routes have keeps its node, so a stylesheet isn't fetched again. Tags the app wrote itself stay. Only the page view sets the head. A view with `skipLayout`, such as a peek, leaves it alone unless it gets `head`.
 
