@@ -1,4 +1,4 @@
-// structuredClone, frozen performance, locks for quickjs-ng native globals,
+// structuredClone, frozen performance (timed by clock.js), locks for quickjs-ng native globals,
 // and Intl-delegating toLocale*String / localeCompare hooks.
 (() => {
   "use strict";
@@ -284,13 +284,12 @@
   defineWeb("structuredClone", structuredClone);
 
   // --- performance ---
-  const nativePerf = g.performance;
-  const nativeNow = nativePerf && typeof nativePerf.now === "function" ? nativePerf.now.bind(nativePerf) : () => 0;
-  const timeOrigin = nativePerf && typeof nativePerf.timeOrigin === "number" ? nativePerf.timeOrigin : SafeDate.now();
+  // clock.js picks the time source: native, or quickjs.Config.Clock.
+  const { perfNow, timeOrigin } = P;
   const emptyEntries = () => [];
   const noop = () => {};
   const perfObj = freeze({
-    now: () => nativeNow(),
+    now: () => perfNow(),
     timeOrigin,
     toJSON: () => ({ timeOrigin }),
     mark: noop,

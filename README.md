@@ -183,7 +183,17 @@ gets the render's context and counts against `quickjs.Limits`
 sandbox is locked, so it can also add methods such as `crypto.subtle.sign` to
 `crypto.subtle`. `quickjs.Config.Crypto` swaps the randomness behind
 `crypto.getRandomValues` and `crypto.randomUUID`, and can take over
-`crypto.subtle.digest`.
+`crypto.subtle.digest`. `quickjs.Config.Clock` sets the time that
+`Date.now()`, `new Date()`, `performance.now()` and `performance.timeOrigin`
+report, so snapshot tests can pin it:
+
+```go
+fixed := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
+quickjs.Config{Clock: quickjs.ClockFunc(func() time.Time { return fixed })}
+```
+
+JS `console.*` output reaches `quickjs.Config.Logger` with the render's
+`context.Context`, so an `slog.Handler` can attach trace or request IDs.
 
 ## Installing the gosolid CLI
 
