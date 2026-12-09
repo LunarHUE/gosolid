@@ -1,5 +1,11 @@
 # @lunarhue/gosolid-cli
 
+## 0.2.0
+
+### Minor Changes
+
+- [#155](https://github.com/LunarHUE/gosolid/pull/155) [`0ef4244`](https://github.com/LunarHUE/gosolid/commit/0ef424407e4a41543679eaacfda2a544a8130569) Thanks [@tristendillon](https://github.com/tristendillon)! - The `go` option now records the running Go server in `.gosolid/tmp/server.pid`, and on start stops a server an earlier `vite` left behind (after `SIGKILL`, a closed terminal or a cancelled task), so the next run no longer fails with `bind: address already in use`. It checks that the recorded PID still runs `.gosolid/tmp/server` before it signals anything, so a PID the system gave to another program is left alone. The new `gosolid stop` command does the same from the command line: SIGTERM to the server's process group, SIGKILL after `--timeout` (5s). Both are Unix only.
+
 ## 0.1.6
 
 No changes in this release.

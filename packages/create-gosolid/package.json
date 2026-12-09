@@ -1,7 +1,7 @@
 {
   "name": "@lunarhue/create-gosolid",
   "license": "MIT",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "description": "Scaffolds a new GoSolid app or monorepo: bun create @lunarhue/gosolid.",
   "keywords": ["solid", "solid-js", "go", "create", "scaffold", "starter"],
   "homepage": "https://github.com/LunarHUE/gosolid#readme",
