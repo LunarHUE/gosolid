@@ -87,7 +87,7 @@ Generated for this app:
 
 Go:
 - `go doc github.com/lunarhue/gosolid/go/gosolid` for the package, `go doc github.com/lunarhue/gosolid/go/gosolid.App` for one symbol.
-- `go doc github.com/lunarhue/gosolid/go/engine/quickjs` for the SSR engine and its `Config`: `Extensions` (`quickjs.DefineExtension`) adds Go functions that SSR code calls through a JS prelude, and `Crypto` makes `crypto.randomUUID` deterministic in snapshot tests.
+- `go doc github.com/lunarhue/gosolid/go/engine/quickjs` for the SSR engine and its `Config`: `Extensions` (`quickjs.DefineExtension`) adds Go functions that SSR code calls through a JS prelude, `Crypto` makes `crypto.randomUUID` deterministic in snapshot tests, and `Clock` (`quickjs.ClockFunc`) pins `Date` and `performance.now()` for them.
 - `go doc github.com/lunarhue/gosolid/go/runtime/ipc` for rendering in a separate worker process when the server is built with `CGO_ENABLED=0`.
 
 Commands (the scaffold's `package.json` has them as `dev` and `build`):
