@@ -55,7 +55,7 @@
     "version": "changeset version && bun scripts/build-cli-packages.ts --sync && bun install --lockfile-only",
     "release:pack": "bun run build && bun scripts/pack.ts",
     "release:cli": "bun scripts/build-cli-packages.ts",
-    "release": "rm -rf .release .release-cli && bun run release:pack --out-dir .release && bun run release:cli --out-dir .release-cli --publish && changeset publish --from-pack-dir .release"
+    "release": "rm -rf .release .release-cli && bun run release:pack --out-dir .release && bun run release:cli --out-dir .release-cli --publish && changeset publish --from-pack-dir .release --no-git-tag"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "catalog:",
