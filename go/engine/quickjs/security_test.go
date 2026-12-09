@@ -275,6 +275,8 @@ func TestDefaultLimits(t *testing.T) {
 		MaxOutputBytes:            4 << 20,
 		MaxTimersPerRender:        256,
 		MaxFetchesPerRender:       256,
+		MaxHostCallBytes:          1 << 20,
+		MaxHostCallsPerRender:     256,
 		PoolAcquireTimeout:        time.Second,
 		HeapRecycleWatermarkBytes: 16 << 20,
 	}
