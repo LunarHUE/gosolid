@@ -468,13 +468,30 @@ Cause: Server rendering in QuickJS threw a `ReferenceError` for a Web API intent
 Fix: For data fetching (`fetch`/`Request`/`Response`), declare capabilities in `route.data` and load them in Go. For `Intl`, format values in Go or opt in with `@lunarhue/gosolid-intl` and `gosolid({ intl: { locales: [...] } })`.
 Source: go/gosolid/ssrhint.go
 
+## GS823 WithRedirect config
+Cause: `WithRedirect` got a bad `from` pattern, a bad `to` target or a status other than 301, 302, 303, 307 or 308. The wrapped error says which. A `to` that could leave the origin (`//evil.com`, `/\evil.com`, `javascript:`), a `{name}` that `from` doesn't define, or a `{name}` in the query, fragment or host all count as bad.
+Fix: Write `from` as a clean path with `{name}` segments and an optional last `{name...}`, and `to` as a path starting with `/` or an absolute http(s) URL whose path uses only the wildcards of `from`.
+Source: go/gosolid/rules.go
+Related: GS902
+
+## GS824 WithRewrite config
+Cause: `WithRewrite` got a bad `from` pattern or a bad `to` path. A rewrite target must be a path on the same App: no absolute URL, no fragment, no `/__gosolid/` path, and only the wildcards `from` defines.
+Fix: Use the pattern syntax of `WithRedirect`, with `to` a path starting with `/`. Use `WithRedirect` or `WithProxy` to send a request to another origin.
+Source: go/gosolid/rules.go
+Related: GS823, GS901
+
+## GS825 WithProxy config
+Cause: `WithProxy` got a prefix that isn't a clean path starting with `/`, a target that isn't an http(s) URL with a host, a target with userinfo or a fragment, or more than one `ProxyConfig`.
+Fix: Pass a prefix such as `/api` and a target such as `http://127.0.0.1:8081`. Put upstream credentials in `ProxyConfig.ModifyRequest`, not the URL.
+Source: go/gosolid/proxy.go
+
 ## GS901 bad path
-Cause: A request path is unsafe: empty, scheme-relative, with `..`, a control character or a backslash. `errors.Is(err, gosolid.ErrBadPath)`.
+Cause: A request path is unsafe: empty, scheme-relative, with `..`, a control character or a backslash. `errors.Is(err, gosolid.ErrBadPath)`. With `WithRedirect`, `WithProxy` or `WithRewrite` set, every request path is checked before the rules run, and so is the path a rewrite builds.
 Fix: Nothing on the server. Clients get a 400. Check links that build paths by hand.
 Source: go/gosolid/validate.go
 
 ## GS902 unsafe redirect
-Cause: `gosolid.Redirect` or `ExternalRedirect` got a target that could leave the origin or holds a control character. `errors.Is(err, gosolid.ErrBadRedirect)`.
+Cause: `gosolid.Redirect` or `ExternalRedirect` got a target that could leave the origin or holds a control character, or a `WithRedirect` rule built one from a request's path values (the request gets 400). `errors.Is(err, gosolid.ErrBadRedirect)`.
 Fix: Redirect to a same-origin path, or use `ExternalRedirect` with an absolute http(s) URL.
 Source: go/gosolid/validate.go
 

@@ -195,6 +195,31 @@ quickjs.Config{Clock: quickjs.ClockFunc(func() time.Time { return fixed })}
 JS `console.*` output reaches `quickjs.Config.Logger` with the render's
 `context.Context`, so an `slog.Handler` can attach trace or request IDs.
 
+## Redirects, rewrites and API proxying
+
+`gosolid.New` takes the edge routing too, so dev and production read the same
+rules from the Go binary:
+
+```go
+app, err := gosolid.New(
+	gosolid.WithDist(dist),
+	gosolid.WithRedirect("/old-blog/{slug}", "/blog/{slug}", http.StatusMovedPermanently),
+	gosolid.WithRedirect("/legacy/{path...}", "https://archive.example.com/{path}", http.StatusPermanentRedirect),
+	gosolid.WithProxy("/api", "http://127.0.0.1:8081", gosolid.ProxyConfig{StripPrefix: true}),
+	gosolid.WithRewrite("/robots.txt", "/robots-prod.txt"),
+)
+```
+
+Each request goes through redirects, then proxies, then rewrites, and the first
+match in each list wins. A path that fails `ValidatePath` gets 400 before any
+rule runs. Patterns use route syntax (`{name}` for one segment, `{name...}` for
+the rest), proxies match whole segments (`/api` never matches `/apiv2`), and no
+rule touches `/_data` or `/_client/` unless it names them. Rewrites change what
+the server serves but not the browser URL, and the client router still matches
+the browser URL, so a rewritten page hydrates as the browser path's route. See
+`go doc github.com/lunarhue/gosolid/go/gosolid.WithProxy` and its siblings for
+the details.
+
 ## Installing the gosolid CLI
 
 The Vite plugin runs `gosolid gen` through `go run`, so an app needs nothing
