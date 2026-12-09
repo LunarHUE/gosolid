@@ -18,9 +18,10 @@ import (
 // at the render in progress, if any. Host functions run synchronously on
 // the render goroutine, inside a cgo call, so they use st without locks.
 type worker struct {
-	e   *engine
-	st  *renderState
-	log *slog.Logger
+	e       *engine
+	st      *renderState
+	log     *slog.Logger
+	timeout time.Duration // bounds host calls made outside a render
 }
 
 // boot creates an engine, registers the raw host functions the prelude
@@ -37,7 +38,7 @@ func (r *Runtime) boot() (*worker, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := &worker{e: e, log: r.log}
+	w := &worker{e: e, log: r.log, timeout: r.limits.RenderTimeout}
 	hosts := []struct {
 		name string
 		fn   hostFunc
@@ -49,6 +50,12 @@ func (r *Runtime) boot() (*worker, error) {
 		{"__qjsClearTimer", w.hostClearTimer},
 		{"__qjsLog", r.hostLog},
 		{"__qjsRandom", r.hostRandom},
+		{"__qjsDigest", func(arg string) (string, error) {
+			ctx, cancel := w.callContext()
+			defer cancel()
+			return r.hostDigest(ctx, arg)
+		}},
+		{"__qjsExt", func(arg string) (string, error) { return r.hostExt(w, arg) }},
 	}
 	for _, h := range hosts {
 		if err := e.register(h.name, h.fn); err != nil {
@@ -57,6 +64,14 @@ func (r *Runtime) boot() (*worker, error) {
 		}
 	}
 	for _, p := range preludes {
+		if p.name == lockdownPrelude {
+			for _, x := range r.ext.preludes {
+				if err := e.evalBytecode(x.code); err != nil {
+					e.close()
+					return nil, fmt.Errorf("run %s prelude: %w", x.name, err)
+				}
+			}
+		}
 		if err := e.evalBytecode(p.code); err != nil {
 			e.close()
 			return nil, fmt.Errorf("run %s: %w", p.name, err)
@@ -98,6 +113,15 @@ func (r *Runtime) boot() (*worker, error) {
 	return w, nil
 }
 
+// callContext is the context a synchronous host call gets: the render's,
+// or outside a render (at module scope) one bounded by RenderTimeout.
+func (w *worker) callContext() (context.Context, context.CancelFunc) {
+	if w.st != nil {
+		return w.st.ctx, func() {}
+	}
+	return context.WithTimeoutCause(context.Background(), w.timeout, ErrRenderTimeout)
+}
+
 type fetchResult struct {
 	id      int64
 	ok      bool
@@ -123,10 +147,13 @@ type renderState struct {
 	maxFetches int
 	fetchCount int // __goFetch calls so far, refused ones included
 
+	maxHostCalls int
+	hostCalls    int // extension method calls so far
+
 	done     bool
 	jsErr    string // set when the bundle passed an error to __hostDone
 	writeErr error
-	limitErr error // ErrOutputLimit, ErrTimerLimit or ErrFetchLimit
+	limitErr error // ErrOutputLimit, ErrTimerLimit, ErrFetchLimit or ErrHostCallLimit
 }
 
 func newRenderState(ctx context.Context, data gosolid.DataFunc, out *output, log *slog.Logger, limits Limits) *renderState {
@@ -142,6 +169,8 @@ func newRenderState(ctx context.Context, data gosolid.DataFunc, out *output, log
 		maxOutput:  limits.MaxOutputBytes,
 		maxTimers:  limits.MaxTimersPerRender,
 		maxFetches: limits.MaxFetchesPerRender,
+
+		maxHostCalls: limits.MaxHostCallsPerRender,
 	}
 	return st
 }

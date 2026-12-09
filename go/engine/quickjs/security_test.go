@@ -128,7 +128,15 @@ const routes = {
     }
     try { crypto.randomUUID = () => "bad"; } catch {}
     try { performance.now = () => -1; } catch {}
+    try { crypto.subtle.digest = () => "bad"; } catch {}
+    try { crypto.subtle.sign = () => "bad"; } catch {}
+    try { crypto.subtle = {}; } catch {}
     if (crypto.randomUUID() === "bad") changed.push("crypto.randomUUID");
+    if (crypto.subtle.digest("SHA-256", new Uint8Array(0)) === "bad") changed.push("crypto.subtle.digest");
+    const signed = crypto.subtle.sign();
+    if (signed === "bad") changed.push("crypto.subtle.sign");
+    else signed.catch(() => {});
+    if (!Object.isFrozen(crypto) || !Object.isFrozen(crypto.subtle)) protoMutable.push("unfrozen:crypto");
     if (performance.now() < 0) changed.push("performance.now");
     const visible = names.filter((n) => Object.keys(globalThis).includes(n));
     __hostWrite("changed=" + (changed.join(",") || "none") + " proto=" + (protoMutable.join(",") || "none") + " enum=" + (visible.join(",") || "none"));
@@ -267,6 +275,8 @@ func TestDefaultLimits(t *testing.T) {
 		MaxOutputBytes:            4 << 20,
 		MaxTimersPerRender:        256,
 		MaxFetchesPerRender:       256,
+		MaxHostCallBytes:          1 << 20,
+		MaxHostCallsPerRender:     256,
 		PoolAcquireTimeout:        time.Second,
 		HeapRecycleWatermarkBytes: 16 << 20,
 	}

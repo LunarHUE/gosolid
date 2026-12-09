@@ -275,7 +275,7 @@ func TestURLAndSearchParams(t *testing.T) {
 	}
 }
 
-func TestCryptoRandomAndSubtleStub(t *testing.T) {
+func TestCryptoRandomAndSubtleStubs(t *testing.T) {
 	got := runWebScript(t, `
 		const u1 = crypto.randomUUID();
 		const u2 = crypto.randomUUID();
@@ -293,7 +293,7 @@ func TestCryptoRandomAndSubtleStub(t *testing.T) {
 		try { crypto.getRandomValues(new Uint8Array(65537)); } catch (e) { quotaName = e.name; }
 
 		let subtleErr = "";
-		try { await crypto.subtle.digest("SHA-256", new Uint8Array(4)); } catch (e) { subtleErr = e.name; }
+		try { await crypto.subtle.sign("HMAC", null, new Uint8Array(4)); } catch (e) { subtleErr = e.name; }
 
 		return { u1, u2, sameRef: ret === view, untouched, nonZero, emptyOk, floatRejected, quotaName, subtleErr };
 	`)

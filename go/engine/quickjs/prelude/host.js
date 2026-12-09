@@ -66,6 +66,8 @@
   const arrayBufferSlice = ArrayBuffer.prototype.slice;
   const arrayBufferTransfer = ArrayBuffer.prototype.transfer;
   const uint8SetFromBase64 = Uint8Array.prototype.setFromBase64;
+  const uint8ToBase64 = Uint8Array.prototype.toBase64;
+  const uint8FromBase64 = Uint8Array.fromBase64;
   const arrayPush = Array.prototype.push;
   const arraySlice = Array.prototype.slice;
   const arrayJoin = Array.prototype.join;
@@ -122,7 +124,7 @@
     });
 
   const raw = create(null);
-  const hostNames = ["Write", "Done", "Fetch", "Timer", "ClearTimer", "Log", "Random"];
+  const hostNames = ["Write", "Done", "Fetch", "Timer", "ClearTimer", "Log", "Random", "Digest", "Ext"];
   for (let i = 0; i < hostNames.length; i++) {
     const k = hostNames[i];
     raw[k] = g["__qjs" + k];
@@ -135,6 +137,9 @@
   let runningIntervals = new SafeMap();
   const resetHooks = [];
   const sealedClasses = [];
+  // Objects lockdown.js freezes, such as crypto.subtle, which extension
+  // preludes may still add methods to.
+  const lateFrozen = [];
 
   const onReset = (fn) => {
     apply(arrayPush, resetHooks, [fn]);
@@ -209,12 +214,24 @@
     });
   });
 
+  // A pending entry is [resolve, reject] for __goFetch, or [resolve,
+  // reject, decode, toError] for an extension's async host call.
   define("__hostSettle", (id, ok, payload) => {
     const p = apply(mapGet, pending, [id]);
     if (!p) return;
     apply(mapDelete, pending, [id]);
-    if (ok) p[0](parse(payload));
-    else p[1](failure(payload));
+    if (!ok) {
+      p[1](p[3] ? p[3](payload) : failure(payload));
+      return;
+    }
+    let value;
+    try {
+      value = p[2] ? p[2](payload) : parse(payload);
+    } catch (e) {
+      p[1](e);
+      return;
+    }
+    p[0](value);
   });
 
   const maxDelay = 2 ** 31 - 1;
@@ -339,6 +356,14 @@
     onReset,
     registerClass,
     sealedClasses,
+    lateFrozen,
+    freezeAtLockdown: (obj) => {
+      apply(arrayPush, lateFrozen, [obj]);
+    },
+    nextId: () => ++seq,
+    track: (id, entry) => {
+      apply(mapSet, pending, [id, entry]);
+    },
     scheduleOnce: (fn, ms) => scheduleTimer(fn, ms, [], false),
     clearTimer,
     consoleObj,
@@ -410,6 +435,8 @@
     arrayBufferSlice,
     arrayBufferTransfer,
     uint8SetFromBase64,
+    uint8ToBase64,
+    uint8FromBase64,
     arrayPush,
     arraySlice,
     arrayJoin,
