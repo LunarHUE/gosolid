@@ -170,16 +170,23 @@ func Factory(cfg Config) gosolid.RuntimeFactory {
 	}
 }
 
+// defaultCompileMemoryLimitBytes is the floor used by the short-lived
+// compiler engine in Compile and New. Parsing an unminified dev bundle
+// (especially with @lunarhue/gosolid-intl) can exceed the 32 MiB per-render
+// default even though the resulting bytecode fits well within it.
+const defaultCompileMemoryLimitBytes = 256 << 20
+
 // New returns a Runtime for cfg. It boots one engine right away, so a
 // bundle that fails to load or doesn't define __render fails here.
 func New(cfg Config) (*Runtime, error) {
+	limits := cfg.Limits.withDefaults()
 	code := cfg.Bytecode
 	if len(code) == 0 {
 		if len(cfg.Bundle) == 0 {
 			return nil, errors.New("quickjs: empty SSR bundle")
 		}
 		var err error
-		if code, err = Compile(cfg.Bundle); err != nil {
+		if code, err = compileBundle(cfg.Bundle, limits.MemoryLimitBytes); err != nil {
 			return nil, err
 		}
 	} else {
@@ -198,7 +205,7 @@ func New(cfg Config) (*Runtime, error) {
 	r := &Runtime{
 		code:   code,
 		log:    cfg.Logger,
-		limits: cfg.Limits.withDefaults(),
+		limits: limits,
 		fresh:  cfg.FreshContextPerRequest,
 		reset:  "__hostReset",
 		crypto: cfg.Crypto,
@@ -227,7 +234,14 @@ func New(cfg Config) (*Runtime, error) {
 // startup skips parsing. Bytecode only loads in the same quickjs-ng
 // version ([EngineVersion]).
 func Compile(bundle []byte) ([]byte, error) {
-	e, err := newEngine(engineConfig{})
+	return compileBundle(bundle, defaultCompileMemoryLimitBytes)
+}
+
+func compileBundle(bundle []byte, memoryLimit uint64) ([]byte, error) {
+	if memoryLimit < defaultCompileMemoryLimitBytes {
+		memoryLimit = defaultCompileMemoryLimitBytes
+	}
+	e, err := newEngine(engineConfig{memoryLimit: memoryLimit})
 	if err != nil {
 		return nil, err
 	}
