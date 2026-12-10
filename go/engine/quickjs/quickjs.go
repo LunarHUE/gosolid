@@ -170,14 +170,12 @@ func Factory(cfg Config) gosolid.RuntimeFactory {
 	}
 }
 
-// defaultCompileMemoryLimitBytes is the floor used by the short-lived
-// compiler engine in Compile and New. Parsing an unminified dev bundle
-// (especially with @lunarhue/gosolid-intl) can exceed the 32 MiB per-render
-// default even though the resulting bytecode fits well within it.
-const defaultCompileMemoryLimitBytes = 256 << 20
-
 // New returns a Runtime for cfg. It boots one engine right away, so a
 // bundle that fails to load or doesn't define __render fails here.
+//
+// New compiles cfg.Bundle in a throwaway engine whose memory limit is the
+// larger of cfg.Limits.MemoryLimitBytes and the 256 MiB [Compile] uses.
+// Render engines keep cfg.Limits.MemoryLimitBytes.
 func New(cfg Config) (*Runtime, error) {
 	limits := cfg.Limits.withDefaults()
 	code := cfg.Bytecode
@@ -233,15 +231,28 @@ func New(cfg Config) (*Runtime, error) {
 // Compile turns a server bundle into bytecode for [Config.Bytecode], so
 // startup skips parsing. Bytecode only loads in the same quickjs-ng
 // version ([EngineVersion]).
+//
+// The parser needs several times the memory of the bytecode it emits: an
+// unminified dev bundle of a large app can take more than the 32 MiB
+// default [Limits.MemoryLimitBytes] to compile yet under 10 MiB to load.
+// So Compile parses in a throwaway engine allowed 256 MiB, freed before it
+// returns. The bundle is the app's own build output, not request input.
 func Compile(bundle []byte) ([]byte, error) {
-	return compileBundle(bundle, defaultCompileMemoryLimitBytes)
+	return compileBundle(bundle, compileMemoryLimitBytes)
 }
 
+// compileMemoryLimitBytes is the least memory a bundle compiles with. See
+// [Compile].
+const compileMemoryLimitBytes = 256 << 20
+
+// newCompiler makes the engine compileBundle parses in. Tests wrap it to
+// see the memory limit a bundle compiles under.
+var newCompiler = newEngine
+
+// compileBundle compiles bundle in an engine allowed the larger of
+// memoryLimit and compileMemoryLimitBytes.
 func compileBundle(bundle []byte, memoryLimit uint64) ([]byte, error) {
-	if memoryLimit < defaultCompileMemoryLimitBytes {
-		memoryLimit = defaultCompileMemoryLimitBytes
-	}
-	e, err := newEngine(engineConfig{memoryLimit: memoryLimit})
+	e, err := newCompiler(engineConfig{memoryLimit: max(memoryLimit, compileMemoryLimitBytes)})
 	if err != nil {
 		return nil, err
 	}

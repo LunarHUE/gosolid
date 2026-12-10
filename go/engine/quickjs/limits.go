@@ -48,6 +48,8 @@ var (
 type Limits struct {
 	// MemoryLimitBytes caps what one engine's QuickJS runtime may
 	// allocate. An allocation past it throws an out-of-memory error in JS.
+	// It doesn't cap compiling Config.Bundle, which gets at least 256 MiB
+	// (see [Compile]), but a larger value raises that too.
 	MemoryLimitBytes uint64
 	// MaxStackSizeBytes caps the C stack one engine's JS may use. Deeper
 	// recursion throws a RangeError instead of overflowing the thread. The
