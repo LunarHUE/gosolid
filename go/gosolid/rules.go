@@ -1,6 +1,7 @@
 package gosolid
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -576,7 +577,7 @@ func rewriteRequest(r *http.Request, p, q string) (*http.Request, error) {
 	// EscapedPath falls back to encoding Path when RawPath isn't one of
 	// its valid encodings, so setting it is always safe.
 	u.Path, u.RawPath, u.RawQuery = dec, clean, q
-	next := r.WithContext(r.Context())
+	next := r.WithContext(context.WithValue(r.Context(), rewrittenKey{}, true))
 	next.URL = &u
 	next.RequestURI = u.RequestURI()
 	return next, nil

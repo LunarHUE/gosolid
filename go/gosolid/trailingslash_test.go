@@ -2,6 +2,7 @@ package gosolid_test
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"testing/fstest"
 
@@ -22,6 +23,62 @@ func slashApp(t *testing.T, opts ...gosolid.Option) *gosolid.App {
 	t.Helper()
 	dist := fstest.MapFS{"routes.json": {Data: []byte(slashRoutes)}}
 	return mustNew(t, append([]gosolid.Option{gosolid.WithDist(dist), gosolid.WithRuntime(&fakeRuntime{})}, opts...)...)
+}
+
+func TestTrailingSlashRedirect(t *testing.T) {
+	app := slashApp(t)
+	tests := []struct {
+		method, target string
+		status         int
+		location       string
+	}{
+		{http.MethodGet, "/cluster/vms/", http.StatusPermanentRedirect, "/cluster/vms"},
+		{http.MethodHead, "/cluster/vms/", http.StatusPermanentRedirect, "/cluster/vms"},
+		{http.MethodGet, "/cluster/vms/?q=a%20b&next=/x/&q=2", http.StatusPermanentRedirect, "/cluster/vms?q=a%20b&next=/x/&q=2"},
+		{http.MethodGet, "/cluster/vms/a%2Fb%20c/", http.StatusPermanentRedirect, "/cluster/vms/a%2Fb%20c"},
+		{http.MethodGet, "/files/a/b/", http.StatusPermanentRedirect, "/files/a/b"},
+
+		// These are already the canonical path.
+		{http.MethodGet, "/", http.StatusOK, ""},
+		{http.MethodGet, "/?x=1", http.StatusOK, ""},
+		{http.MethodGet, "/cluster/vms", http.StatusOK, ""},
+		{http.MethodGet, "/files/", http.StatusOK, ""}, // no route matches /files
+		{http.MethodGet, "/settings/", http.StatusOK, ""},
+
+		{http.MethodGet, "/nowhere/", http.StatusNotFound, ""},
+		{http.MethodPost, "/cluster/vms/", http.StatusMethodNotAllowed, ""},
+		{http.MethodGet, "/_client/", http.StatusNotFound, ""},
+		{http.MethodGet, "/_client/assets/", http.StatusNotFound, ""},
+		{http.MethodGet, "/__gosolid/x/", http.StatusNotFound, ""},
+	}
+	for _, tt := range tests {
+		rec := serve(t, app, tt.method, tt.target)
+		if got := rec.Header().Get("Location"); rec.Code != tt.status || got != tt.location {
+			t.Errorf("%s %s = %d %q, want %d %q", tt.method, tt.target, rec.Code, got, tt.status, tt.location)
+		}
+	}
+}
+
+func TestTrailingSlashRules(t *testing.T) {
+	var upstream string
+	up := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { upstream = r.RequestURI }))
+	defer up.Close()
+	app := slashApp(t,
+		gosolid.WithProxy("/cluster/vms/api", up.URL),
+		gosolid.WithRedirect("/cluster/vms/old/", "/settings", http.StatusFound),
+		gosolid.WithRewrite("/alias/", "/cluster/vms/"),
+	)
+
+	if rec := serve(t, app, http.MethodGet, "/cluster/vms/api/?x=1"); rec.Code != http.StatusOK || upstream != "/cluster/vms/api/?x=1" {
+		t.Errorf("proxied = %d, upstream got %q", rec.Code, upstream)
+	}
+	if rec := serve(t, app, http.MethodGet, "/cluster/vms/old/"); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/settings" {
+		t.Errorf("redirect rule = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	// A redirect here would show the browser the rewrite's target.
+	if rec := serve(t, app, http.MethodGet, "/alias/"); rec.Code != http.StatusOK || rec.Header().Get("Location") != "" {
+		t.Errorf("rewritten = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
 }
 
 func TestTrailingSlashMatch(t *testing.T) {

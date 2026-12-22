@@ -427,7 +427,9 @@ type PathMatch struct {
 // URL path without a query, such as r.URL.EscapedPath() or a view's Path.
 // The result holds the route (its ID and path pattern in Route), the
 // unescaped Params, the merged Meta of the route and its layouts, and
-// ParentPath. Every {"$search": name} in its Data binds to "".
+// ParentPath. Every {"$search": name} in its Data binds to "". A trailing
+// slash is dropped, so "/machines/" matches the route at "/machines" (see
+// [Matcher.Match]).
 //
 // Match reports false when no route matches rawPath, when rawPath is unsafe
 // (see [ValidatePath]), and when the App has no routes. The not-found route
