@@ -292,7 +292,7 @@ gosolid({ go: {}, log: { timings: "detailed", assets: true } });
 
 ### Browser console
 
-In `vite` dev, the browser's console shows up in the terminal under the `web` badge. The plugin adds `import "virtual:gosolid/dev-console"` to the top of the client entry, generated or your own, so it also works on pages Go renders. That module wraps `console.log`, `info`, `warn` and `error`, and listens for uncaught errors and unhandled rejections. Each call still reaches DevTools as before, and a copy goes to the dev server over Vite's HMR socket as the `gosolid:client-log` event. Errors arrive with their stack. Objects are sent as JSON three levels deep, with cycles marked `[Circular]`, and a message longer than 8000 characters is cut.
+In `vite` dev, the browser's console shows up in the terminal under the `web` badge. The plugin adds `import "virtual:gosolid/dev-console"` to the top of the client entry, generated or your own, so it also works on pages Go renders. That module wraps `console.log`, `info`, `warn` and `error`, and listens for uncaught errors and unhandled rejections. Each call still reaches DevTools as before, and a copy goes to the dev server over Vite's HMR socket as the `gosolid:client-log` event. Errors arrive with their stack. Objects are sent as JSON three levels deep, with cycles marked `[Circular]`, and a message longer than 8000 characters is cut. Errors that start with `[vite]` stay in DevTools, because Vite logs one each time a send fails and forwarding it would fail again.
 
 | `log.browser` | Forwards                                                            |
 | ------------- | ------------------------------------------------------------------- |
