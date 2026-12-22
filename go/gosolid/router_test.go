@@ -72,10 +72,17 @@ func TestMatcherMatch(t *testing.T) {
 		{"/machines/./m1", "machine", map[string]string{"id": "m1"}}, // ValidatePath cleans "."
 		{"/machines//m1", "machine", map[string]string{"id": "m1"}},  // and repeated slashes
 
-		// Exact matching: no catch-all from "/", no trailing-slash leniency.
+		// A trailing slash is dropped, except where only the slash matches.
+		{"/machines/", "machines", map[string]string{}},
+		{"/machines/new/", "machines-new", map[string]string{}},
+		{"/machines/m1/", "machine", map[string]string{"id": "m1"}},
+		{"/machines/m1//", "machine", map[string]string{"id": "m1"}},
+		{"/machines/a%2F/", "machine", map[string]string{"id": "a/"}},
+		{"/docs/a/b/", "docs", map[string]string{"path": "a/b"}},
+
+		// No catch-all from "/", and a slash is never added.
 		{"/unknown", "", nil},
-		{"/machines/", "", nil},
-		{"/machines/m1/", "", nil},
+		{"/unknown/", "", nil},
 		{"/settings", "", nil},
 		{"/docs", "", nil},
 		{"/machines/m1/logs", "", nil},
@@ -131,6 +138,7 @@ func TestMatcherOptionalSplat(t *testing.T) {
 		{"/", "rest", map[string]string{"rest": ""}},
 		{"/a/b", "rest", map[string]string{"rest": "a/b"}},
 		{"/about", "about", map[string]string{}},
+		{"/about/", "about", map[string]string{}}, // not the catch-all with "about/"
 		{"/blog", "rest", map[string]string{"rest": "blog"}},
 		{"/blog/7", "blog-post", map[string]string{"id": "7"}},
 	}

@@ -406,7 +406,7 @@ func TestDataBadPath(t *testing.T) {
 func TestDataNoRoute(t *testing.T) {
 	var logs bytes.Buffer
 	app := newDataApp(t, &logs)
-	for _, path := range []string{"/nowhere", "/machines/m1/", "/machines"} {
+	for _, path := range []string{"/nowhere", "/machines/m1/logs", "/machines"} {
 		rec := dataGet(t, app, path, nil)
 		if rec.Code != http.StatusNotFound || strings.TrimSpace(rec.Body.String()) != `{"error":"no_route"}` {
 			t.Errorf("%s = %d %q, want 404 no_route", path, rec.Code, rec.Body.String())
