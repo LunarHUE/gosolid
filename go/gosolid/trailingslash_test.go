@@ -136,3 +136,18 @@ func TestTrailingSlashMatch(t *testing.T) {
 		t.Errorf("/_data = %d %s", rec.Code, rec.Body)
 	}
 }
+
+// TestTrailingSlashExplicitRoute has the same cases as the client's
+// match.test.ts, so both sides pick the same route.
+func TestTrailingSlashExplicitRoute(t *testing.T) {
+	for _, path := range []string{"/settings/", "/settings/{$}"} {
+		mx := mustMatcher(t, manifest(route("bare", "/settings"), route("slash", path), route("tls", "/settings/tls")))
+		for target, want := range map[string]string{
+			"/settings": "bare", "/settings/": "slash", "/settings/tls/": "tls", "/settings/x": "",
+		} {
+			if m, _, err := mx.Match(target); err != nil || m.Route.ID != want {
+				t.Errorf("%s: Match(%q) = %q %v, want %q", path, target, m.Route.ID, err, want)
+			}
+		}
+	}
+}

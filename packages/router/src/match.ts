@@ -16,7 +16,7 @@ type Segment =
   | { readonly kind: "param"; readonly name: string }
   /** `optional`: the pattern also matches without this segment, as `[[...name]]` does. */
   | { readonly kind: "splat"; readonly name: string; readonly optional: boolean }
-  /** `{$}`: the path ends here, with a trailing slash. */
+  /** `{$}`, or a pattern ending in `/`: the path ends here, with a trailing slash. */
   | { readonly kind: "end" };
 
 function split(path: string): string[] {
@@ -28,8 +28,8 @@ function split(path: string): string[] {
  * also matches when the path stops before it, with `name` set to `""`.
  */
 export function compilePattern(pattern: string, optionalSplat = false): CompiledPattern {
-  const segments = split(pattern).map((part): Segment => {
-    if (part === "{$}") return { kind: "end" };
+  const segments = split(pattern).map((part, i, parts): Segment => {
+    if (part === "{$}" || (part === "" && i === parts.length - 1)) return { kind: "end" };
     const param = /^\{([^}.]+)(\.\.\.)?\}$/.exec(part);
     if (param?.[1] === undefined) return { kind: "static", value: part };
     return param[2] === undefined ? { kind: "param", name: param[1] } : { kind: "splat", name: param[1], optional: optionalSplat };
@@ -47,7 +47,7 @@ function decode(part: string): string {
 
 /**
  * The params `pathname` gives `compiled`, or undefined when it doesn't match.
- * A pattern ending in `/` matches anything under it, as in Go.
+ * A pattern ending in `/` matches only itself, as in Go's route matcher.
  */
 export function matchPattern(compiled: CompiledPattern, pathname: string): Record<string, string> | undefined {
   const parts = split(pathname);
@@ -69,8 +69,6 @@ export function matchPattern(compiled: CompiledPattern, pathname: string): Recor
         params[segment.name] = decode(part);
         break;
       case "static":
-        // A trailing slash in the pattern is a subtree wildcard.
-        if (segment.value === "" && i === segments.length - 1 && i > 0) return params;
         if (part === undefined || decode(part) !== segment.value) return undefined;
         break;
     }
@@ -123,24 +121,24 @@ function tableOf(routes: readonly MatchableRoute[]): readonly { readonly index: 
   return table;
 }
 
-/**
- * The route `pathname` matches and its params, as Go picks it: the most
- * specific pattern wins. A trailing slash is dropped, unless nothing matches
- * without it, such as `/docs/` for `/docs/{path...}`. The not-found route
- * never matches here.
- */
-export function matchRoutes<Route extends MatchableRoute>(
-  routes: readonly Route[],
-  pathname: string,
-): { readonly route: Route; readonly params: Record<string, string> } | undefined {
-  const trimmed = pathname.length > 1 && pathname.endsWith("/") ? matchExact(routes, pathname.slice(0, -1)) : undefined;
-  return trimmed ?? matchExact(routes, pathname);
+interface Found<Route> {
+  readonly route: Route;
+  readonly params: Record<string, string>;
 }
 
-function matchExact<Route extends MatchableRoute>(
-  routes: readonly Route[],
-  pathname: string,
-): { readonly route: Route; readonly params: Record<string, string> } | undefined {
+/**
+ * The route `pathname` matches and its params, as Go picks it: the most
+ * specific pattern wins. A trailing slash is dropped, unless the route's own
+ * path ends in one or nothing matches without it, such as `/docs/` for
+ * `/docs/{path...}`. The not-found route never matches here.
+ */
+export function matchRoutes<Route extends MatchableRoute>(routes: readonly Route[], pathname: string): Found<Route> | undefined {
+  const exact = matchExact(routes, pathname);
+  if (pathname === "/" || !pathname.endsWith("/") || (exact !== undefined && /\/(\{\$\})?$/.test(exact.route.path))) return exact;
+  return matchExact(routes, pathname.slice(0, -1)) ?? exact;
+}
+
+function matchExact<Route extends MatchableRoute>(routes: readonly Route[], pathname: string): Found<Route> | undefined {
   for (const { index, pattern } of tableOf(routes)) {
     const params = matchPattern(pattern, pathname);
     const route = routes[index];

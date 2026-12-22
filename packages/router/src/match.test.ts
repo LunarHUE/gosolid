@@ -101,6 +101,21 @@ describe("matchRoutes", () => {
     expect(matchRoutes(rest, "/about/")?.route.id).toBe("/about");
   });
 
+  it.each(["/settings/", "/settings/{$}"])("keeps the slash for a route at %s, as Go does", (path) => {
+    const table = [
+      { id: "bare", path: "/settings" },
+      { id: "slash", path },
+      { id: "tls", path: "/settings/tls" },
+    ];
+    expect(matchRoutes(table, "/settings")?.route.id).toBe("bare");
+    expect(matchRoutes(table, "/settings/")?.route.id).toBe("slash");
+    expect(matchRoutes(table, "/settings/tls/")?.route.id).toBe("tls");
+    // The path matches only itself, not what is under it.
+    expect(matchRoutes(table, "/settings/x")).toBeUndefined();
+    expect(matchRoutes(table.slice(1), "/settings/")?.route.id).toBe("slash");
+    expect(matchRoutes(table.slice(1), "/settings")).toBeUndefined();
+  });
+
   it("never matches the not-found route by path", () => {
     expect(matchRoutes(routes, "/_not-found")).toBeUndefined();
     expect(notFoundRoute(routes)?.id).toBe("not-found");
