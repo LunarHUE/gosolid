@@ -124,10 +124,20 @@ function tableOf(routes: readonly MatchableRoute[]): readonly { readonly index: 
 }
 
 /**
- * The route `pathname` matches and its params, as Go's ServeMux picks it: the
- * most specific pattern wins. The not-found route never matches here.
+ * The route `pathname` matches and its params, as Go picks it: the most
+ * specific pattern wins. A trailing slash is dropped, unless nothing matches
+ * without it, such as `/docs/` for `/docs/{path...}`. The not-found route
+ * never matches here.
  */
 export function matchRoutes<Route extends MatchableRoute>(
+  routes: readonly Route[],
+  pathname: string,
+): { readonly route: Route; readonly params: Record<string, string> } | undefined {
+  const trimmed = pathname.length > 1 && pathname.endsWith("/") ? matchExact(routes, pathname.slice(0, -1)) : undefined;
+  return trimmed ?? matchExact(routes, pathname);
+}
+
+function matchExact<Route extends MatchableRoute>(
   routes: readonly Route[],
   pathname: string,
 ): { readonly route: Route; readonly params: Record<string, string> } | undefined {
