@@ -35,7 +35,8 @@ type rewrittenKey struct{}
 // redirectSlash answers a page request whose path has a trailing slash its
 // route doesn't need with a 308 to the path without it, and reports whether
 // it did. It leaves a rewritten request alone, since the redirect would show
-// the browser the rewrite's target.
+// the browser the rewrite's target, and a path whose slashless form a
+// [WithRedirect] rule answers, since that rule may send the browser back here.
 func (a *App) redirectSlash(w http.ResponseWriter, r *http.Request, t *requestTrace) bool {
 	if r.Context().Value(rewrittenKey{}) != nil {
 		return false
@@ -47,6 +48,11 @@ func (a *App) redirectSlash(w http.ResponseWriter, r *http.Request, t *requestTr
 	dest := a.matcher().canonical(clean)
 	if dest == clean {
 		return false
+	}
+	for i := range a.redirects {
+		if _, ok := a.redirects[i].from.match(dest); ok {
+			return false
+		}
 	}
 	if r.URL.RawQuery != "" {
 		dest += "?" + r.URL.RawQuery

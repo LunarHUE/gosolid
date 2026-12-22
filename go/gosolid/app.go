@@ -617,7 +617,8 @@ func (a *App) RunMiddleware(ctx context.Context, name string, r *http.Request, r
 //     chain error 500, all without calling the Runtime. A page no route
 //     matches gets 404 and the not-found route, if there is one. A path
 //     with a trailing slash its route doesn't need, such as /machines/,
-//     gets a 308 to /machines with the query kept, unless a rewrite made it.
+//     gets a 308 to /machines with the query kept, unless a rewrite made
+//     it or a [WithRedirect] rule matches /machines.
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !a.guardIngress(w, r) {
 		return

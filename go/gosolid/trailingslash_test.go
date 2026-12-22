@@ -81,6 +81,35 @@ func TestTrailingSlashRules(t *testing.T) {
 	}
 }
 
+// TestTrailingSlashRedirectRule covers rules that add the slash back. A 308
+// from /x/ to /x would then send the browser around in circles.
+func TestTrailingSlashRedirectRule(t *testing.T) {
+	app := slashApp(t,
+		gosolid.WithRedirect("/cluster/vms", "/cluster/vms/", http.StatusFound),
+		gosolid.WithRedirect("/cluster/vms/{id}", "https://example.com/cluster/vms/{id}/", http.StatusFound),
+		gosolid.WithRewrite("/files/a", "/files/b"),
+	)
+	for _, tt := range []struct {
+		target   string
+		status   int
+		location string
+	}{
+		{"/cluster/vms?q=1", http.StatusFound, "/cluster/vms/?q=1"},
+		{"/cluster/vms/?q=1", http.StatusOK, ""},
+		{"/cluster/vms/abc", http.StatusFound, "https://example.com/cluster/vms/abc/"},
+		{"/cluster/vms/abc/", http.StatusOK, ""},
+		// Paths no redirect rule matches still lose the slash, and a
+		// rewrite can't loop, so its path does too.
+		{"/files/x/", http.StatusPermanentRedirect, "/files/x"},
+		{"/files/a/", http.StatusPermanentRedirect, "/files/a"},
+	} {
+		rec := serve(t, app, http.MethodGet, tt.target)
+		if got := rec.Header().Get("Location"); rec.Code != tt.status || got != tt.location {
+			t.Errorf("GET %s = %d %q, want %d %q", tt.target, rec.Code, got, tt.status, tt.location)
+		}
+	}
+}
+
 func TestTrailingSlashMatch(t *testing.T) {
 	app := slashApp(t)
 	for path, want := range map[string]string{
