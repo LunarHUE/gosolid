@@ -80,10 +80,34 @@ test.describe("production binary", () => {
 
 const widget = (word: string): string => `// Reads the DOM as it loads, so it would throw in QuickJS.
 const tag = document.documentElement.tagName;
+import Inner from "./inner.client";
 export interface WidgetProps { readonly label: string }
+void Inner.preload();
 export default function Widget(props: WidgetProps) {
-  return <button type="button" class="widget">{${JSON.stringify(word)}} {props.label} {tag}</button>;
+  return (
+    <>
+      <button type="button" class="widget">{${JSON.stringify(word)}} {props.label} {tag}</button>
+      <Inner text="inner" fallback={<i class="inner-fallback">never</i>} />
+    </>
+  );
 }
+`;
+// Spreads its props onto an element, so a fallback that reached it would show.
+const inner = `export default function Inner(props: { readonly text: string }) {
+  return <p class="inner" {...props}>{props.text}</p>;
+}
+`;
+// A client entry of the app's own, which imports a component too.
+const clientEntry = `import { hydrateApp } from "@lunarhue/gosolid/client";
+import { render } from "@solidjs/web";
+import { routes } from "virtual:gosolid/routes";
+import Inner from "./components/inner.client";
+await hydrateApp({ routes, hot: import.meta.hot });
+await Inner.preload();
+const box = document.createElement("div");
+box.id = "from-entry";
+document.body.append(box);
+render(() => <Inner text="entry" fallback="never" />, box);
 `;
 const boundaryPage = `import Widget, { type WidgetProps } from "../../components/widget.client";
 export default function BoundaryPage() {
@@ -114,6 +138,8 @@ test.describe("vite dev server", () => {
     mkdirSync(join(app, "src/routes/boundary"));
     writeFileSync(join(app, "src/routes/boundary/page.tsx"), boundaryPage);
     writeFileSync(join(app, "src/components/widget.client.tsx"), widget("first"));
+    writeFileSync(join(app, "src/components/inner.client.tsx"), inner);
+    writeFileSync(join(app, "src/entry-client.tsx"), clientEntry);
 
     const [vitePort, goPort] = await Promise.all([freePort(), freePort()]);
     base = `http://127.0.0.1:${vitePort}`;
@@ -169,6 +195,16 @@ test.describe("vite dev server", () => {
     expect(found).toEqual([]);
   });
 
+  test("renders components at once in a *.client module and the client entry", async ({ page }) => {
+    const found = problems(page);
+    await page.goto(`${base}/boundary`);
+    await expect(page.locator("section .inner")).toHaveText("inner");
+    await expect(page.locator("#from-entry .inner")).toHaveText("entry");
+    await expect(page.locator(".inner-fallback")).toHaveCount(0);
+    await expect(page.locator(".inner[fallback]")).toHaveCount(0);
+    expect(found).toEqual([]);
+  });
+
   test("hot-updates the component without reloading the page", async ({ page }) => {
     await page.goto(`${base}/boundary`);
     await expect(page.locator(".widget")).toHaveText("first one HTML");
@@ -176,6 +212,9 @@ test.describe("vite dev server", () => {
     await page.locator(".draft").fill("kept");
     writeFileSync(join(app, "src/components/widget.client.tsx"), widget("second"));
     await expect(page.locator(".widget")).toHaveText("second one HTML");
+    // So does a component that one imports.
+    writeFileSync(join(app, "src/components/inner.client.tsx"), inner.replace("{props.text}", "{props.text} edited"));
+    await expect(page.locator("section .inner")).toHaveText("inner edited");
     expect(await hasMark(page)).toBe(true);
     await expect(page.locator(".draft")).toHaveValue("kept");
   });
