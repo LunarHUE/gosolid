@@ -716,6 +716,36 @@ describe("dev console", () => {
     expect(browser.calls).toEqual(["log a", "log b"]);
   });
 
+  it("doesn't forward the error Vite logs after a send fails on a closed socket", async () => {
+    const browser = fakeBrowser();
+    let sends = 0;
+    const send = (): void => {
+      sends += 1;
+      // Without the fix this repeats forever, so stop failing after a few sends.
+      if (sends > 5) return;
+      // Vite's HMR client catches the rejected send and logs it in a later microtask.
+      Promise.reject(new Error("send was called before connect")).catch((error: unknown) => browser.call("error", "[vite]", error));
+    };
+    installDevConsole({ send }, true, browser.scope);
+    browser.call("log", "clicked");
+    await new Promise((done) => {
+      setTimeout(done, 0);
+    });
+    expect(sends).toBe(1);
+    expect(browser.calls).toEqual(["log clicked", "error [vite] Error: send was called before connect"]);
+  });
+
+  it("skips only errors that start with Vite's prefix", () => {
+    const browser = fakeBrowser();
+    installDevConsole(browser.hot, true, browser.scope);
+    browser.call("error", "[vite] failed to connect to websocket");
+    browser.call("log", "[vite] server connection lost");
+    browser.call("error", "request failed", "[vite]");
+    browser.call("error", new Error("boom"));
+    expect(browser.sent.map((item) => item.message.split("\n")[0])).toEqual(["[vite] server connection lost", "request failed [vite]", "Error: boom"]);
+    expect(browser.calls).toHaveLength(4);
+  });
+
   it("ships as source that runs on its own", () => {
     const source = devConsoleModule("errors");
     expect(source).toContain("import.meta.hot");

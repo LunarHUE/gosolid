@@ -399,6 +399,9 @@ export function installDevConsole(hot: DevConsoleHot | undefined, mode: true | "
     if (typeof original !== "function") continue;
     scope.console[level] = function (this: unknown, ...args: unknown[]) {
       original.apply(this, args);
+      // Vite logs a failed hot.send as a "[vite]" error after send() has
+      // returned. Forwarding it would fail and log again, forever.
+      if (level === "error" && typeof args[0] === "string" && args[0].startsWith("[vite]")) return;
       send(level, args);
     };
   }
