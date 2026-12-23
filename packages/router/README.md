@@ -104,7 +104,6 @@ if nonce := gosolid.CSPNonce(ctx); nonce != "" {
 
 The application owns the policy. Use a fresh, unpredictable [nonce for each response](https://www.w3.org/TR/CSP3/#security-nonces). Avoid serving cached HTML with a reused nonce. GoSolid passes it to Solid's streaming renderer, the hydration bootstrap, module preloads and entry scripts. For your own scripts in a custom `Document`, use `<script nonce={props.nonce} src="/analytics.js" />`. Without either option the document has no nonce.
 
-
 ## Entries
 
 `@lunarhue/gosolid-vite` writes both entries for you. Write your own only to change what they do:
