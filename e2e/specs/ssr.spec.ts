@@ -47,7 +47,13 @@ test("a cold load hydrates without asking /_data", async ({ page, context, baseU
   page.on("request", (request) => {
     if (new URL(request.url()).pathname === "/_data") dataRequests.push(request.url());
   });
-  await page.goto("/machines/m1");
+  const violations: string[] = [];
+  page.on("console", (message) => {
+    if (/content.security.policy/i.test(message.text())) violations.push(message.text());
+  });
+  const response = await page.goto("/machines/m1");
+  const policy = response?.headers()["content-security-policy"];
+  expect(policy).toMatch(/script-src 'nonce-[A-Za-z0-9]+' 'strict-dynamic'/);
   await hydrated(page);
   await expect(page.locator(".metrics")).toHaveText(/CPU \d+%, memory \d+%/);
   await expect(page.locator("h1.hostname")).toHaveText("m1.lab.example");
@@ -57,6 +63,23 @@ test("a cold load hydrates without asking /_data", async ({ page, context, baseU
   await page.getByRole("link", { name: "Machines", exact: true }).click();
   await expect(page.locator("ul.machines li")).toHaveCount(40);
   expect(dataRequests.map((url) => new URL(url).searchParams.get("path"))).toEqual(["/machines"]);
+  // The policy also held for the chunks that navigation imported.
+  expect(violations).toEqual([]);
+});
+
+test("every script in the streamed page carries that response's nonce", async ({ request }) => {
+  const nonces: string[] = [];
+  for (let load = 0; load < 2; load++) {
+    const response = await request.get("/machines/m1", { headers: { cookie: `${SESSION_COOKIE}=ada` } });
+    const nonce = /'nonce-([^']+)'/.exec(response.headers()["content-security-policy"] ?? "")?.[1] ?? "";
+    expect(nonce).not.toBe("");
+    const scripts = (await response.text()).match(/<script\b[^>]*>/gi) ?? [];
+    // The bootstrap, the entry and the streamed metrics.
+    expect(scripts.length).toBeGreaterThanOrEqual(3);
+    for (const script of scripts) expect(script).toContain(`nonce="${nonce}"`);
+    nonces.push(nonce);
+  }
+  expect(nonces[0]).not.toBe(nonces[1]);
 });
 
 test("the head export sets the title on the server and on navigation", async ({ page }) => {

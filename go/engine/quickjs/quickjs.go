@@ -302,7 +302,7 @@ func (r *Runtime) Render(ctx context.Context, req gosolid.RenderRequest, data go
 	if len(req.Views) == 0 {
 		return fmt.Errorf("quickjs: no views to render for %q", req.URL)
 	}
-	arg, err := json.Marshal([]renderArg{{URL: req.URL, BuildID: req.BuildID, Views: req.Views, Contexts: req.Contexts, Routes: req.Routes}})
+	arg, err := json.Marshal([]renderArg{{URL: req.URL, BuildID: req.BuildID, Nonce: req.Nonce, Views: req.Views, Contexts: req.Contexts, Routes: req.Routes}})
 	if err != nil {
 		return err
 	}
@@ -410,6 +410,7 @@ func (r *Runtime) recycle(w *worker) (bool, error) {
 type renderArg struct {
 	URL      string                `json:"url"`
 	BuildID  string                `json:"buildId"`
+	Nonce    string                `json:"nonce,omitempty"`
 	Views    []gosolid.ViewRequest `json:"views"`
 	Contexts []map[string]any      `json:"contexts,omitempty"`
 	Routes   []gosolid.RenderRoute `json:"routes,omitempty"`

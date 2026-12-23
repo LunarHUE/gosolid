@@ -168,6 +168,7 @@ func TestStreamsShellBeforeData(t *testing.T) {
 	req := gosolid.RenderRequest{
 		URL:      "/m/1?tab=logs",
 		BuildID:  "b7",
+		Nonce:    "testNonce",
 		Views:    []gosolid.ViewRequest{{Name: "page", Path: "/m/1"}},
 		Contexts: []map[string]any{{"auth": map[string]any{"id": json.Number("9007199254740993")}}},
 		Routes:   []gosolid.RenderRoute{{ID: "machine", Params: map[string]string{"id": "1"}}},
@@ -184,7 +185,7 @@ func TestStreamsShellBeforeData(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := rec.String()
-	want := `<shell>{"req":{"URL":"/m/1?tab=logs","BuildID":"b7","Views":[{"name":"page","path":"/m/1"}],"Contexts":[{"auth":{"id":9007199254740993}}],"Routes":[{"id":"machine","params":{"id":"1"}}]},"v":{"key":"slow","view":0}}`
+	want := `<shell>{"req":{"URL":"/m/1?tab=logs","BuildID":"b7","Nonce":"testNonce","Views":[{"name":"page","path":"/m/1"}],"Contexts":[{"auth":{"id":9007199254740993}}],"Routes":[{"id":"machine","params":{"id":"1"}}]},"v":{"key":"slow","view":0}}`
 	if got != want {
 		t.Errorf("body\n got %s\nwant %s", got, want)
 	}

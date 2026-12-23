@@ -99,7 +99,10 @@ func findMachine(id string) (Machine, bool) {
 // auth hands loaders the same AuthCtx the page gets. A middleware with
 // server-only state, such as a session token, returns that as its first
 // value instead: only the second reaches the page.
-var auth = gosolid.NewMiddleware(func(_ context.Context, r *http.Request, rule AuthRule) (AuthCtx, AuthCtx, error) {
+var auth = gosolid.NewMiddleware(func(ctx context.Context, r *http.Request, rule AuthRule) (AuthCtx, AuthCtx, error) {
+	if nonce := gosolid.CSPNonce(ctx); nonce != "" {
+		gosolid.ResponseHeader(ctx).Set("Content-Security-Policy", "script-src 'nonce-"+nonce+"' 'strict-dynamic'")
+	}
 	c, err := authorize(r, rule)
 	return c, c, err
 })

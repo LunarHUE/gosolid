@@ -84,6 +84,26 @@ export default function RootLayout(props: LayoutProps) {
 
 With `unsafeHydrateDocument: true` on the Vite plugin, the browser hydrates the whole `document` instead, and the root layout's default export renders `<html>` itself, with `<Head />` and `<Scripts />`. Reactive attributes on `<html>` and `<body>` then work, but anything that edits the document before hydration, such as a browser extension, can break it. `Document` is ignored in that mode.
 
+### Content Security Policy
+
+If your HTTP middleware already generates a nonce and sets the CSP header, pass that same value to GoSolid before serving the request.
+
+```go
+ctx := gosolid.ContextWithCSPNonce(r.Context(), nonce)
+app.ServeHTTP(w, r.WithContext(ctx))
+```
+
+Alternatively, add `gosolid.WithCSPNonce()` to the options for `gosolid.New`. It generates a fresh nonce for each page unless HTTP middleware supplied one. Set the policy in GoSolid middleware that runs on the routes you want to cover, as in the basic example.
+
+```go
+if nonce := gosolid.CSPNonce(ctx); nonce != "" {
+    gosolid.ResponseHeader(ctx).Set("Content-Security-Policy",
+        "script-src 'nonce-"+nonce+"' 'strict-dynamic'")
+}
+```
+
+The application owns the policy. Use a fresh, unpredictable [nonce for each response](https://www.w3.org/TR/CSP3/#security-nonces). Avoid serving cached HTML with a reused nonce. GoSolid passes it to Solid's streaming renderer, the hydration bootstrap, module preloads and entry scripts. For your own scripts in a custom `Document`, use `<script nonce={props.nonce} src="/analytics.js" />`. Without either option the document has no nonce.
+
 ## Entries
 
 `@lunarhue/gosolid-vite` writes both entries for you. Write your own only to change what they do:

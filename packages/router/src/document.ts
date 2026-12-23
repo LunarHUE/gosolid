@@ -39,11 +39,14 @@ export interface ClientAssets {
  * hydrates, and `<Scripts />`. Put it in `<body>`.
  */
 export interface DocumentProps {
+  /** The nonce for application-owned scripts in this response. */
+  readonly nonce?: string | undefined;
   readonly children?: JSX.Element;
 }
 
 /** What the server entry knows about the page it renders. */
 export interface DocumentState {
+  readonly nonce?: string | undefined;
   readonly buildId: string;
   readonly assets: ClientAssets;
   /** The id of the route the first view shows, for its assets. */
@@ -86,9 +89,9 @@ export function Head(): JSX.Element {
         el("meta", { charset: "utf-8" }),
         el("meta", { name: "viewport", content: "width=device-width, initial-scale=1" }),
         el("meta", { name: BUILD_ID_META, content: doc.buildId }),
-        createComponent(HydrationScript, {}),
+        createComponent(HydrationScript, doc.nonce ? { nonce: doc.nonce } : {}),
         ...css.map((href) => el("link", { rel: "stylesheet", href })),
-        ...preload.map((href) => el("link", { rel: "modulepreload", href })),
+        ...preload.map((href) => el("link", { rel: "modulepreload", href, nonce: doc.nonce })),
       ];
     },
   });
@@ -100,7 +103,7 @@ export function Scripts(): JSX.Element {
     get children() {
       const doc = useDocument("Scripts");
       if (doc === undefined) return undefined;
-      return [...doc.assets.scripts, doc.assets.entry].map((src) => el("script", { type: "module", src }));
+      return [...doc.assets.scripts, doc.assets.entry].map((src) => el("script", { type: "module", src, nonce: doc.nonce }));
     },
   });
 }
