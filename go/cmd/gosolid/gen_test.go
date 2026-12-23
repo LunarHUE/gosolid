@@ -248,9 +248,6 @@ func TestGenWatch(t *testing.T) {
 
 	writeFile(t, mainGo, watchApp("SecondField"))
 	waitFor(t, "regeneration after the edit", contains("secondfield: string"))
-	if got := stdout.String(); strings.Count(got, "wrote ") != 2 {
-		t.Errorf("stdout = %q, want two writes", got)
-	}
 
 	cancel()
 	select {
@@ -260,6 +257,11 @@ func TestGenWatch(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("gen --watch did not exit after cancel")
+	}
+	// The file becomes visible before genOnce logs the write. Wait for the
+	// watcher to exit before counting its final output.
+	if got := stdout.String(); strings.Count(got, "wrote ") != 2 {
+		t.Errorf("stdout = %q, want two writes", got)
 	}
 	if s := stderr.String(); s != "" {
 		t.Errorf("stderr = %q", s)
