@@ -5,10 +5,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { hydrate, render } from "@solidjs/web";
-import { createComponent, flush, Errored } from "solid-js";
+import { createComponent, createMemo, createSignal, flush, Errored, merge } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClientOnlyApp, Widget } from "./fixtures/client-only-app.js";
-import { ClientOnly, clientOnly, createHydrated } from "./index.js";
+import { ClientOnly, clientOnly, createHydrated, eagerClientComponent, type ClientOnlyComponent } from "./index.js";
 
 async function settle(): Promise<void> {
   for (let i = 0; i < 10; i += 1) {
@@ -159,5 +159,83 @@ describe("clientOnly", () => {
     }, container);
     expect(value).toBe(true);
     dispose();
+  });
+});
+
+// The type the generated declaration gives such an import.
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion
+const eager = (get: () => unknown) => eagerClientComponent(get) as ClientOnlyComponent<typeof Widget>;
+
+describe("eagerClientComponent", () => {
+  it("renders at once, keeps fallback from the component and has preload", async () => {
+    const seen: string[][] = [];
+    const Chart = eager(() => (props: { readonly label: string }) => {
+      seen.push(Object.keys(props));
+      return `chart:${props.label}`;
+    });
+    await expect(Chart.preload()).resolves.toBeUndefined();
+    const container = mount();
+    const fallback = vi.fn<() => string>(() => "loading");
+    const dispose = render(
+      () =>
+        createComponent(Chart, {
+          label: "a",
+          get fallback() {
+            return fallback();
+          },
+        }),
+      container,
+    );
+    expect(container.textContent).toBe("chart:a");
+    expect(seen).toEqual([["label"]]);
+    expect(fallback).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it("keeps fallback from the component when it comes from a spread, and keeps props reactive", () => {
+    const [props, setProps] = createSignal<{ label: string; fallback?: string }>({ label: "a" });
+    let received: object = { fallback: true };
+    const Chart = eager(() => (own: { readonly label: string }) => {
+      received = own;
+      return createMemo(() => `chart:${own.label}`);
+    });
+    const container = mount();
+    const dispose = render(() => createComponent(Chart, merge(props)), container);
+    setProps({ label: "b", fallback: "loading" });
+    flush();
+    expect(container.textContent).toBe("chart:b");
+    expect("fallback" in received).toBe(false);
+    dispose();
+  });
+
+  it("reads a component that an import cycle hasn't initialized yet when it renders", async () => {
+    // As the binding of an import does in a cycle, this throws until `ready`.
+    let ready = false;
+    const Late = eager(() => {
+      if (!ready) throw new ReferenceError("Cannot access 'Late' before initialization");
+      return Widget;
+    });
+    await Late.preload();
+    ready = true;
+    const container = mount();
+    const dispose = render(() => createComponent(Late, { label: "w1", fallback: "loading" }), container);
+    expect(container.querySelector("p.widget")?.textContent).toBe("widget:w1");
+    dispose();
+  });
+
+  it("leaves other default exports working", () => {
+    const config = { a: 1 };
+    expect(eagerClientComponent(() => config)).toBe(config);
+    const own = clientOnly(() => Promise.resolve({ default: Widget }));
+    expect(eagerClientComponent(() => own)).toBe(own);
+    class Editor {
+      static readonly kind = "editor";
+      constructor(readonly name: string) {}
+    }
+    const Wrapped = eagerClientComponent(() => Editor);
+    expect(new Wrapped("x").name).toBe("x");
+    expect(Wrapped.kind).toBe("editor");
+    const add = eagerClientComponent(() => (a: number, b: number) => a + b);
+    expect(add(1, 2)).toBe(3);
   });
 });
