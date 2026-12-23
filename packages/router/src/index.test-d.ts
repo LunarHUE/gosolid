@@ -4,6 +4,7 @@ import type { Machine } from "./fixtures/app.js";
 import {
   cap,
   defineRoute,
+  optional,
   param,
   query,
   type BoundInput,
@@ -48,6 +49,20 @@ describe("cap", () => {
     cap("machine.get", { id: query("id") });
     // @ts-expect-error limit is a number, so a query param can't fill it
     cap("machine.search", { q: "x", limit: query("limit") });
+  });
+});
+
+describe("optional", () => {
+  it("keeps the reference's own type, and the read it gives", () => {
+    const ref = optional(cap("machine.get", { id: param("id") }));
+    expectTypeOf(ref).toEqualTypeOf<CapabilityRef<"machine.get"> & { readonly optional: true }>();
+    const page = { route: defineRoute({ data: { summary: ref } }) };
+    expectTypeOf<InferData<typeof page>["summary"]>().toEqualTypeOf<DataRead<Machine>>();
+    // A typed adapter's own fields survive it.
+    interface Typed extends CapabilityRef<"machine.get"> {
+      readonly result: { readonly cpu: number };
+    }
+    expectTypeOf<ReturnType<typeof optional<Typed>>["result"]>().toEqualTypeOf<{ readonly cpu: number }>();
   });
 });
 

@@ -5,6 +5,7 @@ import type { Machine } from "./fixtures/app.js";
 import {
   cap,
   defineRoute,
+  optional,
   param,
   query,
   type DataDescriptor,
@@ -36,6 +37,7 @@ const dataKey = v.pipe(
 const descriptor: v.GenericSchema<DataDescriptor> = v.strictObject({
   capability: v.string(),
   input: v.record(v.string(), v.union([paramRef, searchRef, json])),
+  optional: v.exactOptional(v.literal(true)),
 });
 const routeEntry: v.GenericSchema<RouteEntry> = v.strictObject({
   id: v.string(),
@@ -84,7 +86,9 @@ const parseStream = (text: string): DataStreamFrame[] =>
 
 // The same order rules as ParseDataStream and CheckStream in Go: either a
 // single redirect or status frame, or match, an optional context frame, one
-// data frame per route key and done.
+// data frame per route key and done. The not-found page's keys may follow a
+// required key that found nothing, and a loader's redirect may end the stream
+// before every key is in.
 const sameSet = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === new Set(a).size && a.length === b.length && a.every((item) => b.includes(item));
 
@@ -102,15 +106,18 @@ function checkStream(frames: readonly DataStreamFrame[], routes: readonly RouteE
     throw new Error(`params ${JSON.stringify(first.params)} do not fill ${route.params.join(", ")}`);
   }
   const last = rest.at(-1);
-  if (last?.type === "redirect" || last?.type === "status") {
-    throw new Error(`${last.type} frame must be the only frame`);
+  if (last?.type === "status") {
+    throw new Error("status frame must be the only frame");
   }
-  if (last?.type !== "done") {
+  if (last?.type !== "done" && last?.type !== "redirect") {
     throw new Error("stream does not end with done, redirect or status");
   }
   const body = rest[0]?.type === "context" ? rest.slice(1, -1) : rest.slice(0, -1);
   const keys = body.map((entry) => (entry.type === "data" ? entry.key : `<${entry.type}>`));
-  if (!sameSet(keys, Object.keys(route.data))) {
+  const missing = body.some((entry) => entry.type === "data" && !entry.ok && entry.error.code === "not_found" && route.data[entry.key]?.optional !== true);
+  const extra = missing ? Object.keys(routes.find((entry) => entry.id === "not-found")?.data ?? {}).map((key) => `$not-found.${key}`) : [];
+  const loaded = keys.filter((key) => !extra.includes(key));
+  if (last.type === "redirect" ? !sameSet(loaded, Object.keys(route.data).filter((key) => loaded.includes(key))) : !sameSet(loaded, Object.keys(route.data))) {
     throw new Error(`data keys ${keys.join(", ")} do not match route ${route.id}`);
   }
 }
@@ -127,21 +134,24 @@ describe("contract/*.ndjson", () => {
 
   it.each([
     ["no done", ["match", "summary"], "does not end with done"],
-    ["data before a redirect", ["match", "summary", "redirect"], "must be the only frame"],
-    ["match before a redirect", ["match", "redirect"], "must be the only frame"],
+    ["data before a status", ["match", "summary", "status"], "must be the only frame"],
+    ["a repeated key before a redirect", ["match", "summary", "summary", "redirect"], "do not match route"],
+    ["not-found data without a missing key", ["match", "summary", "popular", "done"], "do not match route"],
     ["a redirect then done", ["redirect", "done"], "does not start with match"],
     ["redirect then done", ["match", "redirect", "done"], "do not match route"],
     ["a repeated key", ["match", "summary", "summary", "done"], "do not match route"],
     ["a missing key", ["match", "done"], "do not match route"],
     ["context after data", ["match", "summary", "context", "done"], "do not match route"],
     ["two context frames", ["match", "context", "context", "summary", "done"], "do not match route"],
-    ["context before a redirect", ["match", "context", "redirect"], "must be the only frame"],
+    ["context before a status", ["match", "context", "status"], "must be the only frame"],
   ])("rejects a stream with %s", (_name, lines, message) => {
     const sample: { [line: string]: DataStreamFrame } = {
       match: { type: "match", buildId: "dev", route: "machines-detail", params: { id: "m1" } },
       context: { type: "context", context: { auth: { viewer: null } } },
       summary: { type: "data", key: "summary", ok: true, data: null },
+      popular: { type: "data", key: "$not-found.popular", ok: true, data: null },
       redirect: { type: "redirect", location: "/auth/login" },
+      status: { type: "status", status: 403 },
       done: { type: "done" },
     };
     expect(() => {
@@ -244,6 +254,13 @@ describe("authoring helpers", () => {
   it("cap and param build the descriptor routes.json holds", () => {
     expect(cap("machine.get", { id: param("id") })).toEqual({ capability: "machine.get", input: { id: { $param: "id" } } });
     expect(cap("machine.get", { id: "m1" })).toEqual({ capability: "machine.get", input: { id: "m1" } });
+  });
+
+  it("optional marks the descriptor and keeps the rest of it", () => {
+    expect(optional(cap("machine.get", { id: param("id") }))).toEqual({ capability: "machine.get", input: { id: { $param: "id" } }, optional: true });
+    const typed = Object.assign(cap("machine.get", { id: "m1" }), { document: "query" });
+    expect(optional(typed).document).toBe("query");
+    expect(typed).not.toHaveProperty("optional");
   });
 
   it("query builds a $search ref", () => {

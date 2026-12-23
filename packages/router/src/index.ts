@@ -85,6 +85,8 @@ export interface DataDescriptor {
   readonly capability: string;
   /** A ParamRef is replaced by the matched param and a QueryRef by the query param. Anything else is sent as it is. */
   readonly input: { readonly [key: string]: JsonValue | ParamRef | QueryRef };
+  /** Set by `optional()`: a failure stays on the key's own DataRead. Without it, a failed key fails the page. */
+  readonly optional?: true;
 }
 
 /** One route in routes.json. */
@@ -167,14 +169,14 @@ export interface DoneFrame {
   readonly type: "done";
 }
 
-/** Middleware sent the client elsewhere. It follows match and ends the stream. */
+/** Middleware, or a loader, sent the client elsewhere. It ends the stream. Middleware's is the only frame; a loader's follows match. */
 export interface RedirectFrame {
   readonly type: "redirect";
   /** A path on the same origin, such as `/auth/login?next=/machines/m1`. */
   readonly location: string;
 }
 
-/** Middleware stopped the request with a 4xx or 5xx status. It follows match and ends the stream. */
+/** Middleware stopped the request with a 4xx or 5xx status. It is the only frame. */
 export interface StatusFrame {
   readonly type: "status";
   readonly status: number;
@@ -224,6 +226,21 @@ export function cap<Name extends CapabilityName>(name: Name, input: BoundInput<C
   // BoundInput of a JSON-shaped capability input is JSON plus ParamRefs and QueryRefs.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   return { capability: name, input: input as DataDescriptor["input"] };
+}
+
+/**
+ * Marks a route's `data` entry as optional: `optional(cap("stats.get", {}))`.
+ * When its loader fails, the page still renders with the response status it
+ * would have had, and the key's DataRead has `status() === "error"`.
+ *
+ * Without it a key is required. A cold load whose required key fails answers
+ * 404 with `not-found.tsx` when the loader found nothing, and otherwise 500
+ * with the nearest `error.tsx`. A navigation shows the same.
+ *
+ * Returns `ref` with its own type, so the key reads as it did before.
+ */
+export function optional<const Ref extends DataDescriptor>(ref: Ref): Ref & { readonly optional: true } {
+  return { ...ref, optional: true };
 }
 
 /** Stands for the matched route param `name` in a capability's input. */
@@ -339,6 +356,7 @@ export type DataStatus = "pending" | "success" | "error";
 export interface DataRead<T> {
   /** The value, or undefined until it loads or after an error. */
   readonly data: () => T | undefined;
+  /** `error` shows only for an `optional()` key; a required one replaces the page. */
   readonly status: () => DataStatus;
   /** The error, while status is "error". */
   readonly error: () => Error | undefined;

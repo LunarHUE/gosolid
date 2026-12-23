@@ -29,6 +29,7 @@ const dataKey = v.pipe(
 const descriptor: v.GenericSchema<DataDescriptor> = v.strictObject({
   capability: v.string(),
   input: v.record(v.string(), v.union([paramRef, searchRef, json])),
+  optional: v.exactOptional(v.literal(true)),
 });
 const routeEntry: v.GenericSchema<RouteEntry> = v.strictObject({
   id: v.string(),
@@ -53,13 +54,14 @@ const modules =
     return route === undefined ? undefined : { route };
   };
 
-const appFiles = ["page.tsx", "layout.tsx", "docs/[[...slug]]/page.tsx", "(authed)/layout.tsx", "(authed)/machines/[id]/page.tsx", "(authed)/orgs/layout.tsx", "(authed)/orgs/page.tsx"];
+const appFiles = ["page.tsx", "layout.tsx", "docs/[[...slug]]/page.tsx", "(authed)/layout.tsx", "(authed)/machines/[id]/page.tsx", "(authed)/orgs/layout.tsx", "(authed)/orgs/page.tsx", "not-found.tsx"];
 const appModules = modules({
   "src/routes/docs/[[...slug]]/page.tsx": { data: { page: { capability: "docs.page", input: { slug: param("slug") } } } },
   "src/routes/(authed)/layout.tsx": { meta: { auth: { session: "required" } } },
   "src/routes/(authed)/machines/[id]/page.tsx": { data: { summary: { capability: "machine.get", input: { id: param("id") } } } },
   "src/routes/(authed)/orgs/layout.tsx": { data: { orgs: { capability: "org.list", input: {} } } },
-  "src/routes/(authed)/orgs/page.tsx": { data: { members: { capability: "org.members", input: { page: query("page") } } } },
+  "src/routes/(authed)/orgs/page.tsx": { data: { members: { capability: "org.members", input: { page: query("page") }, optional: true } } },
+  "src/routes/not-found.tsx": { data: { popular: { capability: "docs.popular", input: {} } } },
 });
 
 const withoutIds = (m: RouteManifest) => m.routes.map((route) => ({ ...route, id: "" }));
@@ -72,11 +74,11 @@ describe("buildRouteManifest", () => {
     const manifest = buildRouteManifest(routesFromFiles(appFiles, "src/routes"), appModules);
     const fixture = v.parse(manifestSchema, contract);
     expect(withoutIds(manifest)).toEqual(withoutIds(fixture));
-    expect(manifest.routes.map((route) => route.id)).toEqual(["/", "/docs/[[...slug]]", "/machines/[id]", "/orgs"]);
+    expect(manifest.routes.map((route) => route.id)).toEqual(["/", "/docs/[[...slug]]", "/machines/[id]", "/orgs", "not-found"]);
   });
 
   it("passes the contract schema", () => {
-    const files = [...appFiles, "not-found.tsx", "wiki/[...path]/page.tsx", "(auth)/login/page.tsx"];
+    const files = [...appFiles, "wiki/[...path]/page.tsx", "(auth)/login/page.tsx"];
     const manifest = buildRouteManifest(routesFromFiles(files, "src/routes"), appModules);
     expect(v.parse(manifestSchema, JSON.parse(serializeRouteManifest(manifest)))).toEqual(manifest);
   });
@@ -141,7 +143,7 @@ describe("buildRouteManifest", () => {
 
   it("writes the same bytes for the same routes", () => {
     const one = serializeRouteManifest(buildRouteManifest(routesFromFiles(appFiles, "src/routes"), appModules));
-    const two = serializeRouteManifest(buildRouteManifest(routesFromFiles(["(authed)/orgs/page.tsx", "(authed)/machines/[id]/page.tsx", "(authed)/layout.tsx", "layout.tsx", "docs/[[...slug]]/page.tsx", "(authed)/orgs/layout.tsx", "page.tsx"], "src/routes"), appModules));
+    const two = serializeRouteManifest(buildRouteManifest(routesFromFiles(["(authed)/orgs/page.tsx", "(authed)/machines/[id]/page.tsx", "(authed)/layout.tsx", "layout.tsx", "docs/[[...slug]]/page.tsx", "(authed)/orgs/layout.tsx", "not-found.tsx", "page.tsx"], "src/routes"), appModules));
     expect(two).toBe(one);
     expect(one.endsWith("}\n")).toBe(true);
   });
@@ -158,6 +160,12 @@ describe("buildRouteManifest", () => {
 });
 
 describe("buildRouteManifest errors", () => {
+  it("refuses an optional other than true", () => {
+    expect(() => build(["page.tsx"], { data: { x: { capability: "x.get", input: {}, optional: false } } })).toThrow(
+      "gosolid[GS309]: src/routes/page.tsx: data.x: optional must be true or left out, as optional() sets it.",
+    );
+  });
+
   it("refuses a $param the route doesn't have", () => {
     expect(() => build(["page.tsx"], { data: { x: { capability: "x.get", input: { id: { $param: "id" } } } } })).toThrow(
       'src/routes/page.tsx: data.x.input.id refers to the param "id", but the route has no params.',
