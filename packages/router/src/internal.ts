@@ -1,6 +1,6 @@
 // Pieces the router, the server entry and the client entry share. Not part
 // of any published entry.
-import type { DataDescriptor, JsonValue, ParamRef, QueryRef } from "./index.js";
+import type { DataDescriptor, JsonValue } from "./index.js";
 import { formatQuery, parseQuery } from "./query.js";
 
 /** The `<meta name>` the server writes its build ID into, for the client's `/_data` skew check. */
@@ -9,10 +9,21 @@ export const BUILD_ID_META = "gosolid-build-id";
 /** A route's or layout's `route.data`. */
 export type Descriptors = { readonly [key: string]: DataDescriptor };
 
-type InputValue = DataDescriptor["input"][string];
+// Only a single-key object is a reference. Other objects can contain references.
+function reference(value: Exclude<JsonValue, string | number | boolean | null>): readonly [string, string] | undefined {
+  const entries = Object.entries<unknown>(value);
+  const entry = entries[0];
+  if (entries.length !== 1 || entry === undefined) return undefined;
+  const [key, name] = entry;
+  return (key === "$param" || key === "$search") && typeof name === "string" ? [key, name] : undefined;
+}
 
-const isParamRef = (value: InputValue): value is ParamRef => typeof value === "object" && value !== null && "$param" in value;
-const isQueryRef = (value: InputValue): value is QueryRef => typeof value === "object" && value !== null && "$search" in value;
+function collectSearch(value: JsonValue, names: Set<string>): void {
+  if (value === null || typeof value !== "object") return;
+  const ref = reference(value);
+  if (ref?.[0] === "$search") names.add(ref[1]);
+  else for (const child of Object.values<JsonValue>(value)) collectSearch(child, names);
+}
 
 /**
  * A capability's input with each `param()` replaced by the matched param and
@@ -21,13 +32,18 @@ const isQueryRef = (value: InputValue): value is QueryRef => typeof value === "o
  */
 export function resolveInput(descriptor: DataDescriptor, params: { readonly [name: string]: string }, search = ""): JsonValue {
   const query = parseQuery(search);
-  const input: Record<string, JsonValue> = {};
-  for (const [key, value] of Object.entries(descriptor.input)) {
-    if (isParamRef(value)) input[key] = params[value.$param] ?? "";
-    else if (isQueryRef(value)) input[key] = query.find(([name]) => name === value.$search)?.[1] ?? "";
-    else input[key] = value;
+  function bind(value: JsonValue): JsonValue {
+    if (value === null || typeof value !== "object") return value;
+    if (Array.isArray(value)) return value.map(bind);
+    const ref = reference(value);
+    if (ref !== undefined) {
+      const [key, name] = ref;
+      if (key === "$param") return params[name] ?? "";
+      return query.find(([candidate]) => candidate === name)?.[1] ?? "";
+    }
+    return Object.fromEntries(Object.entries<JsonValue>(value).map(([key, child]) => [key, bind(child)]));
   }
-  return input;
+  return bind(descriptor.input);
 }
 
 /** The `/_data` key of the layout at `level` for its own key `key`, as in routes.json. */
@@ -49,9 +65,7 @@ export function routeData(page: Descriptors | undefined, layouts: readonly (Desc
  */
 export function dataSearch(data: Descriptors, search: string): string {
   const names = new Set<string>();
-  for (const descriptor of Object.values(data)) {
-    for (const value of Object.values(descriptor.input)) if (isQueryRef(value)) names.add(value.$search);
-  }
+  for (const descriptor of Object.values(data)) collectSearch(descriptor.input, names);
   if (names.size === 0) return "";
   const pairs = parseQuery(search).filter(([name]) => names.has(name));
   // A copy of its own; toSorted is newer than the lib the package targets.
