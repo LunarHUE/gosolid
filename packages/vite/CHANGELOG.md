@@ -1,5 +1,13 @@
 # @lunarhue/gosolid-vite
 
+## 0.3.0
+
+### Minor Changes
+
+- [#197](https://github.com/LunarHUE/gosolid/pull/197) [`fdbe937`](https://github.com/LunarHUE/gosolid/commit/fdbe9372b588af62e27e7133f1d56394becd32f1) Thanks [@tristendillon](https://github.com/tristendillon)! - A default import of a `*.client.tsx` component, `import Chart from "./Chart.client"`, is now a `clientOnly()` component in modules that run on both sides: it takes an optional `fallback`, has `Chart.preload()`, and stays out of `ssr.js`. In a `*.client` module or the client entry the import stays static, with the same props and `preload()`. Update `@lunarhue/gosolid` and `@lunarhue/gosolid-vite` together. The plugin writes a `*.d.client.ts` file beside each component for its types, so set `"allowArbitraryExtensions": true` in `tsconfig.json` and add `*.d.client.ts` to `.gitignore`. New apps have both. Set `clientBoundaries: false` to keep the old behavior.
+
+- [#199](https://github.com/LunarHUE/gosolid/pull/199) [`1924c8e`](https://github.com/LunarHUE/gosolid/commit/1924c8e3542096fc153808cb992079d81dca0ade) Thanks [@tristendillon](https://github.com/tristendillon)! - A failed loader now shows `not-found.tsx` with a 404 or the nearest `error.tsx` with a 500, on cold loads and on navigation. Wrap a key in the new `optional()` to keep its failure on `props.data.<key>.error()` as before.
+
 ## 0.2.4
 
 No changes in this release.

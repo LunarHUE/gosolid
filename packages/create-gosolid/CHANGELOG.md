@@ -1,5 +1,11 @@
 # @lunarhue/create-gosolid
 
+## 0.3.0
+
+### Minor Changes
+
+- [#197](https://github.com/LunarHUE/gosolid/pull/197) [`fdbe937`](https://github.com/LunarHUE/gosolid/commit/fdbe9372b588af62e27e7133f1d56394becd32f1) Thanks [@tristendillon](https://github.com/tristendillon)! - A default import of a `*.client.tsx` component, `import Chart from "./Chart.client"`, is now a `clientOnly()` component in modules that run on both sides: it takes an optional `fallback`, has `Chart.preload()`, and stays out of `ssr.js`. In a `*.client` module or the client entry the import stays static, with the same props and `preload()`. Update `@lunarhue/gosolid` and `@lunarhue/gosolid-vite` together. The plugin writes a `*.d.client.ts` file beside each component for its types, so set `"allowArbitraryExtensions": true` in `tsconfig.json` and add `*.d.client.ts` to `.gitignore`. New apps have both. Set `clientBoundaries: false` to keep the old behavior.
+
 ## 0.2.4
 
 No changes in this release.
