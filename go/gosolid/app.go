@@ -34,15 +34,16 @@ const HeaderBuildID = "X-Build-ID"
 type App struct {
 	// dist is what WithDist set. webFS is the build New serves from it,
 	// nil in dev mode.
-	dist       fs.FS
-	webFS      fs.FS
-	buildID    string
-	buildIDSet bool
-	limits     Limits
-	logger     *slog.Logger
-	logCfg     *LoggerConfig
-	mux        *http.ServeMux
-	assets     assetCache
+	dist          fs.FS
+	webFS         fs.FS
+	buildID       string
+	buildIDSet    bool
+	generateNonce bool
+	limits        Limits
+	logger        *slog.Logger
+	logCfg        *LoggerConfig
+	mux           *http.ServeMux
+	assets        assetCache
 	// rootFiles holds the URL paths of the static files the site root
 	// serves from the client directory. New fills it and nothing changes it.
 	rootFiles map[string]bool
