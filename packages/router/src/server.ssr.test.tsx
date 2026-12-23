@@ -270,6 +270,12 @@ describe("createServerEntry", () => {
     }));
   });
 
+  it("writes no nonce attribute when the request has none", async () => {
+    const h = host();
+    createServerEntry({ routes, assets, layout: { Document }, host: h.host })(request("/machines/m1"));
+    expect(await h.html).not.toContain("nonce");
+  });
+
   it("renders the root layout's Document around #app and the scripts", async () => {
     const h = host();
     createServerEntry({ routes, assets: { ...assets, scripts: ["/@vite/client"] }, layout: { Document }, host: h.host })(request("/machines/m1"));

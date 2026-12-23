@@ -59,12 +59,27 @@ test("a cold load hydrates without asking /_data", async ({ page, context, baseU
   await expect(page.locator("h1.hostname")).toHaveText("m1.lab.example");
   await expect(page).toHaveTitle("m1.lab.example");
 
-  expect(violations).toEqual([]);
-
   // Hydrated: a client-side navigation works, and only it asks /_data.
   await page.getByRole("link", { name: "Machines", exact: true }).click();
   await expect(page.locator("ul.machines li")).toHaveCount(40);
   expect(dataRequests.map((url) => new URL(url).searchParams.get("path"))).toEqual(["/machines"]);
+  // The policy also held for the chunks that navigation imported.
+  expect(violations).toEqual([]);
+});
+
+test("every script in the streamed page carries that response's nonce", async ({ request }) => {
+  const nonces: string[] = [];
+  for (let load = 0; load < 2; load++) {
+    const response = await request.get("/machines/m1", { headers: { cookie: `${SESSION_COOKIE}=ada` } });
+    const nonce = /'nonce-([^']+)'/.exec(response.headers()["content-security-policy"] ?? "")?.[1] ?? "";
+    expect(nonce).not.toBe("");
+    const scripts = (await response.text()).match(/<script\b[^>]*>/g) ?? [];
+    // The bootstrap, the entry and the streamed metrics.
+    expect(scripts.length).toBeGreaterThanOrEqual(3);
+    for (const script of scripts) expect(script).toContain(`nonce="${nonce}"`);
+    nonces.push(nonce);
+  }
+  expect(nonces[0]).not.toBe(nonces[1]);
 });
 
 test("the head export sets the title on the server and on navigation", async ({ page }) => {
