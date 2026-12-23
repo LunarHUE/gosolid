@@ -239,6 +239,28 @@ const consumers: readonly Consumer[] = [
   { name: "vite-client-types", source: virtualTypesConsumer, installs: ["router", "vite"] },
 ];
 
+// An app that imports a *.client.tsx component. `gosolid-vite types` writes
+// its declarations, then tsc checks the app and those declarations.
+const clientComponentApp: Readonly<Record<string, string>> = {
+  "src/routes/page.tsx": `
+import Chart, { type ChartProps } from "../Chart.client";
+const props: ChartProps = { series: [1] };
+export default function Page() {
+  void Chart.preload();
+  return [
+    <Chart {...props} fallback={<p>loading</p>} />,
+    <Chart series={[1]} />,
+    // @ts-expect-error series is required
+    <Chart fallback="loading" />,
+  ];
+}
+`,
+  "src/Chart.client.tsx": `
+export interface ChartProps { readonly series: readonly number[] }
+export default function Chart(props: ChartProps) { return <p>{props.series.length}</p>; }
+`,
+};
+
 const packageName: Readonly<Record<Package, string>> = { router: "@lunarhue/gosolid", vite: "@lunarhue/gosolid-vite" };
 const peers: Readonly<Record<Package, readonly string[]>> = {
   router: ["solid-js", "@solidjs/web"],
@@ -303,7 +325,32 @@ function run(cwd: string, project: string): string | undefined {
   }
 }
 
+function checkClientComponents(): string | undefined {
+  const dir = mkdtempSync(join(tmpdir(), "gosolid-consumer-"));
+  try {
+    install(dir, ["router", "vite"], []);
+    for (const [file, content] of Object.entries(clientComponentApp)) {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), content);
+    }
+    writeFileSync(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { ...compilerOptions, noEmit: true, jsx: "preserve", jsxImportSource: "@solidjs/web", allowArbitraryExtensions: true },
+        include: ["src"],
+      }),
+    );
+    execFileSync("node", [join(dir, "node_modules", packageName.vite, "dist", "cli.js"), "types"], { cwd: dir, stdio: "pipe" });
+    return run(dir, "tsconfig.json");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 let failed = false;
+const clientComponents = checkClientComponents();
+console.log(`client-components: ${clientComponents ?? "ok"}`);
+if (clientComponents !== undefined) failed = true;
 for (const { name, source, installs, deps = [] } of consumers) {
   const dir = mkdtempSync(join(tmpdir(), "gosolid-consumer-"));
   try {
