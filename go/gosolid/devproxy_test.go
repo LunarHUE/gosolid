@@ -322,11 +322,13 @@ func TestDevBrowserGlobalHint(t *testing.T) {
 	vite := httptest.NewServer(&mockVite{rev: 1})
 	defer vite.Close()
 
+	// The dev server can still log readiness after the request returns.
+	// Capture only the synchronous render error.
 	var logs bytes.Buffer
 	render := errors.New("quickjs: ReferenceError: window is not defined\n    at Chart (ssr.js:10:3)")
 	app := mustNew(t,
 		gosolid.WithLogger(gosolid.LoggerConfig{
-			Handler:            slog.NewTextHandler(&logs, nil),
+			Handler:            slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelError}),
 			DisableRequestLogs: true,
 		}),
 		gosolid.WithDevProxy(vite.URL),
