@@ -1,6 +1,7 @@
 node_modules/
 bin/
 .gosolid/
+*.d.client.ts
 # The Vite build. The .gitkeep files let go build embed dist/ before it exists.
 dist/*
 !dist/.gitkeep
