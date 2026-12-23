@@ -3,13 +3,14 @@
 // the app as an SPA from then on.
 //
 // Written with createComponent instead of JSX, like router.ts.
-import { hydrate } from "@solidjs/web";
+import { hydrate, takeHydrationValue } from "@solidjs/web";
 import { createComponent } from "solid-js";
 import { createSharedDataCache } from "./cache.js";
 import { createBrowserHistory } from "./history.js";
 import type { HeadDescriptor } from "./index.js";
-import { BUILD_ID_META } from "./internal.js";
-import { preloadRoutes, RouterProvider, RouterView, type ClientRoute, type HotEvents } from "./router.js";
+import { BUILD_ID_META, routeKey } from "./internal.js";
+import { matchRoutes, notFoundRoute } from "./match.js";
+import { preloadRoute, RouterProvider, RouterView, type ClientRoute, type HotEvents } from "./router.js";
 import { createScrollManager } from "./scroll.js";
 
 /** Settings for `hydrateApp`. */
@@ -48,12 +49,30 @@ export interface HydrateAppOptions {
 }
 
 /**
+ * `routes` with the modules loaded of every route the server rendered: the
+ * page's, and each one a view recorded, whatever history that view follows.
+ */
+async function loadRendered(routes: readonly ClientRoute[], pathname: string): Promise<readonly ClientRoute[]> {
+  const page = matchRoutes(routes, pathname)?.route ?? notFoundRoute(routes);
+  const loaded = await Promise.all(
+    routes.map(async (route): Promise<readonly ClientRoute[]> => {
+      const rendered = takeHydrationValue(routeKey(route.id)) !== undefined;
+      if (route === page) return preloadRoute([route], route.id);
+      // A secondary view whose import fails must not keep the page from
+      // hydrating. Its route stays lazy, so the view tries the import again.
+      return rendered ? preloadRoute([route], route.id).catch(() => [route]) : [route];
+    }),
+  );
+  return loaded.flat();
+}
+
+/**
  * Hydrates the app the server rendered: a `<RouterView>` inside
  * `<RouterProvider>`, with the root layout as the page view's first layout,
  * as `createServerEntry` renders it. It reads the build ID from the page, so a `/_data` answer from another build loads the page in full,
- * follows the browser's history with scroll restoration, loads the current
- * route's modules first so the tree matches the server's, then hydrates and
- * sets `data-hydrated` on `<html>`. Resolves to a function that unmounts the
+ * follows the browser's history with scroll restoration, loads the modules of
+ * the route in every view the server rendered so the tree matches the
+ * server's, then hydrates and sets `data-hydrated` on `<html>`. Resolves to a function that unmounts the
  * app.
  */
 export async function hydrateApp(options: HydrateAppOptions): Promise<() => void> {
@@ -63,7 +82,7 @@ export async function hydrateApp(options: HydrateAppOptions): Promise<() => void
   const cache = createSharedDataCache(buildId === undefined ? {} : { buildId });
   const history = createBrowserHistory();
   createScrollManager().attach(history);
-  const routes = await preloadRoutes(options.routes, history.location().pathname);
+  const routes = await loadRendered(options.routes, history.location().pathname);
   const dispose = hydrate(
     () =>
       createComponent(RouterProvider, {

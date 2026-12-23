@@ -6,6 +6,14 @@ import { formatQuery, parseQuery } from "./query.js";
 /** The `<meta name>` the server writes its build ID into, for the client's `/_data` skew check. */
 export const BUILD_ID_META = "gosolid-build-id";
 
+/**
+ * The hydration key that says a view on the server rendered the route `id`,
+ * so the client loads its modules before it hydrates. It is written from the
+ * view, not worked out from the URL, since only the app knows where a view
+ * keeps its path.
+ */
+export const routeKey = (id: string): string => `gosolid:route:${id}`;
+
 /** A route's or layout's `route.data`. */
 export type Descriptors = { readonly [key: string]: DataDescriptor };
 

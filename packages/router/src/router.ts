@@ -45,7 +45,7 @@ import {
   type UntypedHrefOptions,
 } from "./href.js";
 import type { DataDescriptor, DataRead, HeadDescriptor, JsonValue, MetaInput, StandardSchemaV1 } from "./index.js";
-import { dataSearch, layoutData, layoutKey, resolveInput, routeData, type Descriptors, type LayoutData } from "./internal.js";
+import { dataSearch, layoutData, layoutKey, resolveInput, routeData, routeKey, type Descriptors, type LayoutData } from "./internal.js";
 import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute } from "./match.js";
 import { formatQuery, parseQuery, resolvePath } from "./query.js";
 
@@ -983,6 +983,8 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   stopHydrate = hydrateFrom(current);
   watchEntry(current.entry);
   publish(current);
+  // Only a route in the server's HTML counts: one still loading rendered its fallback.
+  if (current.status === "ready" && current.route !== undefined) writer?.write(routeKey(current.route.id), true);
 
   // `quiet` is a revalidation: it doesn't show as a pending navigation.
   async function navigate(location: HistoryLocation, started?: ReturnType<typeof resolve>, quiet = false): Promise<void> {
