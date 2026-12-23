@@ -25,6 +25,7 @@ export {
   type ClientCapabilityInput,
   type ClientCapabilityOutput,
 } from "./capabilities.js";
+import { READ_ADAPTER } from "./internal.js";
 
 // ---------------------------------------------------------------------------
 // Registries the app fills in through module augmentation.
@@ -209,21 +210,56 @@ export type BoundInput<Input> = {
 
 type BoundValue<T> = T extends string ? T | ParamRef | QueryRef : T extends object ? BoundInput<T> : T;
 
-/** A call to a capability, as declared in a route's `data`. */
-export interface CapabilityRef<Name extends CapabilityName = CapabilityName> extends DataDescriptor {
+/**
+ * A call to a capability, as declared in a route's `data`. `Read` is what the
+ * route's component and `head` get for the key: a DataRead of the
+ * capability's output, or what the declaration's own ReadAdapter returns.
+ */
+export interface CapabilityRef<Name extends CapabilityName = CapabilityName, Read = DataRead<CapabilityOutput<Name>>> extends DataDescriptor {
   readonly capability: Name;
+  /** Under a symbol, so JSON and routes.json leave it out and a spread keeps it. */
+  readonly [READ_ADAPTER]?: (read: never, input: never) => Read;
 }
+
+/**
+ * Turns the router's read of one data key into the interface the app wants
+ * pages, layouts and `head` to get. `read` is the value Go sent, on the server
+ * and in the browser alike, and `input` the call's input with params and query
+ * params filled in.
+ *
+ * It runs in a reactive owner of its own. In the browser that is once per view
+ * and call: the view keeps the owner while it shows the same call, through
+ * revalidations and navigations that don't change the input, and disposes it
+ * otherwise. The server may run it again when a suspended render resumes. Call `read.data()` inside the accessors you return, so
+ * a value still streaming suspends only what reads it, and start subscriptions
+ * in an effect, which never runs on the server.
+ */
+export type ReadAdapter<Name extends CapabilityName, Read> = (read: DataRead<CapabilityOutput<Name>>, input: CapabilityInput<Name>) => Read;
 
 /** Middleware name to rule, plus the app's own AppMeta. */
 export type MetaInput = AppMeta & {
   readonly [Name in keyof ServerMiddleware]?: ServerMiddleware[Name] extends { readonly rule: infer Rule } ? Rule : never;
 };
 
-/** Declares a call to the Go capability `name`. */
-export function cap<Name extends CapabilityName>(name: Name, input: BoundInput<CapabilityInput<Name>>): CapabilityRef<Name> {
+/**
+ * Declares a call to the Go capability `name`. The page reads it as a DataRead
+ * of the capability's output, or as whatever `adapter` returns.
+ */
+export function cap<Name extends CapabilityName>(name: Name, input: BoundInput<CapabilityInput<Name>>): CapabilityRef<Name>;
+export function cap<Name extends CapabilityName, Read>(
+  name: Name,
+  input: BoundInput<CapabilityInput<Name>>,
+  adapter: ReadAdapter<Name, Read>,
+): CapabilityRef<Name, Read>;
+export function cap<Name extends CapabilityName>(
+  name: Name,
+  input: BoundInput<CapabilityInput<Name>>,
+  adapter?: ReadAdapter<Name, unknown>,
+): CapabilityRef<Name, unknown> {
   // BoundInput of a JSON-shaped capability input is JSON plus ParamRefs and QueryRefs.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return { capability: name, input: input as DataDescriptor["input"] };
+  const call = { capability: name, input: input as DataDescriptor["input"] };
+  return adapter === undefined ? call : { ...call, [READ_ADAPTER]: adapter };
 }
 
 /** Stands for the matched route param `name` in a capability's input. */
@@ -347,11 +383,15 @@ export interface DataRead<T> {
 }
 
 /** A route's `data`: data key to the capability that loads it. */
-export type DataInput = { readonly [key: string]: CapabilityRef };
+export type DataInput = { readonly [key: string]: CapabilityRef<CapabilityName, unknown> };
 
-/** The reads a page gets for a route's `data`. */
+/** The reads a page gets for a route's `data`: what each entry's adapter returns, or a DataRead. */
 export type DataReads<Data> = {
-  readonly [Key in keyof Data]: Data[Key] extends CapabilityRef<infer Name> ? DataRead<CapabilityOutput<Name>> : never;
+  readonly [Key in keyof Data]: Data[Key] extends CapabilityRef<infer Name, infer Read>
+    ? unknown extends Read
+      ? DataRead<CapabilityOutput<Name>>
+      : Read
+    : never;
 };
 
 /** What a route without a `search` schema parses its query into. */

@@ -19,6 +19,7 @@ import {
   createSignal,
   Errored,
   isHydratable,
+  mapArray,
   merge,
   omit,
   onCleanup,
@@ -45,7 +46,18 @@ import {
   type UntypedHrefOptions,
 } from "./href.js";
 import type { DataDescriptor, DataRead, HeadDescriptor, JsonValue, MetaInput, StandardSchemaV1 } from "./index.js";
-import { dataSearch, layoutData, layoutKey, resolveInput, routeData, routeKey, type Descriptors, type LayoutData } from "./internal.js";
+import {
+  dataSearch,
+  layoutData,
+  layoutKey,
+  readAdapter,
+  resolveInput,
+  routeData,
+  routeKey,
+  type AnyReadAdapter,
+  type Descriptors,
+  type LayoutData,
+} from "./internal.js";
 import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute } from "./match.js";
 import { formatQuery, parseQuery, resolvePath } from "./query.js";
 
@@ -747,16 +759,73 @@ function parseSearch(schema: StandardSchemaV1 | undefined, search: string): unkn
 // promise: Solid holds the shell for a read outside `<Loading>`, and
 // streams the fragment of one inside it when the key lands. A render that
 // suspended may start over after that, and finds the value in `values`.
-function readKey(entry: DataCacheEntry, key: string): DataRead<unknown> {
-  const read = entry.client.createDataRead(key);
+// `entry` may move on to another one under the same read.
+function readKey(entry: Accessor<DataCacheEntry>, key: string): DataRead<unknown> {
+  const read = (): DataRead<unknown> => entry().client.createDataRead(key);
   const data = createMemo((): unknown => {
-    if (isServer && entry.values.has(key)) return entry.values.get(key);
-    if (!isServer) return read.data();
-    const streaming = entry.streaming.get(key);
-    return streaming === undefined ? read.data() : streaming.then(identity, () => undefined);
+    const { values, streaming } = entry();
+    if (isServer && values.has(key)) return values.get(key);
+    if (!isServer) return read().data();
+    const loading = streaming.get(key);
+    return loading === undefined ? read().data() : loading.then(identity, () => undefined);
   });
-  if (!isServer) return { ...read, data };
-  return { ...read, data, status: () => (entry.values.has(key) ? "success" : read.status()) };
+  return {
+    data,
+    status: () => (isServer && entry().values.has(key) ? "success" : read().status()),
+    error: () => read().error(),
+    retry: () => untrack(read).retry(),
+  };
+}
+
+/** One data key with a ReadAdapter, as the view shows it now. */
+interface AdaptedCall {
+  /** The same while the view shows the same call, which keeps the adapter's owner alive. */
+  readonly id: string;
+  /** The key in the route's data, a layout's as `$layout[i].key`. */
+  readonly key: string;
+  readonly entry: DataCacheEntry;
+  readonly adapter: AnyReadAdapter;
+  readonly input: JsonValue;
+}
+
+/** What the page gets for an adapted key, beside the router's own read of it. */
+interface AdaptedRead {
+  readonly key: string;
+  readonly source: DataRead<unknown>;
+  /** Throws what the adapter threw, and suspends while it does. */
+  readonly get: () => unknown;
+}
+
+// Tells adapters apart in an AdaptedCall's id.
+const adapterIds = new WeakMap<AnyReadAdapter, number>();
+let adapterCount = 0;
+
+function adapterId(adapter: AnyReadAdapter): number {
+  let id = adapterIds.get(adapter);
+  if (id === undefined) adapterIds.set(adapter, (id = adapterCount += 1));
+  return id;
+}
+
+function adaptedCalls({ entry, params, location }: ViewState, data: Descriptors): AdaptedCall[] {
+  if (entry === undefined) return [];
+  return Object.entries(data).flatMap(([key, descriptor]) => {
+    const adapter = readAdapter(descriptor);
+    if (adapter === undefined) return [];
+    const input = resolveInput(descriptor, params, location.search);
+    return [{ id: JSON.stringify([key, adapterId(adapter), descriptor.capability, input]), key, entry, adapter, input }];
+  });
+}
+
+// Runs one adapter. `call` moves on to the entry of each navigation that keeps
+// the call, so the adapter reads the new values through the same `source`. The
+// memo holds what the adapter throws, so an error or a suspension reaches only
+// the components that read this key.
+function adaptRead(call: Accessor<AdaptedCall>): AdaptedRead {
+  const { key, adapter, input } = untrack(call);
+  const source = readKey(() => call().entry, key);
+  // In an object, so Solid doesn't await an adapter's thenable.
+  const read = createMemo(() => ({ value: untrack(() => adapter(source, input)) }));
+  return { key, source, get: () => read().value };
 }
 
 // The error module of each level of `[...layouts, page]`: the nearest one
@@ -767,11 +836,15 @@ function boundariesOf(page: number, errors: readonly RouteModule[], at: readonly
   return out;
 }
 
+// The DataReads behind each level's data, which an adapter may have replaced
+// with an interface that has no status or retry.
+const levelSources = new WeakMap<object, readonly DataRead<unknown>[]>();
+
 // Loads every key of the level's data that failed again. `data` is the
-// record of DataReads the router built for the level.
+// record of reads the router built for the level.
 function retryFailed(data: unknown): void {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  for (const read of Object.values(data as Record<string, DataRead<unknown>>)) if (read.status() === "error") read.retry();
+  const sources = typeof data === "object" && data !== null ? levelSources.get(data) : undefined;
+  for (const read of sources ?? []) if (read.status() === "error") read.retry();
 }
 
 // A level wrapped in the boundary of its error module. Kept per pair, so a
@@ -1067,16 +1140,32 @@ export function RouterView(props: RouterViewProps): JSX.Element {
 
   const search = createMemo(() => parseSearch(state().page?.route?.search, state().location.search));
 
+  // The keys whose declaration has a ReadAdapter. Keyed by call, so an adapter
+  // outlives a navigation that keeps its key and input, and is disposed by
+  // one that doesn't.
+  const adapted = mapArray(() => adaptedCalls(state(), descriptors(state())), adaptRead, { keyed: (call) => call.id });
+
   // The reads of one level's keys: the page's, or the layout's at `level`.
-  const reads = (now: ViewState, data: Descriptors | undefined, at?: number): Record<string, DataRead<unknown>> => {
-    const out: Record<string, DataRead<unknown>> = {};
+  const reads = (now: ViewState, data: Descriptors | undefined, at?: number): Record<string, unknown> => {
+    const out: Record<string, unknown> = {};
     const { entry } = now;
     if (entry === undefined) return out;
+    const sources: DataRead<unknown>[] = [];
+    levelSources.set(out, sources);
     for (const [key, descriptor] of Object.entries(data ?? {})) {
+      const full = at === undefined ? key : layoutKey(at, key);
+      const own = readAdapter(descriptor) === undefined ? undefined : adapted().find((read) => read.key === full);
+      if (own !== undefined) {
+        sources.push(own.source);
+        Object.defineProperty(out, key, { enumerable: true, get: own.get });
+        continue;
+      }
       const hooks = getClientCapability(descriptor.capability);
       const subscribed =
         hooks?.subscribe === undefined ? undefined : untrack(() => hooks.subscribe?.(resolveInput(descriptor, now.params, now.location.search)));
-      out[key] = subscribed ?? readKey(entry, at === undefined ? key : layoutKey(at, key));
+      const read = subscribed ?? readKey(() => entry, full);
+      sources.push(read);
+      out[key] = read;
     }
     return out;
   };
@@ -1088,7 +1177,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   });
 
   // A layout reads its own keys; the page, and a status in its place, the page's.
-  const levelData = (at: number): Record<string, DataRead<unknown>> | undefined =>
+  const levelData = (at: number): Record<string, unknown> | undefined =>
     at < state().layouts.length ? data().layouts[at] : data().page;
 
   // What the page and its `head` get. `search` is an accessor.

@@ -112,6 +112,14 @@ export const route = defineRoute({
   }),
 });
 
+export interface HostRead {
+  readonly host: () => string | undefined;
+}
+export const adapted = defineRoute({
+  data: { summary: cap("machine.get", { id: param("id") }, (read): HostRead => ({ host: () => read.data()?.hostname })) },
+  head: ({ data }) => ({ title: data.summary.host() ?? "Machine" }),
+});
+export const host = (data: InferData<{ route: typeof adapted }>): string | undefined => data.summary.host();
 export type PageData = InferData<{ route: typeof route }>;
 export type PageSearch = InferSearch<{ route: typeof route }>;
 export const hostname = (read: DataRead<Machine>) => read.data()?.hostname;
