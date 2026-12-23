@@ -6,6 +6,7 @@ import {
   defineRoute,
   param,
   query,
+  type BoundInput,
   type CapabilityRef,
   type DataError,
   type DataErrorCode,
@@ -31,6 +32,11 @@ describe("cap", () => {
     cap("machine.get", { id: 1 });
     // @ts-expect-error limit is a number, so a param can't fill it
     cap("machine.list", { limit: param("limit") });
+  });
+
+  it("binds strings inside objects and arrays", () => {
+    type Input = BoundInput<{ variables: { id: string; filters: readonly string[] } }>;
+    expectTypeOf({ variables: { id: param("id"), filters: [query("q")] } }).toMatchTypeOf<Input>();
   });
 
   it("takes query params for string fields, optional ones included", () => {

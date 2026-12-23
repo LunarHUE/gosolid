@@ -67,14 +67,14 @@ export interface ServerMiddleware {}
 export type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };
 
 /** Stands for a matched route param in a capability's input. */
-export interface ParamRef<Name extends string = string> {
+export type ParamRef<Name extends string = string> = {
   readonly $param: Name;
-}
+};
 
 /** Stands for the URL's query param `Name` in a capability's input: its first value, or `""` without one. */
-export interface QueryRef<Name extends string = string> {
+export type QueryRef<Name extends string = string> = {
   readonly $search: Name;
-}
+};
 
 /**
  * One `data` entry of a route: which capability loads it, and with what input.
@@ -204,8 +204,10 @@ export type CapabilityOutput<Name extends CapabilityName> = ServerCapabilities[N
 
 /** A capability's input, where a string field, optional or not, may come from a route param or a query param instead. */
 export type BoundInput<Input> = {
-  readonly [Key in keyof Input]: Exclude<Input[Key], undefined> extends string ? Input[Key] | ParamRef | QueryRef : Input[Key];
+  readonly [Key in keyof Input]: BoundValue<Input[Key]>;
 };
+
+type BoundValue<T> = T extends string ? T | ParamRef | QueryRef : T extends object ? BoundInput<T> : T;
 
 /** A call to a capability, as declared in a route's `data`. */
 export interface CapabilityRef<Name extends CapabilityName = CapabilityName> extends DataDescriptor {

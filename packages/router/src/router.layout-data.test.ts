@@ -79,7 +79,7 @@ const orgLayout: RouteModule = {
       },
     }),
   route: {
-    data: { org: { capability: "org.get", input: { id: { $param: "org" } } } },
+    data: { org: { capability: "org.get", input: { variables: [{ id: { $param: "org" }, q: { $search: "q" } }] } } },
     // A layout's head reads the layout's own keys, not the page's.
     head: (props: { readonly data: { readonly org?: DataRead<string> } }) => ({ title: `${props.data.org?.data() ?? "-"} [${keys(props.data)}]` }),
   },
@@ -200,6 +200,21 @@ describe("layout data", () => {
       { path: "/orgs/o2/settings", skip: null },
     ]);
     expect(app.heading()).toBe("org o2 #2");
+    app.dispose();
+  });
+
+  it("reuses a nested query binding until its value changes", async () => {
+    const app = mount("/orgs/o1/settings?q=one");
+    await settle();
+    await app.history.push("/orgs/o1/machines?q=one&tab=a");
+    await settle();
+    await app.history.push("/orgs/o1/machines?q=two&tab=a");
+    await settle();
+    expect(app.requests).toEqual([
+      { path: "/orgs/o1/settings?q=one", skip: null },
+      { path: "/orgs/o1/machines?q=one", skip: "1" },
+      { path: "/orgs/o1/machines?q=two", skip: null },
+    ]);
     app.dispose();
   });
 
