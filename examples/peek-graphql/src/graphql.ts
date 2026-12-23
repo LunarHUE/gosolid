@@ -5,23 +5,47 @@
 // `__typename` and an `id` that comes in, from any view and any query, is
 // merged into one entry per entity. Reads go through `live()`, so when the
 // peek polls m1's cpu the background list's row for m1 moves too.
-import { cap, defineClientCapability, type DataRead, type JsonValue, type ParamRef, type QueryRef } from "@lunarhue/gosolid";
+import { cap, defineClientCapability, type BoundInput, type JsonValue } from "@lunarhue/gosolid";
 import { isServer } from "@solidjs/web";
 import { createSignal, runWithOwner, type Signal } from "solid-js";
 
-/** A GraphQL document whose result is `Result`. */
-export interface Document<Result> {
+/** Go takes every variable as a string. */
+type Variables = { readonly [name: string]: string };
+
+/** A GraphQL document with the types of its result and variables. */
+export interface Document<Result, Vars extends Variables> {
   readonly query: string;
-  /** Only carries the type. */
-  readonly result?: Result;
+  /** Only carries the types. */
+  readonly types?: (variables: Vars) => Result;
 }
 
-/** Declares a document and the shape of its result. */
-export const graphql = <Result>(query: string): Document<Result> => ({ query });
+/** What pages and heads read for a `gql()` key, in place of the router's DataRead. */
+export interface Query<Result> {
+  /** The result, with each entity's fields as new as the cache has them. */
+  readonly result: () => Result | undefined;
+  readonly loading: () => boolean;
+  readonly error: () => Error | undefined;
+}
 
-/** A route `data` entry that runs `document`. Variables are strings, so `param()` and `search()` can fill them. */
-export function gql<Result>(document: Document<Result>, variables: { readonly [name: string]: string | ParamRef | QueryRef } = {}) {
-  return cap("graphql", { ...variables, query: document.query });
+/** Declares a document, the shape of its result and its variables. */
+export const graphql = <Result, Vars extends Variables = Record<string, never>>(query: string): Document<Result, Vars> => ({ query });
+
+/**
+ * A route `data` entry that runs `document`, read as a `Query` of its result.
+ * `variables` are checked against the document, and `param()` and `query()`
+ * can fill them.
+ */
+export function gql<Result, Vars extends Variables>(document: Document<Result, Vars>, variables: BoundInput<Vars>) {
+  return cap("graphql", { ...variables, query: document.query }, (read): Query<Result> => ({
+    result: () => {
+      const value = read.data();
+      // The server ran this document, so the payload has its shape.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+      return value === undefined ? undefined : (live(value as JsonValue) as Result);
+    },
+    loading: () => read.status() === "pending",
+    error: read.error,
+  }));
 }
 
 type Fields = { readonly [field: string]: JsonValue };
@@ -75,11 +99,4 @@ function live(value: JsonValue): JsonValue {
   const newest = key === undefined || isServer ? undefined : entity(key)[0]();
   for (const field of Object.keys(out)) if (newest?.[field] !== undefined) out[field] = newest[field];
   return out;
-}
-
-/** Reads a `gql()` key as its document's result, kept current by the normalized cache. */
-export function useQuery<Result>(_document: Document<Result>, read: DataRead<unknown>): () => Result | undefined {
-  // The server ran this document, so the payload has its shape.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  return () => (read.data() === undefined ? undefined : (live(read.data() as JsonValue) as Result));
 }
