@@ -37,8 +37,8 @@ export default defineConfig({
 | `page.tsx`       | The page for the folder's path. `src/routes/page.tsx` is `/`.               |
 | `page.client.tsx`| A page only the browser renders. See below. A folder has `page.tsx` or `page.client.tsx`, not both. |
 | `layout.tsx`     | Wraps every page in its folder and below.                                    |
-| `error.tsx`      | The error view for its folder and below. It renders inside the folder's layout. |
-| `not-found.tsx`  | The fallback for paths no route matches. Top level or a top-level group only. |
+| `error.tsx`      | The error view for its folder and below, shown when a required loader fails or a component throws. It renders inside the folder's layout. |
+| `not-found.tsx`  | The page for paths no route matches, and for a required loader that finds nothing. Top level or a top-level group only. |
 | `(name)/`        | A route group. It scopes layouts and `meta` and adds nothing to the URL.     |
 | `[id]/`          | A param. It becomes `{id}` in the Go pattern.                                |
 | `[...path]/`     | A splat that takes the rest of the path. It must be the last segment.        |

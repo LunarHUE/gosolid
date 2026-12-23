@@ -1,6 +1,6 @@
 ---
 name: gosolid
-description: Build, debug and change GoSolid apps, where Solid 2.0 pages render in a Go server through QuickJS. Use when code imports @lunarhue/gosolid, @lunarhue/gosolid/router, @lunarhue/gosolid-vite or github.com/lunarhue/gosolid/go/gosolid; when editing file-system routes (page.tsx, page.client.tsx, layout.tsx, error.tsx, not-found.tsx, [param], [...splat], [[...optional]], (group)), export const route = defineRoute({ meta, search, data, head }), cap(), param(), query(), .gosolid/capabilities.gen.d.ts or other .gosolid/ types; when wiring app.Handle, app.Use, NewLoader, NewMiddleware, WithRedirect, WithRewrite or WithProxy in Go; or when a build, dev server, test or log shows an error starting with gosolid[GSnnn], such as gosolid[GS101] or gosolid[GS901].
+description: Build, debug and change GoSolid apps, where Solid 2.0 pages render in a Go server through QuickJS. Use when code imports @lunarhue/gosolid, @lunarhue/gosolid/router, @lunarhue/gosolid-vite or github.com/lunarhue/gosolid/go/gosolid; when editing file-system routes (page.tsx, page.client.tsx, layout.tsx, error.tsx, not-found.tsx, [param], [...splat], [[...optional]], (group)), export const route = defineRoute({ meta, search, data, head }), cap(), optional(), param(), query(), .gosolid/capabilities.gen.d.ts or other .gosolid/ types; when wiring app.Handle, app.Use, NewLoader, NewMiddleware, WithRedirect, WithRewrite or WithProxy in Go; or when a build, dev server, test or log shows an error starting with gosolid[GSnnn], such as gosolid[GS101] or gosolid[GS901].
 ---
 
 # GoSolid
@@ -15,7 +15,7 @@ This file says how the pieces fit and where to look. It does not list the API. R
 4. `gosolid gen` reads the Go `app.Handle` / `app.Use` calls and writes `.gosolid/capabilities.gen.d.ts`, so `cap("name", input)` is typed from the Go structs.
 5. The Go binary embeds `dist/`. On a page request it runs the route's middleware, runs the loaders the route declares, and renders `ssr.js` in QuickJS, streaming slow loaders in later.
 6. The root `src/routes/layout.tsx` is the whole app shell. Its default export renders once around the page and every `<RouterView>` it holds, and stays mounted across navigations. Its optional `export function Document` renders `<html>` around `#app` on the server only. There is no `root.tsx` or `app.tsx` (GS413), and no entry files unless the app writes its own.
-7. Solid hydrates `#app` in the browser. Client navigations fetch `/_data?path=...`, an NDJSON stream of `match`, `context`, `data`, then `done` frames, or a lone `redirect` or `status` frame when middleware denies the request.
+7. Solid hydrates `#app` in the browser. Client navigations fetch `/_data?path=...`, an NDJSON stream of `match`, `context`, `data`, then `done` frames, or a lone `redirect` or `status` frame when middleware denies the request. A loader's redirect ends the stream with a `redirect` frame.
 8. In dev, Vite serves the browser and `/__gosolid/*`, and the Go server (`WithDevProxy`) reloads `routes.json` and `ssr.js` from it. Dev mode exists only in binaries built with `-tags gosolid_dev`, which the Vite plugin passes. A production binary given a non-empty `GOSOLID_DEV` fails at `gosolid.New` (GS818).
 
 Go is the only backend. Pages never fetch their own data. They declare it, and Go loads it.
@@ -44,6 +44,10 @@ Each pair is the wrong way, then the right way.
 - Wrong: adding `cap("orders.list", {})` in a page with no Go handler. (GS814, GS812)
 - Right: `app.Handle("orders.list", gosolid.NewLoader(...))` in Go, run `gosolid gen`, then use `cap()`. Middleware named in `meta` needs `app.Use`. (GS815)
 - Names: dot-separated parts of letters, digits, `_` and `-`, each starting with a letter. Register each once; Go panics otherwise. (GS7xx)
+
+**Loaders are required unless wrapped in `optional()`.**
+- Wrong: `if (props.data.machine.error()) throw ...` in a page, or an unwrapped key for a side panel whose failure would replace the whole page.
+- Right: return `gosolid.ErrNotFound` from Go and let the router show `not-found.tsx` with a 404; any other error shows the nearest `error.tsx` with a 500. Write `metrics: optional(cap(...))` when the page works without the key, and read `props.data.metrics.error()` there. A key that decides the status must be read outside `<Loading>`, since the status goes out with the shell.
 
 **Loader errors reach the client as opaque codes.**
 - Wrong: showing the Go error text, or matching on `error.message`.

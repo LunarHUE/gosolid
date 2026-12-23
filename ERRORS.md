@@ -132,8 +132,8 @@ Fix: Rename the key.
 Source: packages/vite/src/manifest.ts
 
 ## GS309 data entry isn't a descriptor
-Cause: A `data` value is not `{ capability, input }`.
-Fix: Build each entry with `cap()` from `@lunarhue/gosolid`, typed by `.gosolid/capabilities.gen.d.ts`.
+Cause: A `data` value is not `{ capability, input }`, or its `optional` is something other than `true`.
+Fix: Build each entry with `cap()` from `@lunarhue/gosolid`, wrapped in `optional()` if the page can do without it. `cap()` is typed by `.gosolid/capabilities.gen.d.ts`.
 Source: packages/vite/src/manifest.ts
 
 ## GS310 invalid capability name
@@ -290,7 +290,7 @@ Source: packages/router/src/history.ts
 
 ## GS601 data key failed to load
 Cause: A `DataRead` settled with a `DataLoadError`. Its `code` says why: a Go loader failed with an opaque server code (`not_found`, `loader_failed`, `timeout`, `forbidden`, `bad_path`), or the client hit `network_error` (the request failed or had no body), `bad_frame` (a line wasn't a valid frame), `stream_truncated` (the stream ended before its last frame) or `key_missing` (the stream finished without the key).
-Fix: Branch on `error.code` in the page, never on the message. For a server code, read the Go log line `gosolid: /_data loader failed`. For `key_missing`, check the key is in the route's `export const data` and rebuild. For `bad_frame` or `stream_truncated`, check what sits between client and server, and the Go log for that request. `retry()` loads the key again.
+Fix: A required key shows `not-found.tsx` (`not_found`) or the nearest `error.tsx` on its own. Wrap the key in `optional()` to handle the failure in the page. Branch on `error.code`, never on the message. For a server code, read the Go log line `gosolid: /_data loader failed`. For `key_missing`, check the key is in the route's `export const data` and rebuild. For `bad_frame` or `stream_truncated`, check what sits between client and server, and the Go log for that request. `retry()` loads the key again.
 Source: packages/router/src/data-client.ts
 Related: GS602
 
