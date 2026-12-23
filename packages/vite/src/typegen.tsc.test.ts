@@ -21,6 +21,7 @@ declare module "@lunarhue/gosolid" {
     "machine.list": { input: { q: string; page?: string; limit: number }; output: { hostname: string }[] };
     "org.list": { input: { tab?: string }; output: { name: string }[] };
     "docs.page": { input: { slug: string }; output: { title: string } };
+    graphql: { input: { query: string; id: string }; output: unknown };
   }
   interface ServerMiddleware {
     // Shaped like a rule-narrowed entry from gosolid gen.
@@ -29,6 +30,19 @@ declare module "@lunarhue/gosolid" {
       | { rule: { session: "required" }; context: { viewer: Viewer } };
   }
 }
+`,
+  // An app's adapter over one capability for many documents.
+  "graphql.ts": `
+import { cap, type BoundInput } from "@lunarhue/gosolid";
+export interface Query<Result> { result(): Result | undefined; stale(): boolean }
+export interface Document<Result> { readonly text: string; readonly result?: Result }
+export const run = <Result>(document: Document<Result>, variables: BoundInput<{ id: string }>) =>
+  cap("graphql", { query: document.text, ...variables }, (read): Query<Result> => ({
+    result: () => read.data() as Result | undefined,
+    stale: () => read.status() === "pending",
+  }));
+export const Org: Document<{ name: string }> = { text: "org" };
+export const Host: Document<{ cpu: number }> = { text: "host" };
 `,
   // Stand in for solid-js and @solidjs/web, matching Solid 2.0 where JSX
   // lives in @solidjs/web and is NOT exported from solid-js.
@@ -56,18 +70,22 @@ export default (props: LayoutProps): JSX.Element => {
 `,
   "src/routes/(authed)/layout.ts": `
 import { cap, defineRoute, query } from "@lunarhue/gosolid";
+import { Org, run } from "../../../graphql";
 import type { LayoutProps } from "./$types";
 export const route = defineRoute({
   meta: { auth: { session: "required" } },
-  data: { orgs: cap("org.list", { tab: query("tab") }) },
+  data: { orgs: cap("org.list", { tab: query("tab") }), org: run(Org, { id: query("org") }) },
   head: ({ data, context }) => {
     // @ts-expect-error the head reads the layout's own keys, not the page's
     void data.summary;
-    return { title: data.orgs.data()?.[0]?.name ?? context.auth.viewer.email };
+    const org: string | undefined = data.org.result()?.name;
+    return { title: org ?? data.orgs.data()?.[0]?.name ?? context.auth.viewer.email };
   },
 });
 export default (props: LayoutProps) => {
   const names: string[] | undefined = props.data.orgs.data()?.map((org) => org.name);
+  const stale: boolean = props.data.org.stale();
+  void stale;
   // @ts-expect-error the page's keys belong to the page
   const summary = props.data.summary;
   return [props.context.auth.viewer.email, names, summary, props.children].join(" ");
@@ -99,9 +117,10 @@ export const badRule = defineRoute({ meta: { auth: { session: "sometimes" } } })
   "src/routes/(authed)/machines/[id]/page.ts": `
 import * as v from "valibot";
 import { cap, defineRoute, param } from "@lunarhue/gosolid";
+import { Host, run } from "../../../../../graphql";
 import type { PageProps } from "./$types";
 export const route = defineRoute({
-  data: { summary: cap("machine.get", { id: param("id") }) },
+  data: { summary: cap("machine.get", { id: param("id") }), host: run(Host, { id: param("id") }) },
   search: v.object({ tab: v.optional(v.picklist(["overview", "logs"]), "overview") }),
   head: ({ data, search }) => {
     const tab: "overview" | "logs" = search().tab;
@@ -113,6 +132,9 @@ export default (props: PageProps) => {
   const id: string = props.params.id;
   const tab: "overview" | "logs" = props.search().tab;
   const hostname: string | undefined = props.data.summary.data()?.hostname;
+  const cpu: number | undefined = props.data.host.result()?.cpu;
+  // @ts-expect-error the adapter's interface has no data()
+  void [cpu, props.data.host.data];
   return [email, id, tab, hostname].join(" ");
 };
 `,
