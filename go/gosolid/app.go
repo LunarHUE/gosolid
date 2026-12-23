@@ -68,6 +68,8 @@ type App struct {
 	redirects []redirectRule
 	proxies   []*proxyRule
 	rewrites  []rewriteRule
+	// trailingSlash is the WithTrailingSlash policy.
+	trailingSlash TrailingSlash
 
 	mu          sync.RWMutex
 	caps        map[string]capEntry
@@ -198,11 +200,12 @@ func WithLogger(cfg LoggerConfig) Option {
 // fails at startup rather than on its first request.
 func New(opts ...Option) (*App, error) {
 	a := &App{
-		limits:      DefaultLimits(),
-		logger:      slog.Default(),
-		caps:        map[string]capEntry{},
-		middlewares: map[string]mwEntry{},
-		clientMeta:  map[string]bool{},
+		limits:        DefaultLimits(),
+		logger:        slog.Default(),
+		caps:          map[string]capEntry{},
+		middlewares:   map[string]mwEntry{},
+		clientMeta:    map[string]bool{},
+		trailingSlash: TrailingSlashRedirect,
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -421,6 +424,7 @@ type PathMatch struct {
 	// route matches, with the matched path's escaped param values kept:
 	// "/projects/abc" for "/projects/abc/edit" when "/projects/{id}" is a
 	// route. It is "" when no such path exists. See [Matcher.ParentPath].
+	// Under [TrailingSlashAlways] it ends in a slash, as links to it do.
 	ParentPath string
 }
 
@@ -446,7 +450,11 @@ func (a *App) Match(rawPath string) (PathMatch, bool) {
 	if err != nil || !ok {
 		return PathMatch{}, false
 	}
-	return PathMatch{RouteMatch: rm, ParentPath: mx.ParentPath(rawPath)}, true
+	parent := mx.ParentPath(rawPath)
+	if parent != "" {
+		parent = mx.pagePath(parent, a.trailingSlash)
+	}
+	return PathMatch{RouteMatch: rm, ParentPath: parent}, true
 }
 
 // Views returns the views for r, unchecked. A view's Path is an escaped URL
@@ -619,7 +627,8 @@ func (a *App) RunMiddleware(ctx context.Context, name string, r *http.Request, r
 //     matches gets 404 and the not-found route, if there is one. A path
 //     with a trailing slash its route doesn't need, such as /machines/,
 //     gets a 308 to /machines with the query kept, unless a rewrite made
-//     it or a [WithRedirect] rule matches /machines.
+//     it or a [WithRedirect] rule matches /machines. [WithTrailingSlash]
+//     changes which spelling redirects, or turns the redirect off.
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !a.guardIngress(w, r) {
 		return

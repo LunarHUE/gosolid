@@ -61,6 +61,10 @@ Each pair is the wrong way, then the right way.
 - Wrong: wrapping the App in a handler that edits `r.URL.Path`, proxying `/api` with a hand-built `ReverseProxy` and `Director`, or a catch-all route whose middleware redirects. Each copy drifts between dev and production, and a hand-written redirect is an open-redirect risk.
 - Right: `gosolid.WithRedirect(from, to, status)`, `gosolid.WithProxy(prefix, target, gosolid.ProxyConfig{...})` and `gosolid.WithRewrite(from, to)`. After path validation (GS901) they run in that order, first match wins in each list, before `/_client`, `/_data` and SSR. Rules skip `/_data` and `/_client/` unless they name them. A rewrite changes what Go renders but not the browser URL the client router matches. (GS823, GS824, GS825, GS902)
 
+**The trailing slash is one Go option.**
+- Wrong: appending `/` to hrefs by hand, or a `WithRedirect` rule per page.
+- Right: `gosolid.WithTrailingSlash(gosolid.TrailingSlashAlways)`, or `TrailingSlashPreserve`. The default, `TrailingSlashRedirect`, sends `/machines/` to `/machines`. Links, `href()` and client navigation follow it with no client setting. Call `href()` where you render, not at module scope. Under `Always`, write rules for page paths with the slash. (GS826)
+
 **Search schemas are sync Standard Schema.**
 - Wrong: an async refinement, or parsing `location.search` by hand, or building a query string with `URLSearchParams` to push. (GS508)
 - Right: a sync Valibot, Zod or ArkType schema as `route.search`, read with `props.search()` or `useSearchParam`, and changed with `navigate(".", { search: (prev) => ({ ...prev, page: 2 }) })` or `<Link to="." search={...}>`.

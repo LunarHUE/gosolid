@@ -169,7 +169,7 @@ func (c *Client) Render(ctx context.Context, req gosolid.RenderRequest, data gos
 	if data == nil || out == nil {
 		return errors.New("ipc: Render needs a DataFunc and a writer")
 	}
-	payload, err := json.Marshal(renderMsg{URL: req.URL, BuildID: req.BuildID, Nonce: req.Nonce, Views: req.Views, Contexts: req.Contexts, Routes: req.Routes})
+	payload, err := json.Marshal(renderMsg{URL: req.URL, BuildID: req.BuildID, Nonce: req.Nonce, Views: req.Views, Contexts: req.Contexts, Routes: req.Routes, TrailingSlash: req.TrailingSlash})
 	if err != nil {
 		return fmt.Errorf("ipc: encode render request: %w", err)
 	}

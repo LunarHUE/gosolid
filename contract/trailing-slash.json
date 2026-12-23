@@ -1,0 +1,33 @@
+{
+  "routes": [
+    { "id": "/", "path": "/" },
+    { "id": "/machines", "path": "/machines" },
+    { "id": "/machines/[id]", "path": "/machines/{id}" },
+    { "id": "/files/[...path]", "path": "/files/{path...}" },
+    { "id": "/guides/[[...slug]]", "path": "/guides/{slug...}", "optionalSplat": true },
+    { "id": "settings", "path": "/settings" },
+    { "id": "settings-slash", "path": "/settings/" },
+    { "id": "only-slash", "path": "/only/{$}" },
+    { "id": "not-found", "path": "/_not-found" }
+  ],
+  "cases": [
+    { "path": "/", "redirect": "/", "always": "/" },
+    { "path": "/machines", "redirect": "/machines", "always": "/machines/" },
+    { "path": "/machines/", "redirect": "/machines", "always": "/machines/" },
+    { "path": "/machines/a%2Fb%20c", "redirect": "/machines/a%2Fb%20c", "always": "/machines/a%2Fb%20c/" },
+    { "path": "/machines/a%2Fb%20c/", "redirect": "/machines/a%2Fb%20c", "always": "/machines/a%2Fb%20c/" },
+    { "path": "/files", "redirect": "/files", "always": "/files/" },
+    { "path": "/files/", "redirect": "/files/", "always": "/files/" },
+    { "path": "/files/a/b", "redirect": "/files/a/b", "always": "/files/a/b/" },
+    { "path": "/files/a/b/", "redirect": "/files/a/b", "always": "/files/a/b/" },
+    { "path": "/guides", "redirect": "/guides", "always": "/guides/" },
+    { "path": "/guides/", "redirect": "/guides", "always": "/guides/" },
+    { "path": "/settings", "redirect": "/settings", "always": "/settings" },
+    { "path": "/settings/", "redirect": "/settings/", "always": "/settings/" },
+    { "path": "/only", "redirect": "/only", "always": "/only/" },
+    { "path": "/only/", "redirect": "/only/", "always": "/only/" },
+    { "path": "/nowhere", "redirect": "/nowhere", "always": "/nowhere" },
+    { "path": "/nowhere/", "redirect": "/nowhere/", "always": "/nowhere/" },
+    { "path": "/_not-found", "redirect": "/_not-found", "always": "/_not-found" }
+  ]
+}

@@ -257,6 +257,8 @@ import { href } from "@lunarhue/gosolid";
 href("/machines/[id]", { params: { id: "m1" }, search: { tab: "logs" } }); // "/machines/m1?tab=logs"
 ```
 
+These hrefs follow the app's trailing-slash policy, which Go sets with `gosolid.WithTrailingSlash`: under `always`, `href("/machines")` is `/machines/`. There is nothing to configure here. Call `href()` where you render, since a call at module scope can run before the policy is known. An app that writes `__render` by hand passes `req.trailingSlash` to `<RouterProvider trailingSlash>` on the server.
+
 `defineClientCapability` hooks a client cache into a capability. `hydrate` gets each value the server sent, and `subscribe` takes the key over on the client:
 
 ```ts

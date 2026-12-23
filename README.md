@@ -220,6 +220,32 @@ the browser URL, so a rewritten page hydrates as the browser path's route. See
 `go doc github.com/lunarhue/gosolid/go/gosolid.WithProxy` and its siblings for
 the details.
 
+## Trailing slashes
+
+`gosolid.WithTrailingSlash` picks how page paths end. Set it once in Go. The
+server render uses it, and the page carries it to the browser for `href()`,
+`<Link>` and client navigation:
+
+```go
+gosolid.New(gosolid.WithDist(dist), gosolid.WithTrailingSlash(gosolid.TrailingSlashAlways))
+```
+
+| Policy | `GET /machines` | `GET /machines/` | `href("/machines")` |
+| --- | --- | --- | --- |
+| `TrailingSlashRedirect` (default) | page | 308 to `/machines` | `/machines` |
+| `TrailingSlashAlways` | 308 to `/machines/` | page | `/machines/` |
+| `TrailingSlashPreserve` | page | page | `/machines` |
+
+Both spellings match the same route with the same params under every policy, and
+a redirect keeps the query. `/` never changes, and a path no route matches gets
+its 404. Proxied and rewritten requests, static files and `/_data` are never
+redirected. Redirect, rewrite and proxy rules see the path as the browser sent
+it, so with `TrailingSlashAlways` write a rule for a page's path with the slash.
+
+Under `TrailingSlashPreserve` each spelling loads and caches its own data, since
+middleware sees the path the browser asked for. Set a canonical `<link>` if
+search engines should index one of them.
+
 ## Installing the gosolid CLI
 
 The Vite plugin runs `gosolid gen` through `go run`, so an app needs nothing

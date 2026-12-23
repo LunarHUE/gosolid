@@ -485,6 +485,11 @@ Cause: `WithProxy` got a prefix that isn't a clean path starting with `/`, a tar
 Fix: Pass a prefix such as `/api` and a target such as `http://127.0.0.1:8081`. Put upstream credentials in `ProxyConfig.ModifyRequest`, not the URL.
 Source: go/gosolid/proxy.go
 
+## GS826 WithTrailingSlash policy
+Cause: `WithTrailingSlash` got a policy other than `redirect`, `always` or `preserve`, such as an empty flag or environment variable.
+Fix: Pass `gosolid.TrailingSlashRedirect`, `gosolid.TrailingSlashAlways` or `gosolid.TrailingSlashPreserve`, or leave the option out for `redirect`.
+Source: go/gosolid/trailingslash.go
+
 ## GS901 bad path
 Cause: A request path is unsafe: empty, scheme-relative, with `..`, a control character or a backslash. `errors.Is(err, gosolid.ErrBadPath)`. With `WithRedirect`, `WithProxy` or `WithRewrite` set, every request path is checked before the rules run, and so is the path a rewrite builds.
 Fix: Nothing on the server. Clients get a 400. Check links that build paths by hand.

@@ -64,6 +64,10 @@ type RenderRequest struct {
 	// never matches paths or binds inputs itself. It is nil when the app
 	// has no routes.json.
 	Routes []RenderRoute
+	// TrailingSlash is the App's policy, which the runtime passes to the
+	// bundle so the links it renders and the client follow it. "" means
+	// [TrailingSlashRedirect].
+	TrailingSlash TrailingSlash
 }
 
 // RenderRoute is the route Go matched for one view.

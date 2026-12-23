@@ -1,8 +1,8 @@
 import { Dynamic, type JSX } from "@solidjs/web";
 import { describe, expect, it } from "vitest";
-import { createMemoryHistory, RouterView, Head as RouterHead, Scripts as RouterScripts, type ClientRoute, type RouteModule } from "./router.js";
+import { createMemoryHistory, Link, RouterView, Head as RouterHead, Scripts as RouterScripts, type ClientRoute, type RouteModule } from "./router.js";
 import { createServerEntry, Head, type ClientAssets, type DocumentProps, type RenderRequest, type ServerHost } from "./server.js";
-import { cap, param, query, type JsonValue } from "./index.js";
+import { buildHref, cap, param, query, type JsonValue } from "./index.js";
 import type { Machine } from "./fixtures/app.js";
 
 const machine: RouteModule = {
@@ -94,7 +94,24 @@ const htmlShell: RouteModule = {
 
 const request = (path: string, matched?: RenderRequest["routes"]): RenderRequest => ({ url: path, buildId: "b1", views: [{ name: "page", path }], routes: matched });
 
+const Links = (): JSX.Element => <Link to="/machines/[id]" params={{ id: "m1" }} data-href={buildHref("/machines/[id]", { params: { id: "m1" } })} />;
+
 describe("createServerEntry", () => {
+  it.each([
+    ["always", "/machines/m1/", true],
+    ["preserve", "/machines/m1", true],
+    ["redirect", "/machines/m1", false],
+    [undefined, "/machines/m1", false],
+  ] as const)("renders links under the %s trailing-slash policy and sends it to the client", async (trailingSlash, href, sent) => {
+    const h = host();
+    const table: readonly ClientRoute[] = [...routes, { id: "/", path: "/", page: { default: Links } }];
+    createServerEntry({ routes: table, assets, host: h.host })({ ...request("/"), trailingSlash });
+    const html = await h.html;
+    expect(html).toContain(` href="${href}"`);
+    expect(html).toContain(`data-href="${href}"`);
+    expect(html.includes("gosolid:trailing-slash")).toBe(sent);
+  });
+
   it("installs __render and streams a standards-mode page with preload links", async () => {
     const h = host();
     const render = createServerEntry({ routes, assets, host: h.host });
