@@ -143,6 +143,47 @@ A view without `history` follows the provider's. The generated entries give the 
 
 A view with no route for the path renders the `not-found` route, the one `not-found.tsx` makes, unless it has a `notFound` component of its own. Each layout and the page sit in the error boundary of their nearest `error.tsx`. An `error.tsx` catches what renders below its own folder's layout, so when a page or nested layout throws, the error view renders in its place and the layouts above it stay. The error view gets `error`, `params` and `reset`. `reset()` loads the route's failed data keys again and renders the boundary's content again.
 
+### When a loader fails
+
+A key in `route.data` is required unless you say otherwise. When a required loader fails, the page isn't rendered without its data:
+
+| The Go loader returns | Cold load | What shows |
+| --- | --- | --- |
+| `gosolid.ErrNotFound` or `gosolid.Status(404)` | 404 | `not-found.tsx`, inside the layouts above the failed key |
+| `gosolid.Status(code)` | that code | the nearest `error.tsx` |
+| `gosolid.Redirect(path)` | 302 | the page at `path` |
+| any other error, a timeout or a panic | 500 | the nearest `error.tsx` |
+
+An SPA navigation shows the same views, and a request that never reached Go counts as a failure too. `props.error` is a `DataLoadError` whose `code` is safe to show, such as `loader_failed`. The Go error's text stays in the server log.
+
+A layout's loader fails the layout. The view that takes its place sits where the layout was, so an `error.tsx` beside `layout.tsx` doesn't show it and the one a folder up does. When several keys fail, the outermost layout's failure wins. Within one level `not_found` wins. Without an `error.tsx` or `not-found.tsx` to show, the view renders a one-line message, and so does a failed root layout loader. If the error view throws as well, the next `error.tsx` up gets that error. With none left, Go answers in plain text with the status.
+
+`not-found.tsx` can have `data` of its own, which loads only when the page shows. A failure there stays on the read.
+
+Wrap a key in `optional()` when the page is still worth showing without it. Its failure stays on the read and never changes the status:
+
+```tsx
+export const route = defineRoute({
+  data: {
+    machine: cap("machine.get", { id: param("id") }),
+    metrics: optional(cap("machine.metrics", { id: param("id") })),
+  },
+});
+
+// In the page:
+<Show when={props.data.metrics.error()}>
+  <button onClick={() => props.data.metrics.retry()}>Try again</button>
+</Show>
+```
+
+`optional()` returns the reference it got plus `optional: true`, so `data()` has the same type either way.
+
+Only the page view decides the status. In a secondary view, such as a drawer, a failed loader shows that view's own not-found page or `error.tsx`, and the page around it stays. A redirect from any view's loader still answers 302.
+
+A read inside `<Loading>` can fail after Go has sent the status and the shell. The response then finishes with the fallback in place, and the client shows the not-found page or `error.tsx` right after it hydrates, without asking `/_data` again. If the status matters, read the key outside `<Loading>`.
+
+### When middleware stops a navigation
+
 When middleware turns a navigation away with a status, such as 403, the view moves to the new URL and renders its `status` component in place of the page, inside the layouts the two routes share, and the title becomes the status code, such as `403`. `useViewStatus()` reads the status, and the next navigation clears it. The provider's `onStatus` still hears it.
 
 ```tsx
@@ -308,7 +349,7 @@ export const route = defineRoute({
 });
 ```
 
-`props.data.machine.value()` has `MachineDocument`'s result type, in the page and in `head`, and a layout's keys work the same way. `BoundInput<Vars>` checks variable names and types, and lets `param()` and `query()` fill the string ones. `routes.json` holds only the capability and its input, never the adapter.
+`props.data.machine.value()` has `MachineDocument`'s result type, in the page and in `head`, and a layout's keys work the same way. `BoundInput<Vars>` checks variable names and types, and lets `param()` and `query()` fill the string ones. `routes.json` records the capability, input and optional flag. The adapter stays in the route module.
 
 The router runs the adapter on the server and in the browser, and hands it the value Go sent as `read`:
 
@@ -317,7 +358,7 @@ The router runs the adapter on the server and in the browser, and hands it the v
 - **Several views.** Each view runs its own adapter. Share one stream between them in your client, by counting its subscribers.
 - **Preloads** never run adapters.
 - **Suspension.** On the server `read.data()` suspends until the value lands. Call it inside the accessors you return, not in the adapter's body, and don't check `read.status()` first: it is `pending` until then, so a guard on it renders the empty state.
-- **Errors.** `read.error()` has the loader's error in the browser. What the adapter throws reaches only the components that read the key. An `error.tsx` reset loads a failed key again, whatever interface you return.
+- **Errors.** Wrap an adapted call in `optional()` to handle a loader failure through `read.error()` on the server and in the browser. Required failures render the route’s recovery UI. What the adapter throws reaches only the components that read the key. An `error.tsx` reset loads a failed key again, whatever interface you return.
 
 During a reload `read.data()` can be `undefined`; keep the old value in a memo if you want it on screen. Freshness, retries of a live stream and deduplication belong to your client. Take reads from `props.data` when you use them, since a param change makes new ones. A key with an adapter ignores its capability's `subscribe` hook; `hydrate` still runs.
 
@@ -503,7 +544,7 @@ globalThis.__render = async (req) => {
 hydrate(() => <App cache={createSharedDataCache()} />, document);
 ```
 
-To stream, hand the cache the loaders' promises with `cache.stream(path, { key: promise })` and render with `renderToStream`. On the server, a page's `data()` read is then a Solid async read: one outside `<Loading>` holds the shell until its key lands, and one inside a `<Loading>` boundary flushes the fallback with the shell and streams its fragment when the key arrives. The view sends the path's data as a promise that settles with the last key. If a key fails, that read renders as never loaded and the client loads the path from `/_data`.
+To stream, hand the cache the loaders' promises with `cache.stream(path, { key: promise })` and render with `renderToStream`. On the server, a page's `data()` read is then a Solid async read: one outside `<Loading>` holds the shell until its key lands, and one inside a `<Loading>` boundary flushes the fallback with the shell and streams its fragment when the key arrives. The view sends the path's data as a promise that settles with the last key. If a key fails, that read renders as still loading, and the client shows the failure once it has hydrated, without asking `/_data`. To render a failure you already know of, pass its code to `cache.seed(path, values, { key: "not_found" })`.
 
 ```tsx
 const cache = createSharedDataCache();

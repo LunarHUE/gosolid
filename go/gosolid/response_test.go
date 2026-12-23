@@ -131,14 +131,14 @@ func TestLoaderRedirect(t *testing.T) {
 	}
 }
 
-func TestLoaderBadControlIgnored(t *testing.T) {
+func TestLoaderBadControlIsAnError(t *testing.T) {
 	rt := &parallelRuntime{calls: []string{"bad"}}
 	app := responseApp(t, rt.calls, rt, nil)
 	handle(app, "bad", func(context.Context) error {
 		return &gosolid.RedirectError{Location: "//evil.example"}
 	})
 	rec := serve(t, app, http.MethodGet, "/page")
-	if rec.Code != http.StatusOK || rec.Header().Get("Location") != "" {
+	if rec.Code != http.StatusInternalServerError || rec.Header().Get("Location") != "" {
 		t.Errorf("hand-built unsafe redirect = %d Location %q", rec.Code, rec.Header().Get("Location"))
 	}
 }

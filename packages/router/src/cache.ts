@@ -21,8 +21,8 @@
 // so hovering a link the middleware turns away never moves the page. The
 // entry is dropped instead, and the navigation that follows asks again.
 import { isServer } from "@solidjs/web";
-import { createDataClient, hardNavigate, type DataClient, type DataClientOptions, type DataLoadResult } from "./data-client.js";
-import type { DataRead, JsonValue, MiddlewareContextValue } from "./index.js";
+import { createDataClient, DataLoadError, errorCode, hardNavigate, type DataClient, type DataClientOptions, type DataLoadResult } from "./data-client.js";
+import type { DataErrorCode, DataRead, JsonValue, MiddlewareContextValue } from "./index.js";
 import { layoutKey, type LayoutData } from "./internal.js";
 
 /** One pathname's data. */
@@ -45,6 +45,8 @@ export interface DataCacheEntry {
    * after its value is in `values`, or rejects if the loader failed.
    */
   readonly streaming: ReadonlyMap<string, Promise<JsonValue>>;
+  /** The keys a server render knows failed, by key: those `seed` gave, and those `stream` saw reject. */
+  readonly errors: ReadonlyMap<string, DataLoadError>;
   /** Calls `fn` for each value delivered from now on. Returns a function that stops it. */
   listen(fn: (key: string, value: JsonValue) => void): () => void;
   /**
@@ -87,12 +89,13 @@ export interface SharedDataCache {
    * and drops it.
    */
   prefetch(path: string, options?: Pick<AcquireOptions, "layouts">): DataCacheEntry;
-  /** Fills `path` with values the server already rendered. No request is made. */
-  seed(path: string, values: { readonly [key: string]: JsonValue }): void;
+  /** Fills `path` with values the server already rendered, and the codes of the keys that failed there. No request is made. */
+  seed(path: string, values: { readonly [key: string]: JsonValue }, errors?: { readonly [key: string]: DataErrorCode }): void;
   /**
    * Fills `path` with values still on their way, as a server render does
    * with the loaders it started: each key is seeded when its promise
-   * resolves. A rejected key stays pending. No request is made.
+   * resolves. A rejected key goes in the entry's `errors`, and its read
+   * stays pending. No request is made.
    */
   stream(path: string, values: { readonly [key: string]: PromiseLike<JsonValue> }): void;
   /** Whether `path` has a fresh entry. */
@@ -110,6 +113,7 @@ interface Entry extends DataCacheEntry {
   result: Promise<DataLoadResult> | undefined;
   readonly values: Map<string, JsonValue>;
   readonly streaming: Map<string, Promise<JsonValue>>;
+  readonly errors: Map<string, DataLoadError>;
   readonly listeners: Set<(key: string, value: JsonValue) => void>;
   readonly watchers: Set<(outcome: DataLoadResult) => void>;
   refs: number;
@@ -188,6 +192,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       result: undefined,
       values: new Map(),
       streaming: new Map(),
+      errors: new Map(),
       listeners: new Set(),
       watchers: new Set(),
       refs: 0,
@@ -275,13 +280,20 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       else drop(entry);
     },
     prefetch: (path, prefetchOptions) => get(path, true, prefetchOptions?.layouts),
-    seed(path, values) {
+    seed(path, values, errors = {}) {
       const entry = entries.get(path) ?? create(path);
       entry.reusable = true;
       entry.expiresAt = now() + ttl;
       for (const [key, value] of Object.entries(values)) {
         entry.client.seed(key, value);
         deliver(entry, key, value);
+      }
+      for (const [key, code] of Object.entries(errors)) {
+        const error = new DataLoadError(code);
+        entry.streaming.delete(key);
+        entry.errors.set(key, error);
+        // A server render reads `errors`; writing a signal there is an error in the making.
+        if (!isServer) entry.client.fail(key, error);
       }
     },
     stream(path, values) {
@@ -298,7 +310,9 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
           return data;
         });
         // A failed key is the page's to show, not an unhandled rejection.
-        settled.catch(() => undefined);
+        settled.catch((error: unknown) => {
+          entry.errors.set(key, new DataLoadError(errorCode(error)));
+        });
         entry.streaming.set(key, settled);
       }
     },

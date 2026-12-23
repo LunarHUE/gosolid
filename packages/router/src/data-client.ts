@@ -39,6 +39,14 @@ export class DataLoadError extends Error {
   }
 }
 
+const serverCodes: readonly unknown[] = ["not_found", "loader_failed", "timeout", "forbidden", "bad_path"] satisfies DataErrorCode[];
+const isServerCode = (code: unknown): code is DataErrorCode => serverCodes.includes(code);
+
+/** The safe code of a loader failure Go reported to a server render: its error's `code`, else `loader_failed`. */
+export function errorCode(error: unknown): DataErrorCode {
+  return typeof error === "object" && error !== null && "code" in error && isServerCode(error.code) ? error.code : "loader_failed";
+}
+
 /** The init a DataClient passes to `fetch`. */
 export interface DataFetchInit {
   readonly signal?: AbortSignalLike | null | undefined;
@@ -105,6 +113,8 @@ export interface DataClient {
   context(): MiddlewareContextValue | undefined;
   /** Settles `key` with a value already in hand, such as one the server rendered, without a request. */
   seed(key: string, value: JsonValue): void;
+  /** Settles `key` with a failure already known, such as one from a server render, without a request. */
+  fail(key: string, error: DataLoadError): void;
   /** Cancels the running load, if any. */
   abort(): void;
 }
@@ -151,9 +161,12 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
   let navId = 0;
   let controller: AbortController | undefined;
   let currentPath: string | undefined;
+  // What a key nothing has settled reads as: pending, or the failure of the
+  // load that ended without it. A read made after that must not wait forever.
+  let unsettled: SlotState = pending;
   const [context, setContext] = createSignal<MiddlewareContextValue | undefined>(undefined);
 
-  function slot(key: string, initial: SlotState = pending): Slot {
+  function slot(key: string, initial: SlotState = unsettled): Slot {
     let found = slots.get(key);
     if (found === undefined) {
       const [get, set] = createSignal<SlotState>(initial);
@@ -161,6 +174,12 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
       slots.set(key, found);
     }
     return found;
+  }
+
+  // A new slot starts with the state, so server rendering never writes a signal.
+  function settle(key: string, state: SlotState): void {
+    const target = slot(key, state);
+    if (target.state !== state) write(target, state);
   }
 
   function write(target: Slot, state: SlotState): void {
@@ -171,8 +190,9 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
   // Keys this load never settled. After a complete stream the route didn't
   // declare them; after a failure they won't arrive.
   function failPending(error: DataLoadError): void {
+    unsettled = { status: "error", error };
     for (const target of slots.values()) {
-      if (target.state.status === "pending") write(target, { status: "error", error });
+      if (target.state.status === "pending") write(target, unsettled);
     }
   }
 
@@ -191,6 +211,7 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
     currentPath = path;
     const current = (): boolean => id === navId;
     const superseded: DataLoadResult = { kind: "superseded" };
+    unsettled = pending;
     const kept = skip.map((level) => `$layout[${level}].`);
     for (const [key, target] of slots) if (!kept.some((prefix) => key.startsWith(prefix))) write(target, pending);
     let loadContext: MiddlewareContextValue | undefined;
@@ -285,12 +306,8 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
         },
       };
     },
-    seed(key, value) {
-      const state: SlotState = { status: "success", data: value };
-      // A new slot starts with the value, so server rendering never writes a signal.
-      const target = slot(key, state);
-      if (target.state !== state) write(target, state);
-    },
+    seed: (key, value) => settle(key, { status: "success", data: value }),
+    fail: (key, error) => settle(key, { status: "error", error }),
     abort() {
       navId += 1;
       controller?.abort();

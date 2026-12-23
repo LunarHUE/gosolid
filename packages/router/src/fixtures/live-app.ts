@@ -6,7 +6,7 @@
 // run the same code and allocate the same hydration ids.
 import { Dynamic, type JSX } from "@solidjs/web";
 import { createComponent, createEffect, createMemo, createSignal, Loading, merge, type Component } from "solid-js";
-import { cap, defineRoute, param, query, type BoundInput, type CapabilityRef, type DataRead, type InferData } from "../index.js";
+import { cap, defineRoute, optional, param, query, type BoundInput, type CapabilityRef, type DataRead, type InferData } from "../index.js";
 import type { ClientRoute } from "../router.js";
 
 // ---------------------------------------------------------------------------
@@ -121,7 +121,7 @@ function FleetLayout(props: { readonly data: InferData<{ route: typeof fleetRout
 }
 
 const machineRoute = defineRoute({
-  data: { machine: run(MachineDocument, { id: param("id") }) },
+  data: { machine: optional(run(MachineDocument, { id: param("id") })) },
   head: ({ data }) => ({ title: data.machine.value()?.machine.name ?? "Machine" }),
 });
 
@@ -133,7 +133,7 @@ function MachinePage(props: { readonly data: InferData<{ route: typeof machineRo
 }
 
 // Reads the same document inside <Loading>, so the shell doesn't wait for it.
-const lazyRoute = defineRoute({ data: { machine: run(MachineDocument, { id: param("id") }) } });
+const lazyRoute = defineRoute({ data: { machine: optional(run(MachineDocument, { id: param("id") })) } });
 
 function LazyPage(props: { readonly data: InferData<{ route: typeof lazyRoute }> }): JSX.Element {
   return [

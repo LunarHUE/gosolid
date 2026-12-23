@@ -5,10 +5,10 @@ import { FleetDocument, MachineDocument, run, type LiveRead } from "./fixtures/l
 import {
   cap,
   defineRoute,
+  optional,
   param,
   query,
   type BoundInput,
-  type CapabilityName,
   type CapabilityRef,
   type DataError,
   type DataErrorCode,
@@ -50,6 +50,20 @@ describe("cap", () => {
     cap("machine.get", { id: query("id") });
     // @ts-expect-error limit is a number, so a query param can't fill it
     cap("machine.search", { q: "x", limit: query("limit") });
+  });
+});
+
+describe("optional", () => {
+  it("keeps the reference's own type, and the read it gives", () => {
+    const ref = optional(cap("machine.get", { id: param("id") }));
+    expectTypeOf(ref).toEqualTypeOf<CapabilityRef<"machine.get"> & { readonly optional: true }>();
+    const page = { route: defineRoute({ data: { summary: ref } }) };
+    expectTypeOf<InferData<typeof page>["summary"]>().toEqualTypeOf<DataRead<Machine>>();
+    // A typed adapter's own fields survive it.
+    interface Typed extends CapabilityRef<"machine.get"> {
+      readonly result: { readonly cpu: number };
+    }
+    expectTypeOf<ReturnType<typeof optional<Typed>>["result"]>().toEqualTypeOf<{ readonly cpu: number }>();
   });
 });
 
@@ -154,7 +168,6 @@ describe("InferData and InferSearch", () => {
   });
 });
 
-const flag = <Ref extends CapabilityRef<CapabilityName, unknown>>(ref: Ref): Ref & { readonly optional: true } => ({ ...ref, optional: true });
 
 describe("read adapters", () => {
   type MachineRead = LiveRead<{ readonly machine: { readonly name: string } }>;
@@ -212,8 +225,8 @@ describe("read adapters", () => {
     expectTypeOf(ref).toEqualTypeOf<CapabilityRef<"machine.get", { hostname: () => string | undefined }>>();
   });
 
-  it("keeps the read through a wrapper that adds a flag to the descriptor", () => {
-    const route = defineRoute({ data: { machine: flag(run(MachineDocument, { id: "m1" })), plain: flag(cap("machine.get", { id: "m1" })) } });
+  it("keeps the read through optional()", () => {
+    const route = defineRoute({ data: { machine: optional(run(MachineDocument, { id: "m1" })), plain: optional(cap("machine.get", { id: "m1" })) } });
     expectTypeOf<InferData<{ route: typeof route }>["machine"]>().toEqualTypeOf<MachineRead>();
     expectTypeOf<InferData<{ route: typeof route }>["plain"]>().toEqualTypeOf<DataRead<Machine>>();
   });

@@ -46,7 +46,7 @@ GoSolid follows a milestone roadmap leading to an **API freeze at `0.7.0`** and 
 
 ### `0.3.0` — Routing & Production Completeness
 - [x] Trailing-slash policy (`redirect` / `always` / `preserve`) set once in Go with `WithTrailingSlash` and followed by the client router — `#190`
-- [ ] Cold-SSR `not-found.tsx` / `error.tsx` rendering when Go loaders return `ErrNotFound` or errors (in addition to HTTP status codes)
+- [x] Cold-SSR `not-found.tsx` / `error.tsx` rendering when Go loaders return `ErrNotFound` or errors (in addition to HTTP status codes) — `#191`
 - [x] CSP nonce support (`<Scripts>`, Solid `<HydrationScript>` and streamed scripts) — `#192`
 
 ### `0.4.0`–`0.5.0` — Real-World Dogfooding

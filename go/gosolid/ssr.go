@@ -2,6 +2,7 @@ package gosolid
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -47,10 +48,12 @@ type rewrittenKey struct{}
 // from routes.json and runs it under that view's middleware context.
 //
 // Middlewares and loaders add response headers with [ResponseHeader]. A
-// loader that returns a status or redirect stop before the runtime writes
-// its first byte sets the page's status: Status(404) answers 404 with the
-// rendered page, and a redirect answers 302 with no body. A stop that
-// comes after the first byte can't change the response.
+// loader that fails before the runtime writes its first byte can set the
+// page's status. A redirect answers 302 with no body. When a required key of
+// the first view fails, Status(404) answers 404, any other status stop its
+// own code, and every other error 500, each with the page the runtime
+// rendered for the failure. An optional key, or one of another view, leaves
+// the status alone. A failure after the first byte can't change the response.
 func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	t := traceFrom(r.Context())
 	t.claim(KindSSR, "")
@@ -137,8 +140,6 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 			routes[i] = RenderRoute{ID: m.Route.ID, Params: params}
 		}
 	}
-	data := a.viewData(matches, ctxs)
-
 	rt, release, err := a.renderRuntime(ctx, t, matches)
 	defer release()
 	if err != nil {
@@ -159,8 +160,9 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	renderStart := time.Now()
 	rw := &renderWriter{w: w, status: status, start: renderStart, trace: t, headers: headers}
+	data := a.viewData(matches, ctxs, rw.control.observe)
 	req := RenderRequest{URL: r.URL.RequestURI(), BuildID: a.buildID, Nonce: CSPNonce(ctx), Views: views, Contexts: contexts, Routes: routes, TrailingSlash: a.trailingSlash}
-	err = rt.Render(ctx, req, rw.control.watch(data), rw)
+	err = rt.Render(ctx, req, data, rw)
 	renderDur := time.Since(renderStart)
 	t.update(func(ev *RequestEvent) { ev.Render = renderDur })
 	if err == nil {
@@ -190,7 +192,8 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 		// Headers and part of the body are out; the status can't change.
 		return
 	}
-	if code, location := rw.control.get(); code != 0 {
+	// Dev mode shows why the render failed rather than a loader's plain 500.
+	if code, location := rw.control.get(); code != 0 && (a.dev == nil || code != http.StatusInternalServerError) {
 		// A loader stopped the render before anything went out: answer
 		// with its status or redirect, not a 500.
 		if location != "" {
@@ -221,8 +224,10 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 // with the input Go bound from the route's params and query, under
 // ctxs[i], the view's middleware context. The runtime's ctx still decides
 // when a load is canceled. A key the route doesn't declare, or a view out
-// of range, fails without running anything.
-func (a *App) viewData(matches []ViewMatch, ctxs []context.Context) DataFunc {
+// of range, fails without running anything. The keys of [Matcher.notFoundData]
+// load too. The value is encoded here, so observe hears of every way a
+// declared key can fail, unless the render was canceled.
+func (a *App) viewData(matches []ViewMatch, ctxs []context.Context, observe func(view int, d ResolvedData, err error)) DataFunc {
 	return func(ctx context.Context, view int, key string) (any, error) {
 		if view < 0 || view >= len(matches) {
 			a.logger.WarnContext(ctx, "gosolid: runtime asked for data of a view that doesn't exist", "view", view, "key", key)
@@ -230,12 +235,15 @@ func (a *App) viewData(matches []ViewMatch, ctxs []context.Context) DataFunc {
 		}
 		d, ok := findData(matches[view].Match.Data, key)
 		if !ok {
+			d, ok = findData(matches[view].notFound, key)
+		}
+		if !ok {
 			a.logger.WarnContext(ctx, "gosolid: runtime asked for data the route doesn't declare", "route", matches[view].Match.Route.ID, "key", key)
 			return nil, fmt.Errorf("%w: route %q has no data %q", ErrUndeclaredCapability, matches[view].Match.Route.ID, key)
 		}
 		ctx = withValuesFrom(ctx, ctxs[view])
 		start := time.Now()
-		v, err := a.Call(ctx, d.Capability, d.Input)
+		v, err := a.loadJSON(ctx, d)
 		if t := traceFrom(ctx); t != nil {
 			l := LoaderTiming{Capability: d.Capability, Duration: time.Since(start), OK: err == nil}
 			if err != nil {
@@ -243,8 +251,32 @@ func (a *App) viewData(matches []ViewMatch, ctxs []context.Context) DataFunc {
 			}
 			t.loader(l)
 		}
-		return v, err
+		if err != nil {
+			if !errors.Is(ctx.Err(), context.Canceled) {
+				observe(view, d, err)
+			}
+			return nil, err
+		}
+		return v, nil
 	}
+}
+
+// loadJSON calls d's capability and encodes what it returns. A panic
+// becomes an error.
+func (a *App) loadJSON(ctx context.Context, d ResolvedData) (b json.RawMessage, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			b, err = nil, fmt.Errorf("panic: %v", p)
+		}
+	}()
+	v, err := a.Call(ctx, d.Capability, d.Input)
+	if err != nil {
+		return nil, err
+	}
+	if b, err = json.Marshal(v); err != nil {
+		return nil, fmt.Errorf("encode result: %w", err)
+	}
+	return b, nil
 }
 
 // findData returns the descriptor in data under key.
@@ -328,16 +360,6 @@ func (rw *renderWriter) Flush() {
 	rw.commit()
 	if f, ok := rw.w.(http.Flusher); ok {
 		f.Flush()
-	}
-}
-
-// watch wraps data so the status and redirect stops it returns are
-// recorded.
-func (c *renderControl) watch(data DataFunc) DataFunc {
-	return func(ctx context.Context, view int, key string) (any, error) {
-		v, err := data(ctx, view, key)
-		c.observe(err)
-		return v, err
 	}
 }
 

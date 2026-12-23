@@ -57,7 +57,22 @@
         },
         "members": {
           "capability": "org.members",
-          "input": { "page": { "$search": "page" } }
+          "input": { "page": { "$search": "page" } },
+          "optional": true
+        }
+      }
+    },
+    {
+      "id": "not-found",
+      "path": "/_not-found",
+      "params": [],
+      "module": "src/routes/not-found.tsx",
+      "layouts": ["src/routes/layout.tsx"],
+      "meta": {},
+      "data": {
+        "popular": {
+          "capability": "docs.popular",
+          "input": {}
         }
       }
     }

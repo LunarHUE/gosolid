@@ -86,7 +86,31 @@ test.describe("production binary", () => {
     await expect(page.locator("header .local-time")).toHaveAttribute("datetime", "2026-11-28T09:14:00Z");
   });
 
-  test("shows the error view for an unknown project", async ({ page }) => {
+  test("answers 404 with the not-found page for an unknown project", async ({ page }) => {
+    const data: string[] = [];
+    const errors: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().includes("/_data")) data.push(request.url());
+    });
+    page.on("pageerror", (error) => errors.push(error.message));
+    const response = await page.goto(url("/items/nope"));
+    expect(response?.status()).toBe(404);
+    expect(await response?.text()).toContain("Page not found");
+    await hydrated(page);
+    await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+    await expect(page).toHaveTitle("Not found");
+    await expect(page.locator(".workspace-name")).toHaveText("Acme Platform");
+    expect(data).toEqual([]);
+    expect(errors).toEqual([]);
+
+    // The layout is live, and the router moves on from here.
+    await markWindow(page);
+    await page.getByRole("link", { name: "Projects", exact: true }).click();
+    await expect(page.locator(".item-row")).toHaveCount(8);
+    expect(await hasMark(page)).toBe(true);
+  });
+
+  test("shows the not-found page when a navigation finds no project", async ({ page }) => {
     await page.goto(url("/items/atlas"));
     await hydrated(page);
     await page.locator("main").evaluate((main) => {
@@ -94,9 +118,8 @@ test.describe("production binary", () => {
       main.append(link);
     });
     await page.locator("#bad").click();
-    const view = page.locator(".error-view");
-    await expect(view.getByRole("heading")).toHaveText("That project doesn't exist");
-    await expect(view).toHaveCSS("border-top-left-radius", "12px");
+    await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+    await expect(page.locator(".item-name")).toHaveCount(0);
     await expect(page.locator(".workspace-name")).toHaveText("Acme Platform");
   });
 

@@ -5,7 +5,8 @@ export const route = defineRoute({
   head: { title: "Not found" },
 });
 
-// Go answers 404 with this page when no route matches.
+// Go answers 404 with this page when no route matches, or a page's loader
+// finds nothing, such as a project id that doesn't exist.
 export default function NotFoundPage() {
   return (
     <section class="not-found py-24 text-center">

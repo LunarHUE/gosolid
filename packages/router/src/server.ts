@@ -11,8 +11,9 @@ import { createSharedDataCache } from "./cache.js";
 import { DocumentContext, el, Head, Scripts, type ClientAssets, type DocumentProps, type DocumentState } from "./document.js";
 import { createMemoryHistory } from "./history.js";
 import type { HeadDescriptor, JsonValue } from "./index.js";
-import { dataSearch, routeData, type Descriptors } from "./internal.js";
-import { matchRoutes, notFoundRoute, type TrailingSlash } from "./match.js";
+import { errorCode } from "./data-client.js";
+import { dataSearch, notFoundKey, routeData, type Descriptors } from "./internal.js";
+import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type TrailingSlash } from "./match.js";
 import { preloadRoute, RouterProvider, RouterView, type ClientRoute, type RouteModuleSource, type ServerRoute } from "./router.js";
 import { applyTrailingSlash } from "./trailing-slash.js";
 
@@ -56,7 +57,9 @@ export interface ServerHost {
   __hostDone(error?: unknown): void;
   /**
    * Loads the data that `views[view]`'s route declares under `key`. Go
-   * picks the capability and its input from its own routes.json.
+   * picks the capability and its input from its own routes.json. A key
+   * `$not-found.name` is the not-found page's own. A failed loader rejects
+   * with an error whose `code` is a DataErrorCode.
    */
   __goFetch(view: number, key: string): Promise<JsonValue>;
 }
@@ -154,6 +157,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
       const path = pathOf(view.path);
       return matchRoutes(routes, path)?.route ?? notFoundRoute(routes);
     });
+    const lookup = (id: string | undefined): ClientRoute | undefined => (id === undefined ? undefined : routes.find((r) => r.id === id));
     for (const target of unique(targets.filter((t) => t !== undefined).map((t) => t.id))) {
       routes = await preloadRoute(routes, target);
     }
@@ -162,19 +166,66 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
     // for a view's data by key; Go binds the inputs. The cache key is the
     // one the view computes, its path plus the query params the data reads.
     const cache = createSharedDataCache();
+    // Until the shell is out, a failed key starts the render over with the
+    // failure known, so the shell shows it and Go can still set the status.
+    // `pass` tells the current render from those given up. After the shell, the
+    // view hands the failure to the client.
+    let pass = 0;
+    let shellSent = false;
+    const load = (cacheKey: string, view: number, key: string, onFail?: () => void): Promise<JsonValue> =>
+      new Promise((resolve, reject) => {
+        host["__goFetch"](view, key).then(resolve, (error: unknown) => {
+          if (shellSent) {
+            reject(error);
+            return;
+          }
+          // The promise never settles: a render given up must not go on
+          // without the value.
+          const code = errorCode(error);
+          cache.seed(cacheKey, {}, { [key]: code });
+          if (code === "not_found") onFail?.();
+          restart();
+        });
+      });
+    // The not-found page can take the place of a view whose required data
+    // finds nothing. Its own data then loads for that view.
+    const missing = new Set<string>();
+    async function showNotFound(cacheKey: string, view: number): Promise<void> {
+      const target = notFoundRoute(routes);
+      if (target === undefined || missing.has(cacheKey)) return;
+      missing.add(cacheKey);
+      routes = await preloadRoute(routes, target.id);
+      const own = dataOf(lookup(target.id)?.page) ?? {};
+      cache.stream(cacheKey, Object.fromEntries(Object.keys(own).map((key) => [notFoundKey(key), load(cacheKey, view, notFoundKey(key))])));
+    }
+    let preparing: Promise<void> = Promise.resolve();
+    function restart(): void {
+      pass += 1;
+      const mine = pass;
+      preparing
+        .then(() => {
+          if (mine === pass) start();
+        })
+        .catch((error: unknown) => host["__hostDone"](error));
+    }
     const streamed = new Set<string>();
+    let primaryKey: string | undefined;
     for (const [index, view] of views.entries()) {
-      const id = targets[index]?.id;
-      const route = id === undefined ? undefined : routes.find((r) => r.id === id);
+      const route = lookup(targets[index]?.id);
       if (route === undefined) continue;
       const path = pathOf(view.path);
       const search = view.search ?? (path === pathOf(req.url) ? searchOf(req.url) : "");
       const data = routeData(route.data ?? dataOf(route.page), (route.layouts ?? []).map(dataOf));
       const cacheKey = path + dataSearch(data, search);
+      if (index === 0) primaryKey = cacheKey;
       if (streamed.has(cacheKey)) continue;
       streamed.add(cacheKey);
       const fetches: Record<string, Promise<JsonValue>> = {};
-      for (const key of Object.keys(data)) fetches[key] = host["__goFetch"](index, key);
+      for (const [key, descriptor] of Object.entries(data)) {
+        fetches[key] = load(cacheKey, index, key, () => {
+          if (descriptor.optional !== true) preparing = preparing.then(() => showNotFound(cacheKey, index));
+        });
+      }
       cache.stream(cacheKey, fetches);
     }
 
@@ -185,7 +236,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
       const matched = req.routes?.[index];
       if (matched !== undefined) serverRoutes.set(pathOf(view.path), matched);
     }
-    const doc: DocumentState = { nonce: req.nonce, buildId: req.buildId, assets: options.assets, route: targets[0]?.id };
+    const primary = targets[0]?.id;
     const app = (): JSX.Element =>
       createComponent(Hydration, {
         get children() {
@@ -205,34 +256,64 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
     // The document stays out of hydration, so the app's hydration ids are
     // its own and match the ones the browser allocates when it hydrates
     // #app, or the whole document with unsafeHydrateDocument.
-    const stream = renderToStream(() =>
-      createComponent(NoHydration, {
-        get children() {
-          return createComponent(DocumentContext, {
-            value: doc,
-            get children() {
-              if (unsafe) return app();
-              return createComponent(Document, {
-                nonce: req.nonce,
-                get children() {
-                  const container = el("div", {
-                    id: "app",
-                    get children() {
-                      return app();
-                    },
-                  });
-                  return [container, createComponent(Scripts, {})];
-                },
-              });
-            },
-          });
+    function start(): void {
+      const mine = pass;
+      const doc: DocumentState = {
+        nonce: req.nonce,
+        buildId: req.buildId,
+        assets: options.assets,
+        routes: [...(primary === undefined ? [] : [primary]), ...(primaryKey !== undefined && missing.has(primaryKey) ? [NOT_FOUND_ROUTE_ID] : [])],
+      };
+      let failure: { readonly error: unknown } | undefined;
+      const stream = renderToStream(() =>
+        createComponent(NoHydration, {
+          get children() {
+            return createComponent(DocumentContext, {
+              value: doc,
+              get children() {
+                if (unsafe) return app();
+                return createComponent(Document, {
+                  nonce: req.nonce,
+                  get children() {
+                    const container = el("div", {
+                      id: "app",
+                      get children() {
+                        return app();
+                      },
+                    });
+                    return [container, createComponent(Scripts, {})];
+                  },
+                });
+              },
+            });
+          },
+        }),
+        {
+          ...(req.nonce ? { nonce: req.nonce } : {}),
+          // A render that fails before the shell ends without writing anything.
+          onError: (error, { handling }) => {
+            if (mine === pass && handling === "failed") failure = { error };
+            return undefined;
+          },
         },
-      }),
-      req.nonce ? { nonce: req.nonce } : {},
-    );
-    // Without a doctype the browser renders in quirks mode.
-    host["__hostWrite"]("<!DOCTYPE html>");
-    stream.pipe({ write: (chunk) => host["__hostWrite"](chunk), end: () => host["__hostDone"]() });
+      );
+      stream.pipe({
+        write: (chunk) => {
+          if (mine !== pass) return;
+          if (!shellSent) {
+            shellSent = true;
+            // Without a doctype the browser renders in quirks mode. It goes out
+            // with the shell, since Go sends the status with the first byte.
+            host["__hostWrite"]("<!DOCTYPE html>");
+          }
+          host["__hostWrite"](chunk);
+        },
+        end: () => {
+          if (mine === pass) host["__hostDone"](failure?.error);
+        },
+      });
+    }
+    start();
   }
 
   const entry = (req: RenderRequest): void => {

@@ -33,7 +33,9 @@ const DevBuildID = "dev"
 // frame, then a context frame carries the values the middlewares returned,
 // when there are any, and the route's data descriptors run at once, under
 // Limits.DataTimeout, and each result is written and flushed as it settles,
-// followed by done. Only the capabilities the route declares ever run.
+// followed by done. When a required key finds nothing, the not-found page's
+// own data follows. A loader's same-origin redirect ends the stream with a
+// redirect frame instead. Only the capabilities the route declares ever run.
 func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 	t := traceFrom(r.Context())
 	t.claim(KindData, "")
@@ -145,7 +147,10 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 	dataStart := time.Now()
 	// parseSkip accepted it above.
 	skip, _ := parseSkip(q.Get("skip"), len(match.Route.Layouts))
-	ok = a.streamData(res.Ctx, r, s, skipLayouts(match.Data, skip))
+	missing, ok := a.streamData(res.Ctx, r, s, skipLayouts(match.Data, skip))
+	if ok && missing {
+		_, ok = a.streamData(res.Ctx, r, s, mx.notFoundData(query))
+	}
 	dataDur := time.Since(dataStart)
 	t.update(func(ev *RequestEvent) { ev.Data = dataDur })
 	if !ok {
@@ -248,12 +253,13 @@ func (a *App) chainErrorFrame(r *http.Request, target string, err error) DataStr
 
 // streamData runs every descriptor at once and sends a data frame for each
 // as it settles. When Limits.DataTimeout passes, each key still running
-// gets a timeout frame without waiting for its loader to return. It reports
-// whether the stream may go on to done: false means the client went away
-// or a write failed.
-func (a *App) streamData(parent context.Context, r *http.Request, s *dataStream, data []ResolvedData) bool {
+// gets a timeout frame without waiting for its loader to return. missing
+// reports whether a required key found nothing, and ok whether the stream may
+// go on to done: false means the client went away, a write failed or a
+// loader redirected.
+func (a *App) streamData(parent context.Context, r *http.Request, s *dataStream, data []ResolvedData) (missing, ok bool) {
 	if len(data) == 0 {
-		return true
+		return false, true
 	}
 	ctx, cancel := context.WithTimeout(parent, a.limits.DataTimeout)
 	defer cancel()
@@ -261,7 +267,7 @@ func (a *App) streamData(parent context.Context, r *http.Request, s *dataStream,
 	start := time.Now()
 	type settled struct {
 		frame DataStreamFrame
-		cap   string
+		data  ResolvedData
 		dur   time.Duration
 	}
 	results := make(chan settled, len(data))
@@ -269,7 +275,7 @@ func (a *App) streamData(parent context.Context, r *http.Request, s *dataStream,
 		go func() {
 			began := time.Now()
 			f := a.runData(ctx, r, d)
-			results <- settled{f, d.Capability, time.Since(began)}
+			results <- settled{f, d, time.Since(began)}
 		}()
 	}
 	pending := make(map[string]bool, len(data))
@@ -280,14 +286,21 @@ func (a *App) streamData(parent context.Context, r *http.Request, s *dataStream,
 		select {
 		case res := <-results:
 			f := res.frame
-			delete(pending, f.Key)
-			t.loader(loaderTiming(f, res.cap, res.dur))
+			delete(pending, res.data.Key)
+			t.loader(loaderTiming(f, res.data, res.dur))
 			if s.send(f) != nil {
-				return false
+				return false, false
+			}
+			if f.Type == FrameRedirect {
+				t.update(func(ev *RequestEvent) { ev.Redirect = f.Location })
+				return false, false
+			}
+			if f.Error != nil && f.Error.Code == ErrCodeNotFound && !res.data.Optional {
+				missing = true
 			}
 		case <-ctx.Done():
 			if r.Context().Err() != nil {
-				return false
+				return false, false
 			}
 			for _, d := range data {
 				if !pending[d.Key] {
@@ -295,41 +308,37 @@ func (a *App) streamData(parent context.Context, r *http.Request, s *dataStream,
 				}
 				a.logger.WarnContext(ctx, "gosolid: /_data loader timed out", "key", d.Key, "capability", d.Capability)
 				f := failedFrame(d.Key, ErrCodeTimeout)
-				t.loader(loaderTiming(f, d.Capability, time.Since(start)))
+				t.loader(loaderTiming(f, d, time.Since(start)))
 				if s.send(f) != nil {
-					return false
+					return false, false
 				}
 			}
-			return true
+			return missing, true
 		}
 	}
-	return true
+	return missing, true
 }
 
 // runData calls one descriptor's capability and returns its data frame. A
-// panic or error becomes a failed frame whose code is all the client
-// learns; the error itself is logged.
-func (a *App) runData(ctx context.Context, r *http.Request, d ResolvedData) (f DataStreamFrame) {
-	defer func() {
-		if p := recover(); p != nil {
-			f = a.loaderFailed(ctx, r, d, fmt.Errorf("panic: %v", p))
+// same-origin redirect becomes a redirect frame, and any other error or a
+// panic a failed frame whose code is all the client learns; the error itself
+// is logged.
+func (a *App) runData(ctx context.Context, r *http.Request, d ResolvedData) DataStreamFrame {
+	b, err := a.loadJSON(ctx, d)
+	if err != nil {
+		var re *RedirectError
+		if errors.As(err, &re) && !re.External && re.validate() == nil {
+			return DataStreamFrame{Type: FrameRedirect, Location: re.Location}
 		}
-	}()
-	v, err := a.Call(ctx, d.Capability, d.Input)
-	if err != nil {
 		return a.loaderFailed(ctx, r, d, err)
-	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return a.loaderFailed(ctx, r, d, fmt.Errorf("encode result: %w", err))
 	}
 	ok := true
 	return DataStreamFrame{Type: FrameData, Key: d.Key, OK: &ok, Data: b}
 }
 
-// loaderTiming describes the loader that produced the data frame f.
-func loaderTiming(f DataStreamFrame, capability string, d time.Duration) LoaderTiming {
-	l := LoaderTiming{Key: f.Key, Capability: capability, Duration: d, OK: f.OK != nil && *f.OK}
+// loaderTiming describes the loader of data, which produced the frame f.
+func loaderTiming(f DataStreamFrame, data ResolvedData, d time.Duration) LoaderTiming {
+	l := LoaderTiming{Key: data.Key, Capability: data.Capability, Duration: d, OK: f.OK != nil && *f.OK}
 	if f.Error != nil {
 		l.ErrCode = f.Error.Code
 	}
@@ -348,10 +357,22 @@ func (a *App) loaderFailed(ctx context.Context, r *http.Request, d ResolvedData,
 	return failedFrame(d.Key, code)
 }
 
-// dataErrorCode maps a loader error to the code a client sees: a 404 status
-// stop is not_found, 401 and 403 are forbidden, a passed deadline is
-// timeout, and anything else is loader_failed.
+// dataErrorCode is [LoaderErrorCode] for a loader that ran under ctx: once
+// ctx's deadline passed, an error that says nothing better is a timeout.
 func dataErrorCode(ctx context.Context, err error) ErrorCode {
+	code := LoaderErrorCode(err)
+	if code == ErrCodeLoaderFailed && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return ErrCodeTimeout
+	}
+	return code
+}
+
+// LoaderErrorCode maps a loader error to the code a client sees: a 404
+// status stop such as [ErrNotFound] is not_found, 401, 403 and
+// [ErrUndeclaredCapability] are forbidden, a passed deadline is timeout, and
+// anything else is loader_failed. A [Runtime] uses it for the errors its
+// [DataFunc] returns.
+func LoaderErrorCode(err error) ErrorCode {
 	var se *StatusError
 	if errors.As(err, &se) {
 		switch se.Code {
@@ -361,7 +382,10 @@ func dataErrorCode(ctx context.Context, err error) ErrorCode {
 			return ErrCodeForbidden
 		}
 	}
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	switch {
+	case errors.Is(err, ErrUndeclaredCapability):
+		return ErrCodeForbidden
+	case errors.Is(err, context.DeadlineExceeded):
 		return ErrCodeTimeout
 	}
 	return ErrCodeLoaderFailed

@@ -21,6 +21,8 @@ export interface QueryRef {
 export interface DataDescriptor {
   readonly capability: string;
   readonly input: { readonly [key: string]: JsonValue | ParamRef | QueryRef };
+  /** Set by `optional()`: a failure of the key doesn't fail the page. */
+  readonly optional?: true;
 }
 
 /** One route in routes.json. */
@@ -142,8 +144,11 @@ function readData(module: string, data: unknown, params: readonly string[], pref
     if (!validName.test(descriptor.capability)) {
       throw new Error(`gosolid[GS310]: ${where}: "${descriptor.capability}" is not a valid capability name.`);
     }
+    if (descriptor.optional !== undefined && descriptor.optional !== true) {
+      throw new Error(`gosolid[GS309]: ${where}: optional must be true or left out, as optional() sets it.`);
+    }
     const input = Object.entries(descriptor.input).map(([field, value]) => [field, toJson(value, `${where}.input.${field}`, params)] as const);
-    return [prefix + key, { capability: descriptor.capability, input: Object.fromEntries(input) }];
+    return [prefix + key, { capability: descriptor.capability, input: Object.fromEntries(input), ...(descriptor.optional === true ? { optional: true as const } : {}) }];
   });
 }
 

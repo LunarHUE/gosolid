@@ -1,0 +1,3 @@
+{"type":"match","buildId":"dev","route":"orgs","params":{}}
+{"type":"data","key":"members","ok":true,"data":{"page":1,"members":["u1"]}}
+{"type":"redirect","location":"/orgs/new"}

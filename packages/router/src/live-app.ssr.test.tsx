@@ -60,7 +60,7 @@ describe("a read adapter on the server", () => {
     expect(await page.html).toMatch(/<p[^>]*class="machine"[^>]*>ada<\/p>/);
   });
 
-  it("finishes the page when a loader fails", async () => {
+  it("finishes the page when an optional loader fails", async () => {
     const html = await render("/lazy/m1", () => Promise.reject(new Error("db down"))).html;
     expect(html).toMatch(/<p[^>]*class="machine"[^>]*>none<\/p>/);
   });
