@@ -34,7 +34,7 @@ Each pair is the wrong way, then the right way.
 
 **`.client` and `.server` are import boundaries.**
 - Wrong: a named, namespace or side-effect import or a re-export of `chart.client.tsx` in a page, any static import of a `.client.ts` utility there, or an import of `db.server.ts` from browser code. (GS101, GS102)
-- Right: `import Chart from "./chart.client"`, which the Vite plugin turns into a `clientOnly()` component: `<Chart series={s} fallback={<Skeleton />} />` and `Chart.preload()`. Also `clientOnly()` with your own loader, a `page.client.tsx` route, or `import type` for types only. In a barrel, import the default and then `export { Chart }`. `tsconfig.json` needs `allowArbitraryExtensions`; `*.d.client.ts` files are generated.
+- Right: `import Chart from "./chart.client"`, which the Vite plugin turns into a `clientOnly()` component: `<Chart series={s} fallback={<Skeleton />} />` and `Chart.preload()`. Also `clientOnly()` with your own loader, a `page.client.tsx` route, or `import type` for types only. In a `.client` module or the client entry the same import is static and renders at once. Write `./list.client.tsx`, with the extension, for the component's own types, such as a generic's. In a barrel, import the default and then `export { Chart }`. `tsconfig.json` needs `allowArbitraryExtensions`; `*.d.client.ts` files are generated.
 
 **`route.meta` and `route.data` must be JSON.**
 - Wrong: `data = { user: cap("user.get", { id: props.id }) }`, `Date` objects, functions, `undefined`. (GS301 to GS310)

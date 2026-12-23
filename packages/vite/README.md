@@ -230,7 +230,24 @@ What the plugin does with each import of a `*.client.tsx` file in such a module:
 | `import "./Chart.client"`                          | `GS101`. Load it inside `if (!isServer) { … }`.                                              |
 | `clientOnly(() => import("./Chart.client"))`       | Works as written. Use it for a loader of your own, such as one that picks a named export.    |
 
-Imports in a `*.client` module and in `clientEntry` stay plain static imports, since those modules only run in the browser. The component is already there, so it takes no `fallback` and has no `preload()`. TypeScript can't tell who imports a file, so it accepts both there anyway.
+In a `*.client` module and in `clientEntry`, which only run in the browser, the same import stays static: the component is in the importer's chunk and renders at once. It has the same type there, so `Chart.preload()` works and resolves at once, and `fallback` is accepted, never rendered and never passed on to the component. `export { default as Chart } from "./Chart.client"` works there too.
+
+Write the extension, `./Chart.client.tsx`, to get the component's own type, without `fallback` or `preload()`:
+
+- In a browser-only module it is an ordinary import that the plugin leaves alone. Use it for a component that has a `fallback` prop of its own, which a boundary would keep for itself.
+- In a module that runs on both sides it is still a `clientOnly()` component, but `fallback` and `Chart.preload()` are type errors.
+- A generic component keeps its type parameters. Through `./List.client`, `<List items={users} row={(user) => …} />` sees `unknown` items, as with `clientOnly()`. To use a generic component with a `fallback`, fix its type in a component of its own:
+
+```tsx
+// UserList.client.tsx
+import List from "./List.client.tsx";
+
+export default function UserList(props: { users: User[] }) {
+  return <List items={props.users} row={(user) => <b>{user.name}</b>} />;
+}
+```
+
+The extension needs `allowImportingTsExtensions` in `tsconfig.json`.
 
 For types, the plugin and `gosolid-vite types` write `Chart.d.client.ts` beside each `Chart.client.tsx` that has a default export. TypeScript reads that file for `./Chart.client` once `allowArbitraryExtensions` is on, and it adds `fallback` and `preload()` to the component's own props. Without the option, tsc reports TS6263. Set it, and keep the files out of git:
 
@@ -243,10 +260,9 @@ For types, the plugin and `gosolid-vite types` write `Chart.d.client.ts` beside 
 *.d.client.ts
 ```
 
-- Leave the extension off. TypeScript resolves `./Chart.client.tsx` to the component itself, without `fallback` or `preload()`.
 - The plugin writes these files under the Vite root only. For a component in another workspace package, use `clientOnly()`.
 - `typeof Chart` includes `fallback`, also through `import type`. Export the props type when you need the component's own.
-- As with any `clientOnly()` component, a generic component loses its type parameters.
+- `(await import("./Chart.client")).default` and `chart.default` from `import * as chart` are typed with `preload()` as well, but they are the component itself. Import the default to use `preload()`.
 
 `clientBoundaries: false` turns all of this off and deletes the generated files. Pass `--no-client-boundaries` to `gosolid-vite types` as well.
 
