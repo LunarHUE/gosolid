@@ -57,6 +57,9 @@ export function resolveInput(descriptor: DataDescriptor, params: { readonly [nam
 /** The `/_data` key of the layout at `level` for its own key `key`, as in routes.json. */
 export const layoutKey = (level: number, key: string): string => `$layout[${level}].${key}`;
 
+/** The `/_data` key of the not-found page's own key `key`, for when that page takes the place of another route's. */
+export const notFoundKey = (key: string): string => `$not-found.${key}`;
+
 /** Every key a route loads: the page's as they are, and each layout's as `$layout[i].key`. */
 export function routeData(page: Descriptors | undefined, layouts: readonly (Descriptors | undefined)[]): Descriptors {
   const all: Record<string, DataDescriptor> = {};

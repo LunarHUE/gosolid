@@ -68,7 +68,7 @@ describe("hydration", () => {
     const dispose = render(() => createComponent(HydrationApp, { cache: createSharedDataCache({ fetch }), path: "/machines/m1" }), container);
     await settle();
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(container.textContent).toBe("Machinenobody|m1|loading");
+    expect(container.textContent).toBe("MachineSomething went wrong.");
     dispose();
   });
 });

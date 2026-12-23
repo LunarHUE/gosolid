@@ -30,8 +30,8 @@ import {
 } from "solid-js";
 import { createSharedDataCache, type DataCacheEntry, type SharedDataCache } from "./cache.js";
 import { getClientCapability } from "./capabilities.js";
-import type { DataLoadResult } from "./data-client.js";
 import type { BeforeLeaveListener, BeforeLeaveOptions, HistoryLocation, RouterHistory } from "./history.js";
+import { DataLoadError, errorCode, type DataLoadResult } from "./data-client.js";
 import { applyHead, headTags, mergeHeads } from "./head.js";
 import {
   appendSearch,
@@ -44,8 +44,8 @@ import {
   type RouteParams,
   type UntypedHrefOptions,
 } from "./href.js";
-import type { DataDescriptor, DataRead, HeadDescriptor, JsonValue, MetaInput, StandardSchemaV1 } from "./index.js";
-import { dataSearch, layoutData, layoutKey, resolveInput, routeData, routeKey, type Descriptors, type LayoutData } from "./internal.js";
+import type { DataDescriptor, DataErrorCode, DataRead, HeadDescriptor, JsonValue, MetaInput, StandardSchemaV1 } from "./index.js";
+import { dataSearch, layoutData, layoutKey, notFoundKey, resolveInput, routeData, routeKey, type Descriptors, type LayoutData } from "./internal.js";
 import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute } from "./match.js";
 import { formatQuery, parseQuery, resolvePath } from "./query.js";
 
@@ -188,7 +188,10 @@ export interface RouteMatch {
   readonly params: { readonly [name: string]: string };
 }
 
-/** Props of the component `error.tsx` exports. */
+/**
+ * Props of the component `error.tsx` exports. It shows what a component below
+ * it threw, or the `DataLoadError` of a required data key that failed.
+ */
 export interface RouteErrorProps {
   readonly error: unknown;
   /** Renders the boundary's content again, and loads the route's failed data keys again. */
@@ -416,6 +419,17 @@ type Context = { readonly [name: string]: unknown };
 
 const identity = <T>(value: T): T => value;
 
+type ErrorCodes = { readonly [key: string]: DataErrorCode };
+
+/** What a server render hands the client of one path's data: each value by key, and how the rest failed. */
+interface Handoff {
+  readonly values: { readonly [key: string]: JsonValue };
+  /** The keys the server's HTML shows as failed. */
+  readonly errors?: ErrorCodes;
+  /** The keys that failed once the HTML was on its way. It shows them as still loading. */
+  readonly late?: ErrorCodes;
+}
+
 const isLoader = (source: RouteModuleSource): source is () => Promise<RouteModule> => typeof source === "function";
 
 const isModule = (module: RouteModule | Promise<RouteModule>): module is RouteModule => !(module instanceof Promise);
@@ -505,6 +519,13 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
     return found;
   };
 
+  // The not-found page, for a view whose data finds nothing. A failed import
+  // leaves the view its error view instead.
+  const notFound = notFoundRoute(routes);
+  const [notFoundChanged, bumpNotFound] = createSignal(0, { ownedWrite: true });
+  let notFoundLoading = false;
+  let notFoundFailed = false;
+
   const router: InternalRouter = {
     cache,
     history: untrack(() => props.history),
@@ -515,7 +536,23 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
       const route = matched.id === NOT_FOUND_ROUTE_ID ? undefined : routes.find((r) => r.id === matched.id);
       return route === undefined ? undefined : { route, params: { ...matched.params } };
     },
-    notFound: notFoundRoute(routes),
+    notFound,
+    loadNotFound: () => {
+      if (notFound === undefined || notFoundFailed) return undefined;
+      const module = load(notFound.page);
+      if (isModule(module)) return module;
+      if (!notFoundLoading) {
+        notFoundLoading = true;
+        module
+          .catch(() => (notFoundFailed = true))
+          .finally(() => {
+            notFoundLoading = false;
+            bumpNotFound((n) => n + 1);
+          });
+      }
+      notFoundChanged();
+      return module;
+    },
     head: () => props.head,
     preload: (route, ...[options]) => {
       // PreloadOptions & HrefOptions is UntypedHrefOptions with the route's own keys.
@@ -594,6 +631,8 @@ interface InternalView extends ViewHandle {
 interface InternalRouter extends Router {
   /** The route `not-found.tsx` makes, if any. */
   readonly notFound: ClientRoute | undefined;
+  /** `notFound`'s page module, or its import while that runs. Undefined without one, or when the import failed. Reactive. */
+  loadNotFound(): RouteModule | Promise<RouteModule> | undefined;
   /** The provider's `head`. */
   head(): HeadDescriptor | undefined;
   /** Preloads a path already built. */
@@ -635,7 +674,7 @@ export interface RouterViewProps {
   readonly head?: boolean;
   /** Shown while the first route's chunks load. */
   readonly fallback?: JSX.Element;
-  /** Shown when no route matches. Defaults to the `not-found` route, when the routes have one. */
+  /** Shown when no route matches, or a required data key finds nothing. Defaults to the `not-found` route, when the routes have one. */
   readonly notFound?: Component<{ readonly pathname: string }>;
   /**
    * Shown in place of the page when the middleware turns a navigation away
@@ -665,6 +704,14 @@ interface ViewState {
   readonly matches: readonly RouteMatchEntry[];
   /** `matches`' meta, merged. */
   readonly meta: MetaInput;
+}
+
+// The head of `module` for `args`, the props of its component.
+function headOf(module: RouteModule | undefined, args: object): HeadDescriptor | undefined {
+  const own = module?.route?.head;
+  // The args type is the route's own; the router builds them for any route.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return typeof own === "function" ? own(args as never) : own;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -745,17 +792,83 @@ function parseSearch(schema: StandardSchemaV1 | undefined, search: string): unkn
 // so the server's and the client's owner trees line up for hydration. On
 // the server, a key `cache.stream` is still loading makes the memo a
 // promise: Solid holds the shell for a read outside `<Loading>`, and
-// streams the fragment of one inside it when the key lands.
+// streams the fragment of one inside it when the key lands. A key that fails
+// after that renders as still loading, since the shell may have shown it so;
+// the client learns of the failure once it has hydrated.
 function readKey(entry: DataCacheEntry, key: string): DataRead<unknown> {
+  const failed = isServer ? entry.errors.get(key) : undefined;
   const read = entry.client.createDataRead(key);
   const data = createMemo((): unknown => {
-    if (!isServer || entry.values.has(key)) return read.data();
+    if (isServer && entry.values.has(key)) return entry.values.get(key);
+    if (!isServer || failed !== undefined) return read.data();
     const streaming = entry.streaming.get(key);
     return streaming === undefined ? read.data() : streaming.then(identity, () => undefined);
   });
   if (!isServer) return { ...read, data };
-  return { ...read, data, status: () => (entry.values.has(key) ? "success" : read.status()) };
+  return {
+    ...read,
+    data,
+    status: () => (entry.values.has(key) ? "success" : failed === undefined ? read.status() : "error"),
+    error: () => failed,
+  };
 }
+
+/** A required key that failed, and the level of `[...layouts, page]` it belongs to. */
+interface LoadFailure {
+  readonly key: string;
+  readonly level: number;
+  readonly error: Error;
+}
+
+const codeOf = (error: Error): string => (error instanceof DataLoadError ? error.code : "loader_failed");
+const isMissing = (failure: LoadFailure): boolean => codeOf(failure.error) === "not_found";
+
+// The failure that takes over the view: the outermost level's, then a key that
+// found nothing, then the first key by name. Go picks the response status in
+// the same order. Layouts below `skip` aren't on screen, so theirs don't
+// count, and neither do the not-found page's own keys. Reactive on the client.
+function failureOf(state: ViewState, skip: number): LoadFailure | undefined {
+  const { entry, layouts, page, route } = state;
+  if (entry === undefined || state.status !== "ready") return undefined;
+  const levels = [...layouts.map((layout) => layout.route?.data), route?.id === NOT_FOUND_ROUTE_ID ? undefined : (route?.data ?? page?.route?.data)];
+  for (const [level, data] of levels.entries()) {
+    if (level < skip) continue;
+    let first: LoadFailure | undefined;
+    for (const [name, descriptor] of Object.entries(data ?? {})) {
+      if (descriptor.optional === true) continue;
+      const key = level < layouts.length ? layoutKey(level, name) : name;
+      const error = isServer ? entry.errors.get(key) : entry.client.createDataRead(key).error();
+      if (error === undefined) continue;
+      const failure: LoadFailure = { key, level, error };
+      if (first === undefined || (isMissing(failure) === isMissing(first) ? key < first.key : isMissing(failure))) first = failure;
+    }
+    if (first !== undefined) return first;
+  }
+  return undefined;
+}
+
+/** What a view shows in place of the level a `LoadFailure` takes over. */
+interface FailureView {
+  readonly failure: LoadFailure;
+  /** The level it replaces, with everything inside. */
+  readonly level: number;
+  readonly component: unknown;
+  /** The not-found route's page, when `component` is its. */
+  readonly page?: RouteModule;
+}
+
+// Without an app component for it, a failure still says what happened.
+const DefaultFailure = (props: { readonly error: unknown }): JSX.Element =>
+  renderDynamic({
+    component: "p",
+    role: "alert",
+    get children() {
+      return props.error instanceof Error && codeOf(props.error) === "not_found" ? "Not found." : "Something went wrong.";
+    },
+  });
+
+// The title of a failure no page gives a head for.
+const failureTitle = (failure: LoadFailure): string => ({ not_found: "404", forbidden: "403" })[codeOf(failure.error)] ?? "500";
 
 // The error module of each level of `[...layouts, page]`: the nearest one
 // whose boundary wraps that level, or undefined. `page` is the page's level.
@@ -839,6 +952,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   let navId = 0;
   let current: ViewState;
   let stopHydrate: (() => void) | undefined;
+  let lateErrors: { readonly path: string; readonly errors: ErrorCodes } | undefined;
   const writer = isServer && isHydratable() ? getHydrationWriter() : undefined;
 
   // Every key of the view's route, its layouts' as `$layout[i].key`.
@@ -851,22 +965,64 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   // Server: sends the client every value of the route's data, once all of
   // them are in, so the client renders from them without asking `/_data`.
   // A streaming render sends keys still loading as a promise that settles
-  // when the last one lands; a failed key rejects it, and the client loads
-  // the path from `/_data` instead.
+  // when the last one does. A key that failed goes as its code, so the client
+  // shows the failure without running the loader again. When a failure takes
+  // over the view, the levels it replaces have nothing to wait for.
   function publish(state: ViewState): void {
     const { entry } = state;
     if (writer === undefined || entry === undefined || state.status !== "ready") return;
-    const missing = Object.keys(descriptors(state)).filter((key) => !entry.values.has(key));
+    const shown = failureView(state);
+    const inner = state.layouts.slice(0, shown?.level).map((layout) => layout.route?.data);
+    const data = routeData(shown === undefined ? (state.route?.data ?? state.page?.route?.data) : undefined, inner);
+    const keys = [...Object.keys(data), ...Object.keys(shown?.page?.route?.data ?? {}).map(notFoundKey)];
+    const missing = keys.filter((key) => !entry.values.has(key) && !entry.errors.has(key));
+    const codes = (failed: Iterable<string>): ErrorCodes =>
+      Object.fromEntries([...failed].filter((key) => entry.errors.has(key)).map((key) => [key, errorCode(entry.errors.get(key))]));
+    const errors = codes(entry.errors.keys());
+    const handoff = (): Handoff => {
+      const late = codes(missing);
+      return {
+        values: Object.fromEntries(entry.values),
+        ...(Object.keys(errors).length > 0 ? { errors } : {}),
+        ...(Object.keys(late).length > 0 ? { late } : {}),
+      };
+    };
     if (missing.length === 0) {
-      writer.write(dataKey(entry.path), Object.fromEntries(entry.values));
+      writer.write(dataKey(entry.path), handoff());
       return;
     }
     const pending = missing.map((key) => entry.streaming.get(key));
     if (!writer.async || !pending.every((promise) => promise !== undefined)) return;
-    writer.write(
-      dataKey(entry.path),
-      Promise.all(pending).then(() => Object.fromEntries(entry.values)),
-    );
+    writer.write(dataKey(entry.path), Promise.allSettled(pending).then(handoff));
+  }
+
+  // What `state` shows in place of the page when a required key failed: the
+  // not-found page in the key's own level, else the nearest error.tsx at or
+  // above it, else a line of text. Undefined while the not-found page's chunk
+  // loads. Reactive.
+  function failureView(state: ViewState): FailureView | undefined {
+    const skip = skippedOf(state);
+    const failure = failureOf(state, skip);
+    if (failure === undefined) return undefined;
+    if (isMissing(failure)) {
+      const own = untrack(() => props.notFound);
+      if (own !== undefined) return { failure, level: failure.level, component: own };
+      const page = router.loadNotFound();
+      if (page instanceof Promise) return undefined;
+      if (page !== undefined) return { failure, level: failure.level, component: page.default, page };
+    }
+    for (let at = failure.level; at >= 0; at--) {
+      const error = state.boundaries?.[at];
+      if (error !== undefined) return { failure, level: Math.max(at, skip), component: error.default };
+    }
+    return { failure, level: failure.level, component: DefaultFailure };
+  }
+
+  // How many of the route's outer layouts the view leaves out. A nested
+  // view always leaves out the root layout.
+  function skippedOf({ layouts, root }: ViewState): number {
+    const own = props.skipLayout === true ? layouts.length : props.skipLayout === false ? 0 : Math.min(props.skipLayout ?? 0, layouts.length);
+    return nested && root === true ? Math.max(own, 1) : own;
   }
 
   // A load of `entry` the middleware stopped: follows the redirect, or shows
@@ -908,8 +1064,12 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       const { path, layouts: levels } = plan(target, [...loaded.slice(0, layouts.length), ...loaded.slice(-1)], params, location.pathname, location.search);
       if (!isServer) {
         // A path the server rendered comes with its data.
-        const taken = takeHydrationValue<{ readonly [key: string]: JsonValue }>(dataKey(path));
-        if (taken?.status === "resolved") router.cache.seed(path, taken.value);
+        const taken = takeHydrationValue<Handoff>(dataKey(path));
+        if (taken?.status === "resolved") {
+          const { late } = taken.value;
+          router.cache.seed(path, taken.value.values, taken.value.errors);
+          if (late !== undefined) lateErrors = { path, errors: late };
+        }
       }
       // Data and chunks load side by side.
       entry = router.cache.acquire(path, { load: !isServer, layouts: levels });
@@ -985,6 +1145,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   publish(current);
   // Only a route in the server's HTML counts: one still loading rendered its fallback.
   if (current.status === "ready" && current.route !== undefined) writer?.write(routeKey(current.route.id), true);
+  if (writer !== undefined && router.notFound !== undefined && failureView(current)?.page !== undefined) writer.write(routeKey(router.notFound.id), true);
 
   // `quiet` is a revalidation: it doesn't show as a pending navigation.
   async function navigate(location: HistoryLocation, started?: ReturnType<typeof resolve>, quiet = false): Promise<void> {
@@ -1001,6 +1162,9 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     let stopped: DataLoadResult | undefined;
     try {
       [resolved, stopped] = await Promise.all([next.state, next.entry === undefined ? undefined : middlewareStopped(next.entry)]);
+      // The not-found page's chunk, so the page it replaces doesn't show first.
+      const failure = stopped === undefined ? untrack(() => failureOf(resolved, skippedOf(resolved))) : undefined;
+      if (failure !== undefined && isMissing(failure)) await untrack(() => router.loadNotFound());
     } catch (error) {
       if (next.entry !== undefined) router.cache.release(next.entry);
       if (id === navId) setPending(undefined);
@@ -1018,6 +1182,15 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   }
 
   if (initial?.state instanceof Promise) void navigate(history.location(), initial);
+
+  // Keys that failed after the server wrote the shell hydrate as the HTML has
+  // them, still loading, and fail right after.
+  createEffect(
+    () => lateErrors,
+    (late) => {
+      if (late !== undefined) queueMicrotask(() => router.cache.seed(late.path, {}, late.errors));
+    },
+  );
 
   // A path loaded from `/_data` carries its own context. One the server
   // rendered, or one still waiting on its middleware, uses the router's.
@@ -1047,18 +1220,17 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     if (current.entry !== undefined) router.cache.release(current.entry);
   });
 
-  // How many of the route's outer layouts the view leaves out. A nested
-  // view always leaves out the root layout.
-  const skipped = (): number => {
-    const { layouts, root } = state();
-    const own = props.skipLayout === true ? layouts.length : props.skipLayout === false ? 0 : Math.min(props.skipLayout ?? 0, layouts.length);
-    return nested && root === true ? Math.max(own, 1) : own;
-  };
+  const skipped = (): number => skippedOf(state());
+
+  // What takes the place of the page, or of a layout, when a required key fails.
+  const failed = createMemo(() => failureView(state()));
 
   // The layouts and page whose components and heads render, outermost first.
   const modules = createMemo((): readonly RouteModule[] => {
     const { layouts, page, status } = state();
     const skip = skipped();
+    const shown = failed();
+    if (shown !== undefined) return layouts.slice(skip, shown.level);
     if (page === undefined) return status === "stopped" ? layouts.slice(skip) : [];
     return [...layouts.slice(skip), page];
   });
@@ -1103,6 +1275,46 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     },
   };
 
+  // The not-found page in place of another: the same, with its own search and data.
+  const notFoundReads = createMemo((): Record<string, DataRead<unknown>> => {
+    const { entry } = state();
+    const keys = Object.keys(failed()?.page?.route?.data ?? {});
+    return entry === undefined ? {} : Object.fromEntries(keys.map((key) => [key, readKey(entry, notFoundKey(key))]));
+  });
+  const notFoundProps = {
+    get params() {
+      return state().params;
+    },
+    get context() {
+      return context();
+    },
+    search: () => parseSearch(failed()?.page?.route?.search, state().location.search),
+    get data() {
+      return notFoundReads();
+    },
+  };
+
+  // Stays the same component from one failure to the next, and keeps its last
+  // one while a retry takes it off the screen.
+  const FailureLeaf = (): JSX.Element => {
+    const shown = createMemo((last?: FailureView) => failed() ?? last);
+    return renderDynamic(
+      merge(notFoundProps, {
+        get component() {
+          return shown()?.component;
+        },
+        get error() {
+          return shown()?.failure.error;
+        },
+        get pathname() {
+          return state().location.pathname;
+        },
+        // Loads the whole path again, the key that failed with it.
+        reset: () => state().entry?.client.createDataRead(shown()?.failure.key ?? "").retry(),
+      }),
+    );
+  };
+
   if (untrack(() => props.head) ?? (!nested && !untrack(() => props.skipLayout))) {
     // null while the first route loads, so the server's tags stay until it
     // renders, and while the history is closed, so the page's stay.
@@ -1110,13 +1322,12 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       const now = state();
       if (now.status === "loading" || now.status === "closed") return null;
       const heads = modules().map((module, i) => {
-        const own = module.route?.head;
-        // The args type is the route's own; the router builds them for any route.
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-        return typeof own === "function" ? own({ ...pageProps, data: levelData(skipped() + i) } as never) : own;
+        return headOf(module, { ...pageProps, data: levelData(skipped() + i) });
       });
       const code = now.httpStatus;
       if (code !== undefined) heads.push({ title: String(code) });
+      const shown = failed();
+      if (shown !== undefined) heads.push(headOf(shown.page, notFoundProps) ?? (shown.page === undefined ? { title: failureTitle(shown.failure) } : undefined));
       return mergeHeads([router.head(), ...heads]);
     });
     if (isServer) useHead(() => headTags(head() ?? undefined));
@@ -1153,12 +1364,17 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     const now = state();
     const skip = skipped();
     const levels = now.boundaries ?? [];
-    const list: unknown[] = modules().map((module, i) => {
+    const guarded = (component: unknown, i: number): unknown => {
       let error = levels[skip + i];
       if (i === 0) for (let above = skip - 1; error === undefined && above >= 0; above--) error = levels[above];
-      return error === undefined ? module.default : withBoundary(module.default, error.default);
-    });
-    return now.status === "stopped" ? [...list, StatusLeaf] : list;
+      return error === undefined ? component : withBoundary(component, error.default);
+    };
+    const list = modules().map((module, i) => guarded(module.default, i));
+    if (now.status === "stopped") return [...list, StatusLeaf];
+    const shown = failed();
+    if (shown === undefined) return list;
+    // An error view that throws goes to the boundary above it, not its own.
+    return [...list, isMissing(shown.failure) && shown.component !== levels[shown.level]?.default ? guarded(FailureLeaf, list.length) : FailureLeaf];
   });
 
   function level(index: number): JSX.Element {

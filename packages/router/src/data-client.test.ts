@@ -342,6 +342,8 @@ describe("createDataClient", () => {
     const data = client({ fetch: () => Promise.reject(new TypeError("offline")) });
     const summary = data.createDataRead("summary");
     expect(await data.load("/a")).toMatchObject({ kind: "failed", error: { code: "network_error" } });
+    // A read made after the load ended has the failure too.
+    expect(data.createDataRead("late").error()).toMatchObject({ code: "network_error" });
     flush();
     expect(summary.status()).toBe("error");
   });

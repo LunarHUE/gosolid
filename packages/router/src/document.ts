@@ -46,8 +46,8 @@ export interface DocumentProps {
 export interface DocumentState {
   readonly buildId: string;
   readonly assets: ClientAssets;
-  /** The id of the route the first view shows, for its assets. */
-  readonly route: string | undefined;
+  /** The ids of the routes the first view shows, for their assets. */
+  readonly routes: readonly string[];
 }
 
 export const DocumentContext = createContext<DocumentState | undefined>(undefined);
@@ -79,9 +79,9 @@ export function Head(): JSX.Element {
     get children() {
       const doc = useDocument("Head");
       if (doc === undefined) return undefined;
-      const route = doc.route === undefined ? undefined : doc.assets.routes[doc.route];
-      const css = unique([...doc.assets.css, ...(route?.css ?? [])]);
-      const preload = unique([...doc.assets.modulepreload, ...(route?.modulepreload ?? [])]);
+      const routes = doc.routes.map((id) => doc.assets.routes[id]);
+      const css = unique([...doc.assets.css, ...routes.flatMap((route) => route?.css ?? [])]);
+      const preload = unique([...doc.assets.modulepreload, ...routes.flatMap((route) => route?.modulepreload ?? [])]);
       return [
         el("meta", { charset: "utf-8" }),
         el("meta", { name: "viewport", content: "width=device-width, initial-scale=1" }),
