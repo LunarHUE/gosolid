@@ -34,9 +34,16 @@ function render(table: readonly ClientRoute[], options: Partial<ServerEntryOptio
           out += chunk;
         },
         __hostDone: (error) => (error === undefined ? resolve(out) : reject(error)),
-        __goFetch: () => Promise.reject(new Error("no data")),
+        __goFetch: (view, key) => view === 1 && key === "result" ? Promise.resolve("two") : Promise.reject(new Error("unexpected loader")),
       },
-    })({ url: "/", buildId: "b1", views: [{ name: "page", path: "/" }], routes: [{ id: "/", params: {} }] });
+    })({
+      url: "/",
+      buildId: "b1",
+      views: options.unsafeHydrateDocument ? [{ name: "page", path: "/" }] : [
+        { name: "page", path: "/" },
+        { name: "side", path: "/about", search: "q=two" },
+      ],
+    });
   });
 }
 
@@ -44,6 +51,7 @@ describe("document fixtures", () => {
   it("writes the default document", async () => {
     const html = await render(routes);
     expect(html).toMatch(/<body><div id="app">/);
+    expect(html).toContain('"gosolid:data:/about?q=two"');
     await expect(html).toMatchFileSnapshot("./fixtures/document-default.html");
   });
 

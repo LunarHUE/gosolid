@@ -24,8 +24,8 @@ func TestViews(t *testing.T) {
 		{"/?p=/machines/m1", []string{"page=/", "peek-0=/machines/m1"}},
 		{"/?p=%2Fmachines%2Fm1", []string{"page=/", "peek-0=/machines/m1"}},
 		{"/alerts?p=/machines/m1&p=/alerts/a1", []string{"page=/alerts", "peek-0=/machines/m1", "peek-1=/alerts/a1"}},
-		// A peek's own query stays in the browser.
-		{"/?p=/machines/m1%3Ftab%3Dlogs", []string{"page=/", "peek-0=/machines/m1"}},
+		// A peek supplies its own search separately from the path.
+		{"/?p=/machines/m1%3Ftab%3Dlogs", []string{"page=/", "peek-0=/machines/m1?tab=logs"}},
 		{"/?p=/a//b/./c", []string{"page=/", "peek-0=/a/b/c"}},
 		// Unsafe values stop the stack there.
 		{"/?p=//evil.example/x", []string{"page=/"}},
@@ -44,7 +44,16 @@ func TestViews(t *testing.T) {
 			views := webui.Views(httptest.NewRequest("GET", tc.target, nil))
 			got := make([]string, 0, len(views))
 			for _, v := range views {
-				got = append(got, v.Name+"="+v.Path)
+				target := v.Name + "=" + v.Path
+				if v.Name != gosolid.DefaultView {
+					if v.Search == nil {
+						t.Fatal("peek must supply an independent search")
+					}
+					if *v.Search != "" {
+						target += "?" + *v.Search
+					}
+				}
+				got = append(got, target)
 			}
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("views = %v, want %v", got, tc.want)

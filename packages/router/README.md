@@ -192,11 +192,13 @@ app.ResolveViews(func(r *http.Request) []gosolid.ViewRequest {
 		return views
 	}
 	if path, err := gosolid.ValidatePath(u.EscapedPath()); err == nil {
-		views = append(views, gosolid.ViewRequest{Name: "drawer", Path: path})
+		views = append(views, gosolid.ViewRequest{Name: "drawer", Path: path, Search: &u.RawQuery})
 	}
 	return views
 })
 ```
+
+Pass `&u.RawQuery` even when the drawer has no query. This keeps the drawer independent when it shares the page's pathname. If you omit `Search`, views on the request path inherit the request query and other views get an empty query.
 
 ### Preloading
 

@@ -19,7 +19,7 @@ export const shellState: { mounts: number; side: RouterHistory | undefined } = {
 // content in <main>, and a secondary view in <aside>.
 function Shell(props: { readonly children?: JSX.Element }): JSX.Element {
   shellState.mounts += 1;
-  const side = createMemoryHistory(["/about"]);
+  const side = createMemoryHistory(["/about?q=two"]);
   shellState.side = side;
   const [count, setCount] = createSignal(0);
   return [
@@ -91,6 +91,7 @@ function HtmlShell(props: { readonly children?: JSX.Element }): JSX.Element {
 }
 
 const page = (name: string): RouteModule => ({
+  route: name === "about" ? { data: { result: { capability: "search", input: { q: { $search: "q" } } } } } : {},
   default: () =>
     tag("p", {
       class: name,

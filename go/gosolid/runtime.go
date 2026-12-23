@@ -79,6 +79,10 @@ type RenderRoute struct {
 type ViewRequest struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
+	// Search is the view's query string, with or without a leading ?.
+	// Set it to &u.RawQuery even when empty to keep a view independent.
+	// A nil Search inherits the request query only on the request path.
+	Search *string `json:"search,omitempty"`
 }
 
 // DefaultView is the view name used when no resolver is set.

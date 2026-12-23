@@ -184,6 +184,23 @@ describe("createServerEntry", () => {
     expect(none.fetches).toEqual([]);
   });
 
+  it("distinguishes explicit searches on the request path, including an empty search", async () => {
+    const h = host();
+    const page = { ...machine, route: { data: { summary: cap("machine.get", { id: query("q") }) } } };
+    createServerEntry({ routes: [{ id: "/", path: "/", page }], assets, host: h.host })({
+      url: "/?q=one",
+      buildId: "b1",
+      views: [
+        { name: "page", path: "/" },
+        { name: "peek", path: "/", search: "?q=two" },
+        { name: "empty", path: "/", search: "" },
+        { name: "duplicate", path: "/", search: "q=two&tab=ignored" },
+      ],
+    });
+    await h.html;
+    expect(h.fetches).toEqual([[0, "summary"], [1, "summary"], [2, "summary"]]);
+  });
+
   it("asks Go for each view's data by its index", async () => {
     const h = host();
     const req: RenderRequest = {

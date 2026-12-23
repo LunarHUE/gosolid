@@ -479,18 +479,16 @@ type ViewMatch struct {
 	Match   RouteMatch
 }
 
-// MatchViews matches every view's path with mx, in order. A view whose
-// path is reqPath, the request's own escaped path, binds the route's
-// {"$search": name} inputs to query, the way /_data binds them to its
-// path's query; any other view, such as a peek, binds them to "". A view
-// no route matches gets Matched false and, when mx has a not-found route,
-// that route bound the same way in Match. It fails on the first view whose
-// path is unsafe or whose data can't be bound.
+// MatchViews matches every view in order, binding its Search to query
+// references. With no explicit Search, only views on reqPath inherit query.
+// Unmatched views use the not-found route with the same query rules.
 func MatchViews(mx *Matcher, views []ViewRequest, reqPath string, query url.Values) ([]ViewMatch, error) {
 	out := make([]ViewMatch, 0, len(views))
 	for _, v := range views {
 		var q url.Values
-		if v.Path == reqPath {
+		if v.Search != nil {
+			q, _ = url.ParseQuery(strings.TrimPrefix(*v.Search, "?"))
+		} else if v.Path == reqPath {
 			q = query
 		}
 		rm, ok, err := mx.MatchQuery(v.Path, q)
