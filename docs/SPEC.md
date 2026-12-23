@@ -159,7 +159,7 @@ mux.Handle("/", app)
   - `preserve` never redirects and serves both spellings as asked.
   - The App passes the policy to the runtime as `RenderRequest.TrailingSlash`. `createServerEntry` applies it before the route modules load, and `<RouterProvider>` sends any policy but the default to the browser through Solid's hydration channel. `href()`, `<Link>`, `useNavigate()`, preloads, `/_data` redirect frames and paths pushed onto a history by hand then all use the canonical path, as `contract/trailing-slash.json` lists it for both sides. A navigation that stays on its path, such as a new query or hash, keeps the spelling it has, so a page served under a rewrite or a slash-adding rule stays where it is. The client doesn't know the Go rules. A `href()` call at module scope can run before the policy is known; Go or the router then corrects the path when it is followed.
   - The data cache keys on the path as shown, because middleware sees it. `redirect` and `always` have one spelling and so one entry per page. Under `preserve` each spelling has its own, and `revalidate(path)` reloads both.
-- **Options:** `WithDist` (embedded `vite build` output, at FS root or under `dist/`; ignored in dev), `WithDevProxy`, `WithRuntimeFactory` (called once with `ssr.js` in production, and on each rebuild in dev), `WithRuntime` (externally managed runtime), `WithBuildID` (default `"dev"` in dev, otherwise first 12 hex digits of a SHA-256 over all build files), `WithLimits`, `WithRedirect`, `WithRewrite`, `WithProxy`, `WithTrailingSlash`, `WithRequestObserver`, `WithRequestLog`, and `WithLogger(LoggerConfig{Handler, SetDefault, DisableRequestLogs})`.
+- **Options:** `WithDist` (embedded `vite build` output, at FS root or under `dist/`; ignored in dev), `WithDevProxy`, `WithRuntimeFactory` (called once with `ssr.js` in production, and on each rebuild in dev), `WithRuntime` (externally managed runtime), `WithBuildID` (default `"dev"` in dev, otherwise first 12 hex digits of a SHA-256 over all build files), `WithLimits`, `WithRedirect`, `WithRewrite`, `WithProxy`, `WithTrailingSlash`, `WithCSPNonce`, `WithRequestObserver`, `WithRequestLog`, and `WithLogger(LoggerConfig{Handler, SetDefault, DisableRequestLogs})`.
 - **Redirects, rewrites and proxies:** `WithRedirect(from, to, status)`, `WithRewrite(from, to)` and `WithProxy(prefix, target, ProxyConfig{...})` keep edge routing in the Go binary, so dev and production share one definition. `from` patterns use route syntax (`/docs`, `/old-blog/{slug}`, `/legacy/{path...}`), and `to` reuses the wildcards as `{name}` or `{name...}`, inserted as they were escaped in the request. When any rule is set, `ServeHTTP` handles a request in this order:
   1. `/__gosolid/` 404 and, in dev, Vite's own paths.
   2. `ValidatePath` on the request path; an unsafe one gets 400 (`GS901`). An unclean path (`//`, `/./`) skips the rules and gets the mux's redirect to its clean form, whose request the rules then see.
@@ -268,6 +268,11 @@ export default function ProjectPage(props: PageProps) {
     subscribe(input) { return clientCache.createQuery(input.query, input.variables); }, // optional SPA override
   });
   ```
+- **Read adapters:** `cap(name, input, adapter)` sets the interface one declaration gives its page, layout and `head`: `CapabilityRef<Name, Read>` carries `Read` through `defineRoute` into `InferData`. Without an adapter `Read` is `DataRead<Output>`.
+  - The adapter is `(read, input) => Read`. `read` is the router's `DataRead` of the key and `input` the bound input. It runs on the server and in the browser.
+  - It sits on the descriptor under a symbol, so `routes.json` and the `/_data` contract don't change.
+  - GoSolid seeds `read`, moves it to the new data on each navigation or revalidation, and disposes the adapter's owner when the view stops showing the call (key, adapter, capability and resolved input).
+  - The app owns its cache, stream sharing, freshness and held data. Core knows nothing of GraphQL.
 
 ---
 

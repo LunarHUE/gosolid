@@ -25,18 +25,24 @@ export const FleetQuery = graphql<{
   alerts { __typename id severity message machine { __typename id hostname } }
 }`);
 
-export const MachineQuery = graphql<{
-  readonly machine: (Machine & { readonly alerts: readonly Alert[] }) | null;
-}>(`query Machine($id: ID!) {
+export const MachineQuery = graphql<
+  {
+    readonly machine: (Machine & { readonly alerts: readonly Alert[] }) | null;
+  },
+  { readonly id: string }
+>(`query Machine($id: ID!) {
   machine(id: $id) {
     __typename id hostname online cpu
     alerts { __typename id severity message }
   }
 }`);
 
-export const AlertQuery = graphql<{
-  readonly alert: (Alert & { readonly machine: Machine }) | null;
-}>(`query Alert($id: ID!) {
+export const AlertQuery = graphql<
+  {
+    readonly alert: (Alert & { readonly machine: Machine }) | null;
+  },
+  { readonly id: string }
+>(`query Alert($id: ID!) {
   alert(id: $id) {
     __typename id severity message
     machine { __typename id hostname online cpu }

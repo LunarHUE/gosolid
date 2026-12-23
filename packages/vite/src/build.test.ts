@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import { createBuilder, defaultClientConditions, resolveConfig, type InlineConfig } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -303,6 +303,13 @@ const clientJs = (dir: string): string =>
     .map((file) => readFileSync(join(dir, "dist/client/assets", file), "utf8"))
     .join("\n");
 
+// The chunks the page loads before anything imports lazily.
+const entryJs = (dir: string): string =>
+  readdirSync(join(dir, "dist/client/assets"))
+    .filter((file) => /^entry-client.*\.js$/.test(file))
+    .map((file) => readFileSync(join(dir, "dist/client/assets", file), "utf8"))
+    .join("\n");
+
 describe("client/server boundaries", () => {
   let root: string | undefined;
   afterEach(() => {
@@ -463,5 +470,149 @@ describe("client/server boundaries", () => {
         { id: "/terminal", module: "src/routes/terminal/page.client.ts", meta: { auth: { session: "required" } }, data: {} },
       ],
     });
+  }, 60_000);
+
+  // A component whose module reads a browser global at import time, through a dependency of its own.
+  const chart = {
+    "src/chart-lib.ts": `export const width = window.innerWidth;\nexport const lib = "CHART_LIB_MARKER";\n`,
+    "src/Chart.client.tsx": [
+      `import { lib, width } from "./chart-lib";`,
+      `export interface ChartProps { readonly label: string }`,
+      `export const helper = "helper";`,
+      `export default (props: ChartProps) => [lib, width, props.label].join(":");`,
+      "",
+    ].join("\n"),
+  };
+  const boundaryApp = (page: string, extra: Record<string, string> = {}): string => {
+    return app(
+      {
+        ...chart,
+        "src/view.ts": page,
+        "src/entry-server.ts": `import * as view from "./view";\n${render("() => Object.keys(view)")}`,
+        "src/entry-client.ts": `import * as view from "./view";\nObject.assign(globalThis, { view });\n`,
+        ...extra,
+      },
+      true,
+    );
+  };
+  it("turns a default import of a *.client.tsx component into a clientOnly boundary", async () => {
+    const dir = boundaryApp(
+      [
+        `import Chart, { type ChartProps } from "./Chart.client";`,
+        `const props: ChartProps = { label: "l" };`,
+        `export const view = () => Chart(props);`,
+        `export const preload = Chart.preload;`,
+      ].join("\n"),
+    );
+    await build(dir, {}, source);
+    const ssr = readFileSync(join(dir, "dist/ssr.js"), "utf8");
+    expect(ssr).not.toContain("CHART_LIB_MARKER");
+    expect(ssr).not.toContain("__gosolid_client_module");
+    // In a chunk of its own, which the entry only loads on demand.
+    expect(clientJs(dir)).toContain("CHART_LIB_MARKER");
+    expect(entryJs(dir)).not.toBe("");
+    expect(entryJs(dir)).not.toContain("CHART_LIB_MARKER");
+    expect(readFileSync(join(dir, "src/Chart.d.client.ts"), "utf8")).toContain("ClientOnlyComponent");
+  }, 60_000);
+
+  it("finds the component behind an alias, and through a barrel that exports the boundary", async () => {
+    const dir = boundaryApp(`export { Chart } from "./barrel";\n`, {
+      "src/barrel.ts": `import Chart from "chart";\nexport { Chart };\n`,
+    });
+    await build(dir, {}, { ...source, resolve: { alias: { chart: join(dir, "src/Chart.client.tsx") } } });
+    expect(readFileSync(join(dir, "dist/ssr.js"), "utf8")).not.toContain("CHART_LIB_MARKER");
+    expect(entryJs(dir)).not.toContain("CHART_LIB_MARKER");
+    expect(clientJs(dir)).toContain("CHART_LIB_MARKER");
+  }, 60_000);
+
+  it("keeps plain imports between *.client modules and from the client entry", async () => {
+    const dir = boundaryApp(`import Panel from "./Panel.client";\nexport { Panel };\n`, {
+      "src/Panel.client.tsx": `import Chart, { helper } from "./Chart.client";\nexport default () => ["PANEL_MARKER", Chart({ label: helper })];\n`,
+      "src/entry-client.ts": `import { Panel } from "./view";\nimport Direct from "./Direct.client";\nObject.assign(globalThis, { Panel, Direct });\n`,
+      "src/Direct.client.tsx": `export default () => "DIRECT_MARKER";\n`,
+    });
+    await build(dir, {}, source);
+    const chunks = readdirSync(join(dir, "dist/client/assets")).map((file) => readFileSync(join(dir, "dist/client/assets", file), "utf8"));
+    const panel = chunks.find((code) => code.includes("PANEL_MARKER"));
+    expect(panel).toContain("CHART_LIB_MARKER");
+    expect(panel).not.toContain("import(");
+    expect(entryJs(dir)).toContain("DIRECT_MARKER");
+    expect(readFileSync(join(dir, "dist/ssr.js"), "utf8")).not.toMatch(/PANEL_MARKER|CHART_LIB_MARKER/);
+  }, 60_000);
+
+  it("gives browser-only modules a static component with preload and without fallback", async () => {
+    const dir = boundaryApp(`export const view = 1;\n`, {
+      "src/Chart.client.tsx": `export default (props: object) => Object.keys(props);\n`,
+      "src/Own.client.tsx": `export default (props: object) => Object.keys(props);\n`,
+      // A cycle: each reads the other before one of them is initialized.
+      "src/A.client.tsx": `import B from "./B.client";\nexport const early = B;\nexport default (props: { depth: number }): string => (props.depth === 0 ? "end" : "a" + B({ depth: props.depth - 1 }));\n`,
+      "src/B.client.tsx": `import A from "./A.client";\nexport const early = A;\nexport default (props: { depth: number }): string => (props.depth === 0 ? "end" : "b" + A({ depth: props.depth - 1 }));\n`,
+      "src/barrel.client.ts": `export { default as Barrel } from "./Chart.client";\n`,
+      "src/Panel.client.tsx": `import Chart from "./Chart.client";\nimport Own from "./Own.client.tsx";\nexport default () => ({ chart: Chart({ label: "l", fallback: "f" }), own: Own({ label: "l", fallback: "f" }), ready: Chart.preload() });\n`,
+      "src/entry-client.ts": [
+        `import Panel from "./Panel.client";`,
+        `import A from "./A.client";`,
+        `import { Barrel } from "./barrel.client";`,
+        `Object.assign(globalThis, { __boundary: { panel: Panel({ fallback: "f" }), ready: [Panel.preload(), Barrel.preload()], cycle: A({ depth: 3, fallback: "f" }) } });`,
+      ].join("\n"),
+    });
+    await build(dir, {}, source);
+    const assets = readdirSync(join(dir, "dist/client/assets")).filter((file) => file.endsWith(".js"));
+    // One static graph, so nothing was split off to load later.
+    expect(entryJs(dir)).not.toContain("import(");
+    const entry = assets.find((file) => file.startsWith("entry-client"));
+    await import(/* @vite-ignore */ pathToFileURL(join(dir, "dist/client/assets", entry ?? "")).href);
+    // The entry above set it.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    const { __boundary: result } = globalThis as unknown as {
+      __boundary: { panel: { chart: string[]; own: string[]; ready: Promise<void> }; ready: Promise<void>[]; cycle: string };
+    };
+    expect(result.panel.chart).toEqual(["label"]);
+    // With the extension the import is the component itself.
+    expect(result.panel.own).toEqual(["label", "fallback"]);
+    expect(result.cycle).toBe("abaend");
+    await expect(Promise.all([result.panel.ready, ...result.ready])).resolves.toHaveLength(3);
+    Reflect.deleteProperty(globalThis, "__boundary");
+  }, 60_000);
+
+  it("drops an if (!isServer) import of a *.client module that imports others", async () => {
+    const dir = boundaryApp(
+      `import { isServer } from "@solidjs/web";\nexport const load = async () => {\n  if (!isServer) return (await import("./Panel.client")).default;\n  return "server";\n};\n`,
+      { "src/Panel.client.tsx": `import Chart from "./Chart.client";\nexport default () => Chart({ label: "p" });\n` },
+    );
+    await build(dir, {}, source);
+    expect(readFileSync(join(dir, "dist/ssr.js"), "utf8")).not.toContain("CHART_LIB_MARKER");
+  }, 60_000);
+
+  it.each([
+    ["a named import", `import { helper } from "./Chart.client";\nexport const view = helper;\n`, "Only a default import becomes"],
+    ["a named import beside the default", `import Chart, { helper } from "./Chart.client";\nexport const view = [Chart, helper];\n`, "this one also takes named values"],
+    ["a namespace import", `import * as chart from "./Chart.client";\nexport const view = chart;\n`, "not import * as"],
+    ["a barrel", `export { default as Chart } from "./Chart.client";\n`, "A re-export doesn't become a clientOnly boundary"],
+    ["export *", `export * from "./Chart.client";\n`, "A re-export doesn't become a clientOnly boundary"],
+    ["a side-effect import", `import "./Chart.client";\nexport const view = 1;\n`, "An import for side effects has no component to render"],
+  ])("explains why %s of a *.client.tsx module fails", async (_name, page, advice) => {
+    const failed = build(boundaryApp(page), {}, source);
+    await expect(failed).rejects.toThrow("gosolid[GS101]: the server bundle imports the browser-only module src/Chart.client.tsx from src/view.ts.");
+    await expect(failed).rejects.toThrow(advice);
+  }, 60_000);
+
+  it("fails on a default import of a *.client.ts utility", async () => {
+    const dir = boundaryApp(`import utility from "./utility.client";\nexport const view = utility;\n`, { "src/utility.client.ts": `export default "UTILITY";\n` });
+    await expect(build(dir, {}, source)).rejects.toThrow("the browser-only module src/utility.client.ts from src/view.ts. Load it with clientOnly");
+  }, 60_000);
+
+  it("fails on a *.client.tsx import from a *.server module", async () => {
+    const dir = boundaryApp(`export const view = 1;\n`, {
+      "src/data.server.ts": `import Chart from "./Chart.client";\nexport const data = Chart;\n`,
+      "src/entry-server.ts": `import { data } from "./data.server";\n${render("() => data")}`,
+    });
+    await expect(build(dir, {}, source)).rejects.toThrow("the browser-only module src/Chart.client.tsx from src/data.server.ts.");
+  }, 60_000);
+
+  it("leaves the import alone with clientBoundaries: false", async () => {
+    const dir = boundaryApp(`import Chart from "./Chart.client";\nexport const view = Chart;\n`);
+    await expect(build(dir, { clientBoundaries: false }, source)).rejects.toThrow("gosolid[GS101]");
+    expect(existsSync(join(dir, "src/Chart.d.client.ts"))).toBe(false);
   }, 60_000);
 });

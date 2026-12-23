@@ -1,6 +1,6 @@
 // Pieces the router, the server entry and the client entry share. Not part
 // of any published entry.
-import type { DataDescriptor, JsonValue } from "./index.js";
+import type { DataDescriptor, DataRead, JsonValue } from "./index.js";
 import { formatQuery, parseQuery } from "./query.js";
 
 /** The `<meta name>` the server writes its build ID into, for the client's `/_data` skew check. */
@@ -13,6 +13,22 @@ export const BUILD_ID_META = "gosolid-build-id";
  * keeps its path.
  */
 export const routeKey = (id: string): string => `gosolid:route:${id}`;
+
+/**
+ * Where `cap()` keeps a declaration's ReadAdapter. In the global symbol
+ * registry, so two copies of this module agree on it.
+ */
+export const READ_ADAPTER: unique symbol = Symbol.for("gosolid.readAdapter");
+
+/** A ReadAdapter with its types erased, as the router calls it. */
+export type AnyReadAdapter = (read: DataRead<unknown>, input: JsonValue) => unknown;
+
+/** The ReadAdapter `cap()` was given for `descriptor`, if any. */
+export function readAdapter(descriptor: DataDescriptor): AnyReadAdapter | undefined {
+  // Only cap() writes the symbol, with an adapter for the same capability.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return (descriptor as { readonly [READ_ADAPTER]?: AnyReadAdapter })[READ_ADAPTER];
+}
 
 /** A route's or layout's `route.data`. */
 export type Descriptors = { readonly [key: string]: DataDescriptor };

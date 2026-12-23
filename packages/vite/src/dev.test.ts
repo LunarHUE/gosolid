@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { Agent, createServer as createHttpServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runInNewContext } from "node:vm";
-import { createBuilder, createServer, type Logger, type Plugin, type ViteDevServer } from "vite";
+import { createBuilder, createServer, isRunnableDevEnvironment, type Logger, type Plugin, type ViteDevServer } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CLIENT_LOG_EVENT,
@@ -125,6 +125,35 @@ describe("dev endpoints", () => {
       expect(next.headers.get("etag")).not.toBe(etag);
       expect(await next.json()).toMatchObject({ routes: [{ meta: { auth: { role: "owner" } } }] });
     });
+  });
+
+  it("writes and removes the types of *.client.tsx components as they come and go, without a new revision", async () => {
+    const app = await start({ "src/routes/page.ts": page("admin"), "src/Chart.client.tsx": "export default () => null;\n" });
+    const res = await fetch(app.url("/__gosolid/routes.json"));
+    await res.body?.cancel();
+    const types = (name: string): string => join(app.dir, `src/${name}.d.client.ts`);
+    expect(existsSync(types("Chart"))).toBe(true);
+    app.server.watcher.emit("add", write(app.dir, "src/Map.client.tsx", "export default () => null;\n"));
+    expect(existsSync(types("Map"))).toBe(true);
+    rmSync(join(app.dir, "src/Map.client.tsx"));
+    app.server.watcher.emit("unlink", join(app.dir, "src/Map.client.tsx"));
+    expect(existsSync(types("Map"))).toBe(false);
+    expect(keepsRevision("add", types("Map"))).toBe(true);
+    expect(keepsRevision("unlink", types("Map"))).toBe(true);
+  });
+
+  it("serves the boundary for a *.client.tsx import, and explains one it can't make", async () => {
+    const app = await start({
+      "src/Chart.client.tsx": `export const helper = 1;\nexport default () => window.innerWidth;\n`,
+      "src/view.ts": `import Chart from "./Chart.client";\nexport const view = Chart;\n`,
+      "src/bad.ts": `import { helper } from "./Chart.client";\nexport const view = helper;\n`,
+      "src/entry-server.ts": entry("ok"),
+    });
+    const { client, ssr } = app.server.environments;
+    if (ssr === undefined || !isRunnableDevEnvironment(ssr)) throw new Error("the ssr environment can't run modules");
+    await expect(ssr.runner.import("/src/bad.ts")).rejects.toThrow(/GS101.*src\/Chart\.client\.tsx from src\/bad\.ts.*Only a default import/);
+    // The boundary imports clientOnly, and @lunarhue/gosolid isn't installed in the temp folder.
+    await expect(client?.transformRequest("/src/view.ts")).rejects.toThrow('Failed to resolve import "@lunarhue/gosolid"');
   });
 
   it("lists a route added while the server runs", async () => {

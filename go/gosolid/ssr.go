@@ -71,7 +71,16 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, headers := withResponseHeaders(r.Context())
+	ctx, valid := a.renderNonce(r.Context())
+	if !valid {
+		// Not the value: a nonce is a secret until the page is out.
+		err := errors.New("the nonce from ContextWithCSPNonce is empty or not base64")
+		t.fail(err)
+		a.logger.ErrorContext(ctx, "gosolid: invalid CSP nonce", "path", r.URL.Path, "err", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+	ctx, headers := withResponseHeaders(ctx)
 	r = r.WithContext(ctx)
 	status := http.StatusOK
 	var (
@@ -150,7 +159,7 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	renderStart := time.Now()
 	rw := &renderWriter{w: w, status: status, start: renderStart, trace: t, headers: headers}
-	req := RenderRequest{URL: r.URL.RequestURI(), BuildID: a.buildID, Views: views, Contexts: contexts, Routes: routes, TrailingSlash: a.trailingSlash}
+	req := RenderRequest{URL: r.URL.RequestURI(), BuildID: a.buildID, Nonce: CSPNonce(ctx), Views: views, Contexts: contexts, Routes: routes, TrailingSlash: a.trailingSlash}
 	err = rt.Render(ctx, req, rw.control.watch(data), rw)
 	renderDur := time.Since(renderStart)
 	t.update(func(ev *RequestEvent) { ev.Render = renderDur })

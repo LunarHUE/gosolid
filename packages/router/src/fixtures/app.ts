@@ -17,6 +17,11 @@ declare module "../index.js" {
       readonly input: { readonly q: string; readonly page?: string; readonly limit: number };
       readonly output: readonly Machine[];
     };
+    // One transport for many documents, whose results Go can't type.
+    readonly "graphql.run": {
+      readonly input: { readonly query: string; readonly variables: { readonly [name: string]: string | number } };
+      readonly output: unknown;
+    };
   }
 
   interface ServerMiddleware {

@@ -14,6 +14,7 @@ import (
 type renderMsg struct {
 	URL           string                `json:"url"`
 	BuildID       string                `json:"buildId"`
+	Nonce         string                `json:"nonce,omitempty"`
 	Views         []gosolid.ViewRequest `json:"views"`
 	Contexts      []map[string]any      `json:"contexts,omitempty"`
 	Routes        []gosolid.RenderRoute `json:"routes,omitempty"`
@@ -21,7 +22,7 @@ type renderMsg struct {
 }
 
 func (m *renderMsg) request() gosolid.RenderRequest {
-	return gosolid.RenderRequest{URL: m.URL, BuildID: m.BuildID, Views: m.Views, Contexts: m.Contexts, Routes: m.Routes, TrailingSlash: m.TrailingSlash}
+	return gosolid.RenderRequest{URL: m.URL, BuildID: m.BuildID, Nonce: m.Nonce, Views: m.Views, Contexts: m.Contexts, Routes: m.Routes, TrailingSlash: m.TrailingSlash}
 }
 
 // decodeRender parses a render frame. Numbers in the contexts stay
