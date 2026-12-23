@@ -12,15 +12,16 @@ import (
 // renderMsg is a render frame's payload: the fields of a
 // [gosolid.RenderRequest].
 type renderMsg struct {
-	URL      string                `json:"url"`
-	BuildID  string                `json:"buildId"`
-	Views    []gosolid.ViewRequest `json:"views"`
-	Contexts []map[string]any      `json:"contexts,omitempty"`
-	Routes   []gosolid.RenderRoute `json:"routes,omitempty"`
+	URL           string                `json:"url"`
+	BuildID       string                `json:"buildId"`
+	Views         []gosolid.ViewRequest `json:"views"`
+	Contexts      []map[string]any      `json:"contexts,omitempty"`
+	Routes        []gosolid.RenderRoute `json:"routes,omitempty"`
+	TrailingSlash gosolid.TrailingSlash `json:"trailingSlash,omitempty"`
 }
 
 func (m *renderMsg) request() gosolid.RenderRequest {
-	return gosolid.RenderRequest{URL: m.URL, BuildID: m.BuildID, Views: m.Views, Contexts: m.Contexts, Routes: m.Routes}
+	return gosolid.RenderRequest{URL: m.URL, BuildID: m.BuildID, Views: m.Views, Contexts: m.Contexts, Routes: m.Routes, TrailingSlash: m.TrailingSlash}
 }
 
 // decodeRender parses a render frame. Numbers in the contexts stay

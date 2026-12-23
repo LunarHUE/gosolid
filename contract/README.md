@@ -20,6 +20,10 @@ The route table the Vite plugin writes to `dist/routes.json` and the Go server e
   - `data` maps a key to the capability that loads it. In `input`, `{ "$param": "id" }` stands for the matched `id` param, `{ "$search": "page" }` for the first `page` query param of the URL (`""` when it has none), and any other JSON value is passed through as it is.
     A key `$layout[i].name` belongs to the layout `layouts[i]`, which gets it as its own data key `name`. Each layout level has its own keys, so `$layout[0].orgs`, `$layout[1].orgs` and the page's `orgs` are three keys. Every other key starting with `$` is reserved, and `i` is written without leading zeros. A table without layout data has no `$` keys.
 
+## trailing-slash.json
+
+`routes` is a small route table. Each of `cases` gives a `path` and its canonical spelling under the `redirect` and `always` policies of `gosolid.WithTrailingSlash`. Under `preserve` every path is its own. Go answers a page request for any other spelling with a 308, and the router writes the canonical one into links and navigations, so the two have to agree.
+
 ## The /_data stream
 
 `GET /_data?path=/machines/m1` answers with NDJSON: one JSON object per line, each with a `type`. Unknown fields are an error on both sides.
