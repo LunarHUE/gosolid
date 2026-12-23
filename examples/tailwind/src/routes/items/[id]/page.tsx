@@ -1,4 +1,4 @@
-import { cap, defineRoute, param } from "@lunarhue/gosolid";
+import { cap, defineRoute, optional, param } from "@lunarhue/gosolid";
 import { Link } from "@lunarhue/gosolid/router";
 import { For, Loading, Show } from "solid-js";
 import { LocalTime } from "../../../components/local-time";
@@ -7,27 +7,23 @@ import type { PageProps } from "./$types";
 
 export const route = defineRoute({
   data: {
+    // An unknown id fails with not_found, so Go answers 404 and not-found.tsx
+    // takes the page's place. Any other failure goes to error.tsx.
     item: cap("item.get", { id: param("id") }),
-    // Most of a second: the shell streams without waiting for it.
-    activity: cap("item.activity", { id: param("id") }),
+    // Most of a second: the shell streams without waiting for it. The page is
+    // still worth showing without it, so a failure stays on the read.
+    activity: optional(cap("item.activity", { id: param("id") })),
   },
   head: ({ data }) => ({ title: data.item.data()?.name ?? "Project" }),
 });
 
 export default function ItemPage(props: PageProps) {
-  // An unknown id fails item.get with not_found. Throwing it hands the page
-  // to the nearest error.tsx.
-  const item = () => {
-    const error = props.data.item.error();
-    if (error !== undefined) throw error;
-    return props.data.item.data();
-  };
   return (
     <article class="space-y-8">
       <Link to="/items" activeOptions={{ exact: true }} class="text-sm text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100">
         ← All projects
       </Link>
-      <Show when={item()}>
+      <Show when={props.data.item.data()}>
         {(it) => (
           <header class="space-y-3">
             <div class="flex items-center gap-3">
@@ -44,7 +40,7 @@ export default function ItemPage(props: PageProps) {
       <section class="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
         <h2 class="text-sm font-semibold uppercase tracking-wide text-zinc-500">Activity</h2>
         <Loading fallback={<ActivitySkeleton />}>
-          <Show when={props.data.activity.data()} fallback={<ActivitySkeleton />}>
+          <Show when={props.data.activity.data()} fallback={props.data.activity.error() === undefined ? <ActivitySkeleton /> : <ActivityFailed retry={props.data.activity.retry} />}>
             {(events) => (
               <ol class="activity mt-4 space-y-4 border-l border-zinc-200 pl-5 dark:border-zinc-800">
                 <For each={events()}>
@@ -66,6 +62,17 @@ export default function ItemPage(props: PageProps) {
         </Loading>
       </section>
     </article>
+  );
+}
+
+function ActivityFailed(props: { readonly retry: () => void }) {
+  return (
+    <p class="activity-failed mt-4 text-sm text-zinc-500">
+      The activity didn't load.{" "}
+      <button type="button" onClick={() => props.retry()} class="font-medium text-brand-600 hover:underline">
+        Try again
+      </button>
+    </p>
   );
 }
 

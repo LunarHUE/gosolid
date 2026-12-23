@@ -28,7 +28,7 @@ The page is styled on the first paint in both modes. A production page links the
 | `src/routes/layout.tsx` | The root layout. It imports `app.css`, and its `Document` export sets the `<html>` class around the `#app` the page hydrates in. Layout `route.data`: the workspace name loads with the first page and is kept across navigations. Nav links use `activeClass`. |
 | `src/routes/page.tsx` | Summary cards from a Go loader. |
 | `src/routes/items/page.tsx` | `query("q")` and `query("status")` in the loader input, so Go does the filtering; a search form that works without JavaScript too. |
-| `src/routes/items/[id]/page.tsx` | A fast loader and a slow one inside `<Loading>` that streams after the shell. An unknown id throws the loader's `not_found` to `error.tsx`. |
+| `src/routes/items/[id]/page.tsx` | A fast loader and a slow one inside `<Loading>` that streams after the shell. An unknown id answers 404 with `not-found.tsx`. The slow loader is `optional()`, so its failure shows a message in its own section. |
 | `src/components/local-time.tsx` | `clientOnly()`: the server renders the UTC date and the browser swaps in the viewer's local time. |
 | `src/routes/error.tsx`, `src/routes/not-found.tsx` | The error view and the 404 page, both inside the root layout. |
 
