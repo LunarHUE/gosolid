@@ -172,7 +172,7 @@ jobs:
         run: bun run --cwd examples/basic typecheck
       - if: steps.setup.outputs.docs-only != 'true'
         working-directory: examples/basic
-        run: go vet ./...
+        run: go vet ./... && go test -race ./...
       - if: steps.setup.outputs.docs-only != 'true'
         run: bun run --cwd examples/tailwind typecheck
       - if: steps.setup.outputs.docs-only != 'true'
