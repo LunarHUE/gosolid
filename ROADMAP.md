@@ -20,34 +20,57 @@ GoSolid follows a milestone roadmap leading to an **API freeze at `0.7.0`** and 
 - [x] Core security hardening: `//go:build gosolid_dev` dev proxy + header stripping, Go-resolved SSR `__goFetch(view, key)`, split `Middleware[R, S, C]`, `/_data` middleware ordering & log scrubbing, real Solid XSS escaping test — `#115`
 - [x] Published npm packages (`0.1.1`) and Go module tag (`go/v0.1.1`)
 
-### `0.1.2` — Typegen & Pure-Go Build Compatibility
-- [ ] Fix generated layout `$types` importing `JSX` from `solid-js` (which Solid 2 doesn't export) — `#120`
-- [ ] Guard `go/engine/quickjs` with `//go:build cgo` (or isolate in submodule) for `CGO_ENABLED=0` consumers — `#123`
-- [ ] Add CLI bin to emit `.gosolid/types` and ship `virtual:gosolid/*` ambient types from `@lunarhue/gosolid-vite` — `#124`
+### `0.1.2` — Type generation and pure-Go builds *(Released)*
+- [x] Generate layout `$types` with the Solid 2 JSX import ([#120](https://github.com/LunarHUE/gosolid/issues/120)).
+- [x] Guard QuickJS with the `cgo` build tag so pure-Go consumers can build with `CGO_ENABLED=0` ([#123](https://github.com/LunarHUE/gosolid/issues/123)).
+- [x] Generate `.gosolid/types` with `gosolid-vite types` and ship declarations for `virtual:gosolid/*` ([#124](https://github.com/LunarHUE/gosolid/issues/124)).
 
-### `0.1.3` — Layouts & Head Ergonomics
-- [ ] Expose matched page's `meta` to layouts — `#119`
-- [ ] Support `head.titleTemplate` on root and layout routes — `#125`
+### `0.1.3` — Go development tooling *(Released)*
+- [x] Fall back to source type checking when the Go toolchain produces newer export data ([#138](https://github.com/LunarHUE/gosolid/pull/138)).
+- [x] Watch the Go app's dependency graph for development and code generation ([#139](https://github.com/LunarHUE/gosolid/pull/139)).
 
-### `0.1.4` — Routing & Navigation Ergonomics
-- [ ] Support optional catch-all routes (`[[...slug]]`) alongside existing `[...slug]` catch-alls — `#122`
-- [ ] First-class search updates in `navigate()` and `<Link>` (`to: "."` and functional search updater) — `#126`
-- [ ] Improve `guardLeave` ergonomics so block vs allow polarity cannot be accidentally inverted — `#127`
+### `0.1.4` — Layouts and page titles *(Released)*
+- [x] Expose the matched page's `meta` to layouts ([#119](https://github.com/LunarHUE/gosolid/issues/119)).
+- [x] Support `head.titleTemplate` on root and layout routes ([#125](https://github.com/LunarHUE/gosolid/issues/125)).
 
-### `0.1.5` — Generic Multi-View Composition
-- [ ] Expose route matcher (`Meta` + `ParentPath`) to `ResolveViews` for generic multi-view composition — `#121`
-- [ ] Provide generic `createQueryViewHistory(parentHistory, param)` for URL-synced secondary views — `#128`
+### `0.1.5` — Routing and navigation *(Released)*
+- [x] Support optional catch-all routes such as `[[...slug]]` ([#122](https://github.com/LunarHUE/gosolid/issues/122)).
+- [x] Update search parameters through `navigate()` and `<Link>` with `to: "."` and functional updates ([#126](https://github.com/LunarHUE/gosolid/issues/126)).
+- [x] Add `beforeLeave` with `event.preventDefault()` and deprecate `guardLeave` ([#127](https://github.com/LunarHUE/gosolid/issues/127)).
 
-### `0.2.0` — Out-of-Process SSR, Topologies & Prod Proxying
-- [x] Out-of-process SSR worker transport (`go/runtime/ipc`) for `CGO_ENABLED=0` / FIPS Go binaries — `#129`
-- [ ] `create-gosolid` server topology selection (`all-in-one` single Go binary vs `split-api` connected to a separate Go API), file-backed `addons/` directory, and `air` live-reload add-on — `#97`
-- [x] First-class Go `WithProxy` / `WithRedirect` / `WithRewrite` helpers so `/api/*` proxying and redirects have a single source of truth across both dev and prod — `#161`
-- [ ] Dev server PID tracking, stale-orphan cleanup & `gosolid stop` command — `#111`
+### `0.1.6` — Multiple views *(Released)*
+- [x] Expose route metadata and `ParentPath` through `App.Match` for use in `ResolveViews` ([#121](https://github.com/LunarHUE/gosolid/issues/121)).
+- [x] Sync secondary views with the URL using `createQueryViewHistory(parentHistory, param)` ([#128](https://github.com/LunarHUE/gosolid/issues/128)).
 
-### `0.3.0` — Routing & Production Completeness
-- [x] Trailing-slash policy (`redirect` / `always` / `preserve`) set once in Go with `WithTrailingSlash` and followed by the client router — `#190`
-- [x] Cold-SSR `not-found.tsx` / `error.tsx` rendering when Go loaders return `ErrNotFound` or errors (in addition to HTTP status codes) — `#191`
-- [x] CSP nonce support (`<Scripts>`, Solid `<HydrationScript>` and streamed scripts) — `#192`
+### `0.2.0` — Server rendering and deployment *(Released)*
+- [x] Run SSR in a separate worker through `go/runtime/ipc` for pure-Go servers ([#129](https://github.com/LunarHUE/gosolid/issues/129)).
+- [x] Add `all-in-one` and `split-api` layouts to `create-gosolid`, with file-backed add-ons and optional Air live reload ([#97](https://github.com/LunarHUE/gosolid/issues/97)).
+- [x] Share proxy, redirect and rewrite rules between development and production ([#161](https://github.com/LunarHUE/gosolid/issues/161)).
+- [x] Track dev server processes, clean up orphaned servers and add `gosolid stop` ([#111](https://github.com/LunarHUE/gosolid/issues/111)).
+- [x] Use the root layout for the app shell and custom `Document` ([#157](https://github.com/LunarHUE/gosolid/pull/157)).
+- [x] Extend QuickJS with web globals, host extensions, pluggable crypto and a configurable clock ([#154](https://github.com/LunarHUE/gosolid/pull/154), [#164](https://github.com/LunarHUE/gosolid/pull/164), [#166](https://github.com/LunarHUE/gosolid/pull/166)).
+
+### `0.2.1` — QuickJS compilation and releases *(Released)*
+- [x] Raise the default compilation memory floor to 256 MiB and honor configured limits ([#169](https://github.com/LunarHUE/gosolid/pull/169)).
+- [x] Support manual Go release builds and publish each Go tag separately ([#167](https://github.com/LunarHUE/gosolid/pull/167)).
+
+### `0.2.2` — Route matching and dev logging *(Released)*
+- [x] Align trailing-slash matching in Go and the client router ([#178](https://github.com/LunarHUE/gosolid/pull/178)).
+- [x] Stop the dev console from forwarding Vite's own errors back to Vite ([#179](https://github.com/LunarHUE/gosolid/pull/179)).
+
+### `0.2.3` — Route inputs and view queries *(Released)*
+- [x] Resolve nested `param()` and `query()` bindings in client inputs and layout cache keys ([#182](https://github.com/LunarHUE/gosolid/issues/182)).
+- [x] Give each view its own search parameters during SSR and hydration with `ViewRequest.Search` ([#183](https://github.com/LunarHUE/gosolid/issues/183)).
+
+### `0.2.4` — Secondary view hydration *(Released)*
+- [x] Preload all server-rendered views before hydration so lazy views keep focus and typed input ([#188](https://github.com/LunarHUE/gosolid/issues/188)).
+
+### `0.3.0` — Routing and production support *(Implemented, unreleased)*
+- [x] Let applications define typed capability reads for pages, layouts and `head` across SSR, hydration and navigation ([#184](https://github.com/LunarHUE/gosolid/issues/184)).
+- [x] Turn default imports of `.client.tsx` components into client-only boundaries with `fallback` and `.preload()` ([#185](https://github.com/LunarHUE/gosolid/issues/185)).
+- [x] Configure `redirect`, `always` or `preserve` once in Go with `WithTrailingSlash` for both the server and client router ([#190](https://github.com/LunarHUE/gosolid/issues/190)).
+- [x] Render `not-found.tsx` or `error.tsx` for required loader failures. Keep `optional()` failures local to their reads ([#191](https://github.com/LunarHUE/gosolid/issues/191)).
+- [x] Generate or accept a per-request CSP nonce for hydration, module scripts and streamed responses ([#192](https://github.com/LunarHUE/gosolid/issues/192)).
 
 ### `0.4.0`–`0.5.0` — Real-World Dogfooding
 - [ ] Rewrite / PoC migrations of real production apps onto GoSolid
