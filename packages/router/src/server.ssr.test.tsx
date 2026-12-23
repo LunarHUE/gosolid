@@ -1,4 +1,4 @@
-import type { JSX } from "@solidjs/web";
+import { Dynamic, type JSX } from "@solidjs/web";
 import { describe, expect, it } from "vitest";
 import { createMemoryHistory, RouterView, Head as RouterHead, Scripts as RouterScripts, type ClientRoute, type RouteModule } from "./router.js";
 import { createServerEntry, Head, type ClientAssets, type DocumentProps, type RenderRequest, type ServerHost } from "./server.js";
@@ -140,6 +140,28 @@ describe("createServerEntry", () => {
     // The client finds the values under the path plus the params the data reads.
     expect(html).toContain('"gosolid:data:/machines/m1?org=o1&q=gpu"');
     expect(html).toContain('"$layout[1].org"');
+  });
+
+  it("renders a late value when the suspended render starts over", async () => {
+    const h = host();
+    const late: ServerHost = {
+      ...h.host,
+      __goFetch: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return { id: "m1", hostname: "m1.lab" };
+      },
+    };
+    const page: RouteModule = {
+      ...machine,
+      // <Dynamic> has no template of its own to hold the read, so the view renders again.
+      default: (props: { readonly data: { readonly summary: { data(): Machine | undefined } } }) => (
+        <Dynamic component="h1">{props.data.summary.data()?.hostname ?? "no value"}</Dynamic>
+      ),
+    };
+    createServerEntry({ routes: [{ id: "/machines/[id]", path: "/machines/{id}", page }], assets, host: late })(request("/machines/m1"));
+    const html = await h.html;
+    expect(html).toContain("m1.lab</h1>");
+    expect(html).not.toContain("no value");
   });
 
   it("renders the not-found route for a path nothing matches", async () => {

@@ -745,11 +745,13 @@ function parseSearch(schema: StandardSchemaV1 | undefined, search: string): unkn
 // so the server's and the client's owner trees line up for hydration. On
 // the server, a key `cache.stream` is still loading makes the memo a
 // promise: Solid holds the shell for a read outside `<Loading>`, and
-// streams the fragment of one inside it when the key lands.
+// streams the fragment of one inside it when the key lands. A render that
+// suspended may start over after that, and finds the value in `values`.
 function readKey(entry: DataCacheEntry, key: string): DataRead<unknown> {
   const read = entry.client.createDataRead(key);
   const data = createMemo((): unknown => {
-    if (!isServer || entry.values.has(key)) return read.data();
+    if (isServer && entry.values.has(key)) return entry.values.get(key);
+    if (!isServer) return read.data();
     const streaming = entry.streaming.get(key);
     return streaming === undefined ? read.data() : streaming.then(identity, () => undefined);
   });
