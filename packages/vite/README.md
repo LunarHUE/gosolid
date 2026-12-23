@@ -26,6 +26,7 @@ export default defineConfig({
 | `outDir`       | `dist`                 | The build output folder.                         |
 | `ssrEntry`     | `src/entry-server.tsx` | The server entry, bundled into `ssr.js`. A generated one when the file doesn't exist. |
 | `clientEntry`  | `src/entry-client.tsx` | The browser entry. A generated one when the file doesn't exist. |
+| `clientBoundaries` | `true`             | Turns default imports of `*.client.tsx` components into `clientOnly()` components. See [Client components](#client-components). |
 | `intl`         | off                    | Opt-in ECMA-402 `Intl` polyfills for QuickJS SSR (requires `@lunarhue/gosolid-intl`). |
 | `ssrGlobals`   | `"warn"`               | Static SSR browser-global check (`GS104`): `"warn"`, `"error"`, or `"off"`. |
 | `go`           | off                    | Builds, runs and proxies to the Go server in dev. See below. |
@@ -48,7 +49,7 @@ export default defineConfig({
 
 Two routes that Go's `net/http` would call conflicting fail the scan, such as `(a)/foo/page.tsx` beside `(b)/foo/page.tsx`, `machines/[id]` beside `machines/[slug]`, or `docs/page.tsx` beside `docs/[[...slug]]/page.tsx`.
 
-A `page.client.tsx` page never runs on the server. `ssr.js` renders its layouts around an empty page, and the browser hydrates that and then mounts the page from its own chunk. routes.json takes the route's `meta` from its layouts alone, so a page under `(authed)/layout.tsx` is still behind Go's auth middleware, and Go loads no `data` for it; its `PageProps` say so. Use it for pages that are all browser, such as a terminal or a map. A page that needs Go `data`, its own `meta`, a server-rendered `head` or skeleton stays `page.tsx` and wraps the browser-only part in `clientOnly()`.
+A `page.client.tsx` page never runs on the server. `ssr.js` renders its layouts around an empty page, and the browser hydrates that and then mounts the page from its own chunk. routes.json takes the route's `meta` from its layouts alone, so a page under `(authed)/layout.tsx` is still behind Go's auth middleware, and Go loads no `data` for it; its `PageProps` say so. Use it for pages that are all browser, such as a terminal or a map. A page that needs Go `data`, its own `meta`, a server-rendered `head` or skeleton stays `page.tsx` and imports the browser-only part from a `*.client.tsx` file.
 
 ## Generated modules
 
@@ -93,6 +94,7 @@ The plugin writes these, and rewrites a file only when its content changes, so `
 | `.gosolid/routes.gen.d.ts`             | Every page route in `RouteRegistry`, keyed by id (`"/machines/[id]"`), with its `params` and `search`. |
 | `.gosolid/types/<folder>/$types.d.ts`  | `PageProps`, `LayoutProps`, `NotFoundProps` or `ErrorProps` for the files in that folder of `src/routes`. |
 | `.gosolid/context.gen.d.ts`            | `InferContext`, re-exported from `@lunarhue/gosolid`, which the `$types` files use.                    |
+| `<name>.d.client.ts`, beside `<name>.client.tsx` | The component's `fallback` prop and `preload()`. See [Client components](#client-components). |
 | `.gosolid/capabilities.gen.d.ts`       | `ServerCapabilities` and `ServerMiddleware` from the Go registrations. `gosolid gen` writes it, not the plugin, though the `go` option runs it. |
 
 A page's `data` holds reads of the keys in its own `route.data`, and a layout's `data` those of its own: `LayoutProps["data"]` is `InferData<typeof Layout>`. In `routes.json` a layout's keys sit in the data of every route under it as `$layout[i].key`, `i` being the layout's index in `layouts`, so they never collide with the page's keys or another layout's. Keys starting with `$` are otherwise reserved, and the build fails on one.
@@ -104,7 +106,8 @@ Point `tsconfig.json` at them. `rootDirs` lets `./$types` in a route file resolv
 ```jsonc
 {
   "compilerOptions": {
-    "rootDirs": ["src/routes", ".gosolid/types"]
+    "rootDirs": ["src/routes", ".gosolid/types"],
+    "allowArbitraryExtensions": true
   },
   "include": ["src", ".gosolid/*.d.ts"]
 }
@@ -119,7 +122,7 @@ export default function MachinePage(props: PageProps) {
 }
 ```
 
-Besides `gosolid` and its option types, the package ships a `gosolid-vite` CLI for generating `.gosolid/` route types in CI or editor tasks without starting Vite:
+Besides `gosolid` and its option types, the package ships a `gosolid-vite` CLI for generating `.gosolid/` route types and `*.d.client.ts` files in CI or editor tasks without starting Vite:
 
 ```sh
 bunx gosolid-vite types
@@ -157,7 +160,8 @@ QuickJS has no DOM. The plugin keeps browser code out of `ssr.js`, and server co
 
 | Module                                        | Rule                                                                                                 |
 | --------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `*.client.ts`, `*.client.tsx`                 | Browser only. A static import from the server bundle or a route module fails the build or dev request. |
+| `*.client.tsx`                                | A browser-only component. A default import becomes a `clientOnly()` component. Any other static import from a module the server runs fails the build or dev request (`GS101`). |
+| `*.client.ts`                                 | Browser-only code. A static import from a module the server runs fails the build or dev request. |
 | `*.server.ts`, `*.server.tsx`, the server entry | Server only. An import from the browser build fails the build or dev request. The root layout's `Document` export is dropped from the browser build. |
 
 `import type` crosses either way. Without `"use client"` / `"use server"` directives, GoSolid uses six clear rules for the SSR boundary:
@@ -165,21 +169,22 @@ QuickJS has no DOM. The plugin keeps browser code out of `ssr.js`, and server co
 1. Code runs on both server and browser unless scoped.
 2. Browser side effects go in `onSettled()` or the **second** function of `createEffect(compute, effect)` (Solid 2 runs the first `compute` function during SSR via `serverEffect`; `createRenderEffect` runs both).
 3. Inline browser-only JSX goes inside `<ClientOnly fallback={...}>` (or checks `createHydrated()`).
-4. Modules that read browser globals at import time are loaded with `clientOnly(() => import("./x.client"))` (the Vite plugin strips the loader from `ssr.js`).
+4. A component whose module reads browser globals at import time lives in a `*.client.tsx` file and is imported by its default.
 5. An entirely browser-rendered route is named `page.client.tsx`.
 6. Server-only code lives in `*.server.ts`, `src/root.tsx`, or a Go capability.
 
 ```tsx
-import { ClientOnly, clientOnly } from "@lunarhue/gosolid";
+import { ClientOnly } from "@lunarhue/gosolid";
 import { isServer } from "@solidjs/web";
+import Terminal from "./Terminal.client";
 
 // Inline browser-only JSX: server and hydrating client render the fallback.
 <ClientOnly fallback={<div class="skeleton" />}>
   <Sparkline width={window.innerWidth} />
 </ClientOnly>;
 
-// A browser-only module: the loader is stripped from ssr.js so the import never runs on the server.
-const Terminal = clientOnly(() => import("./Terminal.client"));
+// A browser-only component: ssr.js renders the fallback and never holds the module.
+<Terminal session="s1" fallback={<pre>Connecting…</pre>} />;
 
 // Any code: isServer is the constant true in ssr.js, so this branch and its import are dropped.
 if (!isServer) {
@@ -191,6 +196,59 @@ if (!isServer) {
 ```
 
 In the server bundle the plugin removes the loader from each `clientOnly()` call, so the module it imports never enters `ssr.js`. A dynamic import of a `*.client` module that the bundler can't drop fails the build too. When a render fails on a browser-only (`GS820`), Node (`GS821`), or omitted Web Platform (`GS822`) global, Go attaches a one-line diagnosis to the log and dev error overlay, distinguishing `createEffect` (`serverEffect`) reads from import-time reads. Note also: use Solid's `createUniqueId()` rather than `crypto.randomUUID()` for hydrated element IDs, and pass an explicit `timeZone` when formatting dates so SSR and client output match.
+
+### Client components
+
+In a module that runs on both sides, the plugin reads
+
+```tsx
+import Chart from "./Chart.client";
+```
+
+as
+
+```tsx
+const Chart = clientOnly(() => import("./Chart.client"));
+```
+
+whenever the import resolves to a `*.client.tsx` file, through an alias or not. The server and the hydrating browser render `fallback`, or nothing without one. The browser then loads the component's chunk and swaps it in. A failed load throws to the nearest `error.tsx`. `Chart.preload()` starts the load early.
+
+```tsx
+<div onPointerEnter={() => void Chart.preload()}>
+  <Chart series={series()} fallback={<div class="h-64" />} />
+</div>
+```
+
+What the plugin does with each import of a `*.client.tsx` file in such a module:
+
+| Import                                             | Result                                                                                       |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `import Chart from`, `import { default as Chart } from` | A `clientOnly()` component.                                                              |
+| `import type`, `import { type ChartProps } from`   | Types only. Nothing loads.                                                                   |
+| `import { helper } from`, `import * as chart from` | `GS101`. Move shared values to a module without `.client`.                                   |
+| `export { default as Chart } from`, `export * from` | `GS101`. In a barrel, write `import Chart from "./Chart.client"`, then `export { Chart }`.   |
+| `import "./Chart.client"`                          | `GS101`. Load it inside `if (!isServer) { … }`.                                              |
+| `clientOnly(() => import("./Chart.client"))`       | Works as written. Use it for a loader of your own, such as one that picks a named export.    |
+
+Imports in a `*.client` module and in `clientEntry` stay plain static imports, since those modules only run in the browser. The component is already there, so it takes no `fallback` and has no `preload()`. TypeScript can't tell who imports a file, so it accepts both there anyway.
+
+For types, the plugin and `gosolid-vite types` write `Chart.d.client.ts` beside each `Chart.client.tsx` that has a default export. TypeScript reads that file for `./Chart.client` once `allowArbitraryExtensions` is on, and it adds `fallback` and `preload()` to the component's own props. Without the option, tsc reports TS6263. Set it, and keep the files out of git:
+
+```jsonc
+// tsconfig.json
+{ "compilerOptions": { "allowArbitraryExtensions": true } }
+```
+
+```gitignore
+*.d.client.ts
+```
+
+- Leave the extension off. TypeScript resolves `./Chart.client.tsx` to the component itself, without `fallback` or `preload()`.
+- The plugin writes these files under the Vite root only. For a component in another workspace package, use `clientOnly()`.
+- `typeof Chart` includes `fallback`, also through `import type`. Export the props type when you need the component's own.
+- As with any `clientOnly()` component, a generic component loses its type parameters.
+
+`clientBoundaries: false` turns all of this off and deletes the generated files. Pass `--no-client-boundaries` to `gosolid-vite types` as well.
 
 The server bundle's pages link the hashed entry with `<script type="module">`, its CSS with `<link rel="stylesheet">`, and every chunk the entry and the matched route's layouts and page import with `<link rel="modulepreload">`, so a cold cache fetches them side by side. Go serves everything under `assets/` as immutable.
 

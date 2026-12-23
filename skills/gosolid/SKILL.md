@@ -26,15 +26,15 @@ Each pair is the wrong way, then the right way.
 
 **Server bundle runs in QuickJS, not Node or a browser.**
 - Wrong: `import fs from "node:fs"`, reading `window` at module scope, or reading `window` inside the first function of Solid 2's `createEffect(compute, effect)` (Solid 2 runs `compute` during SSR via `serverEffect`). (GS103, GS806, GS820, GS821, GS822)
-- Right: put server work in a Go capability. Put browser side effects in `onSettled()` or the second function of `createEffect()`; wrap inline browser-only JSX in `<ClientOnly>`; guard branches with `isServer` from `@solidjs/web`; load browser-only modules with `clientOnly(() => import("./x.client"))` or `page.client.tsx`. Use Solid's `createUniqueId()` (not `crypto.randomUUID()`) for hydrated DOM IDs.
+- Right: put server work in a Go capability. Put browser side effects in `onSettled()` or the second function of `createEffect()`; wrap inline browser-only JSX in `<ClientOnly>`; guard branches with `isServer` from `@solidjs/web`; put browser-only components in `x.client.tsx` files, or a whole page in `page.client.tsx`. Use Solid's `createUniqueId()` (not `crypto.randomUUID()`) for hydrated DOM IDs.
 
 **The document is the root layout's `Document`, not the layout.**
 - Wrong: rendering `<html>` in the root layout's default export, or reactive state in `Document`. Hydration covers `#app` only, and `Document` never runs in the browser.
 - Right: `export function Document(props: DocumentProps)` with `<Head />` and `{props.children}`, from `@lunarhue/gosolid/router`. For reactive `<html>` attributes, set `unsafeHydrateDocument: true` on the plugin and render `<html>`, `<Head />` and `<Scripts />` in the default export.
 
 **`.client` and `.server` are import boundaries.**
-- Wrong: a static import of `chart.client.tsx` from a page, or of `db.server.ts` from browser code. (GS101, GS102)
-- Right: `clientOnly()`, a `page.client.tsx` route, or `import type` for types only.
+- Wrong: a named, namespace or side-effect import or a re-export of `chart.client.tsx` in a page, any static import of a `.client.ts` utility there, or an import of `db.server.ts` from browser code. (GS101, GS102)
+- Right: `import Chart from "./chart.client"`, which the Vite plugin turns into a `clientOnly()` component: `<Chart series={s} fallback={<Skeleton />} />` and `Chart.preload()`. Also `clientOnly()` with your own loader, a `page.client.tsx` route, or `import type` for types only. In a barrel, import the default and then `export { Chart }`. `tsconfig.json` needs `allowArbitraryExtensions`; `*.d.client.ts` files are generated.
 
 **`route.meta` and `route.data` must be JSON.**
 - Wrong: `data = { user: cap("user.get", { id: props.id }) }`, `Date` objects, functions, `undefined`. (GS301 to GS310)
