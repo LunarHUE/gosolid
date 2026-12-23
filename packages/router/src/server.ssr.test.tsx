@@ -263,7 +263,7 @@ describe("createServerEntry", () => {
         nonce,
       });
       const html = await h.html;
-      const scripts = html.match(/<script\b[^>]*>/g) ?? [];
+      const scripts = html.match(/<script\b[^>]*>/gi) ?? [];
       expect(scripts.length).toBeGreaterThanOrEqual(4);
       expect(html.includes("/custom.js")).toBe(nonce === "firstNonce");
       for (const script of scripts) expect(script).toContain(`nonce="${nonce}"`);

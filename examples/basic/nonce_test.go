@@ -20,7 +20,7 @@ import (
 	"github.com/lunarhue/gosolid/go/runtime/ipc"
 )
 
-var scriptTag = regexp.MustCompile(`<script\b[^>]*>`)
+var scriptTag = regexp.MustCompile(`(?i)<script\b[^>]*>`)
 
 // TestCSPNonce renders the built app with both runtimes. Overlapping
 // requests must each see only their own nonce, on every script.

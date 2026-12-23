@@ -73,7 +73,7 @@ test("every script in the streamed page carries that response's nonce", async ({
     const response = await request.get("/machines/m1", { headers: { cookie: `${SESSION_COOKIE}=ada` } });
     const nonce = /'nonce-([^']+)'/.exec(response.headers()["content-security-policy"] ?? "")?.[1] ?? "";
     expect(nonce).not.toBe("");
-    const scripts = (await response.text()).match(/<script\b[^>]*>/g) ?? [];
+    const scripts = (await response.text()).match(/<script\b[^>]*>/gi) ?? [];
     // The bootstrap, the entry and the streamed metrics.
     expect(scripts.length).toBeGreaterThanOrEqual(3);
     for (const script of scripts) expect(script).toContain(`nonce="${nonce}"`);
