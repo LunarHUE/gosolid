@@ -1,5 +1,19 @@
 # @lunarhue/gosolid
 
+## 0.3.0
+
+### Minor Changes
+
+- [#197](https://github.com/LunarHUE/gosolid/pull/197) [`fdbe937`](https://github.com/LunarHUE/gosolid/commit/fdbe9372b588af62e27e7133f1d56394becd32f1) Thanks [@tristendillon](https://github.com/tristendillon)! - A default import of a `*.client.tsx` component, `import Chart from "./Chart.client"`, is now a `clientOnly()` component in modules that run on both sides: it takes an optional `fallback`, has `Chart.preload()`, and stays out of `ssr.js`. In a `*.client` module or the client entry the import stays static, with the same props and `preload()`. Update `@lunarhue/gosolid` and `@lunarhue/gosolid-vite` together. The plugin writes a `*.d.client.ts` file beside each component for its types, so set `"allowArbitraryExtensions": true` in `tsconfig.json` and add `*.d.client.ts` to `.gitignore`. New apps have both. Set `clientBoundaries: false` to keep the old behavior.
+
+- [#196](https://github.com/LunarHUE/gosolid/pull/196) [`dd69b4a`](https://github.com/LunarHUE/gosolid/commit/dd69b4a67217fe57567cd004cf3b45d8d00daff6) Thanks [@tristendillon](https://github.com/tristendillon)! - Use a per-response CSP nonce for hydration, streamed scripts and module entries. Supply one from Go middleware or enable automatic generation with `gosolid.WithCSPNonce()`. Custom documents receive it as `props.nonce`.
+
+- [#199](https://github.com/LunarHUE/gosolid/pull/199) [`1924c8e`](https://github.com/LunarHUE/gosolid/commit/1924c8e3542096fc153808cb992079d81dca0ade) Thanks [@tristendillon](https://github.com/tristendillon)! - A failed loader now shows `not-found.tsx` with a 404 or the nearest `error.tsx` with a 500, on cold loads and on navigation. Wrap a key in the new `optional()` to keep its failure on `props.data.<key>.error()` as before.
+
+- [#198](https://github.com/LunarHUE/gosolid/pull/198) [`b175293`](https://github.com/LunarHUE/gosolid/commit/b175293c5ebf2753e75804fae719db5caf0494ab) Thanks [@tristendillon](https://github.com/tristendillon)! - `href()`, `<Link>`, preloads and client navigation follow the trailing-slash policy Go sets with `gosolid.WithTrailingSlash`: `redirect` (the default, `/machines`), `always` (`/machines/`) or `preserve`. The page carries the policy, so there is no client setting. Under the default, client navigation to a path with an extra slash now shows the path without it, as a direct visit does.
+
+- [#195](https://github.com/LunarHUE/gosolid/pull/195) [`c995e66`](https://github.com/LunarHUE/gosolid/commit/c995e66123845cc57d566cfdf59bc5566e7e1c67) Thanks [@tristendillon](https://github.com/tristendillon)! - `cap()` takes a read adapter as its third argument: a function that turns the key's `DataRead` into the interface your app wants. Pages, layouts and `head` get its return type, so two GraphQL documents behind one capability each keep their own result type. The same adapter runs during server rendering, hydration and client navigation. Entries without one still read as `DataRead`. A late value no longer renders as `undefined` when a suspended server render starts over.
+
 ## 0.2.4
 
 ### Patch Changes
