@@ -98,9 +98,9 @@ import * as layout from "./routes/layout.tsx";
 createServerEntry({ routes, assets, layout });
 ```
 
-`createServerEntry` installs `__render` for Go's QuickJS runtime. Each render starts every loader of each requested view's route through Go at once, writes `<!DOCTYPE html>`, and streams the document with a `<RouterView>` inside `<RouterProvider>`, over a memory history at the request URL and with the middleware context Go passed. `layout` gives it the root layout's `Document`. `hydrateApp({ routes, head, hot, onRedirect, onStatus })` from `@lunarhue/gosolid/client` is the other half: it reads the build ID for the `/_data` skew check, follows the browser history with scroll restoration, loads the current route's modules and hydrates `#app`. Pass `unsafeHydrateDocument: true` to both for a whole-document app.
+`createServerEntry` installs `__render` for Go's QuickJS runtime. Each render starts every loader of each requested view's route through Go at once, writes `<!DOCTYPE html>`, and streams the document with a `<RouterView>` inside `<RouterProvider>`, over a memory history at the request URL and with the middleware context Go passed. `layout` gives it the root layout's `Document`. `hydrateApp({ routes, head, hot, onRedirect, onStatus })` from `@lunarhue/gosolid/client` is the other half: it reads the build ID for the `/_data` skew check, follows the browser history with scroll restoration, loads the modules of the route in every view the server rendered and hydrates `#app`. Pass `unsafeHydrateDocument: true` to both for a whole-document app.
 
-A `src/entry-client.tsx` of your own is the place for what the browser must do before it hydrates, such as loading more route modules or setting up a scroll manager of its own.
+A `src/entry-client.tsx` of your own is the place for what the browser must do before it hydrates, such as setting up a scroll manager of its own.
 
 ## Views and links
 
@@ -199,6 +199,8 @@ app.ResolveViews(func(r *http.Request) []gosolid.ViewRequest {
 ```
 
 Pass `&u.RawQuery` even when the drawer has no query. This keeps the drawer independent when it shares the page's pathname. If you omit `Search`, views on the request path inherit the request query and other views get an empty query.
+
+Each view the server renders records its route's id in the page. `hydrateApp` loads those routes' modules before it hydrates, so the drawer keeps the server's elements, along with focus and anything typed before the JavaScript ran. It reads the recorded ids, not the URL, so this works for any history a view follows.
 
 ### Preloading
 
