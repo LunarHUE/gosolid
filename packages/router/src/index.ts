@@ -13,6 +13,7 @@ export {
   ClientOnly,
   clientOnly,
   createHydrated,
+  eagerClientComponent,
   type ClientOnlyBoundaryProps,
   type ClientOnlyComponent,
   type ClientOnlyProps,

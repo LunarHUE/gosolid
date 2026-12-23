@@ -453,7 +453,7 @@ const Chart = clientOnly(() => import("./Chart.client"));
 <button onPointerEnter={() => void Chart.preload()}>Show chart</button>;
 ```
 
-It takes the loaded component's props plus `fallback`. The server renders `fallback`, and so does the client while it hydrates, so the markup matches; the browser then loads the module and swaps the component in. Created after hydration, as on an SPA navigation, it starts loading at once, and a module already loaded renders without the fallback. `preload()` starts the import early. A failed import throws to the nearest `error.tsx` or `<Errored>`, and the next one tries again. With `@lunarhue/gosolid-vite`, the server bundle never contains the loader or what it imports.
+It takes the loaded component's props plus `fallback`. The server renders `fallback`, and so does the client while it hydrates, so the markup matches; the browser then loads the module and swaps the component in. Created after hydration, as on an SPA navigation, it starts loading at once, and a module already loaded renders without the fallback. `preload()` starts the import early. A failed import throws to the nearest `error.tsx` or `<Errored>`, and the next one tries again. With `@lunarhue/gosolid-vite`, the server bundle never contains the loader or what it imports, and `import Chart from "./Chart.client"` makes the same component from a `.client.tsx` file without the wrapper. See [Client components](../vite/README.md#client-components).
 
 ## History
 

@@ -57,6 +57,18 @@ describe("gosolid-vite types CLI", () => {
     expect(existsSync(join(root, ".gen/types/items/[id]/$types.d.ts"))).toBe(true);
   });
 
+  it("writes the types of *.client.tsx components, and removes them with --no-client-boundaries", () => {
+    const root = makeApp();
+    writeFileSync(join(root, "src/Chart.client.tsx"), "export default function Chart() { return null; }\n");
+    const out: string[] = [];
+    expect(runCli(["types"], { cwd: root, out: (l) => out.push(l) })).toBe(0);
+    expect(out[1]).toBe("gosolid-vite: wrote 1 file beside *.client.tsx components");
+    expect(existsSync(join(root, "src/Chart.d.client.ts"))).toBe(true);
+    expect(runCli(["types", "--no-client-boundaries"], { cwd: root, out: (l) => out.push(l) })).toBe(0);
+    expect(out.at(-1)).toBe("gosolid-vite: removed 1 stale file beside *.client.tsx components");
+    expect(existsSync(join(root, "src/Chart.d.client.ts"))).toBe(false);
+  });
+
   it("prints help and reports missing routes directory or unknown commands", () => {
     const out: string[] = [];
     const err: string[] = [];

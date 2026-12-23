@@ -78,7 +78,7 @@ export function skipped(path: string): boolean {
   const parts = path.split("/");
   const base = parts.at(-1) ?? "";
   if (parts.some((part) => skippedDirs.has(part))) return true;
-  if (base.endsWith(".tsbuildinfo") || base === "capabilities.gen.ts") return true;
+  if (base.endsWith(".tsbuildinfo") || base === "capabilities.gen.ts" || base.endsWith(".d.client.ts")) return true;
   // dist/ holds a build. Only the .gitkeep files that let go:embed compile stay.
   return parts.slice(0, -1).includes("dist") && base !== ".gitkeep";
 }

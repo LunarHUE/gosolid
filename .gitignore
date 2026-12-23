@@ -31,6 +31,7 @@ packages/router/ERRORS.md
 .release
 .release-cli
 .gosolid
+*.d.client.ts
 bin/
 # The npm CLI wrapper's entry point.
 !packages/cli/bin/
@@ -38,3 +39,4 @@ e2e/playwright-report
 e2e/test-results
 .typegen-tsc-*
 .build-boundaries-*
+.e2e-boundary-*

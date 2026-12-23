@@ -4,7 +4,7 @@
 // the fallback inside a memo, and so does the client while it hydrates, so
 // both build the fallback under the same owners and claim the same nodes.
 import { isServer, type JSX } from "@solidjs/web";
-import { createComponent, createMemo, createSignal, isHydrating, omit, onSettled, untrack, type Component, type ComponentProps } from "solid-js";
+import { $PROXY, createComponent, createMemo, createSignal, isHydrating, omit, onSettled, untrack, type Component, type ComponentProps } from "solid-js";
 
 /** Props of a `clientOnly()` component: the loaded component's own, plus what renders until it loads. */
 export type ClientOnlyProps<T extends Component<any>> = ComponentProps<T> & {
@@ -128,4 +128,48 @@ export function clientOnly<T extends Component<any>>(loader: () => Promise<{ rea
       await load();
     },
   });
+}
+
+// Solid's own props: a spread's proxy may gain a fallback later, so it always counts.
+const mayHaveFallback = (props: unknown): props is object =>
+  typeof props === "object" && props !== null && untrack(() => $PROXY in props || "fallback" in props);
+
+const alreadyLoaded = (): Promise<void> => Promise.resolve();
+
+/**
+ * The component a `*.client.tsx` module default-exports, for a module that
+ * only runs in the browser and imports it statically. The GoSolid Vite plugin
+ * writes this call for such an import. TypeScript gives the import the same
+ * type as a `clientOnly()` component, so this makes the rest of that type
+ * true: `preload()` resolves at once, and `fallback` never reaches the
+ * component, which renders right away.
+ *
+ * `get` reads the import, which an import cycle may not have filled in yet.
+ * A default export that isn't a function, or that has a `preload` of its own,
+ * such as a `clientOnly()` component, comes back as it is.
+ *
+ * @internal
+ */
+export function eagerClientComponent<T>(get: () => T): T {
+  let value: T | undefined;
+  try {
+    value = get();
+  } catch {
+    // Not initialized yet, so the component is read when it renders.
+  }
+  if (value !== undefined && (typeof value !== "function" || "preload" in value)) return value;
+  const call = (...args: readonly unknown[]): unknown => {
+    const component = get();
+    return typeof component === "function" ? Reflect.apply(component, undefined, args) : undefined;
+  };
+  // A proxy, so whatever else the export has, such as a static or a constructor, still works.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return new Proxy(typeof value === "function" ? value : call, {
+    apply(target, self, args: unknown[]): unknown {
+      const [props, ...rest] = args;
+      return Reflect.apply(target, self, mayHaveFallback(props) ? [omit(props as { fallback?: unknown }, "fallback"), ...rest] : args);
+    },
+    get: (target, key, receiver): unknown => (key === "preload" ? alreadyLoaded : Reflect.get(target, key, receiver)),
+    has: (target, key) => key === "preload" || Reflect.has(target, key),
+  }) as T;
 }

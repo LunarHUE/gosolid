@@ -35,6 +35,7 @@ declare module "@lunarhue/gosolid" {
   "solid-js.d.ts": `import type { JSX } from "@solidjs/web";
 export type Component<P = {}> = (props: P) => JSX.Element;
 export type ComponentProps<T> = T extends Component<infer P> ? P : never;
+export declare const $PROXY: unique symbol;
 export declare function createComponent<P>(component: Component<P>, props: P): JSX.Element;
 export declare function createMemo<T>(compute: () => T): () => T;
 export declare function createSignal<T>(value: T): [() => T, (value: T) => void];

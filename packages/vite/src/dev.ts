@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { Agent, type IncomingMessage, type ServerResponse } from "node:http";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Logger, ProxyOptions, ViteDevServer } from "vite";
+import { CLIENT_TYPES_SUFFIX } from "./client-types.js";
 import { formatBrowserLog, type ResolvedLogOptions } from "./logger.js";
 import { serializeRouteManifest, type RouteManifest } from "./manifest.js";
 
@@ -101,12 +102,13 @@ export const isStylesheet = (file: string): boolean => stylesheet.test(file.spli
  * contents, unless `inlined` says the bundle holds its text (a `?inline` or
  * `?raw` import). CSS modules always count, since their class names live in
  * the bundle. Adding or removing a file always counts, since an import of it
- * may now resolve differently.
+ * may now resolve differently. The `*.d.client.ts` files the plugin writes
+ * hold only types, so they never count.
  */
 export function keepsRevision(event: "add" | "change" | "unlink", file: string, inlined: (file: string) => boolean = () => false): boolean {
   const path = file.split("?")[0] ?? file;
   const name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
-  if (name.endsWith(".go") || goSourceFiles.has(name)) return true;
+  if (name.endsWith(".go") || goSourceFiles.has(name) || name.endsWith(CLIENT_TYPES_SUFFIX)) return true;
   if (event !== "change") return false;
   if (/\.client\.[cm]?[jt]sx?$/.test(name)) return true;
   return isStylesheet(name) && !/\.module\.[^.]+$/.test(name) && !inlined(path);

@@ -29,7 +29,7 @@ The page is styled on the first paint in both modes. A production page links the
 | `src/routes/page.tsx` | Summary cards from a Go loader. |
 | `src/routes/items/page.tsx` | `query("q")` and `query("status")` in the loader input, so Go does the filtering; a search form that works without JavaScript too. |
 | `src/routes/items/[id]/page.tsx` | A fast loader and a slow one inside `<Loading>` that streams after the shell. An unknown id throws the loader's `not_found` to `error.tsx`. |
-| `src/components/local-time.tsx` | `clientOnly()`: the server renders the UTC date and the browser swaps in the viewer's local time. |
+| `src/components/local-time.tsx` | An import of `local-time.client.tsx`, which the plugin turns into a `clientOnly()` component: the server renders the UTC date and the browser swaps in the viewer's local time. |
 | `src/routes/error.tsx`, `src/routes/not-found.tsx` | The error view and the 404 page, both inside the root layout. |
 
 Dark mode follows the system setting through Tailwind's `dark:` variant. [`e2e/specs/tailwind.spec.ts`](../../e2e/specs/tailwind.spec.ts) checks the styles in Chromium against both the binary and the dev server.
