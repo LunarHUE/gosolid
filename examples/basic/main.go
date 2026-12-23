@@ -6,6 +6,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"embed"
 	"errors"
@@ -41,6 +42,7 @@ func run() error {
 	addr := flag.String("addr", "127.0.0.1:8080", "address to listen on")
 	buildID := flag.String("build-id", os.Getenv("BUILD_ID"), "build ID sent as X-Build-ID (default: a hash of the embedded build)")
 	slow := flag.Duration("slow", 800*time.Millisecond, "how long the slow metrics loader takes")
+	trailingSlash := flag.String("trailing-slash", cmp.Or(os.Getenv("TRAILING_SLASH"), string(gosolid.TrailingSlashRedirect)), "page paths: redirect, always or preserve")
 	flag.Parse()
 
 	// When `vite` starts this binary, GOSOLID_DEV is the Vite dev server: it serves the
@@ -49,6 +51,7 @@ func run() error {
 	opts := []gosolid.Option{
 		gosolid.WithDist(dist),
 		gosolid.WithDevProxy(dev),
+		gosolid.WithTrailingSlash(gosolid.TrailingSlash(*trailingSlash)),
 		gosolid.WithRuntimeFactory(quickjs.Factory(quickjs.Config{})),
 		gosolid.WithLogger(gosolid.LoggerConfig{SetDefault: true}),
 	}
