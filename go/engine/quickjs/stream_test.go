@@ -213,7 +213,9 @@ func TestLoaderErrorCodes(t *testing.T) {
 	rt := newRuntime(t, quickjs.Config{})
 	for err, want := range map[error]string{
 		errors.New("db password is hunter2"): "fail=loader_failed/loader_failed",
-		gosolid.ErrUnknownCapability:         "fail=not_found/not_found",
+		gosolid.ErrUnknownCapability:         "fail=loader_failed/loader_failed",
+		gosolid.ErrNotFound:                  "fail=not_found/not_found",
+		gosolid.Status(http.StatusForbidden): "fail=forbidden/forbidden",
 		context.DeadlineExceeded:             "fail=timeout/timeout",
 	} {
 		got := render(t, rt, "/loader-error", func(context.Context, int, string) (any, error) {

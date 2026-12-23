@@ -19,6 +19,7 @@ The route table the Vite plugin writes to `dist/routes.json` and the Go server e
   - `meta` maps a middleware name to the rule the route gives it. The server runs those middlewares before any data or rendering.
   - `data` maps a key to the capability that loads it. In `input`, `{ "$param": "id" }` stands for the matched `id` param, `{ "$search": "page" }` for the first `page` query param of the URL (`""` when it has none), and any other JSON value is passed through as it is.
     A key `$layout[i].name` belongs to the layout `layouts[i]`, which gets it as its own data key `name`. Each layout level has its own keys, so `$layout[0].orgs`, `$layout[1].orgs` and the page's `orgs` are three keys. Every other key starting with `$` is reserved, and `i` is written without leading zeros. A table without layout data has no `$` keys.
+    `optional: true` marks a key whose failure stays on its own read. The field is left out for every other key, and those are required: one that fails sets a cold load's status and puts the not-found page or an error view in the page's place. The keys of the `not-found` route's own page never count as required.
 
 ## The /_data stream
 
@@ -32,15 +33,17 @@ The route table the Vite plugin writes to `dist/routes.json` and the Go server e
 | --- | --- | --- |
 | `match` | `buildId`, `route`, `params` | The first frame of a stream middleware let through. A client whose build ID differs from its own reloads the page instead of rendering. |
 | `context` | `context` | What the route's middlewares returned. Optional; see below. |
-| `data` | `key`, `ok`, then `data` or `error` | One per key in the route's `data`, layout keys included and skipped levels left out, in the order the loaders finish. Layout and page loaders run side by side. Keys don't repeat. |
+| `data` | `key`, `ok`, then `data` or `error` | One per key in the route's `data`, layout keys included and skipped levels left out, in the order the loaders finish. Layout and page loaders run side by side. Keys don't repeat. When a required key fails with `not_found`, the `not-found` route's own page keys follow, each as `$not-found.name`. |
 | `done` | none | Ends a stream that ran its loaders. |
-| `redirect` | `location` | Middleware sent the client elsewhere. |
+| `redirect` | `location` | Middleware or a loader sent the client elsewhere. |
 | `status` | `status` | Middleware stopped the request with that HTTP status. |
 
-A stream takes one of two shapes:
+A stream takes one of three shapes:
 
 1. `match`, an optional `context` frame, one `data` frame per key, then `done`.
 2. A single `redirect` or `status` frame. Middleware runs before the server writes anything, so a denied request gets no `match` frame and learns nothing about the route: no ID, no params, no `context`, no `data` and no `done`.
+
+3. `match`, an optional `context` frame, some of the `data` frames, then `redirect`. A loader answered with a same-origin redirect. A loader's redirect to another origin fails its key with `loader_failed` instead.
 
 A stream that ends any other way was cut off.
 
@@ -87,6 +90,8 @@ A middleware value that can't be encoded as JSON fails the request: the server l
 - `data-stream.ndjson`: the loaders all succeed, on a stream without a `context` frame.
 - `data-stream-context.ndjson`: the auth middleware lets the viewer through and its context arrives before the data.
 - `data-stream-error.ndjson`: a loader fails with `not_found` and a safe message.
+- `data-stream-not-found.ndjson`: the required `summary` finds nothing, and the not-found page's own `$not-found.popular` follows.
+- `data-stream-loader-redirect.ndjson`: one loader answers, then another redirects.
 - `data-stream-redirect.ndjson`: the auth middleware redirects a signed-out viewer to `/auth/login?next=/machines/m1`.
 - `data-stream-status.ndjson`: the auth middleware stops the request with `403`.
 - `data-stream-layout.ndjson`: the `orgs` route streams its layout's `$layout[2].orgs` key next to its own `members`, which reads the `page` search param.

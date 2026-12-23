@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 
 	"github.com/lunarhue/gosolid/go/gosolid"
 )
@@ -61,6 +62,8 @@ const (
 	kindDeadline             = "deadline"
 	kindUnknownCapability    = "unknown_capability"
 	kindUndeclaredCapability = "undeclared_capability"
+	kindNotFound             = "not_found"
+	kindForbidden            = "forbidden"
 )
 
 // maxErrorMessage caps the message an error carries over the wire.
@@ -80,6 +83,14 @@ func encodeError(err error) *wireError {
 		w.Kind = kindDeadline
 	case errors.Is(err, context.Canceled):
 		w.Kind = kindCanceled
+	default:
+		// Any other code already is what an unknown kind gives.
+		switch gosolid.LoaderErrorCode(err) {
+		case gosolid.ErrCodeNotFound:
+			w.Kind = kindNotFound
+		case gosolid.ErrCodeForbidden:
+			w.Kind = kindForbidden
+		}
 	}
 	var b interface{ Busy() bool }
 	w.Busy = errors.Is(err, gosolid.ErrRuntimeBusy) || (errors.As(err, &b) && b.Busy())
@@ -90,8 +101,8 @@ func encodeError(err error) *wireError {
 // client side, or a failed loader on the worker side. It matches with
 // errors.Is the sentinel the original error matched, among
 // context.Canceled, context.DeadlineExceeded,
-// [gosolid.ErrUnknownCapability] and [gosolid.ErrUndeclaredCapability],
-// and its Busy method reports a busy runtime, so a [gosolid.App] answers
+// [gosolid.ErrUnknownCapability], [gosolid.ErrUndeclaredCapability] and
+// [gosolid.ErrNotFound], or Status(403) for a 401 or 403 stop, and its Busy method reports a busy runtime, so a [gosolid.App] answers
 // 503 for a worker whose engines are all in use.
 type RemoteError struct {
 	// Message is the original error's message.
@@ -120,6 +131,10 @@ func (e *RemoteError) Unwrap() error {
 		return gosolid.ErrUnknownCapability
 	case kindUndeclaredCapability:
 		return gosolid.ErrUndeclaredCapability
+	case kindNotFound:
+		return gosolid.ErrNotFound
+	case kindForbidden:
+		return gosolid.Status(http.StatusForbidden)
 	}
 	return nil
 }

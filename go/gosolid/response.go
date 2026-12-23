@@ -3,13 +3,15 @@ package gosolid
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"sync"
 )
 
-// ErrNotFound is the status stop for 404 Not Found. A loader that returns
-// it during a cold render makes the page answer 404, and on /_data its key
-// fails with not_found. errors.Is matches it against Status(404).
+// ErrNotFound is the status stop for 404 Not Found. When the loader of a
+// required key returns it, the page shows not-found.tsx, and a cold render
+// answers 404. An optional key fails with not_found and leaves the page
+// alone. errors.Is matches it against Status(404).
 var ErrNotFound error = &StatusError{Code: http.StatusNotFound}
 
 // ResponseHeaders collects headers that middlewares and loaders want on a
@@ -117,48 +119,77 @@ func (rh *ResponseHeaders) apply(dst http.Header) {
 	}
 }
 
-// renderControl records the first status or redirect stop a loader
-// returned during a render, so the page can still answer with it if the
-// runtime has not written yet.
+// renderControl records how a render's loaders failed, so the page can
+// still answer with a status or a redirect if the runtime has not written
+// yet.
 type renderControl struct {
 	mu       sync.Mutex
-	status   int
 	location string
+	failed   *loaderFailure
 }
 
-// observe records err when it is a valid status or redirect stop and no
-// stop came before it. A hand-built stop that fails the checks in
-// [Redirect] or [Status] is ignored.
-func (c *renderControl) observe(err error) {
-	if err == nil {
+// loaderFailure is a required key of the first view that failed.
+type loaderFailure struct {
+	level  int // the layout's level, or math.MaxInt for the page
+	key    string
+	status int
+}
+
+// before reports whether f decides the page over other: the outermost level
+// does, then a key that found nothing, then the first key by name. The
+// router picks the failure it shows in the same order.
+func (f *loaderFailure) before(other *loaderFailure) bool {
+	if f.level != other.level {
+		return f.level < other.level
+	}
+	if missing := f.status == http.StatusNotFound; missing != (other.status == http.StatusNotFound) {
+		return missing
+	}
+	return f.key < other.key
+}
+
+// observe records that the loader of d failed with err for the view at
+// index view. A redirect counts from any view and key, and the first one
+// wins. Any other failure counts only for a required key of the first view:
+// a status stop sets its status, and the rest is a 500.
+func (c *renderControl) observe(view int, d ResolvedData, err error) {
+	var re *RedirectError
+	if errors.As(err, &re) && re.validate() == nil {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.location == "" {
+			c.location = re.Location
+		}
 		return
 	}
-	status, location := 0, ""
-	var re *RedirectError
-	var se *StatusError
-	switch {
-	case errors.As(err, &re):
-		if re.validate() != nil {
-			return
-		}
-		status, location = http.StatusFound, re.Location
-	case errors.As(err, &se):
-		if se.validate() != nil {
-			return
-		}
-		status = se.Code
-	default:
+	if view != 0 || d.Optional {
 		return
+	}
+	f := &loaderFailure{level: math.MaxInt, key: d.Key, status: http.StatusInternalServerError}
+	if level, _, keyErr := parseDataKey(d.Key); keyErr == nil && level >= 0 {
+		f.level = level
+	}
+	var se *StatusError
+	if errors.As(err, &se) && se.validate() == nil {
+		f.status = se.Code
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.status == 0 {
-		c.status, c.location = status, location
+	if c.failed == nil || f.before(c.failed) {
+		c.failed = f
 	}
 }
 
+// get returns what the page answers: a redirect, the status of the failure
+// that decides the page, or 0 when no loader failed it.
 func (c *renderControl) get() (status int, location string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.status, c.location
+	switch {
+	case c.location != "":
+		return http.StatusFound, c.location
+	case c.failed != nil:
+		return c.failed.status, ""
+	}
+	return 0, ""
 }

@@ -410,17 +410,13 @@ func callData(ctx context.Context, data gosolid.DataFunc, view int, key string) 
 	return data(ctx, view, key)
 }
 
-// errorCode maps a loader error to the code the page sees.
+// errorCode maps a loader error to the code the page sees. A canceled
+// loader counts as timed out.
 func errorCode(err error) gosolid.ErrorCode {
-	switch {
-	case errors.Is(err, gosolid.ErrUnknownCapability):
-		return gosolid.ErrCodeNotFound
-	case errors.Is(err, gosolid.ErrUndeclaredCapability):
-		return gosolid.ErrCodeForbidden
-	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+	if errors.Is(err, context.Canceled) {
 		return gosolid.ErrCodeTimeout
 	}
-	return gosolid.ErrCodeLoaderFailed
+	return gosolid.LoaderErrorCode(err)
 }
 
 func (w *worker) hostTimer(arg string) (string, error) {

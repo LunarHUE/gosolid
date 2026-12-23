@@ -647,7 +647,6 @@ func TestParseDataStreamShapes(t *testing.T) {
 		"starts with data":    `{"type":"data","key":"a","ok":true,"data":1}` + "\n" + done,
 		"no done":             match + `{"type":"data","key":"a","ok":true,"data":1}`,
 		"only match":          match,
-		"match then redirect": match + `{"type":"redirect","location":"/login"}`,
 		"match then status":   match + `{"type":"status","status":403}`,
 		"status then done":    `{"type":"status","status":403}` + "\n" + done,
 		"two matches":         match + match + done,
@@ -682,7 +681,6 @@ func TestParseDataStreamShapes(t *testing.T) {
 		"status string":       match + `{"type":"status","status":"403"}`,
 		"starts with status":  `{"type":"status","status":403}` + "\n" + done,
 		"redirect then done":  match + `{"type":"redirect","location":"/x"}` + "\n" + done,
-		"data then redirect":  match + `{"type":"data","key":"a","ok":true,"data":1}` + "\n" + `{"type":"redirect","location":"/x"}`,
 		"two status frames":   match + `{"type":"status","status":403}` + "\n" + `{"type":"status","status":403}`,
 		"context no object":   match + `{"type":"context"}` + "\n" + done,
 		"context null":        match + `{"type":"context","context":null}` + "\n" + done,
@@ -694,7 +692,6 @@ func TestParseDataStreamShapes(t *testing.T) {
 		"context after data":  match + `{"type":"data","key":"a","ok":true,"data":1}` + "\n" + `{"type":"context","context":{}}` + "\n" + done,
 		"two context frames":  match + `{"type":"context","context":{}}` + "\n" + `{"type":"context","context":{}}` + "\n" + done,
 		"context then status": match + `{"type":"context","context":{}}` + "\n" + `{"type":"status","status":403}`,
-		"context then redir":  match + `{"type":"context","context":{}}` + "\n" + `{"type":"redirect","location":"/x"}`,
 		"starts with context": `{"type":"context","context":{}}` + "\n" + done,
 	}
 	for name, in := range bad {

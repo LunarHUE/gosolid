@@ -52,6 +52,9 @@ type ResolvedData struct {
 	Capability string
 	// Input is nil when the descriptor has no input.
 	Input json.RawMessage
+	// Optional keeps a failure of the key on its own data read, without
+	// failing the page. The not-found route's page keys always are.
+	Optional bool
 }
 
 // Matcher matches request paths against a route manifest. It is safe for
@@ -74,6 +77,7 @@ type dataTemplate struct {
 	capability string
 	input      any // decoded with UseNumber; nil when there is no input
 	hasInput   bool
+	optional   bool
 }
 
 // MatcherOption configures a [Matcher].
@@ -127,6 +131,12 @@ func NewMatcher(m RouteManifest, opts ...MatcherOption) (*Matcher, error) {
 			if _, err := cr.match(map[string]string{}, nil); err != nil {
 				return nil, fmt.Errorf("route %q: %w", entry.ID, err)
 			}
+			// The page already says not found; its own data can't fail it.
+			for i := range cr.data {
+				if level, _, err := parseDataKey(cr.data[i].key); err == nil && level < 0 {
+					cr.data[i].optional = true
+				}
+			}
 			mx.notFound = &cr
 			continue
 		}
@@ -162,7 +172,7 @@ func compileRoute(entry RouteEntry, layoutMeta map[string]map[string]json.RawMes
 	}
 	for _, key := range slices.Sorted(maps.Keys(entry.Data)) {
 		d := entry.Data[key]
-		t := dataTemplate{key: key, capability: d.Capability}
+		t := dataTemplate{key: key, capability: d.Capability, optional: d.Optional}
 		if len(bytes.TrimSpace(d.Input)) > 0 {
 			dec := json.NewDecoder(bytes.NewReader(d.Input))
 			dec.UseNumber()
@@ -331,6 +341,28 @@ func (mx *Matcher) NotFoundQuery(query url.Values) (RouteMatch, bool) {
 	return rm, err == nil
 }
 
+// notFoundData returns the data of the not-found page alone, without its
+// layouts', under keys that start with [notFoundPrefix]. The page shows
+// inside another route's layouts when a required key of that route finds
+// nothing.
+func (mx *Matcher) notFoundData(query url.Values) []ResolvedData {
+	if mx == nil || mx.notFound == nil || len(mx.notFound.data) == 0 {
+		return nil
+	}
+	rm, ok := mx.NotFoundQuery(query)
+	if !ok {
+		return nil
+	}
+	var out []ResolvedData
+	for _, d := range rm.Data {
+		if level, _, err := parseDataKey(d.Key); err == nil && level < 0 {
+			d.Key = notFoundPrefix + d.Key
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 func (cr *compiledRoute) match(params map[string]string, query url.Values) (RouteMatch, error) {
 	rm := RouteMatch{
 		Route:     cloneEntry(cr.entry),
@@ -340,7 +372,7 @@ func (cr *compiledRoute) match(params map[string]string, query url.Values) (Rout
 		Data:      make([]ResolvedData, 0, len(cr.data)),
 	}
 	for _, t := range cr.data {
-		rd := ResolvedData{Key: t.key, Capability: t.capability}
+		rd := ResolvedData{Key: t.key, Capability: t.capability, Optional: t.optional}
 		if t.hasInput {
 			v, err := bindRefs(t.input, params, query)
 			if err != nil {
@@ -477,6 +509,9 @@ type ViewMatch struct {
 	// not-found route, or zero without one.
 	Matched bool
 	Match   RouteMatch
+	// notFound is the data of the not-found page, for when it takes the
+	// place of a matched route. See [Matcher.notFoundData].
+	notFound []ResolvedData
 }
 
 // MatchViews matches every view in order, binding its Search to query
@@ -495,10 +530,13 @@ func MatchViews(mx *Matcher, views []ViewRequest, reqPath string, query url.Valu
 		if err != nil {
 			return nil, fmt.Errorf("view %q: %w", v.Name, err)
 		}
-		if !ok {
-			rm, _ = mx.NotFoundQuery(q)
+		vm := ViewMatch{View: v, Matched: ok, Match: rm}
+		if ok {
+			vm.notFound = mx.notFoundData(q)
+		} else {
+			vm.Match, _ = mx.NotFoundQuery(q)
 		}
-		out = append(out, ViewMatch{View: v, Matched: ok, Match: rm})
+		out = append(out, vm)
 	}
 	return out, nil
 }

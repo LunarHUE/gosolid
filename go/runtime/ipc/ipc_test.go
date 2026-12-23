@@ -194,7 +194,7 @@ func TestStreamsShellBeforeData(t *testing.T) {
 // same sentinel, so the engine maps it to the same code the page sees.
 func TestDataErrors(t *testing.T) {
 	path := socketPath(t)
-	keys := []string{"unknown", "undeclared", "deadline", "canceled", "boom", "panic", "func", "big", "nil", "ok"}
+	keys := []string{"unknown", "undeclared", "deadline", "canceled", "missing", "forbidden", "boom", "panic", "func", "big", "nil", "ok"}
 	startWorker(t, path, renderFunc(func(ctx context.Context, _ gosolid.RenderRequest, data gosolid.DataFunc, out io.Writer) error {
 		for _, k := range keys {
 			v, err := data(ctx, 0, k)
@@ -211,6 +211,10 @@ func TestDataErrors(t *testing.T) {
 				got = "deadline"
 			case errors.Is(err, context.Canceled):
 				got = "canceled"
+			case errors.Is(err, gosolid.ErrNotFound):
+				got = "not-found"
+			case errors.Is(err, gosolid.Status(http.StatusForbidden)):
+				got = "forbidden"
 			case strings.Contains(err.Error(), "panicked"):
 				got = "panicked"
 			case strings.Contains(err.Error(), "frame too large"):
@@ -237,6 +241,10 @@ func TestDataErrors(t *testing.T) {
 			return nil, context.DeadlineExceeded
 		case "canceled":
 			return nil, context.Canceled
+		case "missing":
+			return nil, fmt.Errorf("machine: %w", gosolid.ErrNotFound)
+		case "forbidden":
+			return nil, gosolid.Status(http.StatusUnauthorized)
 		case "boom":
 			return nil, errors.New("boom")
 		case "panic":
@@ -253,7 +261,7 @@ func TestDataErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "unknown=unknown-capability;undeclared=undeclared-capability;deadline=deadline;canceled=canceled;" +
+	want := "unknown=unknown-capability;undeclared=undeclared-capability;deadline=deadline;canceled=canceled;missing=not-found;forbidden=forbidden;" +
 		"boom=error:boom;panic=panicked;func=error:json: unsupported type: func();big=too-large;nil=null;ok={\"n\":1};"
 	if out.String() != want {
 		t.Errorf("body\n got %s\nwant %s", out.String(), want)

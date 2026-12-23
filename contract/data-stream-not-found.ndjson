@@ -1,0 +1,4 @@
+{"type":"match","buildId":"dev","route":"machines-detail","params":{"id":"nope"}}
+{"type":"data","key":"summary","ok":false,"error":{"code":"not_found"}}
+{"type":"data","key":"$not-found.popular","ok":true,"data":["getting-started"]}
+{"type":"done"}
