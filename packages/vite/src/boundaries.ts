@@ -7,6 +7,8 @@
 // - The root layout's `Document` export only renders on the server, so the
 //   browser build drops it, along with the imports only it uses, such as
 //   `<Head />` from `@lunarhue/gosolid/server`.
+// - A default import of a `*.client.tsx` component in a module both sides run
+//   becomes a clientOnly() boundary. See client-imports.ts.
 // - `clientOnly(() => import("./Widget"))` loses its loader in the server
 //   bundle, so the widget never enters ssr.js even though that bundle is one
 //   file with every dynamic import inlined.
@@ -14,6 +16,7 @@
 // `import type` is erased before Vite resolves anything, so it crosses
 // either boundary freely.
 import { parseSync } from "vite";
+import type { UnsupportedClientImport } from "./client-imports.js";
 
 /** Where a module may run, by its file name: `*.client.ts(x)` or `*.server.ts(x)`. */
 export function moduleSide(file: string): "client" | "server" | undefined {
@@ -31,14 +34,26 @@ export const mayCross = (id: string, appFiles: readonly string[]): boolean => {
   });
 };
 
-/** The message a build fails with when the server bundle imports a `*.client` module. */
-export function clientImportError(file: string, importer: string | undefined): string {
+// Why an import of a *.client.tsx module didn't become a boundary, and what to write instead.
+const unsupportedImports: Readonly<Record<UnsupportedClientImport, string>> = {
+  named:
+    "Only a default import becomes a clientOnly boundary, and this one also takes named values. Default-export the component, " +
+    'import types with import type, and move shared values to a module without .client.',
+  namespace: 'Only a default import becomes a clientOnly boundary, not import * as. Write import Widget from "./Widget.client".',
+  "re-export":
+    "A re-export doesn't become a clientOnly boundary. In the barrel, write import Widget from \"./Widget.client\" and then export { Widget }, " +
+    "or use export type for types only.",
+  "side-effect": 'An import for side effects has no component to render. Load it with if (!isServer) { await import("…") }, or import it from a .client module.',
+};
+
+/** The message a build fails with when the server bundle imports a `*.client` module, with advice for the kind of import when known. */
+export function clientImportError(file: string, importer: string | undefined, unsupported?: UnsupportedClientImport): string {
   const from = importer === undefined ? "" : ` from ${importer}`;
-  return (
-    `gosolid[GS101]: the server bundle imports the browser-only module ${file}${from}. ` +
-    `Load it with clientOnly(() => import("…")), import it inside if (!isServer) { … }, ` +
-    `or move the route to page.client.tsx.`
-  );
+  const advice =
+    unsupported === undefined
+      ? `Load it with clientOnly(() => import("…")), import it inside if (!isServer) { … }, or move the route to page.client.tsx.`
+      : unsupportedImports[unsupported];
+  return `gosolid[GS101]: the server bundle imports the browser-only module ${file}${from}. ${advice}`;
 }
 
 /** The message a build fails with when the browser build imports a server-only module. */
@@ -134,7 +149,7 @@ export function stripClientOnlyLoaders(code: string, file: string): string | und
 
 // The blanked copy of `code`: each range turned to spaces, newlines kept, so
 // every other line and column stays where it was.
-function blank(code: string, ranges: readonly (readonly [number, number])[]): string {
+export function blank(code: string, ranges: readonly (readonly [number, number])[]): string {
   let out = "";
   let at = 0;
   // oxlint-disable-next-line unicorn/no-array-sort -- a copy of its own
