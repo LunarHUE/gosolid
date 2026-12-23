@@ -71,29 +71,28 @@ func Views(r *http.Request) []gosolid.ViewRequest {
 		if i == MaxPeeks {
 			break
 		}
-		path, ok := peekPath(raw)
+		path, search, ok := peekPath(raw)
 		if !ok {
 			break
 		}
-		views = append(views, gosolid.ViewRequest{Name: fmt.Sprintf("peek-%d", i), Path: path})
+		views = append(views, gosolid.ViewRequest{Name: fmt.Sprintf("peek-%d", i), Path: path, Search: &search})
 	}
 	return views
 }
 
 // peekPath turns a ?p= value, such as "/machines/m1?tab=x", into the
-// escaped path of its view. Its query is the peek's own and doesn't reach
-// Go.
-func peekPath(raw string) (string, bool) {
+// escaped path and independent query of its view.
+func peekPath(raw string) (string, string, bool) {
 	if len(raw) == 0 || raw[0] != '/' {
-		return "", false
+		return "", "", false
 	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "" || u.Host != "" || u.Opaque != "" {
-		return "", false
+		return "", "", false
 	}
 	clean, err := gosolid.ValidatePath(u.EscapedPath())
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
-	return clean, true
+	return clean, u.RawQuery, true
 }

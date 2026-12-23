@@ -294,3 +294,34 @@ func TestRenderSearch(t *testing.T) {
 		t.Errorf("peek = %d %q, want %q", rec.Code, rec.Body.String(), want)
 	}
 }
+
+func TestIndependentViewSearch(t *testing.T) {
+	var routes gosolid.RouteManifest
+	if err := json.Unmarshal([]byte(layoutRoutes), &routes); err != nil {
+		t.Fatal(err)
+	}
+	mx := mustMatcher(t, routes)
+	own, empty := "?page=2&page=9", ""
+	const path = "/orgs/o1/members"
+	views := []gosolid.ViewRequest{
+		{Name: "page", Path: path},
+		{Name: "same", Path: path, Search: &own},
+		{Name: "other", Path: "/orgs/o2/members", Search: new("page=3")},
+		{Name: "empty", Path: path, Search: &empty},
+		{Name: "missing", Path: "/missing", Search: new("q=lost")},
+	}
+	got, err := gosolid.MatchViews(mx, views, path, url.Values{"page": {"1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"1", "2", "3", "", "lost"} {
+		key, field := 1, "page"
+		if i == 4 {
+			key, field = 0, "v"
+		}
+		var input map[string]string
+		if err := json.Unmarshal(got[i].Match.Data[key].Input, &input); err != nil || input[field] != want {
+			t.Errorf("%s input = %v, want %s=%q, err=%v", views[i].Name, input, field, want, err)
+		}
+	}
+}

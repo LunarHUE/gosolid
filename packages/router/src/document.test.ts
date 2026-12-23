@@ -72,6 +72,20 @@ describe.each([
     dispose();
   });
 
+  it("uses the secondary seed until its bound search changes", async () => {
+    serverDocument(file);
+    const dispose = await hydrateApp({ routes });
+    await settle();
+    await shellState.side?.push("/about?q=two&tab=info");
+    await settle();
+    expect(fetch).not.toHaveBeenCalled();
+    await shellState.side?.push("/about?q=three");
+    await settle();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toContain(encodeURIComponent("/about?q=three"));
+    dispose();
+  });
+
   it("keeps the root layout mounted while the page view and the secondary view navigate", async () => {
     serverDocument(file);
     const dispose = await hydrateApp({ routes });

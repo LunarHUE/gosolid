@@ -22,6 +22,8 @@ export { Head, Scripts, type ClientAssets, type DocumentProps, type RouteAssets 
 export interface RenderView {
   readonly name: string;
   readonly path: string;
+  /** An explicit empty string suppresses request query inheritance. */
+  readonly search?: string;
 }
 
 /** The route Go matched for one view: its id, or `""` when nothing matched and there is no not-found route, and its params. */
@@ -136,7 +138,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
   const unsafe = options.unsafeHydrateDocument === true;
 
   async function render(req: RenderRequest): Promise<void> {
-    const views = req.views.length > 0 ? req.views : [{ name: "page", path: pathOf(req.url) }];
+    const views: readonly RenderView[] = req.views.length > 0 ? req.views : [{ name: "page", path: pathOf(req.url) }];
     // Go matched each view's path. Without its answer, as in a test with
     // no routes.json, match here.
     let routes = options.routes;
@@ -151,8 +153,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
     }
 
     // The page's and its layouts' loaders all start at once. Each asks Go
-    // for a view's data by key; Go binds the inputs, so the view on the
-    // request's own path reads the request's query. The cache key is the
+    // for a view's data by key; Go binds the inputs. The cache key is the
     // one the view computes, its path plus the query params the data reads.
     const cache = createSharedDataCache();
     const streamed = new Set<string>();
@@ -161,7 +162,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
       const route = id === undefined ? undefined : routes.find((r) => r.id === id);
       if (route === undefined) continue;
       const path = pathOf(view.path);
-      const search = path === pathOf(req.url) ? searchOf(req.url) : "";
+      const search = view.search ?? (path === pathOf(req.url) ? searchOf(req.url) : "");
       const data = routeData(route.data ?? dataOf(route.page), (route.layouts ?? []).map(dataOf));
       const cacheKey = path + dataSearch(data, search);
       if (streamed.has(cacheKey)) continue;
