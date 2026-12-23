@@ -1,5 +1,11 @@
 # @lunarhue/gosolid
 
+## 0.2.4
+
+### Patch Changes
+
+- [#193](https://github.com/LunarHUE/gosolid/pull/193) [`3771960`](https://github.com/LunarHUE/gosolid/commit/3771960d7da97e65e9898699a867295eed42ca1d) Thanks [@tristendillon](https://github.com/tristendillon)! - `hydrateApp` loads the route modules of every view the server rendered before it hydrates, so a lazy drawer or peek keeps its server-rendered elements, focus and typed input.
+
 ## 0.2.3
 
 ### Patch Changes
