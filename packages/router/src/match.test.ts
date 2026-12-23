@@ -80,6 +80,42 @@ describe("matchRoutes", () => {
     expect(matchRoutes(table, "/docs/x")?.route.id).toBe("/docs/[...path]");
   });
 
+  it("drops a trailing slash, as Go does", () => {
+    const table = [
+      { id: "/", path: "/" },
+      { id: "/machines", path: "/machines" },
+      { id: "/machines/[id]", path: "/machines/{id}" },
+      { id: "/files/[...path]", path: "/files/{path...}" },
+    ];
+    expect(matchRoutes(table, "/")?.route.id).toBe("/");
+    expect(matchRoutes(table, "/machines/")?.route.id).toBe("/machines");
+    expect(matchRoutes(table, "/machines/m1/")).toEqual({ route: table[2], params: { id: "m1" } });
+    expect(matchRoutes(table, "/files/a/b/")).toEqual({ route: table[3], params: { path: "a/b" } });
+    // Nothing matches /files, so the slash stays.
+    expect(matchRoutes(table, "/files/")).toEqual({ route: table[3], params: { path: "" } });
+    expect(matchRoutes(table, "/nowhere/")).toBeUndefined();
+    const rest = [
+      { id: "/[[...rest]]", path: "/{rest...}", optionalSplat: true },
+      { id: "/about", path: "/about" },
+    ];
+    expect(matchRoutes(rest, "/about/")?.route.id).toBe("/about");
+  });
+
+  it.each(["/settings/", "/settings/{$}"])("keeps the slash for a route at %s, as Go does", (path) => {
+    const table = [
+      { id: "bare", path: "/settings" },
+      { id: "slash", path },
+      { id: "tls", path: "/settings/tls" },
+    ];
+    expect(matchRoutes(table, "/settings")?.route.id).toBe("bare");
+    expect(matchRoutes(table, "/settings/")?.route.id).toBe("slash");
+    expect(matchRoutes(table, "/settings/tls/")?.route.id).toBe("tls");
+    // The path matches only itself, not what is under it.
+    expect(matchRoutes(table, "/settings/x")).toBeUndefined();
+    expect(matchRoutes(table.slice(1), "/settings/")?.route.id).toBe("slash");
+    expect(matchRoutes(table.slice(1), "/settings")).toBeUndefined();
+  });
+
   it("never matches the not-found route by path", () => {
     expect(matchRoutes(routes, "/_not-found")).toBeUndefined();
     expect(notFoundRoute(routes)?.id).toBe("not-found");

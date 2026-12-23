@@ -29,7 +29,42 @@ func isBusy(err error) bool {
 	return errors.As(err, &b) && b.Busy()
 }
 
-// serveRender renders a page with the active Runtime.
+// rewrittenKey marks the context of a request a [WithRewrite] rule changed.
+type rewrittenKey struct{}
+
+// redirectSlash answers a page request whose path has a trailing slash its
+// route doesn't need with a 308 to the path without it, and reports whether
+// it did. It leaves a rewritten request alone, since the redirect would show
+// the browser the rewrite's target, and a path whose slashless form a
+// [WithRedirect] rule answers, since that rule may send the browser back here.
+func (a *App) redirectSlash(w http.ResponseWriter, r *http.Request, t *requestTrace) bool {
+	if r.Context().Value(rewrittenKey{}) != nil {
+		return false
+	}
+	clean, err := ValidatePath(r.URL.EscapedPath())
+	if err != nil {
+		return false
+	}
+	dest := a.matcher().canonical(clean)
+	if dest == clean {
+		return false
+	}
+	for i := range a.redirects {
+		if _, ok := a.redirects[i].from.match(dest); ok {
+			return false
+		}
+	}
+	if r.URL.RawQuery != "" {
+		dest += "?" + r.URL.RawQuery
+	}
+	t.update(func(ev *RequestEvent) { ev.Redirect = dest })
+	w.Header().Set("Location", dest)
+	w.WriteHeader(http.StatusPermanentRedirect)
+	return true
+}
+
+// serveRender renders a page with the active Runtime. A path with a trailing
+// slash its route doesn't need is redirected first (see redirectSlash).
 //
 // With a routes.json, the first view decides the status: when no route
 // matches it, the response is 404 with the not-found route rendered, or a
@@ -58,6 +93,9 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	// Sync first, so a resolver that calls App.Match sees the dev
 	// server's current routes.
 	a.timedDevSync(r.Context(), t)
+	if a.redirectSlash(w, r, t) {
+		return
+	}
 	views, err := a.resolveRequestViews(r)
 	if err != nil {
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)

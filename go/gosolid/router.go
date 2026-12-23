@@ -183,9 +183,13 @@ func compileRoute(entry RouteEntry, layoutMeta map[string]map[string]json.RawMes
 //
 // Match runs rawPath through [ValidatePath] first and returns its error,
 // wrapping [ErrBadPath], for an unsafe path. A path no route matches gives
-// ok == false and a nil error. The match is exact: "/machines/m1/" does not
-// match "/machines/{id}". A data input that refers to a param the match
+// ok == false and a nil error. A data input that refers to a param the match
 // lacks gives an error wrapping [ErrMissingParam].
+//
+// A trailing slash is dropped, as the client router does: "/machines/m1/"
+// matches "/machines/{id}" with id "m1". It stays when a route's own path
+// ends in "/", and when nothing matches without it, such as "/docs/" for a
+// route at "/docs/{path...}".
 //
 // Every {"$search": name} in the route's data binds to "". Use
 // [Matcher.MatchQuery] to bind them to a request's query.
@@ -205,7 +209,7 @@ func (mx *Matcher) MatchQuery(rawPath string, query url.Values) (RouteMatch, boo
 	if mx == nil {
 		return RouteMatch{}, false, nil
 	}
-	idx, req, err := mx.find(clean)
+	idx, req, err := mx.find(mx.canonical(clean))
 	if err != nil {
 		return RouteMatch{}, false, fmt.Errorf("%w: %q: %w", ErrBadPath, rawPath, err)
 	}
@@ -222,6 +226,23 @@ func (mx *Matcher) MatchQuery(rawPath string, query url.Values) (RouteMatch, boo
 		return RouteMatch{}, false, fmt.Errorf("route %q: %w", cr.entry.ID, err)
 	}
 	return rm, true, nil
+}
+
+// canonical returns clean, a path [ValidatePath] returned, without its
+// trailing slash. It returns clean itself when the matching route's own path
+// ends in "/" or when no route matches without the slash.
+func (mx *Matcher) canonical(clean string) string {
+	if mx == nil || clean == "/" || !strings.HasSuffix(clean, "/") {
+		return clean
+	}
+	if idx, _, err := mx.find(clean); err == nil && idx >= 0 && strings.HasSuffix(muxPattern(mx.routes[idx].entry.Path), "/{$}") {
+		return clean
+	}
+	trimmed := strings.TrimSuffix(clean, "/")
+	if idx, _, err := mx.find(trimmed); err == nil && idx >= 0 {
+		return trimmed
+	}
+	return clean
 }
 
 // find returns the index of the route that clean, a path [ValidatePath]
@@ -265,7 +286,7 @@ func (mx *Matcher) ParentPath(rawPath string) string {
 	if err != nil || mx == nil {
 		return ""
 	}
-	self, _, err := mx.find(clean)
+	self, _, err := mx.find(mx.canonical(clean))
 	if err != nil {
 		return ""
 	}

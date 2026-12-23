@@ -427,7 +427,9 @@ type PathMatch struct {
 // URL path without a query, such as r.URL.EscapedPath() or a view's Path.
 // The result holds the route (its ID and path pattern in Route), the
 // unescaped Params, the merged Meta of the route and its layouts, and
-// ParentPath. Every {"$search": name} in its Data binds to "".
+// ParentPath. Every {"$search": name} in its Data binds to "". A trailing
+// slash is dropped, so "/machines/" matches the route at "/machines" (see
+// [Matcher.Match]).
 //
 // Match reports false when no route matches rawPath, when rawPath is unsafe
 // (see [ValidatePath]), and when the App has no routes. The not-found route
@@ -613,7 +615,10 @@ func (a *App) RunMiddleware(ctx context.Context, name string, r *http.Request, r
 //     middleware chain (see [App.RunMiddlewareChain]) lets it through. A
 //     redirect stop answers 302, a status stop its code, and any other
 //     chain error 500, all without calling the Runtime. A page no route
-//     matches gets 404 and the not-found route, if there is one.
+//     matches gets 404 and the not-found route, if there is one. A path
+//     with a trailing slash its route doesn't need, such as /machines/,
+//     gets a 308 to /machines with the query kept, unless a rewrite made
+//     it or a [WithRedirect] rule matches /machines.
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !a.guardIngress(w, r) {
 		return
