@@ -51,7 +51,7 @@ export const route = defineRoute({ meta: { peek: { width: "md", title: "Machine"
 
 Go never reads it. `app.AllowClientMeta("peek")` tells the middleware chain to skip the key.
 
-`src/entry-client.tsx` replaces the generated client entry, which is the place for anything the browser must do before it hydrates. It has two reasons. It loads the route modules of every `?p=` peek before hydrating, because the server rendered those too, and its scroll manager leaves the page where it is when only `?p=` changes.
+`src/entry-client.tsx` replaces the generated client entry, which is the place for anything the browser must do before it hydrates. It exists for its scroll manager, which leaves the page where it is when only `?p=` changes. Since it calls `hydrate` itself instead of `hydrateApp`, it also loads the route modules of every `?p=` peek first, because the server rendered those too.
 
 ## GraphQL
 

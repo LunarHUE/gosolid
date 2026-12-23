@@ -1,8 +1,8 @@
 // The browser entry. The one @lunarhue/gosolid-vite generates calls
-// hydrateApp(); this one does the same steps with two changes for peeks:
-// it loads the modules of every peek in ?p= before hydrating, since the
-// server rendered those too, and its scroll manager leaves the page where
-// it is when only ?p= changes.
+// hydrateApp(); this one does the same steps with a scroll manager that
+// leaves the page where it is when only ?p= changes. Like hydrateApp(), it
+// loads the modules of every view the server rendered before hydrating,
+// here from the peeks in ?p=.
 import {
   createBrowserHistory,
   createScrollManager,
