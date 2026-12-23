@@ -1,5 +1,13 @@
 # @lunarhue/gosolid
 
+## 0.2.3
+
+### Patch Changes
+
+- [#187](https://github.com/LunarHUE/gosolid/pull/187) [`85f0639`](https://github.com/LunarHUE/gosolid/commit/85f063981fd37e6f842e14ce680d9ddd06e7f927) Thanks [@tristendillon](https://github.com/tristendillon)! - Secondary views can pass their own query through Go's `ViewRequest.Search` so hydration reuses the server's data.
+
+- [#186](https://github.com/LunarHUE/gosolid/pull/186) [`8467b1f`](https://github.com/LunarHUE/gosolid/commit/8467b1f3c7ad6de446c6e7d037ac1faad027263d) Thanks [@tristendillon](https://github.com/tristendillon)! - Resolve nested `param()` and `query()` bindings in client inputs and layout cache keys so navigation loads the right resource.
+
 ## 0.2.2
 
 ### Patch Changes
