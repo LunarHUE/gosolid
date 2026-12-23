@@ -1,7 +1,7 @@
 import { defineRoute, param } from "@lunarhue/gosolid";
 import { useLocation, useRouter } from "@lunarhue/gosolid/router";
 import { createEffect, createSignal, For, Show, useContext } from "solid-js";
-import { gql, useQuery } from "../../../graphql.ts";
+import { gql } from "../../../graphql.ts";
 import { PeekIndex } from "../../../peek.ts";
 import { PeekLink } from "../../../peek-link.tsx";
 import { MachineQuery } from "../../../queries.ts";
@@ -31,7 +31,7 @@ function usePolling(every: number) {
 }
 
 export default function MachinePage(props: PageProps) {
-  const result = useQuery(MachineQuery, props.data.machine);
+  const result = () => props.data.machine.result();
   const [live, setLive] = usePolling(2000);
   // Solid context reaches into a peek like anywhere else.
   const inPeek = useContext(PeekIndex) !== null;

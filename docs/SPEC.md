@@ -264,6 +264,11 @@ export default function ProjectPage(props: PageProps) {
     subscribe(input) { return clientCache.createQuery(input.query, input.variables); }, // optional SPA override
   });
   ```
+- **Read adapters:** `cap(name, input, adapter)` sets the interface one declaration gives its page, layout and `head`: `CapabilityRef<Name, Read>` carries `Read` through `defineRoute` into `InferData`. Without an adapter `Read` is `DataRead<Output>`.
+  - The adapter is `(read, input) => Read`. `read` is the router's `DataRead` of the key and `input` the bound input. It runs on the server and in the browser.
+  - It sits on the descriptor under a symbol, so `routes.json` and the `/_data` contract don't change.
+  - GoSolid seeds `read`, moves it to the new data on each navigation or revalidation, and disposes the adapter's owner when the view stops showing the call (key, adapter, capability and resolved input).
+  - The app owns its cache, stream sharing, freshness and held data. Core knows nothing of GraphQL.
 
 ---
 
