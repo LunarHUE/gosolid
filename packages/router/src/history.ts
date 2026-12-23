@@ -7,6 +7,7 @@
 // is safe to import during server rendering. It also names no DOM types, so a
 // project without the DOM lib, such as the Go server's render bundle, can
 // type-check it.
+import { navigationPath } from "./canonical.js";
 import { parseQuery, resolvePath } from "./query.js";
 
 /** One entry of a history. */
@@ -306,7 +307,7 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
     if (url.origin !== win.location.origin) {
       throw new Error(`gosolid[GS502]: ${url.origin} is another origin`);
     }
-    return { pathname: url.pathname, search: url.search, hash: url.hash, state, idx };
+    return { pathname: navigationPath(url.pathname, current.pathname), search: url.search, hash: url.hash, state, idx };
   }
 
   async function navigate(action: "push" | "replace", to: string, state: unknown): Promise<boolean> {
@@ -428,7 +429,8 @@ export function createMemoryHistory(initialEntries: readonly string[] = ["/"]): 
     const id = (navigation += 1);
     const previous = at(index);
     const delta = action === "push" ? 1 : 0;
-    const location = parse(to, href(previous), previous.idx + delta, state);
+    const parsed = parse(to, href(previous), previous.idx + delta, state);
+    const location = { ...parsed, pathname: navigationPath(parsed.pathname, previous.pathname) };
     const update: HistoryUpdate = { action, location, previous, delta };
     if (registry.guards.size > 0 && !(await registry.allow(update))) return false;
     if (id !== navigation) return false;
@@ -546,7 +548,9 @@ export function createQueryViewHistory(parent: RouterHistory, param: string): Qu
     return pathname + (pairs.length > 0 ? `?${pairs.join("&")}` : "") + hash;
   };
   const open = (to: string): string => {
-    const path = href(resolvePath(to, href(location())));
+    const from = location();
+    const target = resolvePath(to, href(from));
+    const path = href({ ...target, pathname: navigationPath(target.pathname, from.pathname) });
     if (!safePath(path)) throw new Error(`gosolid[GS511]: unsafe query view path ${path}`);
     return withPath(path);
   };

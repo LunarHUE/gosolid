@@ -46,8 +46,9 @@ import {
 } from "./href.js";
 import type { DataDescriptor, DataRead, HeadDescriptor, JsonValue, MetaInput, StandardSchemaV1 } from "./index.js";
 import { dataSearch, layoutData, layoutKey, resolveInput, routeData, routeKey, type Descriptors, type LayoutData } from "./internal.js";
-import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute } from "./match.js";
+import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type TrailingSlash } from "./match.js";
 import { formatQuery, parseQuery, resolvePath } from "./query.js";
+import { applyTrailingSlash, publishTrailingSlash } from "./trailing-slash.js";
 
 export {
   createBrowserHistory,
@@ -83,7 +84,7 @@ export {
 export { Head, Scripts, type DocumentProps } from "./document.js";
 export { MANAGED_ATTR } from "./head.js";
 export type { HeadDescriptor, HeadLink, HeadMeta } from "./index.js";
-export { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type MatchableRoute } from "./match.js";
+export { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type MatchableRoute, type TrailingSlash } from "./match.js";
 
 // ---------------------------------------------------------------------------
 // Route definitions.
@@ -319,8 +320,8 @@ export interface Router {
    */
   view(name?: string): ViewHandle | undefined;
   /**
-   * Loads the data of the views on `path` again, or of every view, and drops
-   * cached copies of it. A view keeps its current data on screen until the new
+   * Loads the data of the views on `path` again, with or without its trailing
+   * slash, or of every view, and drops cached copies of it. A view keeps its current data on screen until the new
    * data comes in. A redirect frame, such as an expired session's, moves the
    * view there. Resolves when every view has its new data or moved.
    */
@@ -399,6 +400,13 @@ export interface RouterProviderProps {
    * `hydrateApp` take the same option; pass both the same head.
    */
   readonly head?: HeadDescriptor | undefined;
+  /**
+   * The trailing-slash policy links and navigation follow. Go's
+   * `gosolid.WithTrailingSlash` sets it, `createServerEntry` applies it and
+   * the page carries it to the browser, so pass it only from a hand-written
+   * `__render`, as `req.trailingSlash`.
+   */
+  readonly trailingSlash?: TrailingSlash | undefined;
   /** How a `<Link>` without `preload` preloads. Defaults to `intent`. */
   readonly defaultPreload?: PreloadMode | undefined;
   /** How long, in milliseconds, the pointer or focus rests on a link before `intent` preloads. Defaults to 50. */
@@ -468,6 +476,8 @@ function hydrateEntry(
 export function RouterProvider(props: RouterProviderProps): JSX.Element {
   const cache = untrack(() => props.cache) ?? createSharedDataCache();
   const routes = untrack(() => props.routes);
+  applyTrailingSlash(routes, untrack(() => props.trailingSlash));
+  if (isServer && isHydratable()) publishTrailingSlash();
   // A module once it's in, so a route whose modules are all in resolves at once.
   const modules = new Map<() => Promise<RouteModule>, RouteModule | Promise<RouteModule>>();
   const views = new Map<string, InternalView>();
@@ -503,6 +513,15 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
       modules.set(source, found);
     }
     return found;
+  };
+
+  // `pathname`, and the same path with or without its trailing slash when
+  // both show one route. Each has its own cache entry, since middleware sees
+  // the path as it was asked for.
+  const spellings = (pathname: string): readonly string[] => {
+    const other = pathname.endsWith("/") ? pathname.slice(0, -1) : `${pathname}/`;
+    const route = matchRoutes(routes, pathname)?.route;
+    return route !== undefined && route === matchRoutes(routes, other)?.route ? [pathname, other] : [pathname];
   };
 
   const router: InternalRouter = {
@@ -550,9 +569,11 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
     revalidate(path) {
       if (isServer) return Promise.resolve();
       const pathname = path === undefined ? undefined : resolvePath(path, "/").pathname;
-      const targets = [...views.values()].filter((view) => pathname === undefined || view.location().pathname === pathname);
+      const paths = pathname === undefined ? undefined : spellings(pathname);
+      const targets = [...views.values()].filter((view) => paths === undefined || paths.includes(view.location().pathname));
       // Unheld copies go; held ones load afresh on the views' next acquire.
-      cache.invalidate(pathname);
+      if (paths === undefined) cache.invalidate();
+      else for (const spelling of paths) cache.invalidate(spelling);
       for (const view of targets) cache.invalidate(view.location().pathname);
       return Promise.all(targets.map(async (view) => view.reload())).then(() => undefined);
     },

@@ -12,8 +12,9 @@ import { DocumentContext, el, Head, Scripts, type ClientAssets, type DocumentPro
 import { createMemoryHistory } from "./history.js";
 import type { HeadDescriptor, JsonValue } from "./index.js";
 import { dataSearch, routeData, type Descriptors } from "./internal.js";
-import { matchRoutes, notFoundRoute } from "./match.js";
+import { matchRoutes, notFoundRoute, type TrailingSlash } from "./match.js";
 import { preloadRoute, RouterProvider, RouterView, type ClientRoute, type RouteModuleSource, type ServerRoute } from "./router.js";
+import { applyTrailingSlash } from "./trailing-slash.js";
 
 export { BUILD_ID_META } from "./internal.js";
 export { Head, Scripts, type ClientAssets, type DocumentProps, type RouteAssets } from "./document.js";
@@ -43,6 +44,8 @@ export interface RenderRequest {
    * rather than matching the path again.
    */
   readonly routes?: readonly RenderRoute[] | null | undefined;
+  /** The policy of Go's `gosolid.WithTrailingSlash`. Defaults to `redirect`. */
+  readonly trailingSlash?: TrailingSlash | undefined;
 }
 
 /** The functions Go's QuickJS prelude defines, and `__render`, which the entry adds. */
@@ -138,6 +141,8 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
   const unsafe = options.unsafeHydrateDocument === true;
 
   async function render(req: RenderRequest): Promise<void> {
+    // Before the route modules load, since they may call href().
+    applyTrailingSlash(options.routes, req.trailingSlash ?? "redirect");
     const views: readonly RenderView[] = req.views.length > 0 ? req.views : [{ name: "page", path: pathOf(req.url) }];
     // Go matched each view's path. Without its answer, as in a test with
     // no routes.json, match here.
