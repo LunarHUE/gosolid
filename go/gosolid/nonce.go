@@ -17,7 +17,8 @@ func WithCSPNonce() Option {
 
 // ContextWithCSPNonce supplies the nonce chosen by the application's HTTP
 // middleware. Use a fresh, unpredictable base64 value for every response.
-// An invalid value stops the render before the runtime receives it.
+// An empty or invalid value answers 500 before middleware or the runtime runs,
+// so call this only when there is a nonce.
 func ContextWithCSPNonce(ctx context.Context, nonce string) context.Context {
 	return context.WithValue(ctx, nonceKey{}, nonce)
 }

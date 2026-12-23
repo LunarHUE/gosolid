@@ -104,6 +104,10 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 
 	ctx, valid := a.renderNonce(r.Context())
 	if !valid {
+		// Not the value: a nonce is a secret until the page is out.
+		err := errors.New("the nonce from ContextWithCSPNonce is empty or not base64")
+		t.fail(err)
+		a.logger.ErrorContext(ctx, "gosolid: invalid CSP nonce", "path", r.URL.Path, "err", err)
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 		return
 	}
