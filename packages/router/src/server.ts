@@ -31,6 +31,7 @@ export type RenderRoute = ServerRoute;
 
 /** What Go passes to `__render`. */
 export interface RenderRequest {
+  readonly nonce?: string;
   /** The request path and query, such as `/machines/m1?tab=logs`. */
   readonly url: string;
   readonly buildId: string;
@@ -179,7 +180,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
       const matched = req.routes?.[index];
       if (matched !== undefined) serverRoutes.set(pathOf(view.path), matched);
     }
-    const doc: DocumentState = { buildId: req.buildId, assets: options.assets, route: targets[0]?.id };
+    const doc: DocumentState = { nonce: req.nonce, buildId: req.buildId, assets: options.assets, route: targets[0]?.id };
     const app = (): JSX.Element =>
       createComponent(Hydration, {
         get children() {
@@ -207,6 +208,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
             get children() {
               if (unsafe) return app();
               return createComponent(Document, {
+                nonce: req.nonce,
                 get children() {
                   const container = el("div", {
                     id: "app",
@@ -221,6 +223,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
           });
         },
       }),
+      req.nonce ? { nonce: req.nonce } : {},
     );
     // Without a doctype the browser renders in quirks mode.
     host["__hostWrite"]("<!DOCTYPE html>");

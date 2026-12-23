@@ -52,6 +52,7 @@ function Document(props: DocumentProps): JSX.Element {
       <head>
         <Head />
         <meta name="theme" content="dark" />
+        {props.nonce && <script nonce={props.nonce} src="/custom.js" />}
       </head>
       <body class="custom">{props.children}</body>
     </html>
@@ -251,6 +252,22 @@ describe("createServerEntry", () => {
     expect(data.length).toBeGreaterThan(0);
     for (const body of data) expect(body).not.toContain("<");
     expect([...html.matchAll(/<script/g)].length).toBe([...html.matchAll(/<\/script>/g)].length);
+  });
+
+  it("keeps the nonce local to each render across bootstrap, modules and streamed data", async () => {
+    await Promise.all(["firstNonce", "secondNonce"].map(async (nonce) => {
+      const h = host();
+      const rootLayout = nonce === "firstNonce" ? { Document } : {};
+      createServerEntry({ routes, assets: { ...assets, scripts: ["/@vite/client"] }, layout: rootLayout, host: h.host })({
+        ...request("/machines/m1"),
+        nonce,
+      });
+      const html = await h.html;
+      const scripts = html.match(/<script\b[^>]*>/g) ?? [];
+      expect(scripts.length).toBeGreaterThanOrEqual(4);
+      expect(html.includes("/custom.js")).toBe(nonce === "firstNonce");
+      for (const script of scripts) expect(script).toContain(`nonce="${nonce}"`);
+    }));
   });
 
   it("renders the root layout's Document around #app and the scripts", async () => {
