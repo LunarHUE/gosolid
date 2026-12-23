@@ -47,11 +47,19 @@ test("a cold load hydrates without asking /_data", async ({ page, context, baseU
   page.on("request", (request) => {
     if (new URL(request.url()).pathname === "/_data") dataRequests.push(request.url());
   });
-  await page.goto("/machines/m1");
+  const violations: string[] = [];
+  page.on("console", (message) => {
+    if (/content.security.policy/i.test(message.text())) violations.push(message.text());
+  });
+  const response = await page.goto("/machines/m1");
+  const policy = response?.headers()["content-security-policy"];
+  expect(policy).toMatch(/script-src 'nonce-[A-Za-z0-9]+' 'strict-dynamic'/);
   await hydrated(page);
   await expect(page.locator(".metrics")).toHaveText(/CPU \d+%, memory \d+%/);
   await expect(page.locator("h1.hostname")).toHaveText("m1.lab.example");
   await expect(page).toHaveTitle("m1.lab.example");
+
+  expect(violations).toEqual([]);
 
   // Hydrated: a client-side navigation works, and only it asks /_data.
   await page.getByRole("link", { name: "Machines", exact: true }).click();

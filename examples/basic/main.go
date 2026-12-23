@@ -52,6 +52,9 @@ func run() error {
 		gosolid.WithRuntimeFactory(quickjs.Factory(quickjs.Config{})),
 		gosolid.WithLogger(gosolid.LoggerConfig{SetDefault: true}),
 	}
+	if dev == "" {
+		opts = append(opts, gosolid.WithCSPNonce())
+	}
 	if *buildID != "" {
 		opts = append(opts, gosolid.WithBuildID(*buildID))
 	}
