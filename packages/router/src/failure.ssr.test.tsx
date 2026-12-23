@@ -52,18 +52,18 @@ async function render(outcome: Record<string, string> = {}, late: readonly strin
     });
   });
   const html = chunks.join("");
-  return { html, shell: chunks.slice(0, 2).join(""), fetches, error, body: html.replace(/<script[^>]*>[\s\S]*?<\/script>/g, "").replace(/<!--.*?-->/g, "") };
+  return { html, shell: chunks.slice(0, 2).join(""), fetches, error };
 }
 
 const pageKeys = ["0/$layout[0].site", "0/$layout[1].nav", "0/item", "0/extra", "0/slow", "1/$layout[0].site", "1/side"];
 
 describe("a cold load whose required loader fails", () => {
   it("shows the not-found page, with its own data, inside the layouts that loaded", async () => {
-    const { html, body, fetches } = await render({ item: "not_found" });
-    expect(body).toMatch(/class="site"[^>]*>\$layout\[0\]\.site!/);
-    expect(body).toMatch(/class="nav"[^>]*>\$layout\[1\]\.nav!/);
-    expect(body).toMatch(/class="missing"[^>]*>Nothing here\. Try \$not-found\.popular!\./);
-    expect(body).not.toContain('class="item"');
+    const { html, fetches } = await render({ item: "not_found" });
+    expect(html).toMatch(/class="site"[^>]*>\$layout\[0\]\.site!/);
+    expect(html).toMatch(/class="nav"[^>]*>\$layout\[1\]\.nav!/);
+    expect(html).toMatch(/class="missing"[^>]*>Nothing here\. Try \$not-found\.popular!\./);
+    expect(html).not.toContain('class="item"');
     expect(html).toMatch(/<title[^>]*>Not found<\/title>/);
     expect(html).toContain('href="/_client/not-found.css"');
     // The render started over, and no loader did.
@@ -73,10 +73,10 @@ describe("a cold load whose required loader fails", () => {
   });
 
   it("shows the nearest error.tsx with only the safe code", async () => {
-    const { html, body, fetches } = await render({ item: "loader_failed" });
-    expect(body).toMatch(/class="nav"[^>]*>\$layout\[1\]\.nav!/);
-    expect(body).toMatch(/class="item-error"[^>]*>gosolid\[GS601\]: loader_failed</);
-    expect(body).not.toContain('class="item"');
+    const { html, fetches } = await render({ item: "loader_failed" });
+    expect(html).toMatch(/class="nav"[^>]*>\$layout\[1\]\.nav!/);
+    expect(html).toMatch(/class="item-error"[^>]*>gosolid\[GS601\]: loader_failed</);
+    expect(html).not.toContain('class="item"');
     expect(html).toMatch(/<title[^>]*>500<\/title>/);
     expect(fetches).toEqual(pageKeys);
     await expect(html).toMatchFileSnapshot("./fixtures/failure-error.html");
@@ -84,28 +84,28 @@ describe("a cold load whose required loader fails", () => {
 
   it("replaces a layout whose own loader fails, below the error.tsx above it", async () => {
     // The outermost failure decides, whichever lands first.
-    const { html, body } = await render({ item: "not_found", "$layout[1].nav": "timeout" });
-    expect(body).toMatch(/class="site"/);
-    expect(body).toMatch(/class="root-error"[^>]*>gosolid\[GS601\]: timeout</);
-    expect(body).not.toContain('class="nav"');
-    expect(body).not.toContain('class="missing"');
+    const { html } = await render({ item: "not_found", "$layout[1].nav": "timeout" });
+    expect(html).toMatch(/class="site"/);
+    expect(html).toMatch(/class="root-error"[^>]*>gosolid\[GS601\]: timeout</);
+    expect(html).not.toContain('class="nav"');
+    expect(html).not.toContain('class="missing"');
     await expect(html).toMatchFileSnapshot("./fixtures/failure-layout.html");
   });
 
   it("says so in a line of text when no error.tsx is above the failure", async () => {
-    const { body } = await render({ "$layout[0].site": "loader_failed" });
-    expect(body).toMatch(/<div id="app"><p[^>]*role="alert"[^>]*>Something went wrong\.<\/p><\/div>/);
+    const { html } = await render({ "$layout[0].site": "loader_failed" });
+    expect(html).toMatch(/<div id="app"><p[^>]*role="alert"[^>]*>Something went wrong\.<\/p><\/div>/);
   });
 
   it("shows the failure even when the page reads the key inside <Loading>", async () => {
-    const { body } = await render({ slow: "not_found" });
-    expect(body).toContain('class="missing"');
+    const { html } = await render({ slow: "not_found" });
+    expect(html).toContain('class="missing"');
   });
 
   it("moves to the next error.tsx when the nearest one throws, and fails the render without another", async () => {
     const outer = await render({ item: "loader_failed" }, [], "broken");
-    expect(outer.body).toContain('class="root-error"');
-    expect(outer.body).toContain('class="site"');
+    expect(outer.html).toContain('class="root-error"');
+    expect(outer.html).toContain('class="site"');
     expect(outer.error).toBeUndefined();
 
     const none = await render({ item: "loader_failed" }, [], "all-broken");
@@ -117,18 +117,18 @@ describe("a cold load whose required loader fails", () => {
 
 describe("a cold load whose other loaders fail", () => {
   it("keeps an optional key's failure on its read", async () => {
-    const { html, body, fetches } = await render({ extra: "not_found" });
-    expect(body).toMatch(/class="name"[^>]*>item!/);
-    expect(body).toMatch(/class="extra"[^>]*>failed: gosolid\[GS601\]: not_found/);
+    const { html, fetches } = await render({ extra: "not_found" });
+    expect(html).toMatch(/class="name"[^>]*>item!/);
+    expect(html).toMatch(/class="extra"[^>]*>failed: gosolid\[GS601\]: not_found/);
     expect(html).toMatch(/<title[^>]*>Item<\/title>/);
     expect(fetches).toEqual(pageKeys);
     await expect(html).toMatchFileSnapshot("./fixtures/failure-optional.html");
   });
 
   it("keeps a secondary view's failure in that view", async () => {
-    const { html, body } = await render({ side: "loader_failed" });
-    expect(body).toMatch(/class="name"[^>]*>item!/);
-    expect(body).toMatch(/<aside[^>]*><p[^>]*role="alert"[^>]*>Something went wrong\.<\/p><\/aside>/);
+    const { html } = await render({ side: "loader_failed" });
+    expect(html).toMatch(/class="name"[^>]*>item!/);
+    expect(html).toMatch(/<aside[^>]*><p[^>]*role="alert"[^>]*>Something went wrong\.<\/p><\/aside>/);
     await expect(html).toMatchFileSnapshot("./fixtures/failure-side.html");
   });
 
