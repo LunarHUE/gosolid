@@ -1,7 +1,7 @@
 {
   "name": "@lunarhue/gosolid-intl",
   "license": "MIT",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Opt-in ECMA-402 Intl polyfills and per-locale CLDR/timezone installers for GoSolid's QuickJS SSR engine.",
   "keywords": [
     "intl",
