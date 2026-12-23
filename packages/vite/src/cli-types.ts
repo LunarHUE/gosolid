@@ -2,8 +2,9 @@
 // `gosolid-vite types` runs fast in CI and editor tasks without booting Vite.
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { writeClientTypes } from "./client-types.js";
 import { scanRoutes } from "./routes.js";
-import { writeRouteTypes } from "./typegen.js";
+import { writeRouteTypes, type WriteRouteTypesResult } from "./typegen.js";
 
 /** Streams and working directory for `runCli`, overridable in tests. */
 export interface CliIO {
@@ -17,12 +18,16 @@ const DEFAULT_GENERATED_DIR = ".gosolid";
 
 const usage = `Usage: gosolid-vite types [options]
 
-Generate .gosolid route types without starting Vite.
+Generate .gosolid route types, and the *.d.client.ts types of *.client.tsx
+components, without starting Vite.
 
 Options:
   --routes <dir>   Routes directory relative to root (default: ${DEFAULT_ROUTES_DIR})
   --out <dir>      Output directory relative to root (default: ${DEFAULT_GENERATED_DIR})
   --root <dir>     App root directory (default: current working directory)
+  --no-client-boundaries
+                   Write no *.d.client.ts files, for an app whose plugin
+                   sets clientBoundaries: false
   -h, --help       Show this help message`;
 
 interface ParsedArgs {
@@ -31,6 +36,7 @@ interface ParsedArgs {
   readonly routesDir: string;
   readonly generatedDir: string;
   readonly root: string;
+  readonly clientBoundaries: boolean;
   readonly error?: string;
 }
 
@@ -54,11 +60,16 @@ function parseArgs(argv: readonly string[], cwd: string): ParsedArgs {
   let generatedDir = DEFAULT_GENERATED_DIR;
   let root = cwd;
   let help = false;
+  let clientBoundaries = true;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i] ?? "";
     if (arg === "-h" || arg === "--help") {
       help = true;
+      continue;
+    }
+    if (arg === "--no-client-boundaries") {
+      clientBoundaries = false;
       continue;
     }
     if (!arg.startsWith("-") && command === undefined) {
@@ -72,29 +83,37 @@ function parseArgs(argv: readonly string[], cwd: string): ParsedArgs {
 
     if (flag === "--routes" || flag === "--routes-dir") {
       const taken = takeValue(flag, inline, next);
-      if (taken.error !== undefined) return { help: false, routesDir, generatedDir, root, error: taken.error };
+      if (taken.error !== undefined) return { help: false, routesDir, generatedDir, root, clientBoundaries, error: taken.error };
       routesDir = taken.value ?? routesDir;
       if (taken.consumedNext) i += 1;
       continue;
     }
     if (flag === "--out" || flag === "--generated-dir") {
       const taken = takeValue(flag, inline, next);
-      if (taken.error !== undefined) return { help: false, routesDir, generatedDir, root, error: taken.error };
+      if (taken.error !== undefined) return { help: false, routesDir, generatedDir, root, clientBoundaries, error: taken.error };
       generatedDir = taken.value ?? generatedDir;
       if (taken.consumedNext) i += 1;
       continue;
     }
     if (flag === "--root") {
       const taken = takeValue(flag, inline, next);
-      if (taken.error !== undefined) return { help: false, routesDir, generatedDir, root, error: taken.error };
+      if (taken.error !== undefined) return { help: false, routesDir, generatedDir, root, clientBoundaries, error: taken.error };
       root = resolve(cwd, taken.value ?? ".");
       if (taken.consumedNext) i += 1;
       continue;
     }
-    return { help: false, routesDir, generatedDir, root, error: `Unknown argument: ${arg}` };
+    return { help: false, routesDir, generatedDir, root, clientBoundaries, error: `Unknown argument: ${arg}` };
   }
 
-  return command === undefined ? { help, routesDir, generatedDir, root } : { help, command, routesDir, generatedDir, root };
+  return command === undefined ? { help, routesDir, generatedDir, root, clientBoundaries } : { help, command, routesDir, generatedDir, root, clientBoundaries };
+}
+
+/** What a writer did, such as "wrote 2 files, removed 1 stale file". */
+function described(files: WriteRouteTypesResult): string {
+  const parts: string[] = [];
+  if (files.written.length > 0) parts.push(`wrote ${files.written.length} file${files.written.length === 1 ? "" : "s"}`);
+  if (files.removed.length > 0) parts.push(`removed ${files.removed.length} stale file${files.removed.length === 1 ? "" : "s"}`);
+  return parts.join(", ");
 }
 
 /** Runs the `gosolid-vite` CLI and returns the process exit code. */
@@ -130,14 +149,13 @@ export function runCli(argv: readonly string[], io: CliIO = {}): number {
       routesDir: parsed.routesDir,
       generatedDir: parsed.generatedDir,
     });
+    const client = writeClientTypes(parsed.root, { routesDir: parsed.routesDir, outDir: "dist", enabled: parsed.clientBoundaries });
     if (result.written.length === 0 && result.removed.length === 0) {
       out(`gosolid-vite: route types up to date in ${parsed.generatedDir}`);
     } else {
-      const parts: string[] = [];
-      if (result.written.length > 0) parts.push(`wrote ${result.written.length} file${result.written.length === 1 ? "" : "s"}`);
-      if (result.removed.length > 0) parts.push(`removed ${result.removed.length} stale file${result.removed.length === 1 ? "" : "s"}`);
-      out(`gosolid-vite: ${parts.join(", ")} in ${parsed.generatedDir}`);
+      out(`gosolid-vite: ${described(result)} in ${parsed.generatedDir}`);
     }
+    if (client.written.length > 0 || client.removed.length > 0) out(`gosolid-vite: ${described(client)} beside *.client.tsx components`);
     return 0;
   } catch (error) {
     err(error instanceof Error ? error.message : String(error));
