@@ -147,6 +147,33 @@ function matchExact<Route extends MatchableRoute>(routes: readonly Route[], path
   return undefined;
 }
 
+/**
+ * Which spelling of a page's path is canonical, as Go's
+ * `gosolid.WithTrailingSlash` sets it: `redirect` drops the trailing slash,
+ * `always` adds it, and `preserve` keeps the path as it was asked for.
+ */
+export type TrailingSlash = "redirect" | "always" | "preserve";
+
+/**
+ * The canonical spelling of `pathname` under `policy`, the same as Go's
+ * `Matcher.pagePath`. A path no route matches, and one of two routes that
+ * differ only in the slash, stay as they are.
+ */
+export function pagePath(routes: readonly MatchableRoute[], pathname: string, policy: TrailingSlash): string {
+  if (policy === "preserve" || pathname === "/") return pathname;
+  const slashed = pathname.endsWith("/");
+  if (policy === "always") {
+    if (slashed) return pathname;
+    const to = matchRoutes(routes, `${pathname}/`)?.route;
+    const from = matchExact(routes, pathname)?.route;
+    return to === undefined || (from !== undefined && from !== to) ? pathname : `${pathname}/`;
+  }
+  if (!slashed) return pathname;
+  const bare = pathname.slice(0, -1);
+  const to = matchExact(routes, bare)?.route;
+  return to === undefined || to !== matchRoutes(routes, pathname)?.route ? pathname : bare;
+}
+
 /** The route `not-found.tsx` makes, if the table has one. */
 export function notFoundRoute<Route extends MatchableRoute>(routes: readonly Route[]): Route | undefined {
   return routes.find((route) => route.id === NOT_FOUND_ROUTE_ID);

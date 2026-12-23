@@ -13,8 +13,9 @@ import { createMemoryHistory } from "./history.js";
 import type { HeadDescriptor, JsonValue } from "./index.js";
 import { errorCode } from "./data-client.js";
 import { dataSearch, notFoundKey, routeData, type Descriptors } from "./internal.js";
-import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute } from "./match.js";
+import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type TrailingSlash } from "./match.js";
 import { preloadRoute, RouterProvider, RouterView, type ClientRoute, type RouteModuleSource, type ServerRoute } from "./router.js";
+import { applyTrailingSlash } from "./trailing-slash.js";
 
 export { BUILD_ID_META } from "./internal.js";
 export { Head, Scripts, type ClientAssets, type DocumentProps, type RouteAssets } from "./document.js";
@@ -32,6 +33,7 @@ export type RenderRoute = ServerRoute;
 
 /** What Go passes to `__render`. */
 export interface RenderRequest {
+  readonly nonce?: string;
   /** The request path and query, such as `/machines/m1?tab=logs`. */
   readonly url: string;
   readonly buildId: string;
@@ -44,6 +46,8 @@ export interface RenderRequest {
    * rather than matching the path again.
    */
   readonly routes?: readonly RenderRoute[] | null | undefined;
+  /** The policy of Go's `gosolid.WithTrailingSlash`. Defaults to `redirect`. */
+  readonly trailingSlash?: TrailingSlash | undefined;
 }
 
 /** The functions Go's QuickJS prelude defines, and `__render`, which the entry adds. */
@@ -141,6 +145,8 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
   const unsafe = options.unsafeHydrateDocument === true;
 
   async function render(req: RenderRequest): Promise<void> {
+    // Before the route modules load, since they may call href().
+    applyTrailingSlash(options.routes, req.trailingSlash ?? "redirect");
     const views: readonly RenderView[] = req.views.length > 0 ? req.views : [{ name: "page", path: pathOf(req.url) }];
     // Go matched each view's path. Without its answer, as in a test with
     // no routes.json, match here.
@@ -253,6 +259,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
     function start(): void {
       const mine = pass;
       const doc: DocumentState = {
+        nonce: req.nonce,
         buildId: req.buildId,
         assets: options.assets,
         routes: [...(primary === undefined ? [] : [primary]), ...(primaryKey !== undefined && missing.has(primaryKey) ? [NOT_FOUND_ROUTE_ID] : [])],
@@ -266,6 +273,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
               get children() {
                 if (unsafe) return app();
                 return createComponent(Document, {
+                  nonce: req.nonce,
                   get children() {
                     const container = el("div", {
                       id: "app",
@@ -281,6 +289,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
           },
         }),
         {
+          ...(req.nonce ? { nonce: req.nonce } : {}),
           // A render that fails before the shell ends without writing anything.
           onError: (error, { handling }) => {
             if (mine === pass && handling === "failed") failure = { error };

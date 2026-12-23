@@ -191,12 +191,13 @@ func TestRenderRequest(t *testing.T) {
 	rt := newRuntime(t, quickjs.Config{})
 	r := req("/request")
 	r.BuildID = "b7"
+	r.Nonce = "testNonce"
 	r.Views = append(r.Views, gosolid.ViewRequest{Name: "peek", Path: "/m/1"})
 	var b strings.Builder
 	if err := rt.Render(context.Background(), r, noLoader, &b); err != nil {
 		t.Fatal(err)
 	}
-	want := `{"url":"/request","buildId":"b7","views":[{"name":"page","path":"/request"},{"name":"peek","path":"/m/1"}]}`
+	want := `{"url":"/request","buildId":"b7","nonce":"testNonce","views":[{"name":"page","path":"/request"},{"name":"peek","path":"/m/1"}]}`
 	if b.String() != want {
 		t.Errorf("__render got %s\nwant %s", b.String(), want)
 	}
@@ -206,11 +207,12 @@ func TestRenderRequestContexts(t *testing.T) {
 	rt := newRuntime(t, quickjs.Config{})
 	r := req("/request")
 	r.Contexts = []map[string]any{{"auth": map[string]any{"viewer": "ada"}}}
+	r.TrailingSlash = gosolid.TrailingSlashAlways
 	var b strings.Builder
 	if err := rt.Render(context.Background(), r, noLoader, &b); err != nil {
 		t.Fatal(err)
 	}
-	want := `{"url":"/request","buildId":"","views":[{"name":"page","path":"/request"}],"contexts":[{"auth":{"viewer":"ada"}}]}`
+	want := `{"url":"/request","buildId":"","views":[{"name":"page","path":"/request"}],"contexts":[{"auth":{"viewer":"ada"}}],"trailingSlash":"always"}`
 	if b.String() != want {
 		t.Errorf("__render got %s\nwant %s", b.String(), want)
 	}

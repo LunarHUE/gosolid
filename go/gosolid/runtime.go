@@ -46,6 +46,8 @@ type RenderRequest struct {
 	URL string
 	// BuildID identifies the deployed client bundle.
 	BuildID string
+	// Nonce is the optional CSP nonce for scripts in this response.
+	Nonce string
 	// Views lists the router views to render. A plain page load has one
 	// view named "page".
 	Views []ViewRequest
@@ -62,6 +64,10 @@ type RenderRequest struct {
 	// never matches paths or binds inputs itself. It is nil when the app
 	// has no routes.json.
 	Routes []RenderRoute
+	// TrailingSlash is the App's policy, which the runtime passes to the
+	// bundle so the links it renders and the client follow it. "" means
+	// [TrailingSlashRedirect].
+	TrailingSlash TrailingSlash
 }
 
 // RenderRoute is the route Go matched for one view.

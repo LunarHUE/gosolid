@@ -12,6 +12,7 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true,
+    "allowArbitraryExtensions": true,
     "jsx": "preserve",
     "jsxImportSource": "@solidjs/web",
     "rootDirs": ["src/routes", ".gosolid/types"]

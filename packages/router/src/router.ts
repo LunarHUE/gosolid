@@ -19,6 +19,7 @@ import {
   createSignal,
   Errored,
   isHydratable,
+  mapArray,
   merge,
   omit,
   onCleanup,
@@ -45,9 +46,22 @@ import {
   type UntypedHrefOptions,
 } from "./href.js";
 import type { DataDescriptor, DataErrorCode, DataRead, HeadDescriptor, JsonValue, MetaInput, StandardSchemaV1 } from "./index.js";
-import { dataSearch, layoutData, layoutKey, notFoundKey, resolveInput, routeData, routeKey, type Descriptors, type LayoutData } from "./internal.js";
-import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute } from "./match.js";
+import {
+  dataSearch,
+  layoutData,
+  layoutKey,
+  notFoundKey,
+  readAdapter,
+  resolveInput,
+  routeData,
+  routeKey,
+  type AnyReadAdapter,
+  type Descriptors,
+  type LayoutData,
+} from "./internal.js";
+import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type TrailingSlash } from "./match.js";
 import { formatQuery, parseQuery, resolvePath } from "./query.js";
+import { applyTrailingSlash, publishTrailingSlash } from "./trailing-slash.js";
 
 export {
   createBrowserHistory,
@@ -83,7 +97,7 @@ export {
 export { Head, Scripts, type DocumentProps } from "./document.js";
 export { MANAGED_ATTR } from "./head.js";
 export type { HeadDescriptor, HeadLink, HeadMeta } from "./index.js";
-export { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type MatchableRoute } from "./match.js";
+export { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type MatchableRoute, type TrailingSlash } from "./match.js";
 
 // ---------------------------------------------------------------------------
 // Route definitions.
@@ -322,8 +336,8 @@ export interface Router {
    */
   view(name?: string): ViewHandle | undefined;
   /**
-   * Loads the data of the views on `path` again, or of every view, and drops
-   * cached copies of it. A view keeps its current data on screen until the new
+   * Loads the data of the views on `path` again, with or without its trailing
+   * slash, or of every view, and drops cached copies of it. A view keeps its current data on screen until the new
    * data comes in. A redirect frame, such as an expired session's, moves the
    * view there. Resolves when every view has its new data or moved.
    */
@@ -402,6 +416,13 @@ export interface RouterProviderProps {
    * `hydrateApp` take the same option; pass both the same head.
    */
   readonly head?: HeadDescriptor | undefined;
+  /**
+   * The trailing-slash policy links and navigation follow. Go's
+   * `gosolid.WithTrailingSlash` sets it, `createServerEntry` applies it and
+   * the page carries it to the browser, so pass it only from a hand-written
+   * `__render`, as `req.trailingSlash`.
+   */
+  readonly trailingSlash?: TrailingSlash | undefined;
   /** How a `<Link>` without `preload` preloads. Defaults to `intent`. */
   readonly defaultPreload?: PreloadMode | undefined;
   /** How long, in milliseconds, the pointer or focus rests on a link before `intent` preloads. Defaults to 50. */
@@ -482,6 +503,8 @@ function hydrateEntry(
 export function RouterProvider(props: RouterProviderProps): JSX.Element {
   const cache = untrack(() => props.cache) ?? createSharedDataCache();
   const routes = untrack(() => props.routes);
+  applyTrailingSlash(routes, untrack(() => props.trailingSlash));
+  if (isServer && isHydratable()) publishTrailingSlash();
   // A module once it's in, so a route whose modules are all in resolves at once.
   const modules = new Map<() => Promise<RouteModule>, RouteModule | Promise<RouteModule>>();
   const views = new Map<string, InternalView>();
@@ -525,6 +548,14 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
   const [notFoundChanged, bumpNotFound] = createSignal(0, { ownedWrite: true });
   let notFoundLoading = false;
   let notFoundFailed = false;
+  // `pathname`, and the same path with or without its trailing slash when
+  // both show one route. Each has its own cache entry, since middleware sees
+  // the path as it was asked for.
+  const spellings = (pathname: string): readonly string[] => {
+    const other = pathname.endsWith("/") ? pathname.slice(0, -1) : `${pathname}/`;
+    const route = matchRoutes(routes, pathname)?.route;
+    return route !== undefined && route === matchRoutes(routes, other)?.route ? [pathname, other] : [pathname];
+  };
 
   const router: InternalRouter = {
     cache,
@@ -587,9 +618,11 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
     revalidate(path) {
       if (isServer) return Promise.resolve();
       const pathname = path === undefined ? undefined : resolvePath(path, "/").pathname;
-      const targets = [...views.values()].filter((view) => pathname === undefined || view.location().pathname === pathname);
+      const paths = pathname === undefined ? undefined : spellings(pathname);
+      const targets = [...views.values()].filter((view) => paths === undefined || paths.includes(view.location().pathname));
       // Unheld copies go; held ones load afresh on the views' next acquire.
-      cache.invalidate(pathname);
+      if (paths === undefined) cache.invalidate();
+      else for (const spelling of paths) cache.invalidate(spelling);
       for (const view of targets) cache.invalidate(view.location().pathname);
       return Promise.all(targets.map(async (view) => view.reload())).then(() => undefined);
     },
@@ -792,25 +825,77 @@ function parseSearch(schema: StandardSchemaV1 | undefined, search: string): unkn
 // so the server's and the client's owner trees line up for hydration. On
 // the server, a key `cache.stream` is still loading makes the memo a
 // promise: Solid holds the shell for a read outside `<Loading>`, and
-// streams the fragment of one inside it when the key lands. A key that fails
-// after that renders as still loading, since the shell may have shown it so;
-// the client learns of the failure once it has hydrated.
-function readKey(entry: DataCacheEntry, key: string): DataRead<unknown> {
-  const failed = isServer ? entry.errors.get(key) : undefined;
-  const read = entry.client.createDataRead(key);
+// streams the fragment of one inside it when the key lands. A render that
+// suspended may start over after that, and finds the value in `values`.
+// `entry` may move on to another one under the same read.
+function readKey(entry: Accessor<DataCacheEntry>, key: string): DataRead<unknown> {
+  // Snapshot the failure for this SSR pass. Late failures surface after hydration.
+  const failed = isServer ? entry().errors.get(key) : undefined;
+  const read = (): DataRead<unknown> => entry().client.createDataRead(key);
   const data = createMemo((): unknown => {
-    if (isServer && entry.values.has(key)) return entry.values.get(key);
-    if (!isServer || failed !== undefined) return read.data();
-    const streaming = entry.streaming.get(key);
-    return streaming === undefined ? read.data() : streaming.then(identity, () => undefined);
+    const { values, streaming } = entry();
+    if (isServer && values.has(key)) return values.get(key);
+    if (!isServer || failed !== undefined) return read().data();
+    const loading = streaming.get(key);
+    return loading === undefined ? read().data() : loading.then(identity, () => undefined);
   });
-  if (!isServer) return { ...read, data };
   return {
-    ...read,
     data,
-    status: () => (entry.values.has(key) ? "success" : failed === undefined ? read.status() : "error"),
-    error: () => failed,
+    status: () => (isServer && entry().values.has(key) ? "success" : failed === undefined ? read().status() : "error"),
+    error: () => isServer ? failed : read().error(),
+    retry: () => untrack(read).retry(),
   };
+}
+
+/** One data key with a ReadAdapter, as the view shows it now. */
+interface AdaptedCall {
+  /** The same while the view shows the same call, which keeps the adapter's owner alive. */
+  readonly id: string;
+  /** The key in the route's data, a layout's as `$layout[i].key`. */
+  readonly key: string;
+  readonly entry: DataCacheEntry;
+  readonly adapter: AnyReadAdapter;
+  readonly input: JsonValue;
+}
+
+/** What the page gets for an adapted key, beside the router's own read of it. */
+interface AdaptedRead {
+  readonly key: string;
+  readonly source: DataRead<unknown>;
+  /** Throws what the adapter threw, and suspends while it does. */
+  readonly get: () => unknown;
+}
+
+// Tells adapters apart in an AdaptedCall's id.
+const adapterIds = new WeakMap<AnyReadAdapter, number>();
+let adapterCount = 0;
+
+function adapterId(adapter: AnyReadAdapter): number {
+  let id = adapterIds.get(adapter);
+  if (id === undefined) adapterIds.set(adapter, (id = adapterCount += 1));
+  return id;
+}
+
+function adaptedCalls({ entry, params, location }: ViewState, data: Descriptors): AdaptedCall[] {
+  if (entry === undefined) return [];
+  return Object.entries(data).flatMap(([key, descriptor]) => {
+    const adapter = readAdapter(descriptor);
+    if (adapter === undefined) return [];
+    const input = resolveInput(descriptor, params, location.search);
+    return [{ id: JSON.stringify([key, adapterId(adapter), descriptor.capability, input]), key, entry, adapter, input }];
+  });
+}
+
+// Runs one adapter. `call` moves on to the entry of each navigation that keeps
+// the call, so the adapter reads the new values through the same `source`. The
+// memo holds what the adapter throws, so an error or a suspension reaches only
+// the components that read this key.
+function adaptRead(call: Accessor<AdaptedCall>): AdaptedRead {
+  const { key, adapter, input } = untrack(call);
+  const source = readKey(() => call().entry, key);
+  // In an object, so Solid doesn't await an adapter's thenable.
+  const read = createMemo(() => ({ value: untrack(() => adapter(source, input)) }));
+  return { key, source, get: () => read().value };
 }
 
 /** A required key that failed, and the level of `[...layouts, page]` it belongs to. */
@@ -878,11 +963,15 @@ function boundariesOf(page: number, errors: readonly RouteModule[], at: readonly
   return out;
 }
 
+// The DataReads behind each level's data, which an adapter may have replaced
+// with an interface that has no status or retry.
+const levelSources = new WeakMap<object, readonly DataRead<unknown>[]>();
+
 // Loads every key of the level's data that failed again. `data` is the
-// record of DataReads the router built for the level.
+// record of reads the router built for the level.
 function retryFailed(data: unknown): void {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  for (const read of Object.values(data as Record<string, DataRead<unknown>>)) if (read.status() === "error") read.retry();
+  const sources = typeof data === "object" && data !== null ? levelSources.get(data) : undefined;
+  for (const read of sources ?? []) if (read.status() === "error") read.retry();
 }
 
 // A level wrapped in the boundary of its error module. Kept per pair, so a
@@ -1237,16 +1326,39 @@ export function RouterView(props: RouterViewProps): JSX.Element {
 
   const search = createMemo(() => parseSearch(state().page?.route?.search, state().location.search));
 
+  // The keys whose declaration has a ReadAdapter. Keyed by call, so an adapter
+  // outlives a navigation that keeps its key and input, and is disposed by
+  // one that doesn't.
+  const adapted = mapArray(() => {
+    const now = state();
+    const shown = failed();
+    if (shown === undefined) return adaptedCalls(now, descriptors(now));
+    const data = routeData(undefined, now.layouts.slice(0, shown.level).map((layout) => layout.route?.data));
+    const missing = Object.entries(shown.page?.route?.data ?? {}).map(([key, descriptor]) => [notFoundKey(key), descriptor]);
+    return adaptedCalls(now, { ...data, ...Object.fromEntries(missing) });
+  }, adaptRead, { keyed: (call) => call.id });
+
   // The reads of one level's keys: the page's, or the layout's at `level`.
-  const reads = (now: ViewState, data: Descriptors | undefined, at?: number): Record<string, DataRead<unknown>> => {
-    const out: Record<string, DataRead<unknown>> = {};
+  const reads = (now: ViewState, data: Descriptors | undefined, at?: number | "missing"): Record<string, unknown> => {
+    const out: Record<string, unknown> = {};
     const { entry } = now;
     if (entry === undefined) return out;
+    const sources: DataRead<unknown>[] = [];
+    levelSources.set(out, sources);
     for (const [key, descriptor] of Object.entries(data ?? {})) {
+      const full = at === "missing" ? notFoundKey(key) : at === undefined ? key : layoutKey(at, key);
+      const own = readAdapter(descriptor) === undefined ? undefined : adapted().find((read) => read.key === full);
+      if (own !== undefined) {
+        sources.push(own.source);
+        Object.defineProperty(out, key, { enumerable: true, get: own.get });
+        continue;
+      }
       const hooks = getClientCapability(descriptor.capability);
       const subscribed =
         hooks?.subscribe === undefined ? undefined : untrack(() => hooks.subscribe?.(resolveInput(descriptor, now.params, now.location.search)));
-      out[key] = subscribed ?? readKey(entry, at === undefined ? key : layoutKey(at, key));
+      const read = subscribed ?? readKey(() => entry, full);
+      sources.push(read);
+      out[key] = read;
     }
     return out;
   };
@@ -1258,7 +1370,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   });
 
   // A layout reads its own keys; the page, and a status in its place, the page's.
-  const levelData = (at: number): Record<string, DataRead<unknown>> | undefined =>
+  const levelData = (at: number): Record<string, unknown> | undefined =>
     at < state().layouts.length ? data().layouts[at] : data().page;
 
   // What the page and its `head` get. `search` is an accessor.
@@ -1276,11 +1388,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   };
 
   // The not-found page in place of another: the same, with its own search and data.
-  const notFoundReads = createMemo((): Record<string, DataRead<unknown>> => {
-    const { entry } = state();
-    const keys = Object.keys(failed()?.page?.route?.data ?? {});
-    return entry === undefined ? {} : Object.fromEntries(keys.map((key) => [key, readKey(entry, notFoundKey(key))]));
-  });
+  const notFoundReads = createMemo(() => reads(state(), failed()?.page?.route?.data, "missing"));
   const notFoundProps = {
     get params() {
       return state().params;

@@ -33,39 +33,8 @@ func isBusy(err error) bool {
 // rewrittenKey marks the context of a request a [WithRewrite] rule changed.
 type rewrittenKey struct{}
 
-// redirectSlash answers a page request whose path has a trailing slash its
-// route doesn't need with a 308 to the path without it, and reports whether
-// it did. It leaves a rewritten request alone, since the redirect would show
-// the browser the rewrite's target, and a path whose slashless form a
-// [WithRedirect] rule answers, since that rule may send the browser back here.
-func (a *App) redirectSlash(w http.ResponseWriter, r *http.Request, t *requestTrace) bool {
-	if r.Context().Value(rewrittenKey{}) != nil {
-		return false
-	}
-	clean, err := ValidatePath(r.URL.EscapedPath())
-	if err != nil {
-		return false
-	}
-	dest := a.matcher().canonical(clean)
-	if dest == clean {
-		return false
-	}
-	for i := range a.redirects {
-		if _, ok := a.redirects[i].from.match(dest); ok {
-			return false
-		}
-	}
-	if r.URL.RawQuery != "" {
-		dest += "?" + r.URL.RawQuery
-	}
-	t.update(func(ev *RequestEvent) { ev.Redirect = dest })
-	w.Header().Set("Location", dest)
-	w.WriteHeader(http.StatusPermanentRedirect)
-	return true
-}
-
-// serveRender renders a page with the active Runtime. A path with a trailing
-// slash its route doesn't need is redirected first (see redirectSlash).
+// serveRender renders a page with the active Runtime. A path that
+// isn't its page's canonical spelling is redirected first (see redirectSlash).
 //
 // With a routes.json, the first view decides the status: when no route
 // matches it, the response is 404 with the not-found route rendered, or a
@@ -105,7 +74,16 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, headers := withResponseHeaders(r.Context())
+	ctx, valid := a.renderNonce(r.Context())
+	if !valid {
+		// Not the value: a nonce is a secret until the page is out.
+		err := errors.New("the nonce from ContextWithCSPNonce is empty or not base64")
+		t.fail(err)
+		a.logger.ErrorContext(ctx, "gosolid: invalid CSP nonce", "path", r.URL.Path, "err", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+	ctx, headers := withResponseHeaders(ctx)
 	r = r.WithContext(ctx)
 	status := http.StatusOK
 	var (
@@ -183,7 +161,7 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	renderStart := time.Now()
 	rw := &renderWriter{w: w, status: status, start: renderStart, trace: t, headers: headers}
 	data := a.viewData(matches, ctxs, rw.control.observe)
-	req := RenderRequest{URL: r.URL.RequestURI(), BuildID: a.buildID, Views: views, Contexts: contexts, Routes: routes}
+	req := RenderRequest{URL: r.URL.RequestURI(), BuildID: a.buildID, Nonce: CSPNonce(ctx), Views: views, Contexts: contexts, Routes: routes, TrailingSlash: a.trailingSlash}
 	err = rt.Render(ctx, req, data, rw)
 	renderDur := time.Since(renderStart)
 	t.update(func(ev *RequestEvent) { ev.Render = renderDur })

@@ -1,8 +1,8 @@
-import type { JSX } from "@solidjs/web";
+import { Dynamic, type JSX } from "@solidjs/web";
 import { describe, expect, it } from "vitest";
-import { createMemoryHistory, RouterView, Head as RouterHead, Scripts as RouterScripts, type ClientRoute, type RouteModule } from "./router.js";
+import { createMemoryHistory, Link, RouterView, Head as RouterHead, Scripts as RouterScripts, type ClientRoute, type RouteModule } from "./router.js";
 import { createServerEntry, Head, type ClientAssets, type DocumentProps, type RenderRequest, type ServerHost } from "./server.js";
-import { cap, param, query, type JsonValue } from "./index.js";
+import { buildHref, cap, param, query, type JsonValue } from "./index.js";
 import type { Machine } from "./fixtures/app.js";
 
 const machine: RouteModule = {
@@ -52,6 +52,7 @@ function Document(props: DocumentProps): JSX.Element {
       <head>
         <Head />
         <meta name="theme" content="dark" />
+        {props.nonce && <script nonce={props.nonce} src="/custom.js" />}
       </head>
       <body class="custom">{props.children}</body>
     </html>
@@ -93,7 +94,24 @@ const htmlShell: RouteModule = {
 
 const request = (path: string, matched?: RenderRequest["routes"]): RenderRequest => ({ url: path, buildId: "b1", views: [{ name: "page", path }], routes: matched });
 
+const Links = (): JSX.Element => <Link to="/machines/[id]" params={{ id: "m1" }} data-href={buildHref("/machines/[id]", { params: { id: "m1" } })} />;
+
 describe("createServerEntry", () => {
+  it.each([
+    ["always", "/machines/m1/", true],
+    ["preserve", "/machines/m1", true],
+    ["redirect", "/machines/m1", false],
+    [undefined, "/machines/m1", false],
+  ] as const)("renders links under the %s trailing-slash policy and sends it to the client", async (trailingSlash, href, sent) => {
+    const h = host();
+    const table: readonly ClientRoute[] = [...routes, { id: "/", path: "/", page: { default: Links } }];
+    createServerEntry({ routes: table, assets, host: h.host })({ ...request("/"), trailingSlash });
+    const html = await h.html;
+    expect(html).toContain(` href="${href}"`);
+    expect(html).toContain(`data-href="${href}"`);
+    expect(html.includes("gosolid:trailing-slash")).toBe(sent);
+  });
+
   it("installs __render and streams a standards-mode page with preload links", async () => {
     const h = host();
     const render = createServerEntry({ routes, assets, host: h.host });
@@ -140,6 +158,28 @@ describe("createServerEntry", () => {
     // The client finds the values under the path plus the params the data reads.
     expect(html).toContain('"gosolid:data:/machines/m1?org=o1&q=gpu"');
     expect(html).toContain('"$layout[1].org"');
+  });
+
+  it("renders a late value when the suspended render starts over", async () => {
+    const h = host();
+    const late: ServerHost = {
+      ...h.host,
+      __goFetch: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        return { id: "m1", hostname: "m1.lab" };
+      },
+    };
+    const page: RouteModule = {
+      ...machine,
+      // <Dynamic> has no template of its own to hold the read, so the view renders again.
+      default: (props: { readonly data: { readonly summary: { data(): Machine | undefined } } }) => (
+        <Dynamic component="h1">{props.data.summary.data()?.hostname ?? "no value"}</Dynamic>
+      ),
+    };
+    createServerEntry({ routes: [{ id: "/machines/[id]", path: "/machines/{id}", page }], assets, host: late })(request("/machines/m1"));
+    const html = await h.html;
+    expect(html).toContain("m1.lab</h1>");
+    expect(html).not.toContain("no value");
   });
 
   it("renders the not-found route for a path nothing matches", async () => {
@@ -251,6 +291,28 @@ describe("createServerEntry", () => {
     expect(data.length).toBeGreaterThan(0);
     for (const body of data) expect(body).not.toContain("<");
     expect([...html.matchAll(/<script/g)].length).toBe([...html.matchAll(/<\/script>/g)].length);
+  });
+
+  it("keeps the nonce local to each render across bootstrap, modules and streamed data", async () => {
+    await Promise.all(["firstNonce", "secondNonce"].map(async (nonce) => {
+      const h = host();
+      const rootLayout = nonce === "firstNonce" ? { Document } : {};
+      createServerEntry({ routes, assets: { ...assets, scripts: ["/@vite/client"] }, layout: rootLayout, host: h.host })({
+        ...request("/machines/m1"),
+        nonce,
+      });
+      const html = await h.html;
+      const scripts = html.match(/<script\b[^>]*>/gi) ?? [];
+      expect(scripts.length).toBeGreaterThanOrEqual(4);
+      expect(html.includes("/custom.js")).toBe(nonce === "firstNonce");
+      for (const script of scripts) expect(script).toContain(`nonce="${nonce}"`);
+    }));
+  });
+
+  it("writes no nonce attribute when the request has none", async () => {
+    const h = host();
+    createServerEntry({ routes, assets, layout: { Document }, host: h.host })(request("/machines/m1"));
+    expect(await h.html).not.toContain("nonce");
   });
 
   it("renders the root layout's Document around #app and the scripts", async () => {

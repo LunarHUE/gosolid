@@ -4,6 +4,7 @@
 // the search and hash.
 //
 // Pure TypeScript: no Solid, no DOM, safe to run anywhere.
+import { canonicalPath } from "./canonical.js";
 import type { RouteRegistry } from "./index.js";
 import { formatQuery, type QueryPair } from "./query.js";
 
@@ -90,7 +91,7 @@ function fillRoute(route: string, params: { readonly [name: string]: unknown }):
 export function buildHref(route: string, options: UntypedHrefOptions = {}): string {
   const params = options.params ?? {};
   // An optional catch-all left out or "" drops its segment with the slash before it.
-  const path = fillRoute(route, params);
+  const path = canonicalPath(fillRoute(route, params));
   return path + formatSearch(options.search) + formatHash(options.hash);
 }
 
@@ -112,6 +113,8 @@ export function formatHash(hash: string | undefined): string {
  * `href("/machines/[id]", { params: { id: "m1" }, search: { tab: "logs" } })`
  * is `/machines/m1?tab=logs`. Params are percent-encoded; a splat keeps its slashes.
  * An optional catch-all's param may be left out: `href("/docs/[[...slug]]")` is `/docs`.
+ * With Go's `TrailingSlashAlways` the path ends in a slash. A call at module scope can
+ * run before the app starts, when the policy isn't known, so call it where you render.
  */
 export function href<const Route extends RouteId>(route: Route, ...[options]: HrefArgs<Route>): string {
   // HrefOptions is UntypedHrefOptions with the route's own keys.

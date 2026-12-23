@@ -88,8 +88,8 @@ const errorView = (name: string, broken: string): RouteModule => ({
 });
 
 const missing: RouteModule = {
-  default: (props: { readonly data: { readonly popular: Read } }) => tag("p", "missing", () => `Nothing here. Try ${text(props.data.popular)}.`),
-  route: defineRoute({ data: { popular: cap("machine.get", { id: "popular" }) }, head: { title: "Not found" } }),
+  default: (props: { readonly data: { readonly popular: () => string } }) => tag("p", "missing", () => `Nothing here. Try ${props.data.popular()}.`),
+  route: defineRoute({ data: { popular: cap("machine.get", { id: "popular" }, (read) => () => text(read)) }, head: { title: "Not found" } }),
 };
 
 const side: RouteModule = {

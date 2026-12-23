@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import {
+  cap,
   param,
   query,
   type DataDescriptor,
@@ -70,6 +71,16 @@ const build = (files: string[], route: Route, module = "src/routes/page.tsx") =>
   buildRouteManifest(routesFromFiles(files, "src/routes"), modules({ [module]: route }));
 
 describe("buildRouteManifest", () => {
+  it("leaves a read adapter out", () => {
+    // This package registers no capabilities, so cap() takes no name here.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    const declare = cap as (name: string, input: unknown, adapter: () => unknown) => DataDescriptor;
+    const machine = declare("graphql", { query: "{ total }" }, () => ({ total: () => 1 }));
+    const manifest = build(["page.tsx"], { data: { machine } });
+    expect(manifest.routes[0]?.data).toStrictEqual({ machine: { capability: "graphql", input: { query: "{ total }" } } });
+    expect(JSON.parse(serializeRouteManifest(manifest))).toStrictEqual(manifest);
+  });
+
   it("emits the contract's routes.json, ids aside", () => {
     const manifest = buildRouteManifest(routesFromFiles(appFiles, "src/routes"), appModules);
     const fixture = v.parse(manifestSchema, contract);

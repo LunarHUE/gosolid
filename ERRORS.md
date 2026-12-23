@@ -20,7 +20,7 @@ Go sentinels keep their names, so `errors.Is(err, gosolid.ErrBadPath)` still wor
 
 ## GS101 client module in server bundle
 Cause: The server bundle imports a `.client` module, or a module only the browser may load, and QuickJS would run it during SSR.
-Fix: Load it with `clientOnly(() => import("./x.client"))`, or import only its types with `import type`.
+Fix: Default-import a component from a `.client.tsx` file (`import Chart from "./Chart.client"`), which the plugin turns into a `clientOnly()` component. Named, namespace and side-effect imports and re-exports of one stay errors: in a barrel, write the default import and then `export { Chart }`. Load anything else with `clientOnly(() => import("./x.client"))` or inside `if (!isServer) { … }`, or import only its types with `import type`.
 Source: packages/vite/src/boundaries.ts
 Related: GS102
 
@@ -37,7 +37,7 @@ Source: packages/vite/src/index.ts
 
 ## GS104 browser global read during SSR
 Cause: Static analysis of an SSR module found an unguarded browser global read at module top-level scope, or inside the first function of Solid 2's `createEffect`, `createRenderEffect`, or `createMemo` (which runs during SSR).
-Fix: Guard with `isServer` or `typeof <global> !== "undefined"`, move side effects to `onSettled()` or the second function of `createEffect()`, wrap inline JSX in `<ClientOnly>`, or load the module with `clientOnly(() => import("./x.client"))`. Configure via `gosolid({ ssrGlobals: "warn" | "error" | "off" })`.
+Fix: Guard with `isServer` or `typeof <global> !== "undefined"`, move side effects to `onSettled()` or the second function of `createEffect()`, wrap inline JSX in `<ClientOnly>`, or move the component to a `.client.tsx` file and import its default. Configure via `gosolid({ ssrGlobals: "warn" | "error" | "off" })`.
 Source: packages/vite/src/ssr-globals.ts
 Related: GS820
 
@@ -453,7 +453,7 @@ Related: GS808
 
 ## GS820 browser global read during SSR
 Cause: Server rendering in QuickJS threw a `ReferenceError` for a browser-only or DOM global (`window`, `document`, `navigator`, `localStorage`, `ResizeObserver`, etc.). In Solid 2, the first function of `createEffect(compute, effect)` runs on the server via `serverEffect`.
-Fix: Read browser globals inside `onSettled()`, the second function of `createEffect()`, or a `<ClientOnly>` boundary; guard conditional code with `isServer`; or load modules that read browser globals at import time with `clientOnly(() => import("./x.client"))` or `page.client.tsx`.
+Fix: Read browser globals inside `onSettled()`, the second function of `createEffect()`, or a `<ClientOnly>` boundary; guard conditional code with `isServer`; or move components that read browser globals at import time to a `.client.tsx` file and import their default, or to `page.client.tsx`.
 Source: go/gosolid/ssrhint.go
 Related: GS101
 
@@ -484,6 +484,11 @@ Related: GS823, GS901
 Cause: `WithProxy` got a prefix that isn't a clean path starting with `/`, a target that isn't an http(s) URL with a host, a target with userinfo or a fragment, or more than one `ProxyConfig`.
 Fix: Pass a prefix such as `/api` and a target such as `http://127.0.0.1:8081`. Put upstream credentials in `ProxyConfig.ModifyRequest`, not the URL.
 Source: go/gosolid/proxy.go
+
+## GS826 WithTrailingSlash policy
+Cause: `WithTrailingSlash` got a policy other than `redirect`, `always` or `preserve`, such as an empty flag or environment variable.
+Fix: Pass `gosolid.TrailingSlashRedirect`, `gosolid.TrailingSlashAlways` or `gosolid.TrailingSlashPreserve`, or leave the option out for `redirect`.
+Source: go/gosolid/trailingslash.go
 
 ## GS901 bad path
 Cause: A request path is unsafe: empty, scheme-relative, with `..`, a control character or a backslash. `errors.Is(err, gosolid.ErrBadPath)`. With `WithRedirect`, `WithProxy` or `WithRewrite` set, every request path is checked before the rules run, and so is the path a rewrite builds.

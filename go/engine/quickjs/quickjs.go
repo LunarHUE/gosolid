@@ -302,7 +302,7 @@ func (r *Runtime) Render(ctx context.Context, req gosolid.RenderRequest, data go
 	if len(req.Views) == 0 {
 		return fmt.Errorf("quickjs: no views to render for %q", req.URL)
 	}
-	arg, err := json.Marshal([]renderArg{{URL: req.URL, BuildID: req.BuildID, Views: req.Views, Contexts: req.Contexts, Routes: req.Routes}})
+	arg, err := json.Marshal([]renderArg{{URL: req.URL, BuildID: req.BuildID, Nonce: req.Nonce, Views: req.Views, Contexts: req.Contexts, Routes: req.Routes, TrailingSlash: req.TrailingSlash}})
 	if err != nil {
 		return err
 	}
@@ -406,13 +406,16 @@ func (r *Runtime) recycle(w *worker) (bool, error) {
 // contexts[i] is the middleware context of views[i], which the bundle gives
 // its router as props.context; the router sends it on to the client.
 // routes[i] is the route Go matched for views[i], whose data the bundle
-// asks for with __goFetch(i, key).
+// asks for with __goFetch(i, key). trailingSlash is the App's policy, which
+// the bundle's links follow and the router sends on to the client.
 type renderArg struct {
-	URL      string                `json:"url"`
-	BuildID  string                `json:"buildId"`
-	Views    []gosolid.ViewRequest `json:"views"`
-	Contexts []map[string]any      `json:"contexts,omitempty"`
-	Routes   []gosolid.RenderRoute `json:"routes,omitempty"`
+	URL           string                `json:"url"`
+	BuildID       string                `json:"buildId"`
+	Nonce         string                `json:"nonce,omitempty"`
+	Views         []gosolid.ViewRequest `json:"views"`
+	Contexts      []map[string]any      `json:"contexts,omitempty"`
+	Routes        []gosolid.RenderRoute `json:"routes,omitempty"`
+	TrailingSlash gosolid.TrailingSlash `json:"trailingSlash,omitempty"`
 }
 
 func (r *Runtime) isClosed() bool {

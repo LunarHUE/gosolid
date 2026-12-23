@@ -29,6 +29,8 @@ import {
   stripClientOnlyLoaders,
   stripDocument,
 } from "./boundaries.js";
+import { isClientComponent, rewriteClientImports, type ClientImporter, type UnsupportedClientImport } from "./client-imports.js";
+import { writeClientTypes } from "./client-types.js";
 import {
   DEV_CONSOLE_ID,
   DEV_STYLES_ID,
@@ -121,6 +123,14 @@ export interface GoSolidPluginOptions extends BuildOptions {
   readonly routesDir?: string;
   /** Where generated route types go, relative to the Vite root. Defaults to `.gosolid`. */
   readonly generatedDir?: string;
+  /**
+   * Turns a default import of a `*.client.tsx` component into a
+   * `clientOnly()` component, in modules that run on both sides, and writes a
+   * `*.d.client.ts` file beside each one so TypeScript knows its `fallback`
+   * and `preload`. On by default. When `false`, such an import fails the
+   * server bundle (`GS101`), and `clientOnly()` is written by hand.
+   */
+  readonly clientBoundaries?: boolean;
   /**
    * Opt-in ECMA-402 `Intl` polyfill for QuickJS SSR, powered by
    * `@lunarhue/gosolid-intl`. Bundled into `ssr.js` only.
@@ -220,6 +230,8 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
   let scanned: ScannedRoutes | undefined;
   // The routes buildStart last wrote types for.
   let typedRoutes: string | undefined;
+  // Whether buildStart wrote the *.d.client.ts files yet.
+  let typedClients = false;
   // The module each environment builds from. An ssr entry means a server
   // bundle for QuickJS.
   let entries: AppEntries = {};
@@ -264,7 +276,20 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
   };
   const shortPath = (file: string): string => normalizePath(relative(root, file));
   // In dev, who imported each *.client module the server resolved, for load's error.
-  const clientImporters = new Map<string, string>();
+  const clientImporters = new Map<string, { readonly from: string; readonly unsupported: UnsupportedClientImport | undefined }>();
+  // Without a server bundle there is nothing to keep browser code out of.
+  const hasBoundaries = (): boolean => options.clientBoundaries !== false && entries.ssr !== undefined;
+  // Per module, the imports of *.client.tsx that couldn't become boundaries, by specifier.
+  const unsupportedImports = new Map<string, ReadonlyMap<string, UnsupportedClientImport>>();
+  // Where a module of the app runs, which decides what its *.client.tsx
+  // imports become, or undefined for one that only runs on the server.
+  const importerKind = (file: string): ClientImporter | undefined => {
+    if (moduleSide(file) === "client" || file === modulePath(build.clientEntry)) return "browser";
+    return moduleSide(file) === "server" || serverOnly().includes(file) ? undefined : "universal";
+  };
+  const writeBoundaryTypes = (): void => {
+    writeClientTypes(root, { routesDir: resolved.routesDir, outDir: build.outDir, enabled: hasBoundaries() });
+  };
   // What the client entry imports first in dev.
   const devImports = (): string[] => [...(serving ? [DEV_STYLES_ID] : []), ...(devConsole === false ? [] : [DEV_CONSOLE_ID])];
   // What the server entry imports first when opt-in SSR polyfills are enabled.
@@ -360,9 +385,12 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
         // drops, so a build checks what is left of it in generateBundle. The
         // dev server doesn't say which kind of import it resolves, so there
         // load fails instead, once the server really imports the module.
-        if (side === "client" && consumer === "server") {
-          if (this.environment.mode !== "build") clientImporters.set(file, from);
-          else if (importOptions.kind !== "dynamic-import") return this.error(clientImportError(shortPath(file), from));
+        // What a *.client module imports only matters once that module is in,
+        // and then the check has already failed on it.
+        if (side === "client" && consumer === "server" && moduleSide(importer) !== "client") {
+          const unsupported = isClientComponent(file) ? unsupportedImports.get(importer.split("?")[0] ?? importer)?.get(id) : undefined;
+          if (this.environment.mode !== "build") clientImporters.set(file, { from, unsupported });
+          else if (importOptions.kind !== "dynamic-import") return this.error(clientImportError(shortPath(file), from, unsupported));
         }
         if (side === "server" && consumer === "client") return this.error(serverImportError(shortPath(file), from));
         return found;
@@ -382,7 +410,8 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
       if (id === devStylesId) return serving ? devStylesModule(root) : undefined;
       if (this.environment.config.consumer === "server" && this.environment.mode !== "build" && moduleSide(id) === "client") {
         const file = id.split("?")[0] ?? id;
-        return this.error(clientImportError(shortPath(file), clientImporters.get(file)));
+        const importer = clientImporters.get(file);
+        return this.error(clientImportError(shortPath(file), importer?.from, importer?.unsupported));
       }
       const config = this.environment.config;
       const client = config.consumer === "client";
@@ -410,17 +439,34 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
           return undefined;
       }
     },
-    // On the server, clientOnly() loses its loader, so what it imports stays
-    // out of ssr.js. In the browser, the root layout loses its Document. The
-    // dev stylesheet handoff and the dev console ride on the client entry,
+    // In a module both sides run, a default import of a *.client.tsx
+    // component becomes a clientOnly() one, and in a browser-only module it
+    // stays a static import with the same props. On the server, clientOnly()
+    // loses its loader, so what it imports stays out of ssr.js. In the
+    // browser, the root layout loses its Document. The dev stylesheet handoff and the dev console ride on the client entry,
     // so they reach pages Go renders too. Builds never add them. The imports
     // go on the first line, without a newline, so the entry's line numbers
     // stay right. The virtual entry imports them itself.
-    transform(code, id) {
+    async transform(code, id) {
       const config = this.environment.config;
+      const cleanId = id.split("?")[0] ?? id;
+      const isAppModule = !id.startsWith("\0") && !id.includes("/node_modules/") && /\.[cm]?[jt]sx?$/.test(cleanId);
+      const withBoundaries = async (source: string): Promise<string | undefined> => {
+        const kind = hasBoundaries() && isAppModule ? importerKind(cleanId) : undefined;
+        // A *.client module in the server's graph is there only to be dropped or to fail.
+        if (kind === undefined || (kind === "browser" && config.consumer === "server")) return undefined;
+        const found = await rewriteClientImports(source, id, kind, async (specifier) => {
+          // The import becomes a dynamic one, so resolve it as one. An alias
+          // resolves again through this plugin, which refuses a static import.
+          const target = await this.resolve(specifier, id, { skipSelf: true, kind: "dynamic-import" });
+          return target !== null && !target.external && isClientComponent(target.id);
+        });
+        // Only the server bundle fails on these, and the browser's copy of the root layout has lost some.
+        if (config.consumer === "server") unsupportedImports.set(cleanId, found.unsupported);
+        return found.code;
+      };
       if (config.consumer === "server") {
-        if (id.startsWith("\0") || id.includes("/node_modules/") || !/\.[cm]?[jt]sx?$/.test(id.split("?")[0] ?? id)) return undefined;
-        const cleanId = id.split("?")[0] ?? id;
+        if (!isAppModule) return undefined;
         const ssrGlobalsMode = options.ssrGlobals ?? "warn";
         if (ssrGlobalsMode !== "off" && moduleSide(cleanId) !== "client") {
           for (const finding of findSsrGlobalReads(code, shortPath(cleanId))) {
@@ -428,21 +474,19 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
             else this.warn(finding.message);
           }
         }
-        const stripped = stripClientOnlyLoaders(code, id);
+        const rewritten = await withBoundaries(code);
+        const stripped = stripClientOnlyLoaders(rewritten ?? code, id) ?? rewritten;
         const marker = this.environment.mode === "build" && moduleSide(id) === "client" ? clientModuleMarker(shortPath(cleanId)) : "";
         const entryImports = ssrImports();
         const isCustomSsrEntry = entryImports.length > 0 && cleanId === normalizePath(resolve(root, build.ssrEntry));
         const prefix = isCustomSsrEntry ? entryImports.map((module) => `import ${JSON.stringify(module)};`).join("") : "";
         return stripped === undefined && marker === "" && prefix === "" ? undefined : { code: prefix + (stripped ?? code) + marker, map: null };
       }
-      if (config.consumer === "client" && (id.split("?")[0] ?? id) === rootLayout()) {
-        const stripped = stripDocument(code, id);
-        return stripped === undefined ? undefined : { code: stripped, map: null };
-      }
-      const imports = devImports();
-      if (imports.length === 0 || config.consumer !== "client" || isInternal(config)) return undefined;
-      if (id.split("?")[0] !== normalizePath(resolve(root, build.clientEntry))) return undefined;
-      return { code: `${imports.map((module) => `import ${JSON.stringify(module)};`).join("")}${code}`, map: null };
+      const stripped = cleanId === rootLayout() ? stripDocument(code, id) : undefined;
+      const browserCode = (await withBoundaries(stripped ?? code)) ?? stripped;
+      const isClientEntry = config.consumer === "client" && !isInternal(config) && cleanId === modulePath(build.clientEntry);
+      const prefix = isClientEntry ? devImports().map((module) => `import ${JSON.stringify(module)};`).join("") : "";
+      return browserCode === undefined && prefix === "" ? undefined : { code: prefix + (browserCode ?? code), map: null };
     },
     // The dev server bundle links each stylesheet the browser will load,
     // found in its own module graph, so the first request, before any
@@ -471,7 +515,12 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
     // routes differ from what it last wrote.
     buildStart() {
       scanned = scan();
-      if (scanned === undefined || isInternal(this.environment.config)) return;
+      if (isInternal(this.environment.config)) return;
+      if (!typedClients && entries.ssr !== undefined) {
+        writeBoundaryTypes();
+        typedClients = true;
+      }
+      if (scanned === undefined) return;
       const key = JSON.stringify(scanned.routes);
       if (key === typedRoutes) return;
       writeRouteTypes(root, scanned, resolved);
@@ -527,6 +576,15 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
           server.config.logger.error(formatEvent("vite", "✗", error instanceof Error ? error.message : String(error), logOptions));
         }
       };
+      const updateClientTypes = (file: string): void => {
+        if (entries.ssr === undefined || !isClientComponent(file)) return;
+        try {
+          writeBoundaryTypes();
+        } catch (error) {
+          server.config.logger.error(formatEvent("vite", "✗", error instanceof Error ? error.message : String(error), logOptions));
+        }
+      };
+      server.watcher.on("add", updateClientTypes).on("change", updateClientTypes).on("unlink", updateClientTypes);
       server.watcher.on("add", update).on("unlink", update).on("addDir", update).on("unlinkDir", update);
       const bundler = createSsrBundler(server.config);
       const endpoints = installDevEndpoints(server, {

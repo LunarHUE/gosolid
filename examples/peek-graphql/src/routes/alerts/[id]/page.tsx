@@ -1,6 +1,6 @@
 import { defineRoute, param } from "@lunarhue/gosolid";
 import { Show } from "solid-js";
-import { gql, useQuery } from "../../../graphql.ts";
+import { gql } from "../../../graphql.ts";
 import { PeekLink } from "../../../peek-link.tsx";
 import { AlertQuery } from "../../../queries.ts";
 import type { PageProps } from "./$types";
@@ -14,7 +14,7 @@ export const route = defineRoute({
 });
 
 export default function AlertPage(props: PageProps) {
-  const result = useQuery(AlertQuery, props.data.alert);
+  const result = () => props.data.alert.result();
   return (
     <section class="alert">
       <Show when={result()} fallback={<p>Loading…</p>}>

@@ -12,6 +12,7 @@ import { BUILD_ID_META, routeKey } from "./internal.js";
 import { matchRoutes, notFoundRoute } from "./match.js";
 import { preloadRoute, RouterProvider, RouterView, type ClientRoute, type HotEvents } from "./router.js";
 import { createScrollManager } from "./scroll.js";
+import { applyTrailingSlash } from "./trailing-slash.js";
 
 /** Settings for `hydrateApp`. */
 export interface HydrateAppOptions {
@@ -80,6 +81,8 @@ export async function hydrateApp(options: HydrateAppOptions): Promise<() => void
   if (root === null) throw new Error("gosolid[GS506]: no #app to hydrate");
   const buildId = document.querySelector<HTMLMetaElement>(`meta[name="${BUILD_ID_META}"]`)?.content;
   const cache = createSharedDataCache(buildId === undefined ? {} : { buildId });
+  // Before the route modules load, since they may call href().
+  applyTrailingSlash(options.routes);
   const history = createBrowserHistory();
   createScrollManager().attach(history);
   const routes = await loadRendered(options.routes, history.location().pathname);

@@ -84,6 +84,26 @@ export default function RootLayout(props: LayoutProps) {
 
 With `unsafeHydrateDocument: true` on the Vite plugin, the browser hydrates the whole `document` instead, and the root layout's default export renders `<html>` itself, with `<Head />` and `<Scripts />`. Reactive attributes on `<html>` and `<body>` then work, but anything that edits the document before hydration, such as a browser extension, can break it. `Document` is ignored in that mode.
 
+### Content Security Policy
+
+If your HTTP middleware already generates a nonce and sets the CSP header, pass that same value to GoSolid before serving the request.
+
+```go
+ctx := gosolid.ContextWithCSPNonce(r.Context(), nonce)
+app.ServeHTTP(w, r.WithContext(ctx))
+```
+
+Alternatively, add `gosolid.WithCSPNonce()` to the options for `gosolid.New`. It generates a fresh nonce for each page unless HTTP middleware supplied one. Set the policy in GoSolid middleware that runs on the routes you want to cover, as in the basic example.
+
+```go
+if nonce := gosolid.CSPNonce(ctx); nonce != "" {
+    gosolid.ResponseHeader(ctx).Set("Content-Security-Policy",
+        "script-src 'nonce-"+nonce+"' 'strict-dynamic'")
+}
+```
+
+The application owns the policy. Use a fresh, unpredictable [nonce for each response](https://www.w3.org/TR/CSP3/#security-nonces). Avoid serving cached HTML with a reused nonce. GoSolid passes it to Solid's streaming renderer, the hydration bootstrap, module preloads and entry scripts. For your own scripts in a custom `Document`, use `<script nonce={props.nonce} src="/analytics.js" />`. Without either option the document has no nonce.
+
 ## Entries
 
 `@lunarhue/gosolid-vite` writes both entries for you. Write your own only to change what they do:
@@ -278,6 +298,8 @@ import { href } from "@lunarhue/gosolid";
 href("/machines/[id]", { params: { id: "m1" }, search: { tab: "logs" } }); // "/machines/m1?tab=logs"
 ```
 
+These hrefs follow the app's trailing-slash policy, which Go sets with `gosolid.WithTrailingSlash`: under `always`, `href("/machines")` is `/machines/`. There is nothing to configure here. Call `href()` where you render, since a call at module scope can run before the policy is known. An app that writes `__render` by hand passes `req.trailingSlash` to `<RouterProvider trailingSlash>` on the server.
+
 `defineClientCapability` hooks a client cache into a capability. `hydrate` gets each value the server sent, and `subscribe` takes the key over on the client:
 
 ```ts
@@ -288,6 +310,57 @@ defineClientCapability("graphql", {
   subscribe(input) { return api.createQuery(input); },
 });
 ```
+
+### Read adapters
+
+A key in `route.data` reads as a `DataRead` of its capability's output. When one capability runs many documents, that output is `unknown`. Pass `cap()` a third argument, a read adapter, to choose what the page gets instead:
+
+```ts
+import { cap, type BoundInput } from "@lunarhue/gosolid";
+import { createEffect, createMemo, createSignal } from "solid-js";
+
+interface TypedDocument<Result, Vars> {
+  readonly text: string;
+  readonly types?: (variables: Vars) => Result; // only carries the types
+}
+
+export const gql = <Result, Vars extends Record<string, string>>(document: TypedDocument<Result, Vars>, variables: BoundInput<Vars>) =>
+  cap("graphql", { query: document.text, variables }, (read, input) => {
+    const [pushed, setPushed] = createSignal<{ value: Result }>();
+    const ready = createMemo<boolean>((before) => before === true || read.status() === "success");
+    // Effects run only in the browser. The cleanup it returns closes the socket.
+    createEffect(ready, (ok) => (ok ? socket.subscribe(input, (value: Result) => setPushed({ value })) : undefined));
+    return {
+      value: () => pushed()?.value ?? (read.data() as Result | undefined),
+      confirmed: () => pushed() !== undefined,
+      error: read.error,
+      retry: read.retry,
+    };
+  });
+```
+
+```ts
+export const route = defineRoute({
+  data: {
+    machine: gql(MachineDocument, { id: param("id") }),
+    fleet: gql(FleetDocument, { org: query("org") }),
+  },
+  head: ({ data }) => ({ title: data.machine.value()?.machine.name ?? "Machine" }),
+});
+```
+
+`props.data.machine.value()` has `MachineDocument`'s result type, in the page and in `head`, and a layout's keys work the same way. `BoundInput<Vars>` checks variable names and types, and lets `param()` and `query()` fill the string ones. `routes.json` records the capability, input and optional flag. The adapter stays in the route module.
+
+The router runs the adapter on the server and in the browser, and hands it the value Go sent as `read`:
+
+- **Seeds.** On hydration `read.data()` already has the server's value, without a request. After a navigation it has the `/_data` one.
+- **Lifetime.** In the browser the adapter runs once per view and call. The view keeps it while the key, capability and resolved input stay the same, so a revalidation, an unrelated query param or a new page under the same layout doesn't restart a subscription. When the call changes or the view closes, the router disposes its owner, which runs its cleanups. The server may run it again when a suspended render starts over.
+- **Several views.** Each view runs its own adapter. Share one stream between them in your client, by counting its subscribers.
+- **Preloads** never run adapters.
+- **Suspension.** On the server `read.data()` suspends until the value lands. Call it inside the accessors you return, not in the adapter's body, and don't check `read.status()` first: it is `pending` until then, so a guard on it renders the empty state.
+- **Errors.** Wrap an adapted call in `optional()` to handle a loader failure through `read.error()` on the server and in the browser. Required failures render the route’s recovery UI. What the adapter throws reaches only the components that read the key. An `error.tsx` reset loads a failed key again, whatever interface you return.
+
+During a reload `read.data()` can be `undefined`; keep the old value in a memo if you want it on screen. Freshness, retries of a live stream and deduplication belong to your client. Take reads from `props.data` when you use them, since a param change makes new ones. A key with an adapter ignores its capability's `subscribe` hook; `hydrate` still runs.
 
 ## Search params
 
@@ -494,7 +567,7 @@ const Chart = clientOnly(() => import("./Chart.client"));
 <button onPointerEnter={() => void Chart.preload()}>Show chart</button>;
 ```
 
-It takes the loaded component's props plus `fallback`. The server renders `fallback`, and so does the client while it hydrates, so the markup matches; the browser then loads the module and swaps the component in. Created after hydration, as on an SPA navigation, it starts loading at once, and a module already loaded renders without the fallback. `preload()` starts the import early. A failed import throws to the nearest `error.tsx` or `<Errored>`, and the next one tries again. With `@lunarhue/gosolid-vite`, the server bundle never contains the loader or what it imports.
+It takes the loaded component's props plus `fallback`. The server renders `fallback`, and so does the client while it hydrates, so the markup matches; the browser then loads the module and swaps the component in. Created after hydration, as on an SPA navigation, it starts loading at once, and a module already loaded renders without the fallback. `preload()` starts the import early. A failed import throws to the nearest `error.tsx` or `<Errored>`, and the next one tries again. With `@lunarhue/gosolid-vite`, the server bundle never contains the loader or what it imports, and `import Chart from "./Chart.client"` makes the same component from a `.client.tsx` file without the wrapper. See [Client components](../vite/README.md#client-components).
 
 ## History
 

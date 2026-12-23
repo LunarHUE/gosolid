@@ -21,6 +21,10 @@ The route table the Vite plugin writes to `dist/routes.json` and the Go server e
     A key `$layout[i].name` belongs to the layout `layouts[i]`, which gets it as its own data key `name`. Each layout level has its own keys, so `$layout[0].orgs`, `$layout[1].orgs` and the page's `orgs` are three keys. Every other key starting with `$` is reserved, and `i` is written without leading zeros. A table without layout data has no `$` keys.
     `optional: true` marks a key whose failure stays on its own read. The field is left out for every other key, and those are required: one that fails sets a cold load's status and puts the not-found page or an error view in the page's place. The keys of the `not-found` route's own page never count as required.
 
+## trailing-slash.json
+
+`routes` is a small route table. Each of `cases` gives a `path` and its canonical spelling under the `redirect` and `always` policies of `gosolid.WithTrailingSlash`. Under `preserve` every path is its own. Go answers a page request for any other spelling with a 308, and the router writes the canonical one into links and navigations, so the two have to agree.
+
 ## The /_data stream
 
 `GET /_data?path=/machines/m1` answers with NDJSON: one JSON object per line, each with a `type`. Unknown fields are an error on both sides.

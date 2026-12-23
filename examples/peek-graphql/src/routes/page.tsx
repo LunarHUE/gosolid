@@ -1,19 +1,19 @@
 import { defineRoute } from "@lunarhue/gosolid";
 import { For, Show } from "solid-js";
-import { gql, useQuery } from "../graphql.ts";
+import { gql } from "../graphql.ts";
 import { PeekLink } from "../peek-link.tsx";
 import { FleetQuery } from "../queries.ts";
 import type { PageProps } from "./$types";
 
 export const route = defineRoute({
   data: {
-    fleet: gql(FleetQuery),
+    fleet: gql(FleetQuery, {}),
   },
   head: { title: "Fleet" },
 });
 
 export default function FleetPage(props: PageProps) {
-  const fleet = useQuery(FleetQuery, props.data.fleet);
+  const fleet = () => props.data.fleet.result();
   return (
     <section class="fleet">
       <h1>Fleet</h1>
