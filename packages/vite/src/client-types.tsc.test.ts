@@ -22,6 +22,39 @@ export default function Chart(props: ChartProps) {
 function Clock() { return <time />; }
 export { Clock as default };
 `,
+  "src/ui/List.client.tsx": `
+import type { JSX } from "@solidjs/web";
+export interface ListProps<T> { readonly items: readonly T[]; readonly row: (item: T) => JSX.Element }
+export default function List<T>(props: ListProps<T>) { return <p>{props.items.map(props.row)}</p>; }
+`,
+  // A browser-only module gets the same types, which eagerClientComponent() makes true.
+  "src/ui/Panel.client.tsx": `
+import Chart, { helper } from "./Chart.client";
+import DirectChart from "./Chart.client.tsx";
+import DirectList from "./List.client.tsx";
+export const ready: Promise<void> = Chart.preload();
+export const bad = () => [
+  // @ts-expect-error series is required
+  <Chart fallback="loading" />,
+  // @ts-expect-error with the extension, the import is the component itself
+  <DirectChart series={[1]} fallback="loading" />,
+];
+// @ts-expect-error and has no preload
+void DirectChart.preload;
+export default function Panel() {
+  return (
+    <>
+      <Chart series={[helper]} fallback={<b>never shown</b>} />
+      <DirectList items={[{ name: "a" }]} row={(item) => <b>{item.name.toUpperCase()}</b>} />
+    </>
+  );
+}
+`,
+  "src/entry-client.tsx": `
+import Panel from "./ui/Panel.client";
+void Panel.preload();
+export const view = () => <Panel fallback="never shown" />;
+`,
   "src/ui/named.client.tsx": `export const Named = () => <p />;\n`,
   "src/page.tsx": `
 import { clientOnly } from "@lunarhue/gosolid";
@@ -29,6 +62,8 @@ import Aliased from "~/ui/Chart.client";
 import Chart, { type ChartProps } from "./ui/Chart.client";
 import type ChartType from "./ui/Chart.client";
 import Clock from "./ui/Clock.client";
+import List from "./ui/List.client";
+import DirectList from "./ui/List.client.tsx";
 // @ts-expect-error the module has no default export
 import Missing from "./ui/named.client";
 
@@ -42,6 +77,8 @@ export const good = () => [
   <Aliased series={[1]} fallback="loading" />,
   <Explicit series={[1]} fallback="loading" />,
   <Clock />,
+  // With the extension, a generic component keeps its type parameter.
+  <DirectList items={[{ name: "a" }]} row={(item) => <b>{item.name.toUpperCase()}</b>} />,
 ];
 export const bad = () => [
   // @ts-expect-error series is required, with or without a fallback
@@ -52,6 +89,8 @@ export const bad = () => [
   <Chart series={[1]} colour="red" />,
   // @ts-expect-error a fallback is something to render
   <Chart series={[1]} fallback={() => new Map()} />,
+  // @ts-expect-error without it, the type parameter is unknown
+  <List items={[{ name: "a" }]} row={(item) => <b>{item.name}</b>} />,
 ];
 void Missing;
 `,
@@ -76,8 +115,9 @@ it("types fallback and preload on a *.client.tsx import and keeps the component'
         module: "preserve",
         moduleResolution: "bundler",
         strict: true,
-        skipLibCheck: true,
+        skipLibCheck: false,
         noEmit: true,
+        allowImportingTsExtensions: true,
         types: [],
         jsx: "preserve",
         jsxImportSource: "@solidjs/web",

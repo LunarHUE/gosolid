@@ -29,7 +29,7 @@ import {
   stripClientOnlyLoaders,
   stripDocument,
 } from "./boundaries.js";
-import { isClientComponent, rewriteClientImports, type UnsupportedClientImport } from "./client-imports.js";
+import { isClientComponent, rewriteClientImports, type ClientImporter, type UnsupportedClientImport } from "./client-imports.js";
 import { writeClientTypes } from "./client-types.js";
 import {
   DEV_CONSOLE_ID,
@@ -281,11 +281,12 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
   const hasBoundaries = (): boolean => options.clientBoundaries !== false && entries.ssr !== undefined;
   // Per module, the imports of *.client.tsx that couldn't become boundaries, by specifier.
   const unsupportedImports = new Map<string, ReadonlyMap<string, UnsupportedClientImport>>();
-  // Whether a module of the app runs on both sides, so its *.client.tsx
-  // imports become boundaries. A *.client module and the client entry only
-  // run in the browser, where a plain import already works.
-  const isUniversal = (file: string): boolean =>
-    moduleSide(file) === undefined && !serverOnly().includes(file) && file !== modulePath(build.clientEntry);
+  // Where a module of the app runs, which decides what its *.client.tsx
+  // imports become, or undefined for one that only runs on the server.
+  const importerKind = (file: string): ClientImporter | undefined => {
+    if (moduleSide(file) === "client" || file === modulePath(build.clientEntry)) return "browser";
+    return moduleSide(file) === "server" || serverOnly().includes(file) ? undefined : "universal";
+  };
   const writeBoundaryTypes = (): void => {
     writeClientTypes(root, { routesDir: resolved.routesDir, outDir: build.outDir, enabled: hasBoundaries() });
   };
@@ -439,7 +440,8 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
       }
     },
     // In a module both sides run, a default import of a *.client.tsx
-    // component becomes a clientOnly() one. On the server, clientOnly()
+    // component becomes a clientOnly() one, and in a browser-only module it
+    // stays a static import with the same props. On the server, clientOnly()
     // loses its loader, so what it imports stays out of ssr.js. In the
     // browser, the root layout loses its Document. The dev stylesheet handoff and the dev console ride on the client entry,
     // so they reach pages Go renders too. Builds never add them. The imports
@@ -450,8 +452,10 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
       const cleanId = id.split("?")[0] ?? id;
       const isAppModule = !id.startsWith("\0") && !id.includes("/node_modules/") && /\.[cm]?[jt]sx?$/.test(cleanId);
       const withBoundaries = async (source: string): Promise<string | undefined> => {
-        if (!hasBoundaries() || !isAppModule || !isUniversal(cleanId)) return undefined;
-        const found = await rewriteClientImports(source, id, async (specifier) => {
+        const kind = hasBoundaries() && isAppModule ? importerKind(cleanId) : undefined;
+        // A *.client module in the server's graph is there only to be dropped or to fail.
+        if (kind === undefined || (kind === "browser" && config.consumer === "server")) return undefined;
+        const found = await rewriteClientImports(source, id, kind, async (specifier) => {
           // The import becomes a dynamic one, so resolve it as one. An alias
           // resolves again through this plugin, which refuses a static import.
           const target = await this.resolve(specifier, id, { skipSelf: true, kind: "dynamic-import" });
@@ -480,11 +484,9 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
       }
       const stripped = cleanId === rootLayout() ? stripDocument(code, id) : undefined;
       const browserCode = (await withBoundaries(stripped ?? code)) ?? stripped;
-      if (browserCode !== undefined) return { code: browserCode, map: null };
-      const imports = devImports();
-      if (imports.length === 0 || config.consumer !== "client" || isInternal(config)) return undefined;
-      if (cleanId !== modulePath(build.clientEntry)) return undefined;
-      return { code: `${imports.map((module) => `import ${JSON.stringify(module)};`).join("")}${code}`, map: null };
+      const isClientEntry = config.consumer === "client" && !isInternal(config) && cleanId === modulePath(build.clientEntry);
+      const prefix = isClientEntry ? devImports().map((module) => `import ${JSON.stringify(module)};`).join("") : "";
+      return browserCode === undefined && prefix === "" ? undefined : { code: prefix + (browserCode ?? code), map: null };
     },
     // The dev server bundle links each stylesheet the browser will load,
     // found in its own module graph, so the first request, before any

@@ -149,7 +149,7 @@ export function stripClientOnlyLoaders(code: string, file: string): string | und
 
 // The blanked copy of `code`: each range turned to spaces, newlines kept, so
 // every other line and column stays where it was.
-export function blank(code: string, ranges: readonly (readonly [number, number])[]): string {
+function blank(code: string, ranges: readonly (readonly [number, number])[]): string {
   let out = "";
   let at = 0;
   // oxlint-disable-next-line unicorn/no-array-sort -- a copy of its own

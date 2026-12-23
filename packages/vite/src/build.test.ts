@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import { createBuilder, defaultClientConditions, resolveConfig, type InlineConfig } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -538,6 +538,41 @@ describe("client/server boundaries", () => {
     expect(panel).not.toContain("import(");
     expect(entryJs(dir)).toContain("DIRECT_MARKER");
     expect(readFileSync(join(dir, "dist/ssr.js"), "utf8")).not.toMatch(/PANEL_MARKER|CHART_LIB_MARKER/);
+  }, 60_000);
+
+  it("gives browser-only modules a static component with preload and without fallback", async () => {
+    const dir = boundaryApp(`export const view = 1;\n`, {
+      "src/Chart.client.tsx": `export default (props: object) => Object.keys(props);\n`,
+      "src/Own.client.tsx": `export default (props: object) => Object.keys(props);\n`,
+      // A cycle: each reads the other before one of them is initialized.
+      "src/A.client.tsx": `import B from "./B.client";\nexport const early = B;\nexport default (props: { depth: number }): string => (props.depth === 0 ? "end" : "a" + B({ depth: props.depth - 1 }));\n`,
+      "src/B.client.tsx": `import A from "./A.client";\nexport const early = A;\nexport default (props: { depth: number }): string => (props.depth === 0 ? "end" : "b" + A({ depth: props.depth - 1 }));\n`,
+      "src/barrel.client.ts": `export { default as Barrel } from "./Chart.client";\n`,
+      "src/Panel.client.tsx": `import Chart from "./Chart.client";\nimport Own from "./Own.client.tsx";\nexport default () => ({ chart: Chart({ label: "l", fallback: "f" }), own: Own({ label: "l", fallback: "f" }), ready: Chart.preload() });\n`,
+      "src/entry-client.ts": [
+        `import Panel from "./Panel.client";`,
+        `import A from "./A.client";`,
+        `import { Barrel } from "./barrel.client";`,
+        `Object.assign(globalThis, { __boundary: { panel: Panel({ fallback: "f" }), ready: [Panel.preload(), Barrel.preload()], cycle: A({ depth: 3, fallback: "f" }) } });`,
+      ].join("\n"),
+    });
+    await build(dir, {}, source);
+    const assets = readdirSync(join(dir, "dist/client/assets")).filter((file) => file.endsWith(".js"));
+    // One static graph, so nothing was split off to load later.
+    expect(entryJs(dir)).not.toContain("import(");
+    const entry = assets.find((file) => file.startsWith("entry-client"));
+    await import(/* @vite-ignore */ pathToFileURL(join(dir, "dist/client/assets", entry ?? "")).href);
+    // The entry above set it.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    const { __boundary: result } = globalThis as unknown as {
+      __boundary: { panel: { chart: string[]; own: string[]; ready: Promise<void> }; ready: Promise<void>[]; cycle: string };
+    };
+    expect(result.panel.chart).toEqual(["label"]);
+    // With the extension the import is the component itself.
+    expect(result.panel.own).toEqual(["label", "fallback"]);
+    expect(result.cycle).toBe("abaend");
+    await expect(Promise.all([result.panel.ready, ...result.ready])).resolves.toHaveLength(3);
+    Reflect.deleteProperty(globalThis, "__boundary");
   }, 60_000);
 
   it("drops an if (!isServer) import of a *.client module that imports others", async () => {
