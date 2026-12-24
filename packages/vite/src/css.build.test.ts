@@ -27,6 +27,16 @@ const documentWith = (name: string, source: string): string => `import { ${name}
 // A module whose `shell` gives the icon in `svg`.
 const shellWith = (svg: string, secret: string): string => `import icon from "${svg}?url";\nexport const shell = () => ({ icon, secret: "${secret}" });\n`;
 
+// A module that exports a function named `name` and is styled by `name`.css, after `imports`.
+const lib = (name: string, color: string, imports = ""): Record<string, string> => ({
+  [`src/lib/${name}.css`]: `.btn { color: ${color} }`,
+  [`src/lib/${name}.ts`]: `${imports}import "./${name}.css";\nexport const ${name} = (label: string) => ["${name}", label];\n`,
+});
+
+// A page that imports the `lib` modules `names`, in that order.
+const pageOf = (...names: string[]): string =>
+  `${names.map((name) => `import { ${name} } from "../../lib/${name}.ts";\n`).join("")}export default () => [${names.map((name) => `${name}("x")`).join(", ")}];\n`;
+
 const isBrowser = (context: Rolldown.PluginContext): boolean => context.environment.name === "client";
 
 // A plugin that knows what `id` names only after its buildStart, which runs before the search for Document's files.
@@ -135,6 +145,24 @@ describe("production CSS and assets", { timeout: 60_000 }, () => {
     expect(colors(app.cascade("/b"))).toEqual(["#00f", "gray", "red"]);
     expect(colors(app.cascade("/c"))).toEqual(["#00f", "gray", "purple"]);
     for (const { css } of Object.values(app.assets.routes)) expect(new Set(css).size).toBe(css.length);
+  });
+
+  it("follows each page's own import order, through chunks that import others", async () => {
+    // Every import is shared, so each lib module is a chunk. The names sort in no import order.
+    const app = await build({
+      ...lib("zeta", "red"),
+      ...lib("alpha", "green"),
+      ...lib("mid", "purple"),
+      ...lib("outer", "orange", `import { mid } from "./mid.ts";\nexport const inner = mid("inner");\n`),
+      "src/routes/a/page.ts": pageOf("zeta", "outer", "alpha"),
+      "src/routes/b/page.ts": pageOf("zeta", "alpha"),
+      "src/routes/c/page.ts": pageOf("outer", "alpha"),
+      "src/routes/d/page.ts": pageOf("mid"),
+    });
+    expect(colors(app.cascade("/a"))).toEqual(["#00f", "red", "purple", "orange", "green"]);
+    expect(colors(app.cascade("/b"))).toEqual(["#00f", "red", "green"]);
+    expect(colors(app.cascade("/c"))).toEqual(["#00f", "purple", "orange", "green"]);
+    expect(colors(app.cascade("/d"))).toEqual(["#00f", "purple"]);
   });
 
   it("preloads stylesheets in the same order on a client navigation", async () => {

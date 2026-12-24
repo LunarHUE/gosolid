@@ -1,14 +1,33 @@
 // Vite's record of which stylesheets each browser chunk needs, put right
 // before Vite writes it to the manifest and to the browser's preload lists.
+import { posix } from "node:path";
 import type { Plugin, Rolldown } from "vite";
 
 // What Vite names the one stylesheet of a build with `cssCodeSplit: false`.
 const MERGED_STYLESHEET = "style.css";
 
 interface RenderedChunk {
+  /** The chunks it imports, in the order the browser runs them. */
   readonly imports: readonly string[];
   /** The stylesheet of the chunk's own modules. */
   readonly css: readonly string[];
+}
+
+/**
+ * `chunk.imports` in the order `code` imports them. Vite 8.0 lists them in
+ * another order, although the code it writes has the right one.
+ */
+function importsInOrder(context: Rolldown.PluginContext, code: string, chunk: Rolldown.RenderedChunk): readonly string[] {
+  if (chunk.imports.length < 2) return chunk.imports;
+  const known = new Set(chunk.imports);
+  const ordered = new Set<string>();
+  for (const node of context.parse(code).body) {
+    if (!("source" in node) || node.source === null) continue;
+    const name = posix.join(posix.dirname(chunk.fileName), node.source.value);
+    if (known.has(name)) ordered.add(name);
+  }
+  // Whatever the code doesn't name goes last.
+  return [...new Set([...ordered, ...known])];
 }
 
 /**
@@ -37,8 +56,8 @@ export function clientStyles(keep: ReadonlySet<string> = new Set()): Plugin {
       rendered.clear();
     },
     // Vite has emitted the chunk's own CSS by now, and only that.
-    renderChunk(_code, chunk) {
-      rendered.set(chunk.fileName, { imports: chunk.imports, css: [...(chunk.viteMetadata?.importedCss ?? [])] });
+    renderChunk(code, chunk) {
+      rendered.set(chunk.fileName, { imports: importsInOrder(this, code, chunk), css: [...(chunk.viteMetadata?.importedCss ?? [])] });
       return null;
     },
     generateBundle(_options, bundle) {
