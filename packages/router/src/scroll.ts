@@ -354,7 +354,7 @@ export function createScrollManager(options: ScrollManagerOptions = {}): ScrollM
     // yet, and the page showing isn't the one to look at.
     if (!replaced) attempt();
     // Without its target yet, the page starts at the top.
-    if (typeof goal === "string" && !own.reached) {
+    if (typeof goal === "string" && !own.reached && !same(target().get(), TOP)) {
       target().set(TOP);
       own.last = target().get();
     }
@@ -464,10 +464,14 @@ export function createScrollManager(options: ScrollManagerOptions = {}): ScrollM
 
     // `location.replace()`, or a link to the page's own URL, loads a new page
     // into an old entry, whose position isn't this page's.
-    if (win.performance.getEntriesByType?.("navigation")[0]?.type === "navigate") own.saved.set(own.key, undefined);
+    const type = win.performance.getEntriesByType?.("navigation")[0]?.type;
+    if (type === "navigate") own.saved.set(own.key, undefined);
     const saved = keptPosition(own);
+    const now = target().get();
+    // A reload that came before the page got to its `#hash` target saved no
+    // position, and the browser puts the old offset back instead of aiming.
+    if (saved === undefined && type === "reload" && win.location.hash.length > 1 && same(now, TOP)) aim(decodeHash(win.location.hash));
     if (saved !== undefined) {
-      const now = target().get();
       // Anywhere else, the user has scrolled since the HTML arrived.
       if (same(now, TOP) || near(now, saved) || win.location.hash.length > 1 || page?.atEnd() === true) aim(saved);
     }

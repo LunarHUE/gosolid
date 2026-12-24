@@ -61,7 +61,7 @@ export default function RootLayout(props) {
   const { revalidate } = useRevalidator();
   return (
     <>
-      <nav>
+      <nav style="position: fixed; top: 0">
         <Link to="/" id="home" preload={false}>Home</Link>
         <Link to="/about" id="about" preload={false}>About</Link>
         <Link to="/items/[id]" id="item" preload={false} params={{ id: "1" }} search={{ view: "compact", filter: "open" }} hash="details">Item</Link>
@@ -81,7 +81,7 @@ export default function RootLayout(props) {
 import * as v from "valibot";
 export const route = defineRoute({ search: v.object({ view: v.string() }), data: { item: cap("item.get", { filter: query("filter") }) } });
 export default function ItemPage(props) {
-  return <><h1>Item ${build}</h1><p id="details">{props.data.item.data()} view={props.search().view}</p></>;
+  return <><h1>Item ${build}</h1><div style="height: 3000px" /><p id="details">{props.data.item.data()} view={props.search().view}</p><div style="height: 3000px" /></>;
 }
 `,
   // Go gives the second view no context, so each page load asks /_data for it.
@@ -179,6 +179,8 @@ test.describe("a deploy that replaces a route's chunk", () => {
     await expect(page.locator("h1")).toHaveText(`Item ${name}`);
     await expect(page.locator("#details")).toHaveText("filter=open view=compact");
     expect(page.url()).toBe(`${server?.url}${target}`);
+    // At the hash, too.
+    await expect(page.locator("#details")).toBeInViewport();
   }
 
   async function onBuildB(page: Page, seen: Watched): Promise<void> {
