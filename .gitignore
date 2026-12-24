@@ -48,3 +48,4 @@ e2e/test-results
 .build-css-*
 .e2e-boundary-*
 .e2e-hydrated-*
+.e2e-dev-assets-*

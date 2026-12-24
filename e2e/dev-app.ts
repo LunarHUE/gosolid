@@ -12,6 +12,8 @@ const INSTALLED = join(REPO, "examples", "tailwind", "node_modules");
 
 /** A running dev app: Vite in front, and a Go server behind it that Vite doesn't manage. */
 export interface DevApp {
+  /** The app's folder. */
+  readonly dir: string;
   /** The Vite dev server, which proxies to Go. */
   readonly vite: string;
   /** The Go server, which forwards Vite's paths to it. */
@@ -21,12 +23,22 @@ export interface DevApp {
   stop(): Promise<void>;
 }
 
-/** Writes an app of `files` and starts it. `gosolidOptions` is the source of the options `gosolid()` gets. */
-export async function startDevApp(files: Readonly<Record<string, string>>, gosolidOptions = ""): Promise<DevApp> {
+/** What `startDevApp` can change besides the app's files. */
+export interface DevAppOptions {
+  /** The source of the options `gosolid()` gets. */
+  readonly gosolid?: string;
+  /** The source of more fields for the Vite config. */
+  readonly vite?: string;
+  /** The Go server, built with -tags gosolid_dev. The examples/tailwind one by default. */
+  readonly binary?: string;
+}
+
+/** Writes an app of `files` and starts it. */
+export async function startDevApp(files: Readonly<Record<string, string | Uint8Array>>, options: DevAppOptions = {}): Promise<DevApp> {
   const apps = join(import.meta.dirname, ".apps");
   mkdirSync(apps, { recursive: true });
   const dir = mkdtempSync(join(apps, "app-"));
-  const write = (file: string, content: string): void => {
+  const write = (file: string, content: string | Uint8Array): void => {
     mkdirSync(dirname(join(dir, file)), { recursive: true });
     writeFileSync(join(dir, file), content);
   };
@@ -34,7 +46,7 @@ export async function startDevApp(files: Readonly<Record<string, string>>, gosol
   write("tsconfig.json", JSON.stringify({ compilerOptions: { jsx: "preserve", jsxImportSource: "@solidjs/web", module: "esnext", moduleResolution: "bundler" } }));
   write(
     "vite.config.ts",
-    `import solid from "@solidjs/vite-plugin";\nimport { gosolid } from "@lunarhue/gosolid-vite";\nexport default { plugins: [solid({ ssr: true }), gosolid(${gosolidOptions})] };\n`,
+    `import solid from "@solidjs/vite-plugin";\nimport { gosolid } from "@lunarhue/gosolid-vite";\nexport default { plugins: [solid({ ssr: true }), gosolid(${options.gosolid ?? ""})], ${options.vite ?? ""} };\n`,
   );
   for (const [file, content] of Object.entries(files)) write(file, content);
   for (const name of ["@lunarhue/gosolid-vite", "@solidjs/vite-plugin", "@solidjs/web", "solid-js", "vite"]) {
@@ -63,8 +75,9 @@ export async function startDevApp(files: Readonly<Record<string, string>>, gosol
   };
   try {
     // Answers once both are up. No page is loaded yet, so the browser's first visit is a cold one.
-    const go = await startBinary(TAILWIND_DEV_BINARY, goPort, "/@vite/client", { GOSOLID_DEV: url });
+    const go = await startBinary(options.binary ?? TAILWIND_DEV_BINARY, goPort, "/@vite/client", { GOSOLID_DEV: url });
     return {
+      dir,
       vite: url,
       go: go.url,
       output: () => output,

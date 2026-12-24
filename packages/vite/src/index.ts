@@ -43,6 +43,7 @@ import {
   installBrowserLog,
   installDevEndpoints,
   isStylesheet,
+  loadDevAsset,
   servesModule,
   type ModuleRequest,
 } from "./dev.js";
@@ -451,7 +452,7 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
     },
     async load(id) {
       if (id === devConsoleId) return devConsole === false ? undefined : devConsoleModule(devConsole);
-      if (id === devStylesId) return serving ? devStylesModule(root) : undefined;
+      if (id === devStylesId) return serving ? devStylesModule(root, this.environment.config.base) : undefined;
       if (this.environment.config.consumer === "server" && this.environment.mode !== "build" && moduleSide(id) === "client") {
         const file = id.split("?")[0] ?? id;
         const importer = clientImporters.get(file);
@@ -469,7 +470,7 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
         }
         case ASSETS_ID:
           // The dev server bundle's stylesheets are known once its chunk renders.
-          if (dev) return client || !building ? assetsModule(devAssets(clientUrl())) : devAssetsModule();
+          if (dev) return client || !building ? assetsModule(devAssets(clientUrl(), undefined, config.base)) : devAssetsModule();
           return assetsModule(buildAssets(readManifest(resolve(root, build.outDir, CLIENT_DIR, ".vite/manifest.json")), config.base, (scanned ??= scan())));
         case ENTRY_CLIENT_ID:
           checkAppFiles();
@@ -546,13 +547,14 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
         if (file !== undefined && query !== undefined && query !== "direct" && isStylesheet(file)) inlined.add(file);
       }
       const scope = devBundleRoutes(this.environment.config);
+      const { base } = this.environment.config;
       const bundles = inlinedStyles.get(root) ?? new Map<string, Set<string>>();
       bundles.set(JSON.stringify(scope ?? null), inlined);
       inlinedStyles.set(root, bundles);
       const graph: DevStyleGraph = { imports: (id) => this.getModuleInfo(id)?.importedIds, serverOnly: isServerOnly, dynamic };
       const routes = (scanned ??= scan());
-      const styles = devStyles(graph, chunk.facadeModuleId, routes && scopeRoutes(routes, scope), modulePath, root);
-      const filled = fillDevAssets(code, devAssets(clientUrl(), styles));
+      const styles = devStyles(graph, chunk.facadeModuleId, routes && scopeRoutes(routes, scope), modulePath, root, base);
+      const filled = fillDevAssets(code, devAssets(clientUrl(), styles, base));
       return filled === undefined ? undefined : { code: filled, map: null };
     },
     // A build calls this once per environment, and the plugin's own Vite
@@ -663,8 +665,10 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
       server.watcher.on("add", updateClientTypes).on("change", updateClientTypes).on("unlink", updateClientTypes);
       server.watcher.on("add", update).on("unlink", update).on("addDir", update).on("unlinkDir", update);
       // The page loads the client entry itself, so nothing imports it.
-      serves = (req) => servesModule(server, req, [modulePath(build.clientEntry)]);
-      const bundler = createSsrBundler(server.config);
+      // Nor may anything have imported an image yet that a server render shows.
+      const loadedFiles = new Set([modulePath(build.clientEntry)]);
+      serves = (req) => servesModule(server, req, loadedFiles);
+      const bundler = createSsrBundler(server.config, (id) => loadDevAsset(server, id, (file) => loadedFiles.add(file)));
       const endpoints = installDevEndpoints(server, {
         ssrEntry: entries.ssr ?? build.ssrEntry,
         ignore: [resolved.generatedDir, build.outDir],

@@ -110,11 +110,15 @@ func (a *App) serveAsset(w http.ResponseWriter, r *http.Request) {
 
 // serveRoot serves a static file from the client directory when the path
 // names one of the files [New] found there, and renders the page otherwise.
-// The check is a map lookup, so page requests touch no file.
+// The check is a map lookup, so page requests touch no file. In dev the file
+// comes from public/ through Vite, which each page request asks first.
 func (a *App) serveRoot(w http.ResponseWriter, r *http.Request) {
 	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && a.rootFiles[r.URL.Path] {
 		traceFrom(r.Context()).claim(KindAsset, "")
 		a.serveFile(w, r, ClientDir+r.URL.Path, cacheRevalidate)
+		return
+	}
+	if a.dev != nil && a.dev.servePublic(w, r) {
 		return
 	}
 	a.serveRender(w, r)
@@ -422,13 +426,20 @@ func rootFiles(webFS fs.FS, mx *Matcher) map[string]bool {
 			return nil
 		}
 		urlPath := "/" + rel
-		// Match rejects an unsafe path, and such a file isn't served.
-		if m, ok, err := mx.Match(urlPath); err == nil && (!ok || len(m.Route.Params) > 0) {
+		if mx.yieldsToFile(urlPath) {
 			files[urlPath] = true
 		}
 		return nil
 	})
 	return files
+}
+
+// yieldsToFile reports whether a static file at urlPath is served rather
+// than a page: no route without params matches it. Match rejects an unsafe
+// path, and such a file isn't served.
+func (mx *Matcher) yieldsToFile(urlPath string) bool {
+	m, ok, err := mx.Match(urlPath)
+	return err == nil && (!ok || len(m.Route.Params) > 0)
 }
 
 func isDir(fsys fs.FS, name string) bool {
