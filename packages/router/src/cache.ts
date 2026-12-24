@@ -10,8 +10,13 @@
 // Layout data outlives the entry that loaded it. Each layout's values are
 // kept by the params in the layout's folder and the capabilities and inputs
 // its keys call, so a route under the same layout with the same params and
-// inputs starts with them, and its `/_data` load skips that level. They stay while a held entry shows the layout, and for `ttl`
-// after; a revalidation or a refresh drops them.
+// inputs starts with them, and its `/_data` load skips that level. They stay
+// while a held entry shows the layout, and for `ttl` after; a revalidation or
+// a refresh drops them.
+//
+// A view the middleware stopped still shows layouts of the page before, but
+// not the page. It keeps those layouts with `retainLayouts` and lets go of the
+// entry, so the page's own data goes stale `ttl` after it left the screen.
 //
 // Every load of an entry goes through the cache, a DataRead's retry too, so
 // the views that show it learn how each one ended through `watch`.
@@ -88,6 +93,13 @@ export interface SharedDataCache {
   /** Lets go of an entry from `acquire`. It stays fresh for `ttl`. */
   release(entry: DataCacheEntry): void;
   /**
+   * Keeps the data of the outermost `levels` layouts of a held entry fresh,
+   * without keeping its page fresh. Returns a function that lets go of them.
+   * Optional: with a cache that lacks it, a view the middleware stopped keeps
+   * its hold on the whole entry until it shows something else.
+   */
+  retainLayouts?(entry: DataCacheEntry, levels: number): () => void;
+  /**
    * Loads `path` unless a fresh entry has it, without holding it. Until a view
    * acquires the entry, a redirect, status or version skew calls no handler
    * and drops it.
@@ -128,6 +140,12 @@ interface Entry extends DataCacheEntry {
   layouts?: readonly (LayoutData | undefined)[] | undefined;
 }
 
+/** The outermost layouts of an entry, on screen without its page. */
+interface LayoutHold {
+  readonly entry: Entry;
+  readonly levels: number;
+}
+
 /** The values of one layout's data, shared by every entry under it. */
 interface LayoutValues {
   readonly values: Map<string, JsonValue>;
@@ -144,6 +162,11 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
   const { ttl = 10_000, now = Date.now, onRedirect, onStatus, onVersionSkew = hardNavigate, ...clientOptions } = options;
   const entries = new Map<string, Entry>();
   const layouts = new Map<string, LayoutValues>();
+  const holds = new Set<LayoutHold>();
+
+  const retained = (entry: Entry): boolean => [...holds].some((hold) => hold.entry === entry);
+  // Whether a view shows any of the entry, so its loads aren't quiet preloads.
+  const held = (entry: Entry): boolean => entry.refs > 0 || retained(entry);
 
   // Keeps a value of one of the entry's layout keys for the routes after it.
   function keep(entry: Entry, key: string, value: JsonValue): void {
@@ -167,7 +190,9 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     const found = layouts.get(layout.id);
     if (found === undefined || !layout.keys.every((key) => found.values.has(key))) return undefined;
     if (now() < found.expiresAt) return found;
-    for (const entry of entries.values()) if (entry.refs > 0 && entry.layouts?.some((held) => held?.id === layout.id)) return found;
+    const shows = (levels: Entry["layouts"]): boolean => levels?.some((shown) => shown?.id === layout.id) ?? false;
+    for (const entry of entries.values()) if (entry.refs > 0 && shows(entry.layouts)) return found;
+    for (const { entry, levels } of holds) if (shows(entry.layouts?.slice(0, levels))) return found;
     return undefined;
   }
 
@@ -183,13 +208,13 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       ...clientOptions,
       onData: (key, value) => deliver(entry, key, value),
       onRedirect: (location) => {
-        if (entry.refs > 0) onRedirect?.(location);
+        if (held(entry)) onRedirect?.(location);
       },
       onStatus: (status) => {
-        if (entry.refs > 0) onStatus?.(status);
+        if (held(entry)) onStatus?.(status);
       },
       onVersionSkew: (targetPath, buildId) => {
-        if (entry.refs > 0) onVersionSkew(targetPath, buildId);
+        if (held(entry)) onVersionSkew(targetPath, buildId);
       },
     });
     const entry: Entry = {
@@ -222,27 +247,30 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       for (const fn of Array.from(entry.watchers)) fn(outcome);
       if (entry.result !== result || outcome.kind === "done" || outcome.kind === "superseded") return;
       entry.reusable = false;
-      if (entry.refs === 0 && entries.get(entry.path) === entry) entries.delete(entry.path);
+      if (!held(entry) && entries.get(entry.path) === entry) entries.delete(entry.path);
     });
   }
 
-  function fresh(entry: Entry | undefined): entry is Entry {
+  function fresh(entry: Entry | undefined): boolean {
     return entry !== undefined && entry.reusable && (entry.refs > 0 || now() < entry.expiresAt);
   }
 
   function drop(entry: Entry): void {
     entry.client.abort();
     entry.listeners.clear();
+    for (const hold of holds) if (hold.entry === entry) holds.delete(hold);
     if (entries.get(entry.path) === entry) entries.delete(entry.path);
   }
 
   function get(path: string, shouldLoad: boolean, levels: readonly (LayoutData | undefined)[] | undefined): Entry {
     const found = entries.get(pathKey(path));
-    if (fresh(found)) {
+    if (found !== undefined && fresh(found)) {
       adopt(found, levels);
       return found;
     }
-    if (found !== undefined) drop(found);
+    // An entry whose layouts are on screen only makes way for the new one: a
+    // layout value still loading has to arrive.
+    if (found !== undefined && !(found.reusable && retained(found))) drop(found);
     const entry = create(path);
     // Layout data in hand seeds the reads, and its levels aren't loaded again.
     const skip: number[] = [];
@@ -257,8 +285,9 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     return entry;
   }
 
-  function release(entry: Entry): void {
-    for (const layout of entry.layouts ?? []) {
+  // The outermost `levels` layouts of the entry left the screen, or all of them.
+  function expireLayouts(entry: Entry, levels?: number): void {
+    for (const layout of entry.layouts?.slice(0, levels) ?? []) {
       const found = layout === undefined ? undefined : layouts.get(layout.id);
       if (found !== undefined) found.expiresAt = now() + ttl;
     }
@@ -280,9 +309,21 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       if (entry === undefined) return;
       entry.refs = Math.max(0, entry.refs - 1);
       if (entry.refs > 0) return;
-      release(entry);
+      expireLayouts(entry);
       if (entry.reusable) entry.expiresAt = now() + ttl;
-      else drop(entry);
+      else if (!retained(entry)) drop(entry);
+    },
+    retainLayouts(given, levels) {
+      // An entry a newer one replaced can still be on screen in a stopped view.
+      const entry = own(given) ?? [...holds].find((hold) => hold.entry === given)?.entry;
+      if (entry === undefined) return () => undefined;
+      const hold: LayoutHold = { entry, levels };
+      holds.add(hold);
+      return () => {
+        if (!holds.delete(hold)) return;
+        expireLayouts(entry, levels);
+        if (!entry.reusable && !held(entry)) drop(entry);
+      };
     },
     prefetch: (path, prefetchOptions) => get(path, true, prefetchOptions?.layouts),
     seed(path, values, errors = {}) {
@@ -324,8 +365,8 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     has: (path) => fresh(entries.get(pathKey(path))),
     refresh() {
       layouts.clear();
-      for (const entry of entries.values()) {
-        if (entry.refs > 0) {
+      for (const entry of new Set([...entries.values(), ...[...holds].map((hold) => hold.entry)])) {
+        if (held(entry)) {
           entry.reusable = true;
           load(entry);
         } else {
@@ -338,7 +379,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       layouts.clear();
       for (const entry of entries.values()) {
         if (path !== undefined && entry.path !== path && !entry.path.startsWith(`${path}?`)) continue;
-        if (entry.refs === 0) drop(entry);
+        if (!held(entry)) drop(entry);
         // A held entry keeps serving its views; the next acquire loads afresh.
         else if (path !== undefined) entry.reusable = false;
       }

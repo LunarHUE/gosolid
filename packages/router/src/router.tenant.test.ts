@@ -5,7 +5,8 @@ import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, flush, merge, type Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineClientCapability } from "./capabilities.js";
-import type { DataRead } from "./index.js";
+import type { AcquireOptions, DataCacheEntry, SharedDataCache } from "./cache.js";
+import type { DataErrorCode, DataRead, JsonValue } from "./index.js";
 import { createMemoryHistory, createSharedDataCache, RouterProvider, RouterView, useParams, type ClientRoute, type RouteModule } from "./router.js";
 
 function el(tag: string, props: Record<string, unknown>): JSX.Element {
@@ -63,6 +64,7 @@ function table(input: Record<string, { readonly $param: string }>, ids: boolean)
 // Go's answers: the org comes from the middleware, which stops org `c`, every
 // `secret` page and the item `denied`.
 function serve() {
+  const revoked = new Set<string>();
   const requests: string[] = [];
   const fetch = vi.fn<(url: string) => Promise<Response>>((url) => {
     const asked = new URL(url, "http://x").searchParams;
@@ -72,7 +74,7 @@ function serve() {
     const [, , org = "", tab, id] = path.pathname.split("/");
     const name = org.toUpperCase();
     const frames =
-      org === "c" || tab === "secret" || id === "denied"
+      org === "c" || tab === "secret" || id === "denied" || revoked.has(path.pathname)
         ? [{ type: "status", status: 403 }]
         : [
             { type: "match", buildId: "dev", route: "", params: {} },
@@ -84,7 +86,7 @@ function serve() {
           ];
     return Promise.resolve(new Response(frames.map((frame) => `${JSON.stringify(frame)}\n`).join(""), { headers: { "content-type": "application/x-ndjson" } }));
   });
-  return { fetch, requests };
+  return { fetch, requests, revoked };
 }
 
 async function settle(): Promise<void> {
@@ -96,8 +98,8 @@ async function settle(): Promise<void> {
 
 const cleanups: (() => void)[] = [];
 
-async function open(path: string, { input = {}, ids = true, routes = table(input, ids) }: { readonly input?: Record<string, { readonly $param: string }>; readonly ids?: boolean; readonly routes?: readonly ClientRoute[] } = {}) {
-  const { fetch, requests } = serve();
+async function open(path: string, { input = {}, ids = true, routes = table(input, ids), wrap = (cache) => cache }: { readonly wrap?: (cache: SharedDataCache) => SharedDataCache; readonly input?: Record<string, { readonly $param: string }>; readonly ids?: boolean; readonly routes?: readonly ClientRoute[] } = {}) {
+  const { fetch, requests, revoked } = serve();
   let time = 0;
   const history = createMemoryHistory([path]);
   const container = document.createElement("div");
@@ -106,7 +108,7 @@ async function open(path: string, { input = {}, ids = true, routes = table(input
     () =>
       createComponent(RouterProvider, {
         routes,
-        cache: createSharedDataCache({ fetch, now: () => time }),
+        cache: wrap(createSharedDataCache({ fetch, now: () => time })),
         history,
         get children() {
           return createComponent(RouterView, {
@@ -124,6 +126,8 @@ async function open(path: string, { input = {}, ids = true, routes = table(input
   const text = (selector: string): string | undefined => container.querySelector(selector)?.textContent;
   return {
     requests,
+    dispose,
+    revoke: (pathname: string) => revoked.add(pathname),
     go: async (to: string) => {
       await history.push(to);
       await settle();
@@ -200,6 +204,151 @@ describe("page cache lifetime", () => {
     await app.go("/orgs/a/x");
     expect(app.requests.filter((request) => request.startsWith("/orgs/a/x"))).toHaveLength(elapsed < 10_000 ? 1 : 2);
     expect(app.page()).toBe("A");
+  });
+
+  it("shows the 403 of a page whose access was revoked while another 403 was showing", async () => {
+    const app = await open("/orgs/a/x");
+    await app.go("/orgs/a/secret");
+    app.revoke("/orgs/a/x");
+    app.wait(10_000);
+    await app.go("/orgs/a/x");
+    expect(app.status()).toBe('403 {"org":"a"}');
+    expect(app.page()).toBeUndefined();
+    expect(app.layout()).toBe("a|A|A");
+
+    // The layout never left the screen, so its data is still skipped.
+    app.wait(10_000);
+    await app.go("/orgs/a/items/1");
+    expect(app.requests.at(-1)).toBe("/orgs/a/items/1 skip 0,1");
+    expect([app.layout(), app.page(), app.status()]).toEqual(["a|A|A", "A", undefined]);
+  });
+
+  it("expires a page it came back to from a 403", async () => {
+    const app = await open("/orgs/a/x");
+    await app.go("/orgs/a/secret");
+    await app.go("/orgs/a/x");
+    expect(app.requests).toEqual(["/orgs/a/x", "/orgs/a/secret skip 0,1"]);
+    await app.go("/");
+    app.wait(10_000);
+    await app.go("/orgs/a/x");
+    expect(app.requests.at(-1)).toBe("/orgs/a/x skip 0");
+  });
+
+  it.each([
+    ["/orgs/a/secret", "/orgs/a/x skip 0,1"],
+    ["/orgs/b/secret", "/orgs/a/x skip 0"],
+  ])("skips only the layouts still on screen after a long stay on %s", async (stopped, request) => {
+    const app = await open("/orgs/a/x");
+    await app.go(stopped);
+    app.wait(10_000);
+    await app.go("/orgs/a/x");
+    expect(app.requests.at(-1)).toBe(request);
+    expect([app.layout(), app.page()]).toEqual(["a|A|A", "A"]);
+  });
+});
+
+/** SharedDataCache as 0.3.1 published it, which an app may have implemented. */
+interface PublishedCache {
+  acquire(path: string, options?: AcquireOptions): DataCacheEntry;
+  release(entry: DataCacheEntry): void;
+  prefetch(path: string, options?: Pick<AcquireOptions, "layouts">): DataCacheEntry;
+  seed(path: string, values: { readonly [key: string]: JsonValue }, errors?: { readonly [key: string]: DataErrorCode }): void;
+  stream(path: string, values: { readonly [key: string]: PromiseLike<JsonValue> }): void;
+  has(path: string): boolean;
+  refresh(): void;
+  invalidate(path?: string): void;
+}
+
+/** An app's own cache: it counts holds, and refuses to release one twice. */
+class CountingCache implements PublishedCache {
+  readonly #inner: PublishedCache;
+  readonly #holds = new Map<DataCacheEntry, number>();
+  constructor(inner: PublishedCache) {
+    this.#inner = inner;
+  }
+  get holds(): Record<string, number> {
+    return Object.fromEntries([...this.#holds].map(([entry, count]) => [entry.path, count]));
+  }
+  acquire(path: string, options?: AcquireOptions): DataCacheEntry {
+    const entry = this.#inner.acquire(path, options);
+    this.#holds.set(entry, (this.#holds.get(entry) ?? 0) + 1);
+    return entry;
+  }
+  release(entry: DataCacheEntry): void {
+    const count = this.#holds.get(entry);
+    if (count === undefined) throw new Error(`released ${entry.path} without a hold`);
+    if (count === 1) this.#holds.delete(entry);
+    else this.#holds.set(entry, count - 1);
+    this.#inner.release(entry);
+  }
+  prefetch(path: string, options?: Pick<AcquireOptions, "layouts">): DataCacheEntry {
+    return this.#inner.prefetch(path, options);
+  }
+  seed(path: string, values: { readonly [key: string]: JsonValue }, errors?: { readonly [key: string]: DataErrorCode }): void {
+    this.#inner.seed(path, values, errors);
+  }
+  stream(path: string, values: { readonly [key: string]: PromiseLike<JsonValue> }): void {
+    this.#inner.stream(path, values);
+  }
+  has(path: string): boolean {
+    return this.#inner.has(path);
+  }
+  refresh(): void {
+    this.#inner.refresh();
+  }
+  invalidate(path?: string): void {
+    this.#inner.invalidate(path);
+  }
+}
+
+async function custom(path: string) {
+  const made: CountingCache[] = [];
+  const app = await open(path, {
+    wrap: (inner) => {
+      const cache = new CountingCache(inner);
+      made.push(cache);
+      return cache;
+    },
+  });
+  return { ...app, holds: () => made[0]?.holds };
+}
+
+describe("a custom cache without retainLayouts", () => {
+  it("has one hold on the entry on screen, over repeated stops and the navigations after them", async () => {
+    const app = await custom("/orgs/a/x");
+    expect(app.holds()).toEqual({ "/orgs/a/x": 1 });
+    for (const path of ["/orgs/a/secret", "/orgs/a/items/denied", "/orgs/a/secret"]) {
+      await app.go(path);
+      expect(app.status()).toContain("403");
+      expect(app.layout()).toBe("a|A|A");
+      expect(app.holds()).toEqual({ "/orgs/a/x": 1 });
+    }
+    // The held entry still keeps its layouts' data, as before 0.3.2.
+    app.wait(11_000);
+    await app.go("/orgs/a/items/1");
+    expect(app.requests.at(-1)).toBe("/orgs/a/items/1 skip 0,1");
+    expect(app.holds()).toEqual({ "/orgs/a/items/1": 1 });
+
+    await app.go("/orgs/a/secret");
+    await app.go("/orgs/a/items/1");
+    await app.go("/orgs/a/items/1?tab=two");
+    expect(app.holds()).toEqual({ "/orgs/a/items/1": 1 });
+    await app.go("/");
+    expect(app.holds()).toEqual({ "/": 1 });
+    app.dispose();
+    expect(app.holds()).toEqual({});
+  });
+
+  it.each([
+    ["the first load", "/orgs/a/secret", []],
+    ["one stop", "/orgs/a/x", ["/orgs/a/secret"]],
+    ["repeated stops", "/orgs/a/x", ["/orgs/a/secret", "/orgs/c/x"]],
+  ])("releases every hold when the view is disposed after %s", async (_, first, stops) => {
+    const app = await custom(first);
+    for (const path of stops) await app.go(path);
+    expect(app.status()).toContain("403");
+    app.dispose();
+    expect(app.holds()).toEqual({});
   });
 });
 
