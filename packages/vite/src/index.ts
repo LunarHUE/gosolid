@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire, isBuiltin } from "node:module";
 import { dirname, isAbsolute, posix, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createLogger, normalizePath, type Plugin, type ResolvedConfig, type ViteBuilder } from "vite";
+import { BuildEnvironment, createIdResolver, createLogger, normalizePath, type Plugin, type ResolvedConfig, type ViteBuilder } from "vite";
 import {
   buildManifestFor,
   CLIENT_DIR,
@@ -252,6 +252,10 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
   // What the root layout's Document needs from the browser build, found in its buildStart.
   let documentImports: DocumentFiles["imports"] = new Map();
   const keptModules = new Set<string>();
+  // The module whose imports that search is resolving. It only looks for files,
+  // so a server-only module there is no mistake, even when an alias or another
+  // plugin resolves the import through this one again.
+  let searching: string | undefined;
   const goEnabled = (): boolean => options.go !== undefined || Boolean(process.env.GOSOLID_GO_SERVER);
   const scan = (): ScannedRoutes | undefined =>
     existsSync(resolve(root, resolved.routesDir)) ? scanRoutes(resolved.routesDir, { root }) : undefined;
@@ -412,7 +416,7 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
         // The dependency scan reads files as written, so it still sees what only
         // the root layout's Document imports. Leave the module out of the scan.
         if (side === "server" && consumer === "client" && "scan" in importOptions && importOptions.scan === true) return `\0gosolid:server-only`;
-        if (side === "server" && consumer === "client") return this.error(serverImportError(shortPath(file), from));
+        if (side === "server" && consumer === "client" && importer !== searching) return this.error(serverImportError(shortPath(file), from));
         return found;
       }
       // Vite turns Node built-ins into imports the IIFE expects as globals.
@@ -542,10 +546,25 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
       const layout = rootLayout();
       // Before any module loads, since a page may load the same CSS module first.
       if (mode === "build" && config.consumer === "client" && entries.ssr !== undefined && layout !== undefined && options.unsafeHydrateDocument !== true) {
+        // Document runs in the server bundle, so its imports resolve with that
+        // bundle's conditions. The browser build then says what it calls the
+        // file, and finds what only another plugin resolves.
+        const topLevel = this.environment.getTopLevelConfig();
+        const server = new BuildEnvironment("ssr", topLevel);
+        const resolveForServer = createIdResolver(topLevel);
         const found = await documentFiles(readFileSync(layout, "utf8"), layout, {
           resolve: async (specifier, importer) => {
-            const target = await this.resolve(specifier, importer, { skipSelf: true });
-            return target === null || target.external !== false ? undefined : { id: target.id, sideEffects: target.moduleSideEffects !== false };
+            searching = importer;
+            try {
+              const id = await resolveForServer(server, specifier, importer).catch(() => undefined);
+              const target = await this.resolve(id ?? specifier, importer, { skipSelf: true });
+              return target === null || target.external !== false ? undefined : { id: target.id, sideEffects: target.moduleSideEffects !== false };
+            } catch {
+              // Whichever build really imports it reports what is wrong with it.
+              return undefined;
+            } finally {
+              searching = undefined;
+            }
           },
           read: (file) => (existsSync(file) ? readFileSync(file, "utf8") : undefined),
           isAsset: config.assetsInclude,

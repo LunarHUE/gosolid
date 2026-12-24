@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
-import { createBuilder, defaultClientConditions, type InlineConfig } from "vite";
+import { createBuilder, defaultClientConditions, type InlineConfig, type Rolldown } from "vite";
 import { afterEach, describe, expect, it } from "vitest";
 import { gosolid, type GoSolidPluginOptions } from "./index.js";
 import type { ClientAssets } from "./virtual.js";
@@ -20,6 +20,9 @@ Object.assign(globalThis, { assets, routes, documentOf: () => JSON.stringify(lay
 `;
 const layout = `import "../layout.css";\nexport default (props: { children: unknown }) => props.children;\n`;
 const icon = (name: string): string => `<svg xmlns="http://www.w3.org/2000/svg"><!-- ${name} ${"x".repeat(6000)} --></svg>`;
+
+// A root layout whose Document returns what `name` from `source` does.
+const documentWith = (name: string, source: string): string => `import { ${name} } from "${source}";\n${layout}export const Document = () => ${name}();\n`;
 
 // The colors `css` sets, in order.
 const colors = (css: string): string[] => [...css.matchAll(/[^-]color:\s*([^;}\s]+)/g)].map((match) => match[1] ?? "");
@@ -54,12 +57,16 @@ describe("production CSS and assets", { timeout: 60_000 }, () => {
     root = "";
   });
 
-  const build = async (files: Record<string, string>, config: InlineConfig = {}, options: GoSolidPluginOptions = {}): Promise<Built> => {
+  const srcAlias = (): InlineConfig => ({ resolve: { alias: { "@": join(root, "src") } } });
+
+  const build = async (files: Record<string, string>, settings: InlineConfig | (() => InlineConfig) = {}, options: GoSolidPluginOptions = {}): Promise<Built> => {
     root = mkdtempSync(join(packageDir, ".build-css-"));
     for (const [file, content] of Object.entries({ "src/layout.css": ".btn { color: blue }", "src/routes/layout.ts": layout, "src/entry-server.ts": entryServer, ...files })) {
       mkdirSync(dirname(join(root, file)), { recursive: true });
       writeFileSync(join(root, file), content);
     }
+    // A config that names the app's folder is made once there is one.
+    const config = typeof settings === "function" ? settings() : settings;
     const builder = await createBuilder({
       root,
       configFile: false,
@@ -215,6 +222,69 @@ describe("production CSS and assets", { timeout: 60_000 }, () => {
       expect(app.get(app.document["icon"])).toContain("ICON");
       expect(app.js).not.toContain("SECRET");
       expect(colors(app.cascade("/"))).toEqual(["#00f"]);
+    });
+
+    // An app's own path resolver, which starts over with the path it found.
+    const paths = {
+      name: "test:paths",
+      enforce: "pre" as const,
+      async resolveId(this: Rolldown.PluginContext, id: string, importer: string | undefined) {
+        return id.startsWith("@/") ? this.resolve(join(root, "src", id.slice(2)), importer, { skipSelf: true }) : undefined;
+      },
+    };
+    const server = {
+      ...files,
+      "src/shell.server.ts": `import icon from "@/icon.svg?url";\nimport "./theme.css";\nexport const shell = () => ({ icon, secret: "SECRET" });\n`,
+      "src/helper.ts": `import { shell } from "@/shell.server";\nexport const helper = () => shell();\n`,
+    };
+
+    it.each([
+      ["an alias", "directly", srcAlias, documentWith("shell", "@/shell.server")],
+      ["an alias", "through a helper", srcAlias, documentWith("helper", "@/helper")],
+      ["a plugin", "directly", () => ({ plugins: [paths] }), documentWith("shell", "@/shell.server.ts")],
+    ])("emits the assets of a *.server module %s finds, imported %s", async (_by, _how, config, source) => {
+      const app = await build({ ...server, "src/routes/layout.ts": source }, config);
+      expect(app.document["secret"]).toBe("SECRET");
+      expect(app.get(app.document["icon"])).toContain("ICON");
+      expect(app.js).not.toContain("SECRET");
+      expect(colors(app.cascade("/"))).toEqual(["#00f"]);
+    });
+
+    it("still refuses a *.server module the browser imports through an alias", async () => {
+      const page = `import { helper } from "@/helper";\nexport default () => helper();\n`;
+      await expect(build({ ...server, "src/routes/layout.ts": documentWith("helper", "@/helper"), "src/routes/page.ts": page }, srcAlias)).rejects.toThrow(
+        /GS102\]: the browser build imports the server-only module src\/shell\.server\.ts from src\/helper\.ts/,
+      );
+    });
+
+    // A package whose server code has assets of its own.
+    const packageWith = (exports: unknown): Record<string, string> => ({
+      ...files,
+      "node_modules/shell/package.json": JSON.stringify({ name: "shell", type: "module", sideEffects: ["*.css"], exports }),
+      "node_modules/shell/worker.js": `import "./unused.js";\nimport icon from "./icon.svg?url";\nexport const shell = () => ({ icon, secret: "SECRET" });\n`,
+      "node_modules/shell/unused.js": `import "./unused.css";\n`,
+      "node_modules/shell/unused.css": "p { color: orange }",
+      "node_modules/shell/icon.svg": icon("ICON"),
+      "node_modules/shell/browser.js": `import icon from "./browser.svg?url";\nexport const shell = () => ({ icon });\n`,
+      "node_modules/shell/browser.svg": icon("BROWSER"),
+    });
+
+    it.each([
+      ["only the server can import", { worker: "./worker.js" }],
+      ["has other code for the browser", { worker: "./worker.js", browser: "./browser.js" }],
+    ])("emits the assets of a package that %s", async (_what, condition) => {
+      const app = await build({ ...packageWith({ ".": condition }), "src/routes/layout.ts": documentWith("shell", "shell") });
+      expect(app.document["secret"]).toBe("SECRET");
+      expect(app.get(app.document["icon"])).toContain("ICON");
+      expect(app.js).not.toContain("SECRET");
+      expect(app.files.some((file) => file.startsWith("browser"))).toBe(false);
+      expect(colors(app.cascade("/"))).toEqual(["#00f"]);
+    });
+
+    it("still refuses a package only the server can import in a page", async () => {
+      const page = `import { shell } from "shell";\nexport default () => shell();\n`;
+      const app = build({ ...packageWith({ ".": { worker: "./worker.js" } }), "src/routes/layout.ts": documentWith("shell", "shell"), "src/routes/page.ts": page });
+      await expect(app).rejects.toThrow(/"\." is not exported under the conditions/);
     });
   });
 });
