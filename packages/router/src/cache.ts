@@ -21,7 +21,7 @@
 // so hovering a link the middleware turns away never moves the page. The
 // entry is dropped instead, and the navigation that follows asks again.
 import { isServer } from "@solidjs/web";
-import { createDataClient, DataLoadError, errorCode, hardNavigate, type DataClient, type DataClientOptions, type DataLoadResult } from "./data-client.js";
+import { createReloadableDataClient, DataLoadError, errorCode, hardNavigate, type DataClient, type DataClientOptions, type DataLoadResult, type ReloadableDataClient } from "./data-client.js";
 import type { DataErrorCode, DataRead, JsonValue, MiddlewareContextValue } from "./index.js";
 import { layoutKey, type LayoutData } from "./internal.js";
 import { pathKey } from "./query.js";
@@ -114,6 +114,7 @@ export interface SharedDataCache {
 }
 
 interface Entry extends DataCacheEntry {
+  readonly client: ReloadableDataClient;
   result: Promise<DataLoadResult> | undefined;
   readonly values: Map<string, JsonValue>;
   readonly streaming: Map<string, Promise<JsonValue>>;
@@ -179,7 +180,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
 
   function create(given: string): Entry {
     const path = pathKey(given);
-    const client = createDataClient({
+    const client = createReloadableDataClient({
       ...clientOptions,
       onData: (key, value) => deliver(entry, key, value),
       onRedirect: (location) => {
@@ -205,7 +206,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       reusable: true,
       // A retry loads the entry through the cache, so its watchers see a
       // redirect or status the retry ends in.
-      client: { ...client, createDataRead: <T>(key: string): DataRead<T> => ({ ...client.createDataRead<T>(key), retry: () => load(entry) }) },
+      client: { ...client, createDataRead: <T>(key: string): DataRead<T> => ({ ...client.createDataRead<T>(key), retry: () => load(entry, { key }) }) },
       context: () => client.context(),
       listen: (fn) => subscribe(entry.listeners, fn),
       watch: (fn) => subscribe(entry.watchers, fn),
@@ -214,8 +215,8 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     return entry;
   }
 
-  function load(entry: Entry, skip?: readonly number[]): void {
-    const result = entry.client.load(entry.path, skip);
+  function load(entry: Entry, reloadOptions?: Parameters<ReloadableDataClient["reload"]>[1]): void {
+    const result = entry.client.reload(entry.path, reloadOptions);
     entry.result = result;
     void result.then((outcome) => {
       // A copy: a watcher that re-subscribes would otherwise run forever.
@@ -253,7 +254,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       skip.push(level);
     });
     adopt(entry, levels);
-    if (shouldLoad) load(entry, skip);
+    if (shouldLoad) load(entry, { skip });
     return entry;
   }
 

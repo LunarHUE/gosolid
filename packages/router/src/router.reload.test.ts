@@ -1,0 +1,215 @@
+// @vitest-environment jsdom
+// Loads whose keys finish at different times: a retry, a revalidation and a
+// navigation each show a key as it arrives and end with the last one.
+import { Dynamic, render, type JSX } from "@solidjs/web";
+import { createComponent, flush, Loading, merge, type Component } from "solid-js";
+import { afterEach, describe, expect, it } from "vitest";
+import type { DataRead } from "./index.js";
+import {
+  createMemoryHistory,
+  createSharedDataCache,
+  RouterProvider,
+  RouterView,
+  useNavigation,
+  useRouter,
+  type ClientRoute,
+  type Navigation,
+  type RouteModule,
+  type Router,
+} from "./router.js";
+
+function el(tag: string, props: Record<string, unknown>): JSX.Element {
+  // Dynamic's props are generic over the tag.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return createComponent(Dynamic as unknown as Component<Record<string, unknown>>, merge({ component: tag }, props));
+}
+
+/** One `/_data` request, which the test answers frame by frame. */
+interface Request {
+  readonly path: string;
+  readonly skip: string | null;
+  data(key: string, value: string): void;
+  fail(key: string): void;
+  done(): void;
+  /** Breaks the response off. */
+  cut(): void;
+}
+
+function fakeServer() {
+  const requests: Request[] = [];
+  const fetch = (url: string): Promise<Response> => {
+    const params = new URL(url, "http://x").searchParams;
+    let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+    let open = true;
+    const body = new ReadableStream<Uint8Array>({
+      start: (c) => {
+        controller = c;
+      },
+      cancel: () => {
+        open = false;
+      },
+    });
+    const send = (frame: unknown): void => {
+      if (open) controller?.enqueue(new TextEncoder().encode(`${JSON.stringify(frame)}\n`));
+    };
+    const cut = (): void => {
+      if (open) controller?.close();
+      open = false;
+    };
+    send({ type: "match", buildId: "dev", route: "/", params: {} });
+    requests.push({
+      path: params.get("path") ?? "",
+      skip: params.get("skip"),
+      data: (key, data) => send({ type: "data", key, ok: true, data }),
+      fail: (key) => send({ type: "data", key, ok: false, error: { code: "loader_failed", message: "down" } }),
+      done: () => {
+        send({ type: "done" });
+        cut();
+      },
+      cut,
+    });
+    return Promise.resolve(new Response(body, { headers: { "content-type": "application/x-ndjson" } }));
+  };
+  const at = (index: number): Request => {
+    const found = requests.at(index);
+    if (found === undefined) throw new Error("no such request");
+    return found;
+  };
+  return { fetch, requests, last: () => at(-1) };
+}
+
+const captured: { router?: Router; navigation?: Navigation; flaky?: DataRead<string> } = {};
+
+const show = (read: DataRead<string>): string => read.data() ?? read.status();
+
+const layout: RouteModule = {
+  default: (props: { readonly data: { readonly viewer: DataRead<string> }; readonly children?: JSX.Element }) => [
+    el("h1", {
+      get children() {
+        return show(props.data.viewer);
+      },
+    }),
+    props.children,
+  ],
+  route: { data: { viewer: { capability: "viewer.get", input: {} } } },
+};
+
+const page: RouteModule = {
+  default: (props: { readonly data: { readonly title: DataRead<string>; readonly flaky: DataRead<string> } }) => {
+    captured.flaky = {
+      data: () => props.data.flaky.data(),
+      status: () => props.data.flaky.status(),
+      error: () => props.data.flaky.error(),
+      retry: () => props.data.flaky.retry(),
+    };
+    return [
+      createComponent(Loading, {
+        fallback: "fallback",
+        get children() {
+          return el("h2", {
+            get children() {
+              return show(props.data.title);
+            },
+          });
+        },
+      }),
+      el("p", {
+        get children() {
+          return show(props.data.flaky);
+        },
+      }),
+    ];
+  },
+  route: { data: { title: { capability: "title.get", input: {} }, flaky: { capability: "flaky.get", input: {}, optional: true } } },
+};
+
+const routes: readonly ClientRoute[] = [
+  { id: "/a", path: "/a", layouts: [layout], page },
+  { id: "/b", path: "/b", layouts: [layout], page },
+];
+
+const VIEWER = "$layout[0].viewer";
+
+function Probe(): JSX.Element {
+  captured.router = useRouter();
+  captured.navigation = useNavigation();
+  return null;
+}
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 10; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flush();
+  }
+}
+
+let cleanup: (() => void) | undefined;
+
+/** Mounts `/a` with every key loaded, `flaky` as given. */
+async function mount(flaky: "ok" | "down" = "ok") {
+  const server = fakeServer();
+  const history = createMemoryHistory(["/a"]);
+  const container = document.createElement("div");
+  const dispose = render(
+    () =>
+      createComponent(RouterProvider, {
+        routes,
+        cache: createSharedDataCache({ fetch: server.fetch }),
+        history,
+        get children() {
+          return [createComponent(Probe, {}), createComponent(RouterView, {})];
+        },
+      }),
+    container,
+  );
+  cleanup = dispose;
+  const first = server.last();
+  first.data(VIEWER, "ada 1");
+  first.data("title", "title 1");
+  if (flaky === "ok") first.data("flaky", "flaky 1");
+  else first.fail("flaky");
+  first.done();
+  await settle();
+  const text = (): string => ["h1", "h2", "p"].map((tag) => container.querySelector(tag)?.textContent ?? "-").join(" | ");
+  return { server, history, text, dispose };
+}
+
+afterEach(() => {
+  cleanup?.();
+  cleanup = undefined;
+  delete captured.router;
+  delete captured.navigation;
+  delete captured.flaky;
+});
+
+describe("retry() of one read", () => {
+  it("keeps the page's and the layout's other values until their new ones arrive", async () => {
+    const { server, text } = await mount("down");
+    expect(text()).toBe("ada 1 | title 1 | error");
+
+    captured.flaky?.retry();
+    await settle();
+    expect(server.requests).toHaveLength(2);
+    expect(text()).toBe("ada 1 | title 1 | pending");
+
+    server.last().data("flaky", "flaky 2");
+    await settle();
+    expect(text()).toBe("ada 1 | title 1 | flaky 2");
+
+    server.last().data("title", "title 2");
+    server.last().data(VIEWER, "ada 2");
+    server.last().done();
+    await settle();
+    expect(text()).toBe("ada 2 | title 2 | flaky 2");
+  });
+
+  it("keeps the page when the retry's request breaks off", async () => {
+    const { server, text } = await mount("down");
+    captured.flaky?.retry();
+    await settle();
+    server.last().cut();
+    await settle();
+    expect(text()).toBe("ada 1 | title 1 | error");
+    expect(captured.flaky?.error()).toMatchObject({ code: "stream_truncated" });
+  });
+});
