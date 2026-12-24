@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Navigations to routes whose chunks are still loading: the middleware or a
-// loader can stop them after the first data.
+// loader can stop them after the first data, and layouts already in hand
+// keep their data.
 import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, flush, merge, type Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +9,7 @@ import type { DataRead } from "./index.js";
 import {
   createMemoryHistory,
   createSharedDataCache,
+  preloadRoute,
   RouterProvider,
   RouterView,
   useRouter,
@@ -90,6 +92,14 @@ const orgLayout: RouteModule = {
   route: { data: { org: { capability: "org.get", input: {} } } },
 };
 
+const teamLayout: RouteModule = {
+  default: (props: { readonly data: { readonly team: DataRead<string> }; readonly children?: JSX.Element }) => [
+    el("h2", { get children() { return show(props.data.team); } }),
+    props.children,
+  ],
+  route: { data: { team: { capability: "team.get", input: {} } } },
+};
+
 const page: RouteModule = {
   default: (props: { readonly data: { readonly title: DataRead<string>; readonly slow: DataRead<string> } }) =>
     el("p", { get children() { return `${show(props.data.title)}, ${show(props.data.slow)}`; } }),
@@ -107,16 +117,27 @@ async function settle(): Promise<void> {
 
 let cleanup: (() => void) | undefined;
 
-async function mount(path: string) {
+/** Mounts `path`. With `hydrated`, the chunks of that route are in, as `hydrateApp` loads them. */
+async function mount(path: string, hydrated?: string) {
   const server = fakeServer();
   const layout = chunk(orgLayout);
-  const [first, second] = [chunk(page), chunk(page)];
+  const inner = chunk(teamLayout);
+  const [first, second, nested] = [chunk(page), chunk(page), chunk(page)];
   const shared = { layouts: [layout.source], layoutIds: ["src/routes/orgs/[org]/layout.tsx"] };
-  const routes: readonly ClientRoute[] = [
+  const table: readonly ClientRoute[] = [
     { id: "/", path: "/{$}", page: { default: () => el("p", { children: "home" }) } },
     { id: "/orgs/[org]/first", path: "/orgs/{org}/first", ...shared, page: first.source },
     { id: "/orgs/[org]/second", path: "/orgs/{org}/second", ...shared, page: second.source },
+    {
+      id: "/orgs/[org]/nested",
+      path: "/orgs/{org}/nested",
+      layouts: [layout.source, inner.source],
+      layoutIds: [...shared.layoutIds, "src/routes/orgs/[org]/nested/layout.tsx"],
+      page: nested.source,
+    },
   ];
+  if (hydrated !== undefined) for (const { arrive } of [layout, first]) arrive();
+  const routes = hydrated === undefined ? table : await preloadRoute(table, hydrated);
   const history = createMemoryHistory([path]);
   const container = document.createElement("div");
   const onStatus = vi.fn<(status: number, path: string) => void>();
@@ -146,6 +167,8 @@ async function mount(path: string) {
     layout,
     first,
     second,
+    inner,
+    nested,
     onStatus,
     router: () => captured.router,
     // The test's routes aren't in the RouteRegistry its types come from.
@@ -157,6 +180,7 @@ async function mount(path: string) {
     },
     at: () => captured.router?.view()?.location().pathname,
     heading: () => text("h1"),
+    team: () => text("h2"),
     page: () => text("p"),
     status: () => text("[role=alert]"),
   };
@@ -167,6 +191,15 @@ async function mountHome() {
   const app = await mount("/");
   app.server.last().end({ type: "done" });
   await settle();
+  return app;
+}
+
+/** Mounts `/orgs/a/first` with its chunks and data in. `second`'s page chunk isn't. */
+async function mountOrg() {
+  const app = await mount("/orgs/a/first", "/orgs/[org]/first");
+  answer(app.server.last(), "a");
+  await settle();
+  expect([app.heading(), app.page()]).toEqual(["org a", "title a, slow a"]);
   return app;
 }
 
@@ -248,5 +281,74 @@ describe("a load stopped after its first data, while chunks load", () => {
     await settle();
     expect(app.at()).toBe("/orgs/b/second");
     expect([app.heading(), app.page()]).toEqual(["org b", "title b, slow b"]);
+  });
+});
+
+describe("the data of a shared layout, while the next page's chunk loads", () => {
+  it("stays on screen and isn't loaded again", async () => {
+    const app = await mountOrg();
+    await app.go("/orgs/a/second");
+    // The request doesn't wait for the chunk.
+    expect(app.second.source).toHaveBeenCalledTimes(1);
+    expect(app.server.last()).toMatchObject({ path: "/orgs/a/second", skip: "0" });
+    app.server.last().data("title", "title 2");
+    await settle();
+    app.second.arrive();
+    await settle();
+    // The page shows from its first answer, inside the layout as it was.
+    expect([app.heading(), app.page()]).toEqual(["org a", "title 2, pending"]);
+  });
+
+  it("isn't loaded again by a preload", async () => {
+    const app = await mountOrg();
+    const preloaded = app.preload("/orgs/[org]/second", "a");
+    await settle();
+    expect(app.server.last()).toMatchObject({ path: "/orgs/a/second", skip: "0" });
+    answer(app.server.last(), "2");
+    app.second.arrive();
+    await preloaded;
+    await app.go("/orgs/a/second");
+    expect(app.server.requests).toHaveLength(2);
+    expect([app.heading(), app.page()]).toEqual(["org a", "title 2, slow 2"]);
+  });
+
+  it("isn't loaded again while a layout inside it is still loading", async () => {
+    const app = await mountOrg();
+    await app.go("/orgs/a/nested");
+    expect(app.server.last()).toMatchObject({ path: "/orgs/a/nested", skip: "0" });
+    app.server.last().data("$layout[1].team", "team a");
+    await settle();
+    app.inner.arrive();
+    app.nested.arrive();
+    await settle();
+    expect([app.heading(), app.team(), app.page()]).toEqual(["org a", "team a", "pending, pending"]);
+  });
+
+  it("is loaded for another tenant", async () => {
+    const app = await mountOrg();
+    await app.go("/orgs/b/second");
+    expect(app.server.last()).toMatchObject({ path: "/orgs/b/second", skip: null });
+    app.server.last().data("title", "title b");
+    await settle();
+    app.second.arrive();
+    await settle();
+    expect(app.heading()).toBe("pending");
+    app.server.last().data(ORG, "org b");
+    await settle();
+    expect(app.heading()).toBe("org b");
+  });
+
+  it("is loaded again after a revalidation that ran before the layout's chunk came in", async () => {
+    const app = await mountHome();
+    await app.go("/orgs/a/first");
+    answer(app.server.last(), "old");
+    await settle();
+    void app.router()?.revalidate();
+    await settle();
+    app.layout.arrive();
+    app.first.arrive();
+    await settle();
+    await app.go("/orgs/a/second");
+    expect(app.server.last()).toMatchObject({ path: "/orgs/a/second", skip: null });
   });
 });

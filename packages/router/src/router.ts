@@ -228,7 +228,16 @@ export interface ViewStatusProps {
   readonly pathname: string;
 }
 
-const loadSource = async (source: RouteModuleSource): Promise<RouteModule> => (typeof source === "function" ? source() : source);
+// The modules `preloadRoute` loaded, by their import. The other routes of the
+// table still name a shared layout by it, and the router finds it here.
+const preloaded = new WeakMap<() => Promise<RouteModule>, RouteModule>();
+
+async function loadSource(source: RouteModuleSource): Promise<RouteModule> {
+  if (typeof source !== "function") return source;
+  const module = await source();
+  preloaded.set(source, module);
+  return module;
+}
 
 /**
  * The route table with the modules of the route `pathname` matches already
@@ -483,12 +492,15 @@ interface DataPlan {
   /** The pathname as `pathKey` spells it, plus the query params the route's data reads. */
   readonly path: string;
   readonly layouts?: readonly (LayoutData | undefined)[] | undefined;
+  /** Whether a layout's module is still loading, so `layouts` may miss its data. */
+  readonly layoutsPending?: boolean;
 }
 
 // `modules` are the route's layouts and page, as `router.load` gives them.
 // `own` are the params of each layout, as `router.layoutParams` gives them.
 // Until every one is in, the route's data is unknown, so the whole query goes
-// with the path and no layout level is skipped.
+// with the path. The layouts that are in still give their levels, so their data
+// is reused while the rest load.
 function plan(
   route: ClientRoute,
   modules: readonly (RouteModule | Promise<RouteModule>)[],
@@ -497,10 +509,12 @@ function plan(
   pathname: string,
   search: string,
 ): DataPlan {
-  if (!modules.every(isModule)) return { path: pathKey(pathname) + search };
-  const layouts = modules.slice(0, -1).map((module) => module.route?.data);
+  const around = modules.slice(0, -1);
+  const layouts = around.map((module) => (isModule(module) ? module.route?.data : undefined));
+  const levels = layoutData(layouts, own, params, search);
+  if (!modules.every(isModule)) return { path: pathKey(pathname) + search, layouts: levels, layoutsPending: !around.every(isModule) };
   const data = routeData(route.data ?? modules.at(-1)?.route?.data, layouts);
-  return { path: pathKey(pathname) + dataSearch(data, search), layouts: layoutData(layouts, own, params, search) };
+  return { path: pathKey(pathname) + dataSearch(data, search), layouts: levels };
 }
 
 // Hands each value of `entry` for a key whose capability has a hydrate hook
@@ -563,7 +577,7 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
 
   const load = (source: RouteModuleSource): RouteModule | Promise<RouteModule> => {
     if (!isLoader(source)) return source;
-    let found = modules.get(source);
+    let found = modules.get(source) ?? preloaded.get(source);
     if (found === undefined) {
       found = source();
       // A failed import is tried again on the next navigation.
@@ -1227,7 +1241,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     // The not-found route loads its layouts' data too: Go streams it for any path.
     if (found !== undefined || target === router.notFound) {
       const params = found?.params ?? {};
-      const { path, layouts: levels } = plan(target, [...loaded.slice(0, layouts.length), ...loaded.slice(-1)], router.layoutParams(target, params), params, location.pathname, location.search);
+      const { path, ...levels } = plan(target, [...loaded.slice(0, layouts.length), ...loaded.slice(-1)], router.layoutParams(target, params), params, location.pathname, location.search);
       if (!isServer) {
         // A path the server rendered comes with its data.
         const taken = takeHydrationValue<Handoff>(dataKey(path));
@@ -1238,7 +1252,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         }
       }
       // Data and chunks load side by side.
-      entry = router.cache.acquire(path, { load: !isServer, layouts: levels, keepValues });
+      entry = router.cache.acquire(path, { load: !isServer, ...levels, keepValues });
     }
     const build = (modules: readonly RouteModule[]): ViewState => {
       const page = modules[modules.length - 1];
