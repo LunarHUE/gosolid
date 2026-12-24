@@ -83,6 +83,22 @@ export function mergeHeads(heads: readonly (HeadDescriptor | undefined)[]): Head
   return { ...(title === undefined ? {} : { title }), meta: byKey(meta, metaKey), links: byKey(links, linkKey) };
 }
 
+const has = (tag: Attributes, name: string): boolean => tag[name] !== undefined;
+
+/**
+ * `head` without the tags that are nothing until their data lands: a `<meta>`
+ * with no `content` and a `<link>` with no `href`. Dropped before the merge, so
+ * an outer tag they would replace stays.
+ */
+export function draftOf(head: HeadDescriptor | undefined): HeadDescriptor | undefined {
+  if (head === undefined) return undefined;
+  return {
+    ...head,
+    meta: (head.meta ?? []).filter((meta) => has(meta, "charset") || has(meta, "content")),
+    links: (head.links ?? []).filter((link) => has(link, "href")),
+  };
+}
+
 /** The tags useHead renders on the server for `head`. */
 export function headTags(head: HeadDescriptor | undefined): Tag[] {
   if (head === undefined) return [];

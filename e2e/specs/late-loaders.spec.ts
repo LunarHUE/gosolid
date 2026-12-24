@@ -130,7 +130,7 @@ export default defineConfig({ plugins: [gosolid(), solid({ ssr: true })] });
   "src/routes/layout.tsx": `import { Link } from "@lunarhue/gosolid/router";
 export default (props) => (
   <>
-    <nav><Link to="/bare">bare</Link></nav>
+    <nav><Link to="/bare">bare</Link><Link to="/head">head</Link></nav>
     {props.children}
   </>
 );
@@ -152,6 +152,22 @@ export default (props) => (
 );
 `,
   "src/routes/ok/page.tsx": latePage("ok", ""),
+  "src/routes/head/layout.tsx": `import { defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ head: { titleTemplate: "%s | Acme", meta: [{ name: "author", content: "Acme" }] } });
+export default (props) => <>{props.children}</>;
+`,
+  "src/routes/head/page.tsx": `import { Loading } from "solid-js";
+import { cap, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({
+  data: { item: cap("item.get", { id: "late-title" }) },
+  head: ({ data }) => ({
+    title: data.item.data()?.name ?? "Fallback",
+    meta: [{ name: "robots", content: "noindex", media: undefined }, { name: "description", content: data.item.data()?.name }],
+    links: [{ rel: "stylesheet", href: "data:text/css,body{color:rgb(200,0,0)}", media: undefined, integrity: undefined }],
+  }),
+});
+export default (props) => <Loading fallback={<p id="loading">loading</p>}><p id="value">{props.data.item.data()?.name}</p></Loading>;
+`,
   "src/routes/broken/page.tsx": latePage("broken", ""),
   "src/routes/missing/page.tsx": latePage("missing", ""),
   ...boundaryFiles,
@@ -299,6 +315,54 @@ test.describe("loaders that answer after the shell in a production build", () =>
     await expect(page.locator("#error")).toHaveText("gosolid[GS601]: loader_failed|error");
     expect(await ids()).toEqual(["loading", "error"]);
     expect(problems).toEqual([]);
+  });
+
+  test("a head that waits for a late loader sends its static tags, then the loaded ones", async ({ page }) => {
+    const problems = watch(page);
+    await page.addInitScript(() => {
+      const titles: string[] = [];
+      Object.assign(window, { seenTitles: titles });
+      new MutationObserver(() => {
+        if (document.title !== "" && document.title !== titles.at(-1)) titles.push(document.title);
+        const link = document.querySelector("link[data-gosolid-head]");
+        if (link !== null && !("firstLink" in window)) Object.assign(window, { firstLink: link });
+      }).observe(document, { childList: true, subtree: true });
+    });
+    const check = async (): Promise<void> => {
+      await expect(page.locator("#value")).toHaveText("late-title");
+      await expect(page).toHaveTitle("late-title | Acme");
+      await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", "late-title");
+      await expect(page.locator('meta[name="robots"]')).toHaveCount(1);
+      await expect(page.locator('meta[name="author"]')).toHaveCount(1);
+      await expect(page.locator('head [media="undefined"], head [integrity="undefined"]')).toHaveCount(0);
+      await expect(page.locator("body")).toHaveCSS("color", "rgb(200, 0, 0)");
+    };
+    const response = await page.goto(at("/head"));
+    const html = (await response?.text()) ?? "";
+    const head = html.slice(0, html.indexOf("</head>"));
+    expect(head).toMatch(/<title[^>]*>Fallback \| Acme<\/title>/);
+    expect(head).toContain('name="robots"');
+    expect(head).toContain('name="author"');
+    await hydrated(page);
+    await check();
+    expect(await page.evaluate(() => ("seenTitles" in window ? window.seenTitles : undefined))).toEqual(["Fallback | Acme", "late-title | Acme"]);
+    // Hydration keeps the server's stylesheet node.
+    expect(await page.evaluate(() => "firstLink" in window && window.firstLink === document.querySelector("link[data-gosolid-head]"))).toBe(true);
+    expect(problems).toEqual([]);
+
+    await page.goto(at("/"));
+    await hydrated(page);
+    await page.getByRole("link", { name: "head" }).click();
+    await check();
+  });
+
+  test("a head that waits for a late loader has its static tags with scripts off", async ({ browser }) => {
+    const context = await browser.newContext({ javaScriptEnabled: false });
+    const page = await context.newPage();
+    await page.goto(at("/head"));
+    await expect(page).toHaveTitle("Fallback | Acme");
+    await expect(page.locator('meta[name="robots"]')).toHaveCount(1);
+    await context.close();
   });
 
   test("a failed page keeps its fallback with scripts off", async ({ browser }) => {
