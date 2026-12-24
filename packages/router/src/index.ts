@@ -142,7 +142,9 @@ export type MiddlewareContextValue = { readonly [name: string]: JsonValue };
 
 /**
  * The route's middleware context. Follows match when the chain let the request
- * through with at least one value; without it the context is empty.
+ * through with at least one value; without it the context is empty. One
+ * after another, or after data, is the not-found page's, and comes before the
+ * required key that found nothing.
  */
 export interface ContextFrame {
   readonly type: "context";
@@ -177,14 +179,14 @@ export interface DoneFrame {
   readonly type: "done";
 }
 
-/** Middleware, or a loader, sent the client elsewhere. It ends the stream. Middleware's is the only frame; a loader's follows match. */
+/** Middleware, or a loader, sent the client elsewhere. It ends the stream. The route's middleware's is the only frame; a loader's, or the not-found page's middleware's, follows match. */
 export interface RedirectFrame {
   readonly type: "redirect";
   /** A path on the same origin, such as `/auth/login?next=/machines/m1`. */
   readonly location: string;
 }
 
-/** Middleware stopped the request with a 4xx or 5xx status. It is the only frame. */
+/** Middleware stopped the request with a 4xx or 5xx status. It is the only frame, unless the not-found page's middleware sent it. */
 export interface StatusFrame {
   readonly type: "status";
   readonly status: number;

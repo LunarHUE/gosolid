@@ -223,6 +223,11 @@ func LayoutDataKey(level int, name string) string {
 // route's required keys finds nothing. It never appears in routes.json.
 const notFoundPrefix = "$not-found."
 
+// notFoundContextKey is the key a render loads the not-found page's
+// middleware context under, before it shows that page inside another route.
+// The value is null when a middleware stopped the request.
+const notFoundContextKey = "$not-found"
+
 // parseDataKey splits a routes.json data key. A page key gives level -1. A
 // "$layout[i].name" key gives i and name. Any other key starting with "$"
 // is an error.
@@ -457,8 +462,11 @@ const maxFrameBytes = 8 << 20
 // ParseDataStream reads a complete /_data NDJSON stream and checks its
 // order: either a single redirect or status frame, when middleware denied
 // the request, or one match frame, an optional context frame, data frames
-// with distinct keys and done, or redirect when a loader redirected. A stream that ends any other way was cut
-// off and is an error.
+// with distinct keys and done. A context frame after another one or after a
+// data frame is the not-found page's, and comes before a data frame that failed with not_found, or before the
+// redirect or status its middleware stopped the request with. A loader's
+// redirect also ends the stream early. A stream that ends any other way was
+// cut off and is an error.
 func ParseDataStream(r io.Reader) ([]DataStreamFrame, error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), maxFrameBytes)
@@ -500,7 +508,10 @@ func checkFrameOrder(frames []DataStreamFrame) error {
 	switch frames[last].Type {
 	case FrameDone, FrameRedirect:
 	case FrameStatus:
-		return fmt.Errorf("%s frame must be the only frame", frames[last].Type)
+		// Only the not-found page's middleware stops a stream that has begun.
+		if frames[last-1].Type != FrameContext || last < 3 {
+			return fmt.Errorf("%s frame must be the only frame, or follow the not-found page's context", frames[last].Type)
+		}
 	default:
 		return errors.New("stream does not end with a done, redirect or status frame")
 	}
@@ -509,8 +520,17 @@ func checkFrameOrder(frames []DataStreamFrame) error {
 		first = 2
 	}
 	seen := map[string]bool{}
+	notFound := false // Whether the not-found page's context came.
 	for i := first; i < last; i++ {
 		f := &frames[i]
+		if f.Type == FrameContext && i > 1 && !notFound {
+			next := &frames[i+1]
+			if !isControlFrame(next.Type) && (next.Error == nil || next.Error.Code != ErrCodeNotFound) {
+				return fmt.Errorf("frame %d: a late context frame wants a not_found data frame, a redirect or a status after it", i+1)
+			}
+			notFound = true
+			continue
+		}
 		if f.Type != FrameData {
 			return fmt.Errorf("frame %d is %q, want data", i+1, f.Type)
 		}
@@ -528,7 +548,7 @@ func isControlFrame(t FrameType) bool { return t == FrameRedirect || t == FrameS
 // CheckStream checks a parsed stream against the manifest: unless
 // middleware denied the request, the matched route exists, its params are
 // filled, and there is exactly one data frame per key the route declares,
-// or at most one when a loader's redirect ended the stream. The not-found
+// or at most one when a redirect or status ended the stream. The not-found
 // page's keys may follow a required key that failed with not_found.
 func (m *RouteManifest) CheckStream(frames []DataStreamFrame) error {
 	if err := checkFrameOrder(frames); err != nil {
@@ -578,7 +598,7 @@ func (m *RouteManifest) CheckStream(frames []DataStreamFrame) error {
 		}
 		got[key] = true
 	}
-	if frames[len(frames)-1].Type == FrameRedirect {
+	if isControlFrame(frames[len(frames)-1].Type) {
 		return nil
 	}
 	for key := range r.Data {

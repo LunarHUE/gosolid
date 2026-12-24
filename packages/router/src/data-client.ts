@@ -90,6 +90,12 @@ export interface DataClientOptions {
   readonly onFail?: (key: string) => void;
   /** The middleware let the current load through and gave this context. Called before any `onData`. */
   readonly onContext?: (context: MiddlewareContextValue) => void;
+  /**
+   * The current load's required data found nothing, and this is the context
+   * for the not-found page. Called before the key fails, and not at all when
+   * that page has no middleware the route hasn't run.
+   */
+  readonly onNotFoundContext?: (context: MiddlewareContextValue) => void;
 }
 
 /** How a load ended. */
@@ -287,7 +293,9 @@ export function createReloadableDataClient(options: DataClientOptions = {}): Rel
             if (options.buildId !== undefined && frame.buildId !== options.buildId) return skew(ac, path, frame.buildId);
             break;
           case "context":
-            adopt(frame.context);
+            // One after another, or after data, is the not-found page's.
+            if (loadContext === undefined) adopt(frame.context);
+            else options.onNotFoundContext?.(frame.context);
             break;
           case "data":
             adopt(emptyContext);

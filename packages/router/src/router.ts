@@ -49,7 +49,7 @@ import {
   type RouteParams,
   type UntypedHrefOptions,
 } from "./href.js";
-import type { DataDescriptor, DataErrorCode, DataRead, HeadDescriptor, JsonValue, MetaInput, StandardSchemaV1 } from "./index.js";
+import type { DataDescriptor, DataErrorCode, DataRead, HeadDescriptor, JsonValue, MetaInput, MiddlewareContextValue, StandardSchemaV1 } from "./index.js";
 import {
   dataSearch,
   layoutData,
@@ -487,6 +487,8 @@ interface Handoff {
   readonly errors?: ErrorCodes;
   /** The keys that failed once the HTML was on its way, and take over the view. It shows them as still loading. */
   readonly late?: ErrorCodes;
+  /** The entry's `notFoundContext`, if it has one. */
+  readonly notFoundContext?: MiddlewareContextValue | null;
 }
 
 const isLoader = (source: RouteModuleSource): source is () => Promise<RouteModule> => typeof source === "function";
@@ -1318,6 +1320,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     const known = [...entry.errors.keys()];
     const own = missing.filter((key) => handlesFailure(state.route, key, data[key]));
     const handoff = (): Handoff => {
+      const { notFoundContext } = entry;
       // Every read of an own key waited for it, so the HTML shows its failure.
       const errors = codes([...known, ...own]);
       const late = codes(missing.filter((key) => !own.includes(key)));
@@ -1328,6 +1331,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         values: Object.fromEntries(entry.values),
         ...(Object.keys(errors).length > 0 ? { errors } : {}),
         ...(Object.keys(late).length > 0 ? { late } : {}),
+        ...(notFoundContext === undefined ? {} : { notFoundContext }),
       };
     };
     if (missing.length === 0) {
@@ -1428,7 +1432,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         const taken = takeHydrationValue<Handoff>(dataKey(path));
         if (taken?.status === "resolved") {
           const { late } = taken.value;
-          router.cache.seed(path, taken.value.values, taken.value.errors);
+          router.cache.seed(path, taken.value.values, taken.value.errors, taken.value.notFoundContext);
           if (late !== undefined) lateErrors = { path, errors: late };
         }
       }
@@ -1637,7 +1641,14 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   createEffect(
     () => lateErrors,
     (late) => {
-      if (late !== undefined) queueMicrotask(() => router.cache.seed(late.path, {}, late.errors));
+      if (late === undefined) return;
+      queueMicrotask(() => {
+        const { entry } = current;
+        // The not-found page's middleware turned the request away too late for
+        // the server to say so. `/_data` answers with its redirect or status.
+        if (entry?.path === late.path && entry.notFoundContext === null) entry.client.createDataRead("").retry();
+        else router.cache.seed(late.path, {}, late.errors);
+      });
     },
   );
 
@@ -1778,14 +1789,15 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     },
   };
 
-  // The not-found page in place of another: the same, with its own search and data.
+  // The not-found page in place of another: the same, with its own search and
+  // data, and the context of its own middleware beside the route's.
   const notFoundReads = createMemo(() => reads(state(), failed()?.page?.route?.data, "missing"));
   const notFoundProps = {
     get params() {
       return state().params;
     },
     get context() {
-      return context();
+      return state().entry?.notFoundContext ?? context();
     },
     search: () => parseSearch(failed()?.page?.route?.search, state().location.search),
     get data() {

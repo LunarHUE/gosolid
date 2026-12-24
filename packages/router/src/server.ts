@@ -10,9 +10,9 @@ import { createComponent, type Component } from "solid-js";
 import { createSharedDataCache } from "./cache.js";
 import { DocumentContext, el, Head, headAssets, Scripts, type ClientAssets, type DocumentProps, type DocumentState } from "./document.js";
 import { createMemoryHistory } from "./history.js";
-import type { HeadDescriptor, JsonValue } from "./index.js";
+import type { HeadDescriptor, JsonValue, MiddlewareContextValue } from "./index.js";
 import { afterShell, DataLoadError, errorCode } from "./data-client.js";
-import { dataSearch, KEPT_FALLBACKS_ID, notFoundKey, routeData, type Descriptors } from "./internal.js";
+import { dataSearch, KEPT_FALLBACKS_ID, NOT_FOUND_CONTEXT_KEY, notFoundKey, routeData, type Descriptors } from "./internal.js";
 import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type TrailingSlash } from "./match.js";
 import { pathKey } from "./query.js";
 import { preloadRoute, RouterProvider, RouterView, type ClientRoute, type RouteModuleSource, type ServerRoute } from "./router.js";
@@ -59,8 +59,10 @@ export interface ServerHost {
   /**
    * Loads the data that `views[view]`'s route declares under `key`. Go
    * picks the capability and its input from its own routes.json. A key
-   * `$not-found.name` is the not-found page's own. A failed loader rejects
-   * with an error whose `code` is a DataErrorCode.
+   * `$not-found.name` is the not-found page's own, and `$not-found` the
+   * middleware context for that page in the view, or null when a middleware
+   * stopped the request. A failed loader rejects with an error whose `code`
+   * is a DataErrorCode.
    */
   __goFetch(view: number, key: string): Promise<JsonValue>;
 }
@@ -128,6 +130,12 @@ const unique = (items: readonly string[]): string[] => [...new Set(items)];
 // The pathname, spelled as the router looks it up.
 const pathOf = (path: string): string => pathKey(path.replace(/[?#].*$/s, ""));
 const searchOf = (url: string): string => /^[^?#]*(\?[^#]*)?/s.exec(url)?.[1] ?? "";
+const hasMeta = (source: RouteModuleSource): boolean => {
+  const meta = typeof source === "object" ? source.route?.meta : undefined;
+  return typeof meta === "object" && meta !== null && Object.keys(meta).length > 0;
+};
+// Go answers with a JSON object, or null.
+const isContext = (value: JsonValue): value is MiddlewareContextValue => typeof value === "object" && value !== null && !Array.isArray(value);
 const dataOf = (source: RouteModuleSource | undefined): Descriptors | undefined => (typeof source === "object" ? source.route?.data : undefined);
 
 /** What Solid's renderer asks for when a `lazy()` component renders: the module's chunks, its own first, and its stylesheets. */
@@ -223,21 +231,43 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
     const load = (cacheKey: string, view: number, key: string, required = false): Promise<JsonValue> =>
       new Promise((resolve, reject) => {
         host["__goFetch"](view, key).then(resolve, (error: unknown) => {
+          const code = errorCode(error);
           if (shellSent) {
-            const late = new DataLoadError(errorCode(error));
+            // The client shows the not-found page, and needs its context by then.
+            const ready = required && code === "not_found" ? loadNotFoundContext(cacheKey, view) : Promise.resolve();
+            const late = new DataLoadError(code);
             afterShell.add(late);
             if (required) failedLate = true;
-            reject(late);
+            void ready.catch(() => {}).then(() => reject(late));
             return;
           }
           // The promise never settles: a render given up must not go on
           // without the value.
-          const code = errorCode(error);
           cache.seed(cacheKey, {}, { [key]: code });
           if (required && code === "not_found") preparing = preparing.then(() => showNotFound(cacheKey, view));
           restart();
         });
       });
+    // Runs the middleware the not-found page has beyond the view's, once.
+    // Without any, or from a Go server too old to answer, the page gets the
+    // view's own context. Null when a middleware stopped the request.
+    type NotFoundContext = MiddlewareContextValue | null | undefined;
+    const notFoundContexts = new Map<string, Promise<NotFoundContext>>();
+    function loadNotFoundContext(cacheKey: string, view: number): Promise<NotFoundContext> {
+      let found = notFoundContexts.get(cacheKey);
+      if (found === undefined) notFoundContexts.set(cacheKey, (found = fetchNotFoundContext(cacheKey, view)));
+      return found;
+    }
+    async function fetchNotFoundContext(cacheKey: string, view: number): Promise<NotFoundContext> {
+      const target = notFoundRoute(routes);
+      if (target === undefined || targets[view]?.id === target.id) return undefined;
+      const loaded = notFoundRoute(await preloadRoute(routes, target.id));
+      if (loaded === undefined || ![...(loaded.layouts ?? []), loaded.page].some(hasMeta)) return undefined;
+      const answer = await host["__goFetch"](view, NOT_FOUND_CONTEXT_KEY).catch(() => undefined);
+      const context = answer === null || (answer !== undefined && isContext(answer)) ? answer : undefined;
+      cache.seed(cacheKey, {}, {}, context);
+      return context;
+    }
     // The not-found page can take the place of a view whose required data
     // finds nothing. Its own data then loads for that view.
     const missing = new Set<string>();
@@ -246,6 +276,8 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
       if (target === undefined || missing.has(cacheKey)) return;
       missing.add(cacheKey);
       routes = await preloadRoute(routes, target.id);
+      // Go answers with the middleware's redirect or status when nothing was written.
+      if ((await loadNotFoundContext(cacheKey, view)) === null) throw new Error("gosolid: the not-found page's middleware stopped the request");
       const own = dataOf(lookup(target.id)?.page) ?? {};
       cache.stream(cacheKey, Object.fromEntries(Object.keys(own).map((key) => [notFoundKey(key), load(cacheKey, view, notFoundKey(key))])));
     }
