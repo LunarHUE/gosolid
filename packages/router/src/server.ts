@@ -236,6 +236,17 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
       const matched = req.routes?.[index];
       if (matched !== undefined) serverRoutes.set(pathOf(view.path), matched);
     }
+    // The page's context is the provider's own. A view beside it must not fall
+    // back to that one, so a view Go has no context for gets an empty one.
+    const serverContexts = new Map<string, { readonly [name: string]: unknown }>();
+    if (req.contexts) {
+      const page = pathOf(views[0]?.path ?? "");
+      for (const [index, view] of views.entries()) {
+        const path = pathOf(view.path);
+        // Go runs middleware on the path's route and params, not on the view's own search, so views on one path share a context.
+        if (path !== page && !serverContexts.has(path)) serverContexts.set(path, req.contexts[index] ?? {});
+      }
+    }
     const primary = targets[0]?.id;
     const app = (): JSX.Element =>
       createComponent(Hydration, {
@@ -246,6 +257,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
             history: createMemoryHistory([req.url]),
             serverRoutes,
             context: req.contexts?.[0] ?? undefined,
+            serverContexts,
             head: options.head,
             get children() {
               return createComponent(RouterView, {});
