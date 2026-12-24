@@ -166,11 +166,26 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	err = rt.Render(ctx, req, data, rw)
 	renderDur := time.Since(renderStart)
 	t.update(func(ev *RequestEvent) { ev.Render = renderDur })
+	stop := missing.stopped()
+	if stop != nil && rw.committed {
+		// The shell is out. A later client retry may not see the same error.
+		var redirect *RedirectError
+		var status *StatusError
+		if !errors.As(stop, &redirect) && !errors.As(stop, &status) {
+			t.fail(stop)
+			a.logger.ErrorContext(ctx, "gosolid: not-found middleware failed after shell", "path", r.URL.EscapedPath(), "err", stop)
+		}
+	}
 	if err == nil {
 		rw.commit()
 		return
 	}
-	if stop := missing.stopped(); stop != nil && !rw.committed {
+	if stop != nil && !rw.committed {
+		// A loader redirect wins over a miss, just as it does in /_data.
+		if _, location := rw.control.get(); location != "" {
+			rw.commit()
+			return
+		}
 		// The not-found page's middleware turned the request away, as it
 		// would have for a path no route matches.
 		t.stop(stop)

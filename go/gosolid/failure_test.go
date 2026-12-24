@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -171,9 +172,10 @@ const notFoundContextRoutes = `{"version":1,"routes":[
 
 // notFoundContextApp's m finds nothing unless the test says otherwise. flags
 // returns its rule and the id param, and ends the request with stop.
-func notFoundContextApp(t *testing.T, fails map[string]error, stop error, rt gosolid.Runtime) (app *gosolid.App, runs *[]string) {
+func notFoundContextApp(t *testing.T, fails map[string]error, stop error, rt gosolid.Runtime, options ...gosolid.Option) (app *gosolid.App, runs *[]string) {
 	t.Helper()
-	app = mustNew(t, gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(notFoundContextRoutes)}}), gosolid.WithRuntime(rt))
+	options = append(options, gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(notFoundContextRoutes)}}), gosolid.WithRuntime(rt))
+	app = mustNew(t, options...)
 	runs = &[]string{}
 	echo := func(name string, stop error) *gosolid.Middleware[string, string, string] {
 		return gosolid.NewMiddleware(func(_ context.Context, r *http.Request, rule string) (string, string, error) {
@@ -329,12 +331,48 @@ func TestNotFoundPageMiddlewareRender(t *testing.T) {
 type stopRuntime struct{ scriptRuntime }
 
 func (*stopRuntime) Render(ctx context.Context, _ gosolid.RenderRequest, data gosolid.DataFunc, _ io.Writer) error {
+	_, _ = data(ctx, 0, "extra")
 	_, _ = data(ctx, 0, "m")
 	v, err := data(ctx, 0, "$not-found")
 	if err != nil || mustString(v) != "null" {
 		return fmt.Errorf("$not-found = %s, %w", mustString(v), err)
 	}
 	return errors.New("stopped")
+}
+
+type lateStopRuntime struct{ scriptRuntime }
+
+func (*lateStopRuntime) Render(ctx context.Context, _ gosolid.RenderRequest, data gosolid.DataFunc, w io.Writer) error {
+	if _, err := io.WriteString(w, "shell"); err != nil {
+		return err
+	}
+	_, _ = data(ctx, 0, "m")
+	_, err := data(ctx, 0, "$not-found")
+	return err
+}
+
+func TestLateNotFoundMiddlewareErrorIsLogged(t *testing.T) {
+	var logs bytes.Buffer
+	logger := gosolid.WithLogger(gosolid.LoggerConfig{Handler: slog.NewTextHandler(&logs, nil)})
+	app, _ := notFoundContextApp(t, missingM, errors.New("late lookup failed"), &lateStopRuntime{}, logger)
+	rec := serve(t, app, http.MethodGet, "/machines/x")
+	if rec.Code != http.StatusOK || rec.Body.String() != "shell" {
+		t.Errorf("got %d %q, want the original shell", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(logs.String(), "late lookup failed") {
+		t.Errorf("missing middleware error in log: %s", logs.String())
+	}
+}
+
+func TestLoaderRedirectPrecedesNotFoundMiddlewareStop(t *testing.T) {
+	fails := map[string]error{"m": gosolid.ErrNotFound, "extra": gosolid.Redirect("/login")}
+	for _, stop := range []error{gosolid.Status(http.StatusForbidden), errSecret, gosolid.Redirect("/other")} {
+		app, _ := notFoundContextApp(t, fails, stop, &stopRuntime{})
+		rec := serve(t, app, http.MethodGet, "/machines/x")
+		if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/login" {
+			t.Errorf("stop %v: got %d %q, want 302 to /login", stop, rec.Code, rec.Header().Get("Location"))
+		}
+	}
 }
 
 func TestNotFoundPageMiddlewareStopsRender(t *testing.T) {
