@@ -25,10 +25,17 @@ var ErrNotFound error = &StatusError{Code: http.StatusNotFound}
 // Connection, Trailer, Upgrade and Location, and the build ID header, are
 // the framework's, and writes to them are dropped too: use [Redirect] for a
 // Location.
+//
+// An [http.Handler] around the App may have set headers on the response
+// already. Add keeps their values and Set replaces them. Get and Del see
+// only what was written here.
 type ResponseHeaders struct {
-	mu   sync.Mutex
-	h    http.Header
-	sent bool
+	mu sync.Mutex
+	h  http.Header
+	// replace has the keys Set wrote, whose values take the place of the
+	// response's own.
+	replace map[string]bool
+	sent    bool
 }
 
 type responseKey struct{}
@@ -81,21 +88,31 @@ func (rh *ResponseHeaders) edit(key string, f func(h http.Header, key string)) b
 	return true
 }
 
-// Set replaces the values of key. It reports false when key is reserved or
+// Set replaces the values of key, and any an outer handler set. It reports false when key is reserved or
 // the headers already went out, and the value was dropped.
 func (rh *ResponseHeaders) Set(key, value string) bool {
-	return rh.edit(key, func(h http.Header, k string) { h[k] = []string{value} })
+	return rh.edit(key, func(h http.Header, k string) {
+		h[k] = []string{value}
+		if rh.replace == nil {
+			rh.replace = map[string]bool{}
+		}
+		rh.replace[k] = true
+	})
 }
 
-// Add appends a value to key, as for Set-Cookie or Vary. It reports false
-// when the value was dropped, as Set does.
+// Add appends a value to key, as for Set-Cookie or Vary, after any an outer
+// handler set. It reports false when the value was dropped, as Set does.
 func (rh *ResponseHeaders) Add(key, value string) bool {
 	return rh.edit(key, func(h http.Header, k string) { h[k] = append(h[k], value) })
 }
 
-// Del removes key. It reports false when the headers already went out.
+// Del undoes every Set and Add of key, so an outer handler's values stay. It
+// reports false when key is reserved or the headers already went out.
 func (rh *ResponseHeaders) Del(key string) bool {
-	return rh.edit(key, func(h http.Header, k string) { delete(h, k) })
+	return rh.edit(key, func(h http.Header, k string) {
+		delete(h, k)
+		delete(rh.replace, k)
+	})
 }
 
 // Get returns the first value of key, or "" when there is none.
@@ -105,8 +122,9 @@ func (rh *ResponseHeaders) Get(key string) string {
 	return rh.h.Get(key)
 }
 
-// apply copies the collected headers into dst, replacing what dst had for
-// each key, and seals rh so later writes are dropped.
+// apply writes the collected headers to dst and seals rh so later writes are
+// dropped. The values of a key Set wrote replace dst's, and the rest go after
+// them.
 func (rh *ResponseHeaders) apply(dst http.Header) {
 	rh.mu.Lock()
 	defer rh.mu.Unlock()
@@ -115,7 +133,10 @@ func (rh *ResponseHeaders) apply(dst http.Header) {
 	}
 	rh.sent = true
 	for k, v := range rh.h {
-		dst[k] = append([]string(nil), v...)
+		if rh.replace[k] {
+			delete(dst, k)
+		}
+		dst[k] = append(dst[k], v...)
 	}
 }
 
