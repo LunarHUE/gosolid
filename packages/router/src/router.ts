@@ -1211,7 +1211,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     });
   }
 
-  function resolve(location: HistoryLocation): {
+  function resolve(location: HistoryLocation, keepValues = false): {
     readonly state: ViewState | Promise<ViewState>;
     readonly entry?: DataCacheEntry;
   } {
@@ -1237,7 +1237,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         }
       }
       // Data and chunks load side by side.
-      entry = router.cache.acquire(path, { load: !isServer, layouts: levels });
+      entry = router.cache.acquire(path, { load: !isServer, layouts: levels, keepValues });
     }
     const build = (modules: readonly RouteModule[]): ViewState => {
       const page = modules[modules.length - 1];
@@ -1321,17 +1321,24 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   if (current.status === "ready" && current.route !== undefined) writer?.write(routeKey(current.route.id), true);
   if (writer !== undefined && router.notFound !== undefined && failureView(current)?.page !== undefined) writer.write(routeKey(router.notFound.id), true);
 
-  // `quiet` is a revalidation: it doesn't show as a pending navigation.
+  // Ends the wait of the navigation before, whose data the view no longer shows.
+  let moveOn: (() => void) | undefined;
+
+  // `quiet` is a revalidation: it doesn't show as a pending navigation, and
+  // the values on screen stay until their new ones arrive. Resolves when the
+  // view has all of its data, or moved.
   async function navigate(location: HistoryLocation, started?: ReturnType<typeof resolve>, quiet = false): Promise<void> {
     navId += 1;
     const id = navId;
+    moveOn?.();
+    const moved = new Promise<void>((done) => (moveOn = done));
     if (closed()) {
       setPending(undefined);
       commit(bare(location, "closed"), setState);
       return;
     }
     if (!quiet) setPending(location);
-    const next = started ?? resolve(location);
+    const next = started ?? resolve(location, quiet);
     let resolved: ViewState;
     let stopped: DataLoadResult | undefined;
     try {
@@ -1353,6 +1360,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       return;
     }
     commit(resolved, setState);
+    if (next.entry !== undefined) await Promise.race([loadEnded(next.entry), moved]);
   }
 
   if (initial?.state instanceof Promise) void navigate(history.location(), initial);
@@ -1392,6 +1400,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   const unlisten = history.listen((update) => void navigate(update.location));
   onCleanup(() => {
     navId += 1;
+    moveOn?.();
     unlisten();
     unregister();
     stopHydrate?.();
@@ -1651,6 +1660,17 @@ function middlewareStopped(entry: DataCacheEntry): Promise<DataLoadResult | unde
       resolve(outcome.kind === "redirect" || outcome.kind === "status" || outcome.kind === "skew" ? outcome : undefined);
     });
   });
+}
+
+/** Waits for the entry's load to end, and for any that a retry replaced it with. */
+async function loadEnded(entry: DataCacheEntry): Promise<void> {
+  let last: DataCacheEntry["result"];
+  while (entry.result !== last) {
+    last = entry.result;
+    // Each load may start the next.
+    // oxlint-disable-next-line no-await-in-loop
+    await last;
+  }
 }
 
 // Show's overloads leave createComponent on the callback form; the view passes plain children.

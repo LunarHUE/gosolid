@@ -121,6 +121,8 @@ export interface DataClient {
 
 /** What the shared cache needs of a DataClient beyond its public interface. */
 export interface ReloadableDataClient extends DataClient {
+  /** Every value a read has now, by key. */
+  loaded(): ReadonlyMap<string, JsonValue>;
   /**
    * Loads `path` as `load` does, except that a read with a value keeps it
    * until the load answers its key. With `key`, a load that breaks off fails
@@ -327,6 +329,7 @@ export function createReloadableDataClient(options: DataClientOptions = {}): Rel
     load: (path, skip = []) => start(path, skip),
     reload: (path, { skip = [], key } = {}) => start(path, skip, { key }),
     context,
+    loaded: () => new Map([...slots].flatMap(([key, { state }]) => (state.status === "success" && state.data !== undefined ? [[key, state.data] as const] : []))),
     createDataRead<T = JsonValue>(key: string): DataRead<T> {
       const { get } = slot(key);
       return {

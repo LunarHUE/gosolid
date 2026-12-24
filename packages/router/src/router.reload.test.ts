@@ -182,6 +182,83 @@ afterEach(() => {
   delete captured.flaky;
 });
 
+describe("revalidate()", () => {
+  it("keeps slower keys' values and resolves with the last loader", async () => {
+    const { server, text } = await mount();
+    let resolved = false;
+    const done = captured.router?.revalidate().then(() => (resolved = true));
+    await settle();
+    expect(server.last()).toMatchObject({ path: "/a", skip: null });
+    expect(text()).toBe("ada 1 | title 1 | flaky 1");
+
+    server.last().data("flaky", "flaky 2");
+    await settle();
+    expect(text()).toBe("ada 1 | title 1 | flaky 2");
+    expect(captured.navigation?.state()).toBe("idle");
+    expect(resolved).toBe(false);
+
+    server.last().data(VIEWER, "ada 2");
+    await settle();
+    expect(text()).toBe("ada 2 | title 1 | flaky 2");
+    expect(resolved).toBe(false);
+
+    server.last().data("title", "title 2");
+    server.last().done();
+    await done;
+    await settle();
+    expect(text()).toBe("ada 2 | title 2 | flaky 2");
+  });
+
+  it("shows the error of a key that fails after the first answer", async () => {
+    const { server, text } = await mount();
+    const done = captured.router?.revalidate();
+    server.last().data("title", "title 2");
+    await settle();
+    server.last().fail("flaky");
+    server.last().data(VIEWER, "ada 2");
+    server.last().done();
+    await done;
+    await settle();
+    expect(text()).toBe("ada 2 | title 2 | error");
+  });
+
+  it("resolves when the view moves before the last loader answers", async () => {
+    const { server, history } = await mount();
+    const done = captured.router?.revalidate();
+    server.last().data("flaky", "flaky 2");
+    await settle();
+    await history.push("/b");
+    await done;
+    expect(server.last().path).toBe("/b");
+  });
+
+  it("resolves when the view unmounts before the last loader answers", async () => {
+    const { server, dispose } = await mount();
+    const done = captured.router?.revalidate();
+    server.last().data("flaky", "flaky 2");
+    await settle();
+    dispose();
+    await expect(done).resolves.toBeUndefined();
+  });
+
+  it("waits for the load a retry replaced the revalidation's with", async () => {
+    const { server, text } = await mount();
+    let resolved = false;
+    const done = captured.router?.revalidate().then(() => (resolved = true));
+    server.last().data("flaky", "flaky 2");
+    await settle();
+    captured.flaky?.retry();
+    await settle();
+    expect(resolved).toBe(false);
+    expect(text()).toBe("ada 1 | title 1 | flaky 2");
+    for (const [key, value] of [[VIEWER, "ada 3"], ["title", "title 3"], ["flaky", "flaky 3"]] as const) server.last().data(key, value);
+    server.last().done();
+    await done;
+    await settle();
+    expect(text()).toBe("ada 3 | title 3 | flaky 3");
+  });
+});
+
 describe("retry() of one read", () => {
   it("keeps the page's and the layout's other values until their new ones arrive", async () => {
     const { server, text } = await mount("down");

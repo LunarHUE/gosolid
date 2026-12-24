@@ -428,7 +428,7 @@ async function rename(name: string) {
 }
 ```
 
-`revalidate()` loads the data of every view again and drops cached copies; `useRouter().revalidate(path)` does it for the views on one path. The old data stays on screen until the new data arrives, and it doesn't count as a navigation. If the session expired and the middleware answers with a redirect frame, the view follows it, to the login page say, and the promise resolves.
+`revalidate()` loads the data of every view again and drops cached copies; `useRouter().revalidate(path)` does it for the views on one path. Each value stays on screen until its new one arrives, and it doesn't count as a navigation. The promise resolves when every loader has answered, or the view has moved. If the session expired and the middleware answers with a redirect frame, the view follows it, to the login page say, and the promise resolves.
 
 ### Expired sessions
 

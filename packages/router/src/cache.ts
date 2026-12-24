@@ -76,6 +76,11 @@ export interface AcquireOptions {
    * not loaded again.
    */
   readonly layouts?: readonly (LayoutData | undefined)[] | undefined;
+  /**
+   * When `path` was invalidated while held, start the new entry's reads with
+   * the values of the old one. Each stays until the load answers its key.
+   */
+  readonly keepValues?: boolean;
 }
 
 /**
@@ -237,14 +242,17 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     if (entries.get(entry.path) === entry) entries.delete(entry.path);
   }
 
-  function get(path: string, shouldLoad: boolean, levels: readonly (LayoutData | undefined)[] | undefined): Entry {
+  function get(path: string, { load: shouldLoad = true, layouts: levels, keepValues = false }: AcquireOptions): Entry {
     const found = entries.get(pathKey(path));
+    const held = keepValues && found !== undefined && found.refs > 0 ? found.client : undefined;
     if (fresh(found)) {
       adopt(found, levels);
       return found;
     }
     if (found !== undefined) drop(found);
     const entry = create(path);
+    // Only the reads get them: `values` and the layouts' data wait for the load.
+    if (held !== undefined) for (const [key, value] of held.loaded()) entry.client.seed(key, value);
     // Layout data in hand seeds the reads, and its levels aren't loaded again.
     const skip: number[] = [];
     levels?.forEach((layout, level) => {
@@ -272,7 +280,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
 
   return {
     acquire(path, acquireOptions = {}) {
-      const entry = get(path, acquireOptions.load ?? true, acquireOptions.layouts);
+      const entry = get(path, acquireOptions);
       entry.refs += 1;
       return entry;
     },
@@ -285,7 +293,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       if (entry.reusable) entry.expiresAt = now() + ttl;
       else drop(entry);
     },
-    prefetch: (path, prefetchOptions) => get(path, true, prefetchOptions?.layouts),
+    prefetch: (path, prefetchOptions) => get(path, { layouts: prefetchOptions?.layouts }),
     seed(path, values, errors = {}) {
       const entry = entries.get(pathKey(path)) ?? create(path);
       entry.reusable = true;
