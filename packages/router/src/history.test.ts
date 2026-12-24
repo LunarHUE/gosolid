@@ -7,6 +7,7 @@ import {
   type BeforeLeaveEvent,
   type BeforeLeaveListener,
   type HistoryUpdate,
+  type HistoryWindow,
   type LeaveGuard,
   type RouterHistory,
 } from "./history.js";
@@ -540,6 +541,267 @@ describe("createBrowserHistory", () => {
       history.beforeLeave((event) => event.preventDefault());
       expect(beforeUnloadBlocked()).toBe(false);
     });
+  });
+});
+
+/**
+ * A tab with no entry before the app, whose `go()` runs on `step()`. As in a
+ * browser, a `go()` past either end does nothing.
+ */
+function fakeWindow(withNavigation: boolean) {
+  const listeners = new Set<(event: { preventDefault(): void }) => void>();
+  let entries = [{ state: null as unknown, url: new URL("https://app.test/a"), key: "0" }];
+  let index = 0;
+  let keys = 0;
+  const moves: number[] = [];
+  // As in a browser, an entry's index is live, and -1 once it is replaced or dropped.
+  const listed = () =>
+    entries.map((entry) => ({
+      get index() {
+        return entries.indexOf(entry);
+      },
+      key: entry.key,
+      sameDocument: true,
+    }));
+  const at = () => {
+    const entry = entries[index];
+    if (entry === undefined) throw new Error(`no entry ${index}`);
+    return entry;
+  };
+  const pop = () => {
+    for (const listener of listeners) listener({ preventDefault: () => {} });
+  };
+  const put = (state: unknown, url: string | null | undefined, key: string) => {
+    entries[index] = { state, url: new URL(url ?? at().url.href, at().url), key };
+  };
+  const push = (state: unknown, url?: string | null) => {
+    const next = { state, url: new URL(url ?? at().url.href, at().url), key: String((keys += 1)) };
+    entries = [...entries.slice(0, index + 1), next];
+    index += 1;
+  };
+  const win: HistoryWindow = {
+    get location() {
+      return at().url;
+    },
+    history: {
+      get state() {
+        return at().state;
+      },
+      pushState: (state, _unused, url) => push(state, url),
+      replaceState: (state, _unused, url) => put(state, url, at().key),
+      go: (delta = 0) => void moves.push(delta),
+    },
+    ...(withNavigation
+      ? {
+          navigation: {
+            get currentEntry() {
+              return listed()[index] ?? null;
+            },
+            entries: listed,
+          },
+        }
+      : {}),
+    addEventListener: (type, listener) => void (type === "popstate" && listeners.add(listener)),
+    removeEventListener: (_type, listener) => void listeners.delete(listener),
+  };
+  return {
+    win,
+    moves,
+    /** Runs the oldest waiting `go()`. */
+    step: () => {
+      const to = index + (moves.shift() ?? 0);
+      if (to === index || entries[to] === undefined) return;
+      index = to;
+      pop();
+    },
+    /** Drops the router's state, as a scroll spy does. */
+    spy: (hash: string) => put(null, hash, at().key),
+    clickHash: (hash: string) => {
+      push(null, hash);
+      pop();
+    },
+    where: () => [at().url.pathname + at().url.search + at().url.hash, index],
+  };
+}
+
+const flushPromises = async () => {
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
+};
+
+describe.each([
+  ["with the Navigation API", true],
+  ["without the Navigation API", false],
+])("entries whose state other code dropped, %s", (_name, withNavigation) => {
+  const start = () => {
+    const tab = fakeWindow(withNavigation);
+    const history = createBrowserHistory({ window: tab.win });
+    const answers: ((leave: boolean) => void)[] = [];
+    const guard = () =>
+      history.beforeLeave(async (event) => {
+        const answer = deferred<boolean>();
+        answers.push(answer.resolve);
+        if (!(await answer.promise)) event.preventDefault();
+      });
+    const back = () => {
+      tab.win.history.go(-1);
+      tab.step();
+    };
+    const expectAt = (url: string, idx: number) => {
+      expect(tab.where()).toEqual([url, idx]);
+      const { pathname, search, hash, idx: own } = history.location();
+      expect([pathname + search + hash, own]).toEqual([url, idx]);
+      expect(tab.win.history.state).toMatchObject({ __idx: idx });
+    };
+    return { tab, history, answers, guard, back, expectAt };
+  };
+
+  afterEach(() => vi.useRealTimers());
+
+  it("undoes a refused Back to one, and goes on from there", async () => {
+    const { tab, history, answers, guard, back, expectAt } = start();
+    tab.spy("#spy");
+    await history.push("/form");
+    guard();
+    back();
+    expect(answers).toHaveLength(1);
+    answers[0]?.(false);
+    await flushPromises();
+    tab.step();
+    expectAt("/form", 1);
+
+    const pushed = history.push("/b");
+    answers[1]?.(true);
+    await expect(pushed).resolves.toBe(true);
+    expectAt("/b", 2);
+    back();
+    answers[2]?.(true);
+    await flushPromises();
+    expectAt("/form", 1);
+  });
+
+  it("undoes a refused Back when both entries lost it", async () => {
+    const { tab, history, answers, guard, back, expectAt } = start();
+    tab.spy("#one");
+    await history.push("/form");
+    tab.spy("#two");
+    guard();
+    back();
+    answers[0]?.(false);
+    await flushPromises();
+    tab.step();
+    await flushPromises();
+    expect(answers).toHaveLength(1);
+    expectAt("/form#two", 1);
+    const pushed = history.push("/b");
+    answers[1]?.(true);
+    await expect(pushed).resolves.toBe(true);
+    expectAt("/b", 2);
+  });
+
+  it("adds an allowed push after the page when it overtakes a Back to one, and drops the old answer", async () => {
+    const { tab, history, answers, guard, back, expectAt } = start();
+    tab.spy("#spy");
+    await history.push("/form");
+    guard();
+    back();
+    const pushed = history.push("/b");
+    answers[1]?.(true);
+    await flushPromises();
+    tab.step();
+    await expect(pushed).resolves.toBe(true);
+    answers[0]?.(true);
+    await flushPromises();
+    expectAt("/b", 2);
+  });
+
+  it("doesn't ask again when the page's own entry is the one that lost it", async () => {
+    const { tab, history, answers, guard, back, expectAt } = start();
+    await history.push("/form");
+    tab.spy("#spy");
+    guard();
+    back();
+    answers[0]?.(false);
+    await flushPromises();
+    tab.step();
+    await flushPromises();
+    expect(answers).toHaveLength(1);
+    expectAt("/form#spy", 1);
+  });
+
+  it("waits for a slow browser before an allowed push", async () => {
+    vi.useFakeTimers();
+    const { tab, history, answers, guard, back, expectAt } = start();
+    await history.push("/form");
+    guard();
+    back();
+    const pushed = history.push("/b");
+    answers[1]?.(true);
+    await vi.advanceTimersByTimeAsync(900);
+    expect(tab.where()).toEqual(["/a", 0]);
+    tab.step();
+    await expect(pushed).resolves.toBe(true);
+    expectAt("/b", 2);
+    await vi.advanceTimersByTimeAsync(5000);
+    expectAt("/b", 2);
+  });
+
+  it("gives up on a go() that never lands, and a late popstate asks nothing", async () => {
+    vi.useFakeTimers();
+    const { tab, history, answers, guard, back, expectAt } = start();
+    await history.push("/form");
+    guard();
+    back();
+    answers[0]?.(false);
+    await vi.advanceTimersByTimeAsync(5000);
+    tab.step();
+    await flushPromises();
+    expect(answers).toHaveLength(1);
+    expectAt("/form", 1);
+
+    back();
+    answers[1]?.(false);
+    await flushPromises();
+    tab.moves.length = 0;
+    const pushed = history.push("/b");
+    answers[2]?.(true);
+    await vi.advanceTimersByTimeAsync(1100);
+    await expect(pushed).resolves.toBe(true);
+    // Added after the entry the browser is on, and numbered from it.
+    expectAt("/b", 1);
+  });
+
+  it("puts the page's entry back when two #hash links during a Back prompt replaced it", async () => {
+    const { tab, history, answers, guard, back, expectAt } = start();
+    await history.push("/form");
+    guard();
+    back();
+    tab.clickHash("#x");
+    tab.clickHash("#y");
+    expect(answers).toHaveLength(3);
+    answers[2]?.(false);
+    await flushPromises();
+    tab.step();
+    expectAt("/form", 1);
+    expect(answers).toHaveLength(3);
+  });
+
+  it("recovers when a #hash link dropped the page's entry during a Back prompt", async () => {
+    vi.useFakeTimers();
+    const { tab, history, answers, guard, expectAt } = start();
+    for (const to of ["/b", "/c", "/form"]) await history.push(to);
+    const stop = guard();
+    tab.win.history.go(-2);
+    tab.step();
+    tab.clickHash("#x");
+    expect(answers).toHaveLength(2);
+    answers[1]?.(false);
+    await flushPromises();
+    if (withNavigation) expectAt("/form", 2);
+    stop();
+    const pushed = history.push("/d");
+    await vi.advanceTimersByTimeAsync(1100);
+    await expect(pushed).resolves.toBe(true);
+    expectAt("/d", 3);
   });
 });
 

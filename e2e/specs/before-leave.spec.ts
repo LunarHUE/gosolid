@@ -283,4 +283,37 @@ test.describe("useBeforeLeave in a production build", () => {
     await expectAt(page, "form", 2);
     expect(await hasMark(page)).toBe(true);
   });
+
+  for (const api of ["with", "without"]) {
+    test(`a refused Back to an entry whose state was dropped leaves later links working, ${api} the Navigation API`, async ({ page }) => {
+      if (api === "without") await page.addInitScript(() => Object.defineProperty(window, "navigation", { value: undefined }));
+      // Leaves no entry before the app, as in a new tab, so a go() too far does nothing.
+      await page.evaluate((url) => window.location.replace(url), `${server?.url ?? ""}/a`);
+      await page.waitForURL(/\/a$/);
+      await hydrated(page);
+      expect(await page.evaluate(() => window.history.length)).toBe(1);
+      await markWindow(page);
+      await page.evaluate(() => window.history.replaceState(null, "", "#spy"));
+      await page.getByRole("link", { name: "To form" }).click();
+      await expect(page.locator("main h1")).toHaveText("form");
+
+      // The page's own entry loses its state too.
+      await page.evaluate(() => window.history.replaceState(null, "", window.location.href));
+
+      for (const prompts of [1, 2]) {
+        await page.evaluate(() => window.history.back());
+        await expect(page.locator("p.pop")).toHaveCount(prompts);
+        await answer(page, "pop", "Stay");
+        await expectAt(page, "form", 1);
+      }
+
+      await page.getByRole("link", { name: "To b" }).click();
+      await answer(page, "push", "Leave");
+      await expectAt(page, "b", 2);
+      await page.evaluate(() => window.history.back());
+      await answer(page, "pop", "Leave");
+      await expectAt(page, "form", 1);
+      expect(await hasMark(page)).toBe(true);
+    });
+  }
 });

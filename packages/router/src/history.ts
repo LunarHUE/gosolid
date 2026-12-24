@@ -155,6 +155,13 @@ export interface BrowserHistoryOptions {
   readonly window?: HistoryWindow;
 }
 
+/** The parts of a Navigation API entry a browser history uses. */
+export interface HistoryWindowEntry {
+  readonly index: number;
+  readonly key: string;
+  readonly sameDocument: boolean;
+}
+
 /** The parts of `window` a browser history uses. A real `window` fits. */
 export interface HistoryWindow {
   readonly location: {
@@ -169,6 +176,14 @@ export interface HistoryWindow {
     pushState(data: unknown, unused: string, url?: string | null): void;
     replaceState(data: unknown, unused: string, url?: string | null): void;
     go(delta?: number): void;
+  };
+  /**
+   * The Navigation API, where the browser has it. It tells where an entry
+   * whose `history.state` other code dropped is, and whether `go()` can move.
+   */
+  readonly navigation?: {
+    readonly currentEntry: HistoryWindowEntry | null;
+    entries(): readonly HistoryWindowEntry[];
   };
   addEventListener(type: "popstate" | "beforeunload", listener: (event: { preventDefault(): void }) => void): void;
   removeEventListener(type: "popstate" | "beforeunload", listener: (event: { preventDefault(): void }) => void): void;
@@ -328,6 +343,11 @@ function createWrites(move: Move) {
 
 const noop = (): void => {};
 
+// How long to wait for the popstate of our own go(), in ticks, so that a page
+// busy for longer than the whole wait uses up one tick and not all of them.
+const RETURN_TICKS = 10;
+const RETURN_TICK_MS = 100;
+
 /** A history over the browser's own, with `__idx` stamped into `history.state`. */
 export function createBrowserHistory(options: BrowserHistoryOptions = {}): RouterHistory {
   const win = options.window ?? globalWindow();
@@ -338,7 +358,8 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
   // when a newer navigation starts.
   let navigation = 0;
   // Set while our own history.go() takes the browser back to `current`, after
-  // a pop that was blocked or overtaken. Its popstate calls `resolve`.
+  // a pop that was blocked or overtaken. Its popstate calls `resolve`, or a
+  // timer does when none comes.
   let returning: { readonly done: Promise<void>; readonly resolve: () => void } | undefined;
   let unloadAttached = false;
 
@@ -361,6 +382,36 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
   // browser has moved and `current` hasn't.
   let at = current.idx;
   let away = false;
+
+  const path = (location: Pick<HistoryLocation, "pathname" | "search">): string => location.pathname + location.search;
+  // Copied, since an entry's index is live and turns -1 when replaceState swaps it.
+  const nativeEntry = () => {
+    const entry = win.navigation?.currentEntry;
+    return entry ? { index: entry.index, key: entry.key } : undefined;
+  };
+  // The browser's own entry and pathname at `at`, to place an entry without a stamp from.
+  let seen = { entry: nativeEntry(), pathname: current.pathname };
+
+  function arrive(idx: number): void {
+    at = idx;
+    seen = { entry: nativeEntry(), pathname: win.location.pathname };
+  }
+
+  // The index of the entry the browser moved to, when its state has no stamp:
+  // a `#hash` link adds one without us, and other code may have replaced the
+  // state of one we stamped.
+  function placeUnstamped(): number {
+    const entry = nativeEntry();
+    if (entry !== undefined && seen.entry !== undefined) {
+      const moved = entry.index - seen.entry.index;
+      // A new entry at the same index means the browser dropped its oldest one.
+      return at + (moved === 0 && entry.key !== seen.entry.key ? 1 : moved);
+    }
+    const samePage = win.location.pathname === seen.pathname;
+    if (path(win.location) === path(current) && (returning !== undefined || !samePage)) return current.idx;
+    // A `#hash` link keeps the pathname. Anything else is most likely Back.
+    return samePage ? at + 1 : at - 1;
+  }
 
   function onBeforeUnload(event: { preventDefault(): void }): void {
     if (registry.armed()) event.preventDefault();
@@ -392,15 +443,31 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
   // Takes the browser back to `current` after a pop that won't go through.
   function goBack(): void {
     away = false;
-    if (at === current.idx) {
-      // A `#hash` link took the place of the entry the pop had left.
+    const delta = current.idx - at;
+    const entry = nativeEntry();
+    const reachable = entry === undefined || win.navigation?.entries()[entry.index + delta]?.sameDocument === true;
+    if (delta === 0 || !reachable) {
+      // A `#hash` link took the place of the entry the pop had left, or
+      // dropped it. Going there would do nothing, or leave the document.
+      current = { ...current, idx: at };
       native.replaceState(stamp(at, current.state), "", href(current));
+      arrive(at);
       return;
     }
     let resolve = noop;
     const done = new Promise<void>((settle) => (resolve = settle));
-    returning = { done, resolve };
-    native.go(current.idx - at);
+    const mine = { done, resolve };
+    returning = mine;
+    native.go(delta);
+    // Without the Navigation API, go() may have had nowhere to go.
+    const wait = (ticks: number): void => {
+      setTimeout(() => {
+        if (returning !== mine) return;
+        if (ticks > 1) wait(ticks - 1);
+        else returned();
+      }, RETURN_TICK_MS);
+    };
+    wait(RETURN_TICKS);
   }
 
   function returned(): void {
@@ -420,10 +487,12 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
       if (!allowed || id !== navigation) return false;
       // The browser is on its way back to `previous`.
       if (returning !== undefined) return returning.done.then(() => finish(true));
-      if (action === "push") native.pushState(stamp(location.idx, state), "", href(location));
-      else native.replaceState(stamp(location.idx, state), "", href(location));
-      at = location.idx;
-      commit(update);
+      // Not from `previous`: the browser may never have come back to it.
+      const idx = at + delta;
+      if (action === "push") native.pushState(stamp(idx, state), "", href(location));
+      else native.replaceState(stamp(idx, state), "", href(location));
+      arrive(idx);
+      commit(idx === location.idx ? update : { ...update, location: { ...location, idx }, previous: { ...previous, idx: idx - delta } });
       return true;
     };
     const allowed = registry.allow(update);
@@ -449,13 +518,16 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
   function onPopState(): void {
     const raw = native.state;
     const stamped = readStamp(raw);
-    const from = at;
-    // A `#hash` link adds an entry without us. Number it as a push would.
-    at = stamped?.idx ?? from + 1;
+    const wasAway = away || returning !== undefined;
+    arrive(stamped?.idx ?? placeUnstamped());
     if (returning !== undefined) {
       returned();
       // Anywhere else, the user moved on their own before we were back.
-      if (stamped !== undefined && at === current.idx) return;
+      if (stamped !== undefined && at === current.idx) {
+        // A `#hash` link took the place of the page's entry meanwhile.
+        if (win.location.pathname !== current.pathname) goBack();
+        return;
+      }
     }
     const id = (navigation += 1);
     overtake();
@@ -464,7 +536,8 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
     if (stamped === undefined) native.replaceState(stamp(at, raw), "");
     const update: HistoryUpdate = { action: "pop", location, previous, delta: at - previous.idx };
     // The user went back to where the page still is, so there is nothing to ask.
-    if (stamped !== undefined && update.delta === 0) {
+    // Its state may be gone, and then its hash may have changed too.
+    if (update.delta === 0 && (stamped === undefined ? wasAway && path(location) === path(previous) : location.pathname === previous.pathname)) {
       commit(update);
       return;
     }

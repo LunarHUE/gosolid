@@ -82,6 +82,7 @@ export {
   type HistoryTarget,
   type HistoryUpdate,
   type HistoryWindow,
+  type HistoryWindowEntry,
   type LeaveGuard,
   type QueryViewHistory,
   type RouterHistory,
