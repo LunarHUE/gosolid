@@ -22,9 +22,9 @@ import (
 func TestClientAssetETag(t *testing.T) {
 	js := []byte("console.log(1)")
 	webFS := fstest.MapFS{
-		"client/client.js":               {Data: js},
-		"client/assets/main-Ab3xYz12.js": {Data: []byte("hashed")},
-		"client/.vite/manifest.json":     {Data: []byte(`{"src/main.ts":{"file":"assets/main-Ab3xYz12.js"}}`)},
+		"client/client.js":                 {Data: js},
+		"client/assets/main-Ab3xYz12.js":   {Data: []byte("hashed")},
+		"client/.vite/gosolid-assets.json": {Data: []byte(`{"version":1,"hashed":["assets/main-Ab3xYz12.js"]}`)},
 	}
 	h := mustNew(t, gosolid.WithDist(webFS))
 

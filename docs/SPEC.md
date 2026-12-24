@@ -57,7 +57,7 @@ sequenceDiagram
    - **Chunk 0** (`<head>`, `<HydrationScript/>`, `<link rel="modulepreload">` tags, layout shell, inline pending states or fast-resolved data) is queued into Go's bounded non-blocking buffer via `__hostWrite` and flushed to the browser immediately by a writer goroutine.
    - When Solid requests data, JS calls `__goFetch(view, key)` and Go runs the matched loaders in parallel goroutines (zero waterfall). As each goroutine resolves, Go settles the corresponding JS Promise and Solid queues the HTML fragment and `$R[...]` hydration payload via `__hostWrite`.
    - As soon as JS finishes (`__hostDone`), the QuickJS engine returns to the pool immediately — even if the browser is reading slowly over the network.
-5. Browser loads the hashed client entry under `/_client/assets/` (immutable) plus the route's preloaded chunks, hydrates in place with **zero refetch**, and takes over as an SPA.
+5. Browser loads the hashed client entry under `/_client/assets/` (immutable, since the build lists it in `client/.vite/gosolid-assets.json` as named by its hash; Go revalidates files that aren't listed) plus the route's preloaded chunks, hydrates in place with **zero refetch**, and takes over as an SPA.
 
 ### SPA Navigation
 1. User clicks `<Link>` (or calls `navigate()`).

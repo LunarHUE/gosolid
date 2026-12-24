@@ -614,9 +614,9 @@ func (a *App) RunMiddleware(ctx context.Context, name string, r *http.Request, r
 //     the first matching rewrite changes the path the steps below see.
 //   - /_client/... from the build's "client" directory (see [WithDist]), with a strong ETag per
 //     encoding: a pre-compressed .br or .gz sibling, or gzip made on the
-//     fly, when Accept-Encoding allows it. Files under assets/ that Vite's
-//     manifest lists with a hash in their name are immutable, and the rest
-//     are revalidated.
+//     fly, when Accept-Encoding allows it. Files under assets/ that the
+//     build lists as named by their hash are immutable, and the rest are
+//     revalidated.
 //   - GET or HEAD of a file in the "client" directory outside assets/, such
 //     as /favicon.ico or /robots.txt, the same way. A file never hides a
 //     route without params at the same path.
