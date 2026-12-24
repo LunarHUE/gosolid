@@ -61,6 +61,7 @@ import {
   resolveInput,
   routeData,
   routeKey,
+  trackView,
   type AnyReadAdapter,
   type Descriptors,
   type LayoutData,
@@ -1599,6 +1600,8 @@ export function RouterView(props: RouterViewProps): JSX.Element {
 
   // The newest navigation, which the next one ends.
   let attempt: Attempt | undefined;
+  // `pending` for the scroll manager, which reads it outside Solid's batches.
+  let loading = false;
 
   function abandon(ending: Attempt): void {
     const { entry } = ending;
@@ -1635,7 +1638,10 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         commit(bare(location, "closed"), setState);
         return;
       }
-      if (!quiet) setPending(location);
+      if (!quiet) {
+        loading = true;
+        setPending(location);
+      }
       const next = started ?? resolve(location, current, quiet);
       const { entry } = next;
       own.entry = entry;
@@ -1680,6 +1686,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       throw error;
     } finally {
       if (!overtaken()) {
+        loading = false;
         setPending(undefined);
       }
     }
@@ -1730,6 +1737,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   };
   const unregister = router.register(view);
   const unlisten = history.listen((update) => void navigate(update.location));
+  const untrackView = isServer ? noop : trackView(history, () => loading);
   onCleanup(() => {
     navId += 1;
     if (!isServer) setPending(undefined);
@@ -1738,6 +1746,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       attempt.end();
     }
     unlisten();
+    untrackView();
     unregister();
     stopHydrate?.();
     stopWatch?.();
