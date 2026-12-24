@@ -88,7 +88,8 @@ export function headAssets(assets: ClientAssets, ids: readonly string[]): RouteA
 
 /**
  * The tags GoSolid needs in `<head>`: charset, viewport, the build ID the
- * client checks `/_data` answers against, Solid's hydration script, the
+ * client checks `/_data` answers against, the CSP nonce if the response has
+ * one, for Vite's preloads, Solid's hydration script, the
  * stylesheets of the entry and the route, and a `<link rel="modulepreload">`
  * for each chunk the page will import, so the browser fetches them side by
  * side instead of one import at a time.
@@ -103,6 +104,8 @@ export function Head(): JSX.Element {
         el("meta", { charset: "utf-8" }),
         el("meta", { name: "viewport", content: "width=device-width, initial-scale=1" }),
         el("meta", { name: BUILD_ID_META, content: doc.buildId }),
+        // Vite's preload helper puts this nonce on the chunks it links in the browser.
+        ...(doc.nonce ? [el("meta", { property: "csp-nonce", nonce: doc.nonce })] : []),
         createComponent(HydrationScript, doc.nonce ? { nonce: doc.nonce } : {}),
         ...css.map((href) => el("link", { rel: "stylesheet", href })),
         ...modulepreload.map((href) => el("link", { rel: "modulepreload", href, nonce: doc.nonce })),
