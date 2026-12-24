@@ -1,5 +1,59 @@
 # @lunarhue/gosolid
 
+## 0.3.2
+
+### Patch Changes
+
+- [#334](https://github.com/LunarHUE/gosolid/pull/334) [`3fb6ff5`](https://github.com/LunarHUE/gosolid/commit/3fb6ff5822ab3773ad3c965e904f2e0e41f263e2) Thanks [@tristendillon](https://github.com/tristendillon)! - Coming back to a cached route no longer puts an older value back into a shared layout. The route takes over the layout data loaded since, from `retry()` or from a sibling route, without a request. A route whose chunks were still loading when its data was requested now shares its layout data with its siblings too.
+
+- [#333](https://github.com/LunarHUE/gosolid/pull/333) [`b6785a0`](https://github.com/LunarHUE/gosolid/commit/b6785a041d031b96cfeb116454d8bd4644f8416c) Thanks [@tristendillon](https://github.com/tristendillon)! - Keep a capability's `subscribe` running through `revalidate()` and search changes its input doesn't read, instead of reconnecting each time. `hydrate` now gets each value the server sent once, so a search change, a second view or a return to the page no longer puts an old value back over newer edits in your client cache.
+
+- [#334](https://github.com/LunarHUE/gosolid/pull/334) [`3fb6ff5`](https://github.com/LunarHUE/gosolid/commit/3fb6ff5822ab3773ad3c965e904f2e0e41f263e2) Thanks [@tristendillon](https://github.com/tristendillon)! - After a shared layout's loader fails, a route under the same layout loads it again. It no longer shows the value from before the failure as a success, whether the failed page is still on screen, was left, or the route was cached.
+
+- [#334](https://github.com/LunarHUE/gosolid/pull/334) [`3fb6ff5`](https://github.com/LunarHUE/gosolid/commit/3fb6ff5822ab3773ad3c965e904f2e0e41f263e2) Thanks [@tristendillon](https://github.com/tristendillon)! - A failed loader's result is no longer reused for the cache's `ttl`. Coming back to a page whose loader failed, or clicking a link whose preload failed, asks Go again. Pages and preloads that loaded are still reused.
+  
+  The optional `onFail(key)` callback on `DataClientOptions` runs when a data frame reports a loader failure.
+
+- [#337](https://github.com/LunarHUE/gosolid/pull/337) [`fb83bf9`](https://github.com/LunarHUE/gosolid/commit/fb83bf9e5287a547d7e5196b20584eb8574a2f2e) Thanks [@tristendillon](https://github.com/tristendillon)! - `status()` no longer stays `"pending"` on a cold load after the value has loaded. During a server render, `status()` now waits for its loader the way `data()` does, and so does `error()` of an `optional()` key. Outside `<Loading>` that wait holds the shell, so read them inside `<Loading>` when a loader is slow.
+
+- [#337](https://github.com/LunarHUE/gosolid/pull/337) [`fb83bf9`](https://github.com/LunarHUE/gosolid/commit/fb83bf9e5287a547d7e5196b20584eb8574a2f2e) Thanks [@tristendillon](https://github.com/tristendillon)! - A required loader that fails after the shell no longer replaces its `<Loading>` fallback with content rendered from `undefined`. The fallback stays until the page hydrates and shows `error.tsx` or the not-found page. A read with `optional()` that fails after the shell now has its `error()`, and an `"error"` status, in the server's HTML.
+
+- [#340](https://github.com/LunarHUE/gosolid/pull/340) [`3610d8f`](https://github.com/LunarHUE/gosolid/commit/3610d8f5c1a2ade0df45666bfd80ec46b1fa4795) Thanks [@tristendillon](https://github.com/tristendillon)! - Navigating to a route whose page chunk isn't loaded yet no longer runs the loaders of the layouts it shares with the current page again. Their data stays on screen.
+
+- [#340](https://github.com/LunarHUE/gosolid/pull/340) [`3610d8f`](https://github.com/LunarHUE/gosolid/commit/3610d8f5c1a2ade0df45666bfd80ec46b1fa4795) Thanks [@tristendillon](https://github.com/tristendillon)! - A navigation now follows a loader's redirect that arrives after another loader's data while the route's chunks are still loading. Before, the redirect was dropped and the page showed at the old URL.
+
+- [#332](https://github.com/LunarHUE/gosolid/pull/332) [`1cf716e`](https://github.com/LunarHUE/gosolid/commit/1cf716ebb46a4c5c0f942efc18eb48640387349b) Thanks [@tristendillon](https://github.com/tristendillon)! - `useNavigation().state()` and a view's `pending()` stay on until every loader of the new route has answered, not only the first. The page still shows each key as it arrives.
+
+- [#338](https://github.com/LunarHUE/gosolid/pull/338) [`43461f9`](https://github.com/LunarHUE/gosolid/commit/43461f95b0e5f4657373f45214805a0101db1c52) Thanks [@tristendillon](https://github.com/tristendillon)! - `not-found.tsx` now gets the values of its own middleware as `props.context` when a required loader returns `gosolid.ErrNotFound`, as its generated types say. They used to be missing, so reading one crashed the page: a cold load answered in plain text and a client navigation stopped the app. If one of those middlewares redirects or answers with a status, that now happens instead of the 404 page, as it already does at a path no route matches. Upgrade the Go module along with the npm packages to get the fix.
+
+- [#332](https://github.com/LunarHUE/gosolid/pull/332) [`1cf716e`](https://github.com/LunarHUE/gosolid/commit/1cf716ebb46a4c5c0f942efc18eb48640387349b) Thanks [@tristendillon](https://github.com/tristendillon)! - A read's `retry()` no longer blanks the other reads on the route. Page and layout data that has loaded stays on screen until its new value arrives, and stays if the retry's request fails. A Go restart in dev keeps it on screen the same way while the data loads again.
+
+- [#339](https://github.com/LunarHUE/gosolid/pull/339) [`e3faf2d`](https://github.com/LunarHUE/gosolid/commit/e3faf2dab825d34e525d7d19925d00ed85c27a3a) Thanks [@tristendillon](https://github.com/tristendillon)! - `revalidate()` during a navigation loads the new page's data again, so the page no longer shows data from before the save. Going back loads the previous page afresh too. Layout data both pages share stays on screen until its new value arrives.
+
+- [#339](https://github.com/LunarHUE/gosolid/pull/339) [`e3faf2d`](https://github.com/LunarHUE/gosolid/commit/e3faf2dab825d34e525d7d19925d00ed85c27a3a) Thanks [@tristendillon](https://github.com/tristendillon)! - When a second `revalidate()` overtakes the first, the first promise resolves with the second one's data instead of right away.
+
+- [#339](https://github.com/LunarHUE/gosolid/pull/339) [`e3faf2d`](https://github.com/LunarHUE/gosolid/commit/e3faf2dab825d34e525d7d19925d00ed85c27a3a) Thanks [@tristendillon](https://github.com/tristendillon)! - `revalidate()` asks again for a view the middleware stopped with a status, so the page shows once access is granted.
+
+- [#332](https://github.com/LunarHUE/gosolid/pull/332) [`1cf716e`](https://github.com/LunarHUE/gosolid/commit/1cf716ebb46a4c5c0f942efc18eb48640387349b) Thanks [@tristendillon](https://github.com/tristendillon)! - `revalidate()` no longer blanks the data of slower loaders when the first one answers. Each value stays on screen until its new one arrives, and the promise resolves once every loader has answered or the view has moved.
+
+- [#336](https://github.com/LunarHUE/gosolid/pull/336) [`92dba29`](https://github.com/LunarHUE/gosolid/commit/92dba292c0fb48598531e773992de9092e09906c) Thanks [@tristendillon](https://github.com/tristendillon)! - A page can export a `RouteContract` type for the input it takes and the result it gives back, and `RouteContract<R>` reads it for any route id. Your app can then type both ends of an interaction, such as an edit form opened in a drawer, without a second table of routes. The fields are your own, and a page without a contract gives `undefined`. Contracts are types only, so bundles and `routes.json` don't change.
+  
+  `./$types` in a page's folder now has `RouteId`, the id of that page.
+
+- [#336](https://github.com/LunarHUE/gosolid/pull/336) [`92dba29`](https://github.com/LunarHUE/gosolid/commit/92dba292c0fb48598531e773992de9092e09906c) Thanks [@tristendillon](https://github.com/tristendillon)! - `RouteMeta<R>` gives the type of a route's merged `route.meta`, with literal values, for any route id. It follows the merge in `routes.json` and `useRouteMeta()`: a page's key replaces its layouts', a key left out inherits, and a key nobody sets isn't in the type. A wrapper around `<Link>` or `navigate` can use it to accept only the routes whose meta opts in. `InferMeta` does the same for a list of route modules.
+  
+  The generated `routes.gen.d.ts` imports new types from `@lunarhue/gosolid`, so upgrade it together with `@lunarhue/gosolid-vite`.
+
+- [#331](https://github.com/LunarHUE/gosolid/pull/331) [`7cb37a7`](https://github.com/LunarHUE/gosolid/commit/7cb37a7e9d403e32e2ade01ee18809e032da6752) Thanks [@tristendillon](https://github.com/tristendillon)! - A page's cached data now expires `ttl` (10 seconds by default) after the page leaves the screen in two cases where it never did. One is a page whose query changed or whose query-view drawer opened and closed. The other is a page behind a middleware status such as 403, where Back kept showing the old page even after its access was revoked. Layouts still on screen beside the status keep their data.
+
+- [#330](https://github.com/LunarHUE/gosolid/pull/330) [`f06e31b`](https://github.com/LunarHUE/gosolid/commit/f06e31bf67e3b55e65889ef87f8e59b3fd193f88) Thanks [@tristendillon](https://github.com/tristendillon)! - Fix a 500 in 0.3.1 when a view beside the page, on a path Go's `ResolveViews` leaves out, reads its middleware context, as in `props.context.tenant.name`. The view now renders its `fallback` on the server and while the page hydrates, and mounts its route once `/_data` has sent that route's context. If the load fails, it shows the failure instead. The same goes for a view you mount after hydration, which could show the page's context for a moment. To render such a view in the server's HTML, return it from `ResolveViews`.
+  
+  This holds for every such view, also when its route has no middleware, and when the app registers no `ResolveViews` at all, since Go then knows only the page. Give these views a `fallback`: without one they render nothing on the server. A view on the page's own path still renders with the page's context.
+  
+  While it waits, or if the middleware ends the wait with a status such as 403, the view's `context()` is `{}`, not the page's. If the view is still waiting for its initial context after `onRedirect` handles sign-in, call `revalidate()` without a path to retry that initial load.
+  
+  When you render `<RouterProvider>` by hand, put the page's context in `serverContexts` too. On the client, a `context` prop replaces the page's context, but not the one the server sent for another view.
+
 ## 0.3.1
 
 ### Patch Changes
