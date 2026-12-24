@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { DataRead } from "./index.js";
 import {
   createMemoryHistory,
+  createQueryViewHistory,
   createSharedDataCache,
   RouterProvider,
   RouterView,
@@ -31,6 +32,9 @@ interface Request {
   data(key: string, value: string): void;
   fail(key: string): void;
   done(): void;
+  /** The middleware stops it. */
+  status(status: number): void;
+  redirect(): void;
   /** Breaks the response off. */
   cut(): void;
 }
@@ -66,6 +70,14 @@ function fakeServer() {
         send({ type: "done" });
         cut();
       },
+      status: (status) => {
+        send({ type: "status", status });
+        cut();
+      },
+      redirect: () => {
+        send({ type: "redirect", location: "/login" });
+        cut();
+      },
       cut,
     });
     return Promise.resolve(new Response(body, { headers: { "content-type": "application/x-ndjson" } }));
@@ -77,6 +89,23 @@ function fakeServer() {
   };
   return { fetch, requests, last: () => at(-1) };
 }
+
+/** Answers every key of `request` with the values of `version`. */
+function answer(request: Request, version: string): void {
+  request.data(VIEWER, `ada ${version}`);
+  request.data("title", `title ${version}`);
+  request.data("flaky", `flaky ${version}`);
+  request.done();
+}
+
+/** Whether `promise` has resolved, now. */
+function watch(promise: Promise<void> | undefined): () => boolean {
+  let resolved = false;
+  void promise?.then(() => (resolved = true));
+  return () => resolved;
+}
+
+const alert = (): string | null | undefined => document.querySelector("[role=alert]")?.textContent;
 
 const captured: { router?: Router; navigation?: Navigation; flaky?: DataRead<string> } = {};
 
@@ -146,7 +175,7 @@ async function settle(): Promise<void> {
 let cleanup: (() => void) | undefined;
 
 /** Mounts `/a` with every key loaded, `flaky` as given. */
-async function mount(flaky: "ok" | "down" = "ok") {
+async function mount(flaky: "ok" | "down" = "ok", now: () => number = Date.now) {
   const server = fakeServer();
   const history = createMemoryHistory(["/a"]);
   const container = document.createElement("div");
@@ -154,7 +183,7 @@ async function mount(flaky: "ok" | "down" = "ok") {
     () =>
       createComponent(RouterProvider, {
         routes,
-        cache: createSharedDataCache({ fetch: server.fetch }),
+        cache: createSharedDataCache({ fetch: server.fetch, now }),
         history,
         get children() {
           return [createComponent(Probe, {}), createComponent(RouterView, {})];
@@ -171,7 +200,7 @@ async function mount(flaky: "ok" | "down" = "ok") {
   first.done();
   await settle();
   const text = (): string => ["h1", "h2", "p"].map((tag) => container.querySelector(tag)?.textContent ?? "-").join(" | ");
-  return { server, history, text, dispose };
+  return { server, history, text, container, dispose };
 }
 
 afterEach(() => {
@@ -259,6 +288,38 @@ describe("useNavigation()", () => {
 });
 
 describe("revalidate()", () => {
+  it.each([undefined, "/b"])("retries an opened drawer after sign-in (scope: %s)", async (scope) => {
+    const server = fakeServer();
+    const history = createMemoryHistory(["/a"]);
+    const drawer = createQueryViewHistory(history, "p");
+    const container = document.createElement("div");
+    const redirects: string[] = [];
+    cleanup = render(() => createComponent(RouterProvider, {
+      routes,
+      history,
+      cache: createSharedDataCache({ fetch: server.fetch }),
+      onRedirect: (location) => { redirects.push(location); },
+      get children() {
+        captured.router = useRouter();
+        return createComponent(RouterView, { name: "drawer", history: drawer });
+      },
+    }), container);
+    await captured.router?.revalidate(scope);
+    expect(server.requests).toHaveLength(0);
+    await drawer.push("/b");
+    await settle();
+    server.last().redirect();
+    await settle();
+    expect(redirects).toEqual(["/login"]);
+    const done = captured.router?.revalidate(scope);
+    await settle();
+    expect(server.requests.map((request) => request.path)).toEqual(["/b", "/b"]);
+    answer(server.last(), "2");
+    await done;
+    await settle();
+    expect(container.querySelector("h2")?.textContent).toBe("title 2");
+  });
+
   it("keeps slower keys' values and resolves with the last loader", async () => {
     const { server, text } = await mount();
     let resolved = false;
@@ -332,6 +393,276 @@ describe("revalidate()", () => {
     await done;
     await settle();
     expect(text()).toBe("ada 3 | title 3 | flaky 3");
+  });
+});
+
+describe("revalidate() during a navigation", () => {
+  it.each([undefined, "/b"])("loads the new page's data again, with path %s", async (path) => {
+    const { server, history, text } = await mount();
+    await history.push("/b");
+    await settle();
+    const before = server.last();
+    const done = captured.router?.revalidate(path);
+    const resolved = watch(done);
+    expect(server.requests).toHaveLength(3);
+    // The layout's data is from before the save too.
+    expect(server.last()).toMatchObject({ path: "/b", skip: null });
+    answer(before, "stale");
+    await settle();
+    expect(text()).toBe("ada 1 | title 1 | flaky 1");
+    expect(captured.navigation?.state()).toBe("loading");
+    expect(resolved()).toBe(false);
+
+    server.last().data("flaky", "flaky b2");
+    await settle();
+    // The layout keeps its value while the page shows each key.
+    expect(text()).toContain("ada 1 | ");
+    expect(text()).toContain(" | flaky b2");
+    expect(captured.navigation?.state()).toBe("loading");
+    expect(resolved()).toBe(false);
+
+    answer(server.last(), "b2");
+    await done;
+    await settle();
+    expect(text()).toBe("ada b2 | title b2 | flaky b2");
+    expect(captured.navigation?.state()).toBe("idle");
+    expect(server.requests).toHaveLength(3);
+  });
+
+  it("loads again once the page shows its first key", async () => {
+    const { server, history, text } = await mount();
+    await history.push("/b");
+    server.last().data("flaky", "flaky b1");
+    await settle();
+    const done = captured.router?.revalidate();
+    await settle();
+    expect(text()).toContain("flaky b1");
+    expect(captured.navigation?.state()).toBe("loading");
+    answer(server.last(), "b2");
+    await done;
+    await settle();
+    expect(text()).toBe("ada b2 | title b2 | flaky b2");
+    expect(captured.navigation?.state()).toBe("idle");
+  });
+
+  it("loads the page before afresh on Back, and keeps it on screen meanwhile", async () => {
+    const { server, history, text } = await mount();
+    await history.push("/b");
+    const done = captured.router?.revalidate();
+    history.go(-1);
+    await done;
+    await settle();
+    expect(server.last()).toMatchObject({ path: "/a", skip: null });
+    server.last().data("title", "title 2");
+    await settle();
+    expect(text()).toBe("ada 1 | title 2 | flaky 1");
+    answer(server.last(), "2");
+    await settle();
+    expect(text()).toBe("ada 2 | title 2 | flaky 2");
+    expect(captured.navigation?.state()).toBe("idle");
+  });
+
+  it("doesn't load the new page again for the path the view leaves", async () => {
+    const { server, history, text } = await mount();
+    await history.push("/b");
+    await settle();
+    const done = captured.router?.revalidate("/a");
+    const resolved = watch(done);
+    await settle();
+    expect(server.requests).toHaveLength(2);
+    expect(resolved()).toBe(false);
+    answer(server.last(), "b");
+    await done;
+    await settle();
+    expect(text()).toBe("ada b | title b | flaky b");
+
+    history.go(-1);
+    await settle();
+    expect(server.last().path).toBe("/a");
+    expect(server.requests).toHaveLength(3);
+  });
+
+  it("keeps a load from before it out of the layout data of later pages", async () => {
+    const { server, history } = await mount();
+    void captured.router?.revalidate();
+    server.last().data("title", "title 2");
+    await settle();
+    const before = server.last();
+    // Another path's: the load on screen goes on, and answers late.
+    await captured.router?.revalidate("/other");
+    before.data(VIEWER, "ada stale");
+    await settle();
+    await history.push("/b");
+    await settle();
+    expect(server.last()).toMatchObject({ path: "/b", skip: null });
+  });
+
+  it("resolves when the view unmounts before the first answer", async () => {
+    const { history, dispose } = await mount();
+    await history.push("/b");
+    const first = captured.router?.revalidate();
+    const second = captured.router?.revalidate();
+    dispose();
+    await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined]);
+  });
+});
+
+describe("overlapping revalidate() calls", () => {
+  it("resolve together, with the last one's data on screen", async () => {
+    const { server, text } = await mount();
+    const calls: (Promise<void> | undefined)[] = [captured.router?.revalidate()];
+    await settle();
+    calls.push(captured.router?.revalidate());
+    // The third overtakes a call that shows its first key already.
+    server.last().data("flaky", "flaky 3");
+    await settle();
+    calls.push(captured.router?.revalidate());
+    const resolved = calls.map(watch);
+    await settle();
+    expect(server.requests).toHaveLength(4);
+    expect(text()).toBe("ada 1 | title 1 | flaky 3");
+    server.last().data("title", "title 4");
+    await settle();
+    expect(resolved.map((done) => done())).toEqual([false, false, false]);
+    answer(server.last(), "4");
+    for (const call of calls) await call;
+    await settle();
+    expect(text()).toBe("ada 4 | title 4 | flaky 4");
+  });
+
+  it("leave no hold on the page, which goes stale once the view left it", async () => {
+    let time = 0;
+    const { server, history } = await mount("ok", () => time);
+    const calls = [captured.router?.revalidate(), captured.router?.revalidate()];
+    await history.push("/a#top");
+    calls.push(captured.router?.revalidate());
+    answer(server.last(), "2");
+    for (const call of calls) await call;
+    await history.push("/b");
+    answer(server.last(), "b");
+    await settle();
+    time = 9_999;
+    expect(captured.router?.cache.has("/a")).toBe(true);
+    time = 10_000;
+    expect(captured.router?.cache.has("/a")).toBe(false);
+    expect(captured.router?.cache.has("/b")).toBe(true);
+  });
+
+  it("resolve when the view moves on", async () => {
+    const { server, history } = await mount();
+    const calls = [captured.router?.revalidate(), captured.router?.revalidate()];
+    await settle();
+    await history.push("/b");
+    for (const call of calls) await call;
+    expect(server.last().path).toBe("/b");
+  });
+
+  it("wait on through a navigation that only changes the hash", async () => {
+    const { server, history, text } = await mount();
+    const done = captured.router?.revalidate();
+    const resolved = watch(done);
+    await history.push("/a#top");
+    await settle();
+    expect(resolved()).toBe(false);
+    expect(server.requests).toHaveLength(2);
+    answer(server.last(), "2");
+    await done;
+    await settle();
+    expect(text()).toBe("ada 2 | title 2 | flaky 2");
+  });
+});
+
+describe("revalidate() of a view the middleware stopped", () => {
+  it.each([undefined, "/b"])("shows the page once access is granted, with path %s", async (path) => {
+    const { server, history, text, container } = await mount();
+    document.body.append(container);
+    await history.push("/b");
+    server.last().status(403);
+    await settle();
+    expect(alert()).toBe("The server answered 403.");
+    const heading = container.querySelector("h1");
+    expect(heading?.textContent).toBe("ada 1");
+
+    // Still turned away.
+    const again = captured.router?.revalidate(path);
+    expect(server.requests).toHaveLength(3);
+    server.last().status(404);
+    await again;
+    await settle();
+    expect(alert()).toBe("The server answered 404.");
+
+    const done = captured.router?.revalidate(path);
+    server.last().data("title", "title b");
+    await settle();
+    expect(alert()).toBeUndefined();
+    expect(text()).toBe("ada 1 | title b | pending");
+    answer(server.last(), "b");
+    await done;
+    await settle();
+    expect(text()).toBe("ada b | title b | flaky b");
+    // The layout stayed mounted throughout.
+    expect(container.querySelector("h1")).toBe(heading);
+    container.remove();
+  });
+
+  it("lets the page behind the status go stale, and keeps its layout", async () => {
+    let time = 0;
+    const { server, history, text } = await mount("ok", () => time);
+    await history.push("/b");
+    server.last().status(403);
+    await settle();
+    time = 5_000;
+    const done = captured.router?.revalidate("/b");
+    server.last().status(403);
+    await done;
+    await settle();
+    expect(captured.router?.cache.has("/a")).toBe(true);
+    time = 10_000;
+    expect(captured.router?.cache.has("/a")).toBe(false);
+    expect(text()).toBe("ada 1 | - | The server answered 403.");
+
+    history.go(-1);
+    await settle();
+    expect(server.last().path).toBe("/a");
+    expect(server.requests).toHaveLength(4);
+    answer(server.last(), "2");
+    await settle();
+    expect(text()).toBe("ada 2 | title 2 | flaky 2");
+  });
+
+  it("recovers a page an earlier revalidation stopped", async () => {
+    const { server, text, container } = await mount();
+    document.body.append(container);
+    const stop = captured.router?.revalidate();
+    server.last().status(403);
+    await stop;
+    await settle();
+    expect(alert()).toBe("The server answered 403.");
+
+    const done = captured.router?.revalidate();
+    answer(server.last(), "2");
+    await done;
+    await settle();
+    expect(alert()).toBeUndefined();
+    expect(text()).toBe("ada 2 | title 2 | flaky 2");
+    container.remove();
+  });
+
+  it("loads the page before afresh on Back", async () => {
+    const { server, history, text } = await mount();
+    await history.push("/b");
+    server.last().status(403);
+    await settle();
+    const done = captured.router?.revalidate();
+    server.last().status(403);
+    await done;
+    history.go(-1);
+    await settle();
+    expect(server.last().path).toBe("/a");
+    expect(server.requests).toHaveLength(4);
+    answer(server.last(), "2");
+    await settle();
+    expect(text()).toBe("ada 2 | title 2 | flaky 2");
   });
 });
 
