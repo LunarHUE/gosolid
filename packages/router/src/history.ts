@@ -207,7 +207,8 @@ function leaveCheck(listener: BeforeLeaveListener): LeaveCheck {
   };
 }
 
-function href(location: Pick<HistoryLocation, "pathname" | "search" | "hash">): string {
+/** The path, query and hash of `location`. */
+export function hrefOf(location: Pick<HistoryLocation, "pathname" | "search" | "hash">): string {
   return location.pathname + location.search + location.hash;
 }
 
@@ -318,8 +319,8 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
     const update: HistoryUpdate = { action, location, previous, delta };
     if (registry.guards.size > 0 && !(await registry.allow(update))) return false;
     if (id !== navigation) return false;
-    if (action === "push") native.pushState(stamp(location.idx, state), "", href(location));
-    else native.replaceState(stamp(location.idx, state), "", href(location));
+    if (action === "push") native.pushState(stamp(location.idx, state), "", hrefOf(location));
+    else native.replaceState(stamp(location.idx, state), "", hrefOf(location));
     commit(update);
     return true;
   }
@@ -429,7 +430,7 @@ export function createMemoryHistory(initialEntries: readonly string[] = ["/"]): 
     const id = (navigation += 1);
     const previous = at(index);
     const delta = action === "push" ? 1 : 0;
-    const parsed = parse(to, href(previous), previous.idx + delta, state);
+    const parsed = parse(to, hrefOf(previous), previous.idx + delta, state);
     const location = { ...parsed, pathname: navigationPath(parsed.pathname, previous.pathname) };
     const update: HistoryUpdate = { action, location, previous, delta };
     if (registry.guards.size > 0 && !(await registry.allow(update))) return false;
@@ -549,8 +550,8 @@ export function createQueryViewHistory(parent: RouterHistory, param: string): Qu
   };
   const open = (to: string): string => {
     const from = location();
-    const target = resolvePath(to, href(from));
-    const path = href({ ...target, pathname: navigationPath(target.pathname, from.pathname) });
+    const target = resolvePath(to, hrefOf(from));
+    const path = hrefOf({ ...target, pathname: navigationPath(target.pathname, from.pathname) });
     if (!safePath(path)) throw new Error(`gosolid[GS511]: unsafe query view path ${path}`);
     return withPath(path);
   };
@@ -559,7 +560,7 @@ export function createQueryViewHistory(parent: RouterHistory, param: string): Qu
   const moveOf = (update: HistoryUpdate): HistoryUpdate | undefined => {
     const from = entryAt(update.previous);
     const to = entryAt(update.location);
-    if (to === undefined ? from === undefined : from !== undefined && href(from) === href(to)) return undefined;
+    if (to === undefined ? from === undefined : from !== undefined && hrefOf(from) === hrefOf(to)) return undefined;
     // Opening comes from nowhere and closing goes nowhere: both name one entry.
     const here = to ?? from ?? last;
     return { action: update.action, location: here, previous: from ?? here, delta: update.delta };

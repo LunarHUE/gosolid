@@ -35,7 +35,7 @@ import {
 import { adoptLayouts, createSharedDataCache, type DataCacheEntry, type SharedDataCache } from "./cache.js";
 import { getClientCapability } from "./capabilities.js";
 import { createHydrated } from "./client-only.js";
-import type { BeforeLeaveListener, BeforeLeaveOptions, HistoryLocation, RouterHistory } from "./history.js";
+import { hrefOf, type BeforeLeaveListener, type BeforeLeaveOptions, type HistoryLocation, type RouterHistory } from "./history.js";
 import { afterShell, DataLoadError, errorCode, type DataLoadResult } from "./data-client.js";
 import { applyHead, headTags, mergeHeads } from "./head.js";
 import {
@@ -1421,6 +1421,10 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     });
   }
 
+  // What the browser's address bar has, or is about to: the page's location,
+  // whichever view asks. A view beside the page has a path of its own.
+  const destination = (): string => hrefOf((router.history ?? router.view()?.history ?? history).location());
+
   // `shown` is what the view shows until then. The values on screen stay until
   // their new ones arrive when the path is the same, or the load is `quiet`,
   // but a page a status replaced is no longer on screen.
@@ -1454,7 +1458,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       }
       // Data and chunks load side by side.
       const keepValues = shown !== undefined && shown.status !== "stopped" && (quiet || shown.entry?.path === path);
-      entry = router.cache.acquire(path, { load: !isServer, ...levels, keepValues, shown: shown?.entry });
+      entry = router.cache.acquire(path, { load: !isServer, ...levels, keepValues, shown: shown?.entry, destination });
     }
     const build = (modules: readonly RouteModule[]): ViewState => {
       const page = modules[modules.length - 1];

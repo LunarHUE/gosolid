@@ -109,6 +109,12 @@ export interface AcquireOptions {
    * again keeps its values until the load answers their keys.
    */
   readonly shown?: DataCacheEntry | undefined;
+  /**
+   * Where a full page load should go if the server turns out to run another
+   * build: the page's whole destination, asked for when that happens. `path`
+   * has no hash, and only the query params a loader reads. Defaults to `path`.
+   */
+  readonly destination?: (() => string) | undefined;
 }
 
 /**
@@ -186,6 +192,7 @@ interface Entry extends DataCacheEntry {
   /** The number of the load each settled key's answer came from. */
   readonly loads: Map<string, number>;
   layouts?: readonly (LayoutData | undefined)[] | undefined;
+  destination?: (() => string) | undefined;
 }
 
 interface LayoutHold {
@@ -361,7 +368,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
         if (held(entry)) onStatus?.(status);
       },
       onVersionSkew: (targetPath, buildId) => {
-        if (held(entry)) onVersionSkew(targetPath, buildId);
+        if (held(entry)) onVersionSkew(entry.destination?.() ?? targetPath, buildId);
       },
     });
     const entry: Entry = {
@@ -500,6 +507,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
   return {
     acquire(path, acquireOptions = {}) {
       const entry = get(path, acquireOptions);
+      entry.destination = acquireOptions.destination ?? entry.destination;
       entry.refs += 1;
       return entry;
     },
