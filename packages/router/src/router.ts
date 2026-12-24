@@ -26,6 +26,7 @@ import {
   NotReadyError,
   omit,
   onCleanup,
+  onSettled,
   Show,
   untrack,
   useContext,
@@ -2186,7 +2187,10 @@ function targetHref(to: string, options: UntypedNavigateOptions | undefined, at:
 }
 
 function targetView(router: Router, nearest: ViewHandle | null, name: string | undefined): ViewHandle {
-  const view = name === undefined ? (nearest ?? router.view()) : router.view(name);
+const findView = (router: Router, nearest: ViewHandle | null, name: string | undefined): ViewHandle | undefined =>
+  name === undefined ? (nearest ?? router.view()) : router.view(name);
+
+  const view = findView(router, nearest, name);
   if (view === undefined) throw new Error(`gosolid[GS510]: no <RouterView>${name === undefined ? "" : ` named ${name}`} to navigate`);
   return view;
 }
@@ -2231,7 +2235,9 @@ export interface UseBeforeLeaveOptions extends BeforeLeaveOptions {
  * Runs `listener` before the nearest `<RouterView>`, else `page`, leaves its
  * entry, until the calling component unmounts. The navigation goes ahead
  * unless the listener calls `event.preventDefault()`, and it may be async.
- * See `RouterHistory.beforeLeave`. Does nothing during server rendering.
+ * See `RouterHistory.beforeLeave`. Does nothing during server rendering. A
+ * `view` that mounts later in the same render, such as a drawer the layout
+ * puts after the page, is guarded once it is in.
  *
  * ```ts
  * useBeforeLeave((event) => {
@@ -2240,9 +2246,15 @@ export interface UseBeforeLeaveOptions extends BeforeLeaveOptions {
  * ```
  */
 export function useBeforeLeave(listener: BeforeLeaveListener, options?: UseBeforeLeaveOptions): void {
-  if (isServer) return;
-  const view = targetView(useRouter(), useView(), options?.view);
-  onCleanup(view.history.beforeLeave(listener, options));
+  const router = useRouter();
+  const nearest = useView();
+  const found = isServer ? undefined : untrack(() => findView(router, nearest, options?.view));
+  if (found !== undefined) onCleanup(found.history.beforeLeave(listener, options));
+  // onSettled takes a hydration id, so the server and a hydrating browser
+  // call it whether or not the view is there yet.
+  if (found === undefined || isHydrating()) {
+    onSettled(() => (found === undefined ? targetView(router, nearest, options?.view).history.beforeLeave(listener, options) : undefined));
+  }
 }
 
 /** What `useSearchParam` reads. Undefined only when the schema rejects a missing param. */
