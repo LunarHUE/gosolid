@@ -18,6 +18,8 @@ declare module "../index.js" {
       readonly output: readonly Machine[];
     };
     // One transport for many documents, whose results Go can't type.
+    readonly "live.get": { readonly input: { readonly id: string }; readonly output: string };
+    readonly "plain.get": { readonly input: { readonly id: string }; readonly output: string };
     readonly "graphql.run": {
       readonly input: { readonly query: string; readonly variables: { readonly [name: string]: string | number } };
       readonly output: unknown;
