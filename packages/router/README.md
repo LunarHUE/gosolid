@@ -80,7 +80,7 @@ export default function RootLayout(props: LayoutProps) {
 }
 ```
 
-`Document` runs on the server only, outside hydration, and the Vite plugin drops it and the imports only it uses from the browser build. `props.children` is the `#app` element and the scripts, so the markup around them can't drift from what the browser hydrates. `<Head />` writes the charset and viewport, the build ID, Solid's hydration script, the stylesheets and a `<link rel="modulepreload">` for every chunk the entry and the route need. `<Scripts />` is the module script that loads the entry; `Document` gets it inside `props.children`.
+`Document` runs on the server only, outside hydration, and the Vite plugin drops it and the imports only it uses from the browser build. `props.children` is the `#app` element and the scripts, so the markup around them can't drift from what the browser hydrates. `<Head />` writes the charset and viewport, the build ID, Solid's hydration script, the stylesheets and a `<link rel="modulepreload">` for every chunk the entry and the route need. Solid adds the same links for the `lazy()` components the page renders. `<Scripts />` is the module script that loads the entry; `Document` gets it inside `props.children`.
 
 With `unsafeHydrateDocument: true` on the Vite plugin, the browser hydrates the whole `document` instead, and the root layout's default export renders `<html>` itself, with `<Head />` and `<Scripts />`. Reactive attributes on `<html>` and `<body>` then work, but anything that edits the document before hydration, such as a browser extension, can break it. `Document` is ignored in that mode.
 

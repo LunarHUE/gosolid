@@ -8,7 +8,7 @@
 import { Hydration, NoHydration, renderToStream, type JSX } from "@solidjs/web";
 import { createComponent, type Component } from "solid-js";
 import { createSharedDataCache } from "./cache.js";
-import { DocumentContext, el, Head, Scripts, type ClientAssets, type DocumentProps, type DocumentState } from "./document.js";
+import { DocumentContext, el, Head, headAssets, Scripts, type ClientAssets, type DocumentProps, type DocumentState } from "./document.js";
 import { createMemoryHistory } from "./history.js";
 import type { HeadDescriptor, JsonValue } from "./index.js";
 import { errorCode } from "./data-client.js";
@@ -127,6 +127,35 @@ const unique = (items: readonly string[]): string[] => [...new Set(items)];
 const pathOf = (path: string): string => path.replace(/[?#].*$/s, "");
 const searchOf = (url: string): string => /^[^?#]*(\?[^#]*)?/s.exec(url)?.[1] ?? "";
 const dataOf = (source: RouteModuleSource | undefined): Descriptors | undefined => (typeof source === "object" ? source.route?.data : undefined);
+
+/** What Solid's renderer asks for when a `lazy()` component renders: the module's chunks, its own first, and its stylesheets. */
+interface ModuleAssets {
+  readonly js: string[];
+  readonly css: string[];
+}
+
+/**
+ * Finds a `lazy()` module's files for Solid, which links them and tells the
+ * browser which chunk to import before it hydrates the component. Files
+ * `<Head>` already links for `routes` are left out, since a second link to a
+ * stylesheet would change the cascade. The module's own chunk always stays:
+ * Solid takes the first one as the module's URL.
+ */
+function moduleResolver(assets: ClientAssets, routes: readonly string[]): ((path: string) => ModuleAssets | null) | undefined {
+  const { modules } = assets;
+  if (modules === undefined) return undefined;
+  const linked = headAssets(assets, routes);
+  const css = new Set(linked.css);
+  const js = new Set(linked.modulepreload);
+  return (path) => {
+    const found = modules[path];
+    if (found === undefined) return null;
+    return {
+      js: found.modulepreload.filter((href, index) => index === 0 || !js.has(href)),
+      css: found.css.filter((href) => !css.has(href)),
+    };
+  };
+}
 
 /**
  * Installs `__render` on the host for Go's QuickJS runtime, and returns it.
@@ -264,6 +293,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
         assets: options.assets,
         routes: [...(primary === undefined ? [] : [primary]), ...(primaryKey !== undefined && missing.has(primaryKey) ? [NOT_FOUND_ROUTE_ID] : [])],
       };
+      const manifest = moduleResolver(options.assets, doc.routes);
       let failure: { readonly error: unknown } | undefined;
       const stream = renderToStream(() =>
         createComponent(NoHydration, {
@@ -290,6 +320,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
         }),
         {
           ...(req.nonce ? { nonce: req.nonce } : {}),
+          ...(manifest === undefined ? {} : { manifest }),
           // A render that fails before the shell ends without writing anything.
           onError: (error, { handling }) => {
             if (mine === pass && handling === "failed") failure = { error };
