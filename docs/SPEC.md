@@ -325,7 +325,7 @@ gosolid({
     pkg: "./cmd/api",               // Go package to build, relative to dir (default ".")
     addr: "127.0.0.1:8080",         // where Go listens and Vite proxies (default "127.0.0.1:8080")
     args: ["--addr", "127.0.0.1:8080"],
-    tags: ["sqlite"],               // extra build tags; gosolid_dev is always added and GOFLAGS -tags are preserved
+    tags: ["sqlite"],               // extra build tags for the server and gosolid gen; the server also gets gosolid_dev, and GOFLAGS -tags are preserved
     watch: ["templates/**/*.tmpl"], // extra files that trigger a Go rebuild
     gen: true,                      // run gosolid gen before each build ({ pkg, out }, shell command string, or false)
     external: undefined,            // URL of a Go server you manage yourself (GOSOLID_GO_SERVER overrides)
@@ -334,12 +334,12 @@ gosolid({
 ```
 
 Once Vite is listening, the plugin:
-- runs `gosolid gen` (from `PATH`, or via `go run github.com/lunarhue/gosolid/go/cmd/gosolid gen`) into `.gosolid/capabilities.gen.d.ts`;
-- builds the Go package with `-tags=gosolid_dev,<go.tags>` to `<dir>/.gosolid/tmp/server` and starts it with `GOSOLID_DEV=http://127.0.0.1:<port>` and `GOSOLID_LOG_FORMAT=json`;
+- runs `gosolid gen` (from `PATH`, or via `go run github.com/lunarhue/gosolid/go/cmd/gosolid gen`) into `.gosolid/capabilities.gen.d.ts`, adding `go.tags` to the `-tags` in `GOFLAGS`, which it reads once with `go env` so flags saved by `go env -w` count;
+- builds the Go package with `-tags=gosolid_dev,<GOFLAGS tags>,<go.tags>` to `<dir>/.gosolid/tmp/server` and starts it with `GOSOLID_DEV=http://127.0.0.1:<port>` and `GOSOLID_LOG_FORMAT=json`;
 - watches the `.go` files (excluding `*_test.go`) of the local packages `go list -deps` reports for `pkg` and `gen.pkg`, each package folder non-recursively, plus their `//go:embed` files, `go.mod`, `go.sum`, `go.work` and `go.watch` (skipping `.gitignore`d folders and never following symlinks), refreshing that list after every rebuild, re-running codegen and cleanly restarting the Go process on changes (keeping the old server alive if a build fails);
 - stops the Go server when Vite exits or receives `SIGINT`/`SIGTERM`;
 - records the running server in `<dir>/.gosolid/tmp/server.pid` (`{"pid":123,"binary":"/abs/<dir>/.gosolid/tmp/server"}`, Unix only) and, before its first build, stops a server an earlier run left there, after checking the PID still runs that binary (`/proc/<pid>/exe` on Linux, `ps` elsewhere). `gosolid stop [--dir] [--timeout]` does the same from the command line;
-- proxies all non-Vite paths to `addr` (or `external`).
+- proxies all non-Vite paths to `addr` (or `external`), answering 502 when Go sends no headers for 30 seconds, leaving a started response open however long it is quiet, and cutting the client off when Go cuts a response off.
 
 Production builds do not use the `go` option: `gosolid gen && vite build && go build` produces the single deployable binary.
 
