@@ -281,6 +281,7 @@ Go's dev mode (`GOSOLID_DEV=http://127.0.0.1:5173`) reads these from the Vite de
 | `GET /__gosolid/routes.json`      | The live route table.                                                                                      |
 | `GET /__gosolid/ssr.js`           | The server bundle, built the same way as `dist/ssr.js`. 404 while there is neither an `ssrEntry` nor a routes folder. |
 | `GET /__gosolid/ssr.js?route=<id>` | The same bundle with only the routes named, one `route` parameter per route id, plus the not-found route. Go asks for this one. |
+| `GET /__gosolid/serves?url=`      | Answers 204 when Vite serves the file at that URL as a module and 404 when the path is Go's. A Go server opened directly asks it before forwarding a file outside Vite's own paths. |
 | `POST /__gosolid/server-ready`    | Sends browsers the `gosolid:server-restarted` HMR event, with `{ timestamp }`, and answers 204.            |
 | `POST /__gosolid/symbolicate`     | Rewrites QuickJS `ssr.js:L:C` stack frames to original source paths using the dev bundle's in-memory source map. |
 
@@ -300,7 +301,7 @@ Once Vite is listening, the dev server runs `gosolid gen` into `.gosolid/capabil
 
 While the server runs, its PID and binary path are in `.gosolid/tmp/server.pid`. If Vite dies without stopping it (`SIGKILL`, a closed terminal, a cancelled task), the server keeps the port and the next `vite` would fail with `bind: address already in use`. So before the first build, the plugin reads that file and stops the server it names, SIGTERM to its process group and SIGKILL after 5 seconds. It checks first that the PID still runs `.gosolid/tmp/server`, through `/proc/<pid>/exe` on Linux and `ps` elsewhere, so a PID the system has since given to another program is never signalled. `gosolid stop` does the same by hand. Neither works on Windows, where the plugin doesn't write the file.
 
-Every request Vite doesn't serve itself is proxied to Go, so open Vite's port.
+Every request Vite doesn't serve itself is proxied to Go, so open Vite's port. Vite serves `/@vite/`, `/@fs/`, `/@id/`, `/src/`, `/node_modules/`, `/_client/` and `/__gosolid/`, plus any other file under the Vite root that the app imports, such as `lib/helper.ts`, `data/items.json` or a page under `routesDir: "routes"`. A Go route can share a folder's name: `/data/report` still reaches Go, and so does a file the app never imports, or an imported one opened as a page.
 
 | `go` option | Default          | What it sets                                                                                                   |
 | ----------- | ---------------- | -------------------------------------------------------------------------------------------------------------- |

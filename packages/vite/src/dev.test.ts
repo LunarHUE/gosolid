@@ -512,6 +512,46 @@ describe("dev endpoints", () => {
     expect(seen).toEqual([]);
   });
 
+  it("serves the modules the app imports from any folder, and leaves the rest to Go", async () => {
+    const go: Server = createHttpServer((req, res) => res.end(`go ${req.url ?? ""}`));
+    await new Promise<void>((done) => go.listen(0, "127.0.0.1", done));
+    cleanup.push(() => new Promise<void>((done) => go.close(() => done())));
+    const address = go.address();
+    if (address === null || typeof address === "string") throw new Error("the Go stub has no port");
+    const app = await start(
+      {
+        "routes/page.ts": `import items from "../data/items.json";\nimport { helper } from "../lib/helper.ts";\nexport default () => [items, helper];\n`,
+        "data/items.json": `["item"]\n`,
+        "data/private.json": `["private"]\n`,
+        "lib/helper.ts": `export const helper = 1;\n`,
+        "styles/app.css": "body { color: red; }\n",
+        "web/entry.ts": `import "virtual:gosolid/routes";\n`,
+      },
+      { routesDir: "routes", clientEntry: "web/entry.ts", go: { external: `127.0.0.1:${address.port}`, gen: false } },
+    );
+    const text = async (path: string, headers: Record<string, string> = {}): Promise<string> => (await fetch(app.url(path), { headers })).text();
+    const asksVite = async (path: string): Promise<number> => (await fetch(app.url(`/__gosolid/serves?url=${encodeURIComponent(path)}`))).status;
+
+    // The page loads the entry and its stylesheets before anything imports them.
+    expect(await text("/web/entry.ts")).toContain("virtual:gosolid/routes");
+    expect(await text("/styles/app.css?direct")).toContain("color: red");
+    // Then each module names the next.
+    await text("/@id/__x00__virtual:gosolid/routes");
+    expect(await text("/routes/page.ts")).toContain("/lib/helper.ts");
+    expect(await text("/lib/helper.ts")).toContain("helper = 1");
+    expect(await text("/data/items.json?import")).toContain("export default");
+    expect(await asksVite("/lib/helper.ts")).toBe(204);
+
+    const opened = { "sec-fetch-dest": "document" };
+    expect(await text("/lib/helper.ts", opened)).toBe("go /lib/helper.ts");
+    for (const path of ["/data/private.json", "/data/report", "/data", "/lib/gone.ts?import", "/%2e%2e/%2e%2e/etc/hosts?import", "/%00.ts?import", "/%"]) {
+      expect(await text(path)).toMatch(/^go \//);
+      expect(await asksVite(path)).toBe(404);
+    }
+    const posted = await fetch(app.url("/lib/helper.ts"), { method: "POST" });
+    expect(await posted.text()).toBe("go /lib/helper.ts");
+  });
+
   it("matches the Go dev proxy's split of paths", () => {
     const [pattern] = Object.keys(goServerProxy("http://go"));
     const go = new RegExp(pattern ?? "");

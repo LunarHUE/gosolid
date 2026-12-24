@@ -110,6 +110,72 @@ func hijackEcho(t *testing.T, w http.ResponseWriter, r *http.Request) {
 	_ = brw.Flush()
 }
 
+func TestDevProxyForwardsImportedModules(t *testing.T) {
+	var mu sync.Mutex
+	var asked []string
+	vite := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/__gosolid/serves" {
+			_, _ = io.WriteString(w, "vite:"+r.URL.RequestURI())
+			return
+		}
+		u := r.URL.Query().Get("url")
+		mu.Lock()
+		asked = append(asked, u)
+		mu.Unlock()
+		switch u {
+		case "/lib/helper.ts", "/data/items.json?import&t=1", "/routes/%5Bid%5D/page.tsx":
+			w.WriteHeader(http.StatusNoContent)
+		case "/old.js":
+			// A plugin without the endpoint falls through to Vite's own answer.
+			_, _ = io.WriteString(w, "<!doctype html>")
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer vite.Close()
+	app := mustNew(t, gosolid.WithDevProxy(vite.URL))
+	request := func(method, target, header, value string) string {
+		req := httptest.NewRequestWithContext(t.Context(), method, target, http.NoBody)
+		if header != "" {
+			req.Header.Set(header, value)
+		}
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, req)
+		return rec.Body.String()
+	}
+
+	for _, target := range []string{"/lib/helper.ts", "/data/items.json?import&t=1", "/routes/%5Bid%5D/page.tsx"} {
+		if body := request(http.MethodGet, target, "", ""); body != "vite:"+target {
+			t.Errorf("GET %s = %q, want it from Vite", target, body)
+		}
+	}
+	for _, target := range []string{"/data/items.json", "/old.js"} {
+		if body := request(http.MethodGet, target, "", ""); strings.Contains(body, "vite:") {
+			t.Errorf("GET %s went to Vite", target)
+		}
+	}
+
+	// None of these can be a module, so Vite isn't asked.
+	mu.Lock()
+	asked = nil
+	mu.Unlock()
+	for _, tt := range []struct{ method, target, header, value string }{
+		{http.MethodPost, "/lib/helper.ts", "", ""},
+		{http.MethodGet, "/lib/helper.ts", "Sec-Fetch-Dest", "document"},
+		{http.MethodGet, "/lib/helper.ts", "Sec-Fetch-Mode", "navigate"},
+		{http.MethodGet, "/lib/helper", "", ""},
+	} {
+		if body := request(tt.method, tt.target, tt.header, tt.value); strings.Contains(body, "vite:") {
+			t.Errorf("%s %s (%s) went to Vite", tt.method, tt.target, tt.header)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(asked) != 0 {
+		t.Errorf("asked Vite about %q", asked)
+	}
+}
+
 func TestWithDevProxyValidation(t *testing.T) {
 	for _, bad := range []string{"ftp://x", "http://", "localhost:5173", "://x", "/relative"} {
 		if _, err := gosolid.New(gosolid.WithDevProxy(bad)); err == nil {

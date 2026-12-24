@@ -108,3 +108,56 @@ export default (props: { children: JSX.Element }) => <><nav><Link to="/other">ot
     expect(app?.output()).not.toMatch(/optimized dependencies changed|new dependencies optimized|Failed to run dependency scan|Failed to resolve dependency/);
   });
 });
+
+test.describe("client modules outside src/", () => {
+  let app: DevApp | undefined;
+
+  test.beforeAll(async () => {
+    test.setTimeout(90_000);
+    // The layout create-gosolid --no-src writes, plus files at the root.
+    app = await startDevApp(
+      {
+        "routes/layout.tsx": `import type { JSX } from "@solidjs/web";\nimport "../styles/app.css";\nexport default (props: { children: JSX.Element }) => <main>{props.children}</main>;\n`,
+        "routes/page.tsx": `import { createSignal } from "solid-js";
+import items from "../data/items.json";
+import { label } from "../lib/helper";
+export default function Page() {
+  const [n, setN] = createSignal(0);
+  return <section><ul>{items.join(" ")}</ul><button onClick={() => setN(n() + 1)}>{label(n())}</button></section>;
+}
+`,
+        "data/items.json": `["one", "two"]\n`,
+        "images/dot.svg": `<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><desc>${"x".repeat(5000)}</desc></svg>\n`,
+        "lib/helper.ts": "export const label = (n: number): string => `clicks ${n}`;\n",
+        "styles/app.css": `main { color: rgb(1, 2, 3); background: url("../images/dot.svg"); }\n`,
+      },
+      `{ routesDir: "routes" }`,
+    );
+  });
+
+  test.afterAll(async () => {
+    await app?.stop();
+  });
+
+  for (const front of ["vite", "go"] as const) {
+    test(`loads them from the ${front} port`, async ({ page }) => {
+      test.setTimeout(60_000);
+      const seen = watch(page);
+      const missing: string[] = [];
+      // A url() in a stylesheet, which no module imports.
+      const dot = page.waitForResponse((response) => new URL(response.url()).pathname === "/images/dot.svg");
+      page.on("response", (response) => {
+        if (response.status() >= 400) missing.push(`${response.status()} ${response.url()}`);
+      });
+      await page.goto(`${app?.[front] ?? ""}/`);
+      await page.locator("html[data-hydrated=true]").waitFor({ state: "attached", timeout: 20_000 });
+      await page.getByRole("button").click();
+      await expect(page.getByRole("button")).toHaveText("clicks 1");
+      await expect(page.locator("ul")).toHaveText("one two");
+      await expect(page.locator("main")).toHaveCSS("color", "rgb(1, 2, 3)");
+      expect((await dot).headers()["content-type"]).toBe("image/svg+xml");
+      expect(missing.filter((line) => !line.endsWith("/favicon.ico"))).toEqual([]);
+      expect(seen.problems.filter((line) => !line.includes("404"))).toEqual([]);
+    });
+  }
+});

@@ -41,6 +41,8 @@ import {
   installBrowserLog,
   installDevEndpoints,
   isStylesheet,
+  servesModule,
+  type ModuleRequest,
 } from "./dev.js";
 import { goTarget, installGoDev, resolveGoOptions, type GoGoSolidOptions } from "./go-dev.js";
 import { createGoSolidLogger, formatEvent, resolveLogOptions, type GoSolidLogOptions } from "./logger.js";
@@ -244,6 +246,8 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
   // Whether this is `vite` itself, which links stylesheets as ?direct until Vite injects them.
   let serving = false;
   const devStylesId = `\0${DEV_STYLES_ID}`;
+  // Whether the dev server, once it exists, serves a file of the app itself.
+  let serves: ((req: ModuleRequest) => boolean) | undefined;
   const goEnabled = (): boolean => options.go !== undefined || Boolean(process.env.GOSOLID_GO_SERVER);
   const scan = (): ScannedRoutes | undefined =>
     existsSync(resolve(root, resolved.routesDir)) ? scanRoutes(resolved.routesDir, { root }) : undefined;
@@ -366,7 +370,7 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
               ),
             }
           : {}),
-        ...(goEnabled() && env.command === "serve" ? { server: { proxy: goServerProxy(goTarget(resolveGoOptions(base, options.go))) } } : {}),
+        ...(goEnabled() && env.command === "serve" ? { server: { proxy: goServerProxy(goTarget(resolveGoOptions(base, options.go)), (req) => serves?.(req) === true) } } : {}),
       };
     },
     configResolved(config) {
@@ -593,6 +597,8 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
       };
       server.watcher.on("add", updateClientTypes).on("change", updateClientTypes).on("unlink", updateClientTypes);
       server.watcher.on("add", update).on("unlink", update).on("addDir", update).on("unlinkDir", update);
+      // The page loads the client entry itself, so nothing imports it.
+      serves = (req) => servesModule(server, req, [modulePath(build.clientEntry)]);
       const bundler = createSsrBundler(server.config);
       const endpoints = installDevEndpoints(server, {
         ssrEntry: entries.ssr ?? build.ssrEntry,
@@ -603,6 +609,7 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
         // Only a Go server asks for routes.json, so only then is building it early worth it.
         prebuild: goEnabled(),
         inlined: (file) => isInlined(root, normalizePath(file)),
+        serves,
         symbolicate: bundler.symbolicate,
       });
       // Build routes.json while Go compiles, once Vite is listening and its
