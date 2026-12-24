@@ -325,7 +325,7 @@ gosolid({
     pkg: "./cmd/api",               // Go package to build, relative to dir (default ".")
     addr: "127.0.0.1:8080",         // where Go listens and Vite proxies (default "127.0.0.1:8080")
     args: ["--addr", "127.0.0.1:8080"],
-    tags: ["sqlite"],               // extra build tags; gosolid_dev is always added and GOFLAGS -tags are preserved
+    tags: ["sqlite"],               // extra build tags for the server and gosolid gen; the server also gets gosolid_dev, and GOFLAGS -tags are preserved
     watch: ["templates/**/*.tmpl"], // extra files that trigger a Go rebuild
     gen: true,                      // run gosolid gen before each build ({ pkg, out }, shell command string, or false)
     external: undefined,            // URL of a Go server you manage yourself (GOSOLID_GO_SERVER overrides)
@@ -334,7 +334,7 @@ gosolid({
 ```
 
 Once Vite is listening, the plugin:
-- runs `gosolid gen` (from `PATH`, or via `go run github.com/lunarhue/gosolid/go/cmd/gosolid gen`) into `.gosolid/capabilities.gen.d.ts`;
+- runs `gosolid gen` (from `PATH`, or via `go run github.com/lunarhue/gosolid/go/cmd/gosolid gen`) into `.gosolid/capabilities.gen.d.ts`, passing `go.tags` through `GOFLAGS`;
 - builds the Go package with `-tags=gosolid_dev,<go.tags>` to `<dir>/.gosolid/tmp/server` and starts it with `GOSOLID_DEV=http://127.0.0.1:<port>` and `GOSOLID_LOG_FORMAT=json`;
 - watches the `.go` files (excluding `*_test.go`) of the local packages `go list -deps` reports for `pkg` and `gen.pkg`, each package folder non-recursively, plus their `//go:embed` files, `go.mod`, `go.sum`, `go.work` and `go.watch` (skipping `.gitignore`d folders and never following symlinks), refreshing that list after every rebuild, re-running codegen and cleanly restarting the Go process on changes (keeping the old server alive if a build fails);
 - stops the Go server when Vite exits or receives `SIGINT`/`SIGTERM`;

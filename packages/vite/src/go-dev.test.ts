@@ -253,6 +253,55 @@ describe("createGoDev", () => {
     await dev.close();
   });
 
+  it.each([
+    ["-mod=mod -tags=netgo\n", "-mod=mod -tags=netgo -tags=netgo,extra"],
+    ["-tags=gosolid_dev\n", "-tags=gosolid_dev -tags=gosolid_dev,extra"],
+    ["go: downloading go1.26.8 (linux/amd64)\n\n", "-tags=extra"],
+  ])("passes the tags to gosolid gen on top of the GOFLAGS go reports: %j", async (reported, expected) => {
+    for (const gosolid of [true, false]) {
+      const { deps, log } = fakeDeps({ gosolid });
+      const fake = deps.run;
+      const run = vi.spyOn(deps, "run").mockImplementation((cmd) => (cmd.args[0] === "env" ? Promise.resolve({ code: 0, output: reported }) : fake(cmd)));
+      const dev = createGoDev(options({ tags: ["extra"] }), deps);
+      dev.trigger();
+      await dev.idle();
+      await dev.close();
+      const [query, gen] = run.mock.calls.map(([cmd]) => cmd);
+      expect(query).toMatchObject({ command: "go", args: ["env", "GOFLAGS"], cwd: "/app" });
+      expect(gen).toMatchObject({ command: gosolid ? "gosolid" : "go", cwd: "/app", env: { GOFLAGS: expected } });
+      expect(log.some((line) => line.startsWith("run go build -tags=gosolid_dev,extra "))).toBe(true);
+    }
+  });
+
+  it("falls back to the GOFLAGS variable when go env fails", async () => {
+    vi.stubEnv("GOFLAGS", "-mod=mod");
+    try {
+      const { deps } = fakeDeps();
+      const fake = deps.run;
+      const run = vi.spyOn(deps, "run").mockImplementation((cmd) => (cmd.args[0] === "env" ? Promise.reject(new Error("no go")) : fake(cmd)));
+      const dev = createGoDev(options({ tags: ["extra"] }), deps);
+      dev.trigger();
+      await dev.idle();
+      await dev.close();
+      expect(run.mock.calls[1]?.[0].env).toEqual({ GOFLAGS: "-mod=mod -tags=extra" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("leaves GOFLAGS alone without tags and for a custom command", async () => {
+    for (const overrides of [{}, { gen: "make gen", tags: ["extra"] }]) {
+      const { deps } = fakeDeps();
+      const run = vi.spyOn(deps, "run");
+      const dev = createGoDev(options(overrides), deps);
+      dev.trigger();
+      await dev.idle();
+      await dev.close();
+      expect(run.mock.calls[0]?.[0].env).toBeUndefined();
+      expect(run.mock.calls.some(([cmd]) => cmd.args[0] === "env")).toBe(false);
+    }
+  });
+
   it("indents a failed gen's output under the header in a gutter", async () => {
     const { deps, log } = fakeDeps();
     const failing: GoDevDeps = { ...deps, run: () => Promise.resolve({ code: 1, output: "gosolid gen: analyze ./webui:\n\twebui/app.go:12:3: undefined: Foo\n" }) };

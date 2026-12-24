@@ -23,11 +23,13 @@ export interface GoGoSolidOptions {
   /** Arguments for the Go server. */
   readonly args?: readonly string[];
   /**
-   * More Go build tags for the dev server binary, as a list or a
-   * comma-separated string. The plugin always builds with `gosolid_dev`,
-   * which compiles in the dev proxy, and adds these and any `-tags` in
-   * `GOFLAGS` to it, since a `-tags` flag on the command line would
-   * otherwise replace the one in `GOFLAGS`.
+   * More Go build tags for the dev server binary and `gosolid gen`, as a
+   * list or a comma-separated string. The plugin always builds the server
+   * with `gosolid_dev`, which compiles in the dev proxy, and adds these and
+   * any `-tags` in `GOFLAGS` to it, since a `-tags` flag on the command line
+   * would otherwise replace the one in `GOFLAGS`. `gosolid gen` gets them
+   * through `GOFLAGS`, without `gosolid_dev`. A `gen` shell command doesn't
+   * get them.
    */
   readonly tags?: readonly string[] | string;
   /**
@@ -287,13 +289,26 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
     }
   };
 
-  const genCommand = (): GoCommand | undefined => {
+  // gosolid gen reads tags from GOFLAGS, which every release of it honors.
+  // Setting the variable hides what `go env -w` saved, so this starts from
+  // the value go itself reports. The last -tags wins.
+  const genEnv = async (): Promise<Pick<GoCommand, "env">> => {
+    if (go.tags.length === 0) return {};
+    const reported = await deps.run({ command: "go", args: ["env", "GOFLAGS"], cwd: go.dir }).catch(() => undefined);
+    // The last line, since go may first write about a toolchain download.
+    const goflags = ((reported?.code === 0 ? reported.output.replace(/\r?\n$/, "").split("\n").at(-1) : process.env.GOFLAGS) ?? "").trim();
+    const tags = [...new Set([...goflagsTags(goflags), ...go.tags])];
+    return { env: { GOFLAGS: `${goflags} -tags=${tags.join(",")}`.trim() } };
+  };
+
+  const genCommand = async (): Promise<GoCommand | undefined> => {
     if (typeof go.gen === "string") return { command: go.gen, args: [], cwd: root, shell: true };
     if (builtin === undefined) return undefined;
     const flags = ["gen", "--pkg", builtin.pkg ?? go.pkg, "--out", genOut];
+    const tagged = await genEnv();
     return deps.hasGosolid()
-      ? { command: "gosolid", args: flags, cwd: go.dir }
-      : { command: "go", args: ["run", "github.com/lunarhue/gosolid/go/cmd/gosolid", ...flags], cwd: go.dir };
+      ? { command: "gosolid", args: flags, cwd: go.dir, ...tagged }
+      : { command: "go", args: ["run", "github.com/lunarhue/gosolid/go/cmd/gosolid", ...flags], cwd: go.dir, ...tagged };
   };
 
   /** Runs cmd, and on failure logs a red header with its output below in a red gutter. */
@@ -309,9 +324,9 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
   };
 
   const gen = async (): Promise<void> => {
-    const cmd = genCommand();
-    if (cmd === undefined) return;
     const started = performance.now();
+    const cmd = await genCommand();
+    if (cmd === undefined) return;
     const result = await step(builtin === undefined ? "codegen" : "gen", cmd);
     if (result === undefined) return;
     const ms = performance.now() - started;
