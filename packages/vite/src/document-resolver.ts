@@ -52,6 +52,8 @@ export async function withServerResolve<T>(client: { readonly getTopLevelConfig:
       done = { value: await use((specifier, importer) => this.resolve(specifier, importer, { skipSelf: true })) };
     },
   };
+  // Vite 8.0 reads rollupOptions. Both names must point at the empty entry.
+  const options = { ...server.build.rolldownOptions, input: ENTRY, output: {}, plugins: [] };
   const environment = new BuildEnvironment("ssr", {
     ...config,
     // The real build reports whatever is worth reporting.
@@ -61,7 +63,7 @@ export async function withServerResolve<T>(client: { readonly getTopLevelConfig:
       ssr: {
         ...server,
         plugins: [search, ...server.plugins.flatMap((plugin) => resolverOf(plugin) ?? [])],
-        build: { ...server.build, write: false, watch: null, lib: false, rolldownOptions: { ...server.build.rolldownOptions, input: ENTRY, output: {}, plugins: [] } },
+        build: { ...server.build, write: false, watch: null, lib: false, rolldownOptions: options, rollupOptions: options },
       },
     },
   });

@@ -32,7 +32,7 @@ function importsInOrder(context: Rolldown.PluginContext, code: string, chunk: Ro
 
 /**
  * A plugin for the browser build that lists stylesheets in the order their
- * imports run, as dev applies them. Vite folds a shared chunk with nothing but
+ * imports run in the emitted JavaScript. Vite folds a shared chunk with nothing but
  * CSS into the chunks that import it, after their own CSS, so a page's
  * overrides would lose. Here every chunk that is loaded by itself lists all
  * the CSS it needs, imports first, and a chunk only other chunks import lists
