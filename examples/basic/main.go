@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -43,6 +44,11 @@ func run() error {
 	buildID := flag.String("build-id", os.Getenv("BUILD_ID"), "build ID sent as X-Build-ID (default: a hash of the embedded build)")
 	slow := flag.Duration("slow", 800*time.Millisecond, "how long the slow metrics loader takes")
 	trailingSlash := flag.String("trailing-slash", cmp.Or(os.Getenv("TRAILING_SLASH"), string(gosolid.TrailingSlashRedirect)), "page paths: redirect, always or preserve")
+	rewrites := strings.Fields(os.Getenv("REWRITES"))
+	flag.Func("rewrite", "serve one path as another, as in /machines/new=/machines/m40; repeatable (default: REWRITES, separated by spaces)", func(rule string) error {
+		rewrites = append(rewrites, rule)
+		return nil
+	})
 	flag.Parse()
 
 	// When `vite` starts this binary, GOSOLID_DEV is the Vite dev server: it serves the
@@ -57,6 +63,10 @@ func run() error {
 	}
 	if dev == "" {
 		opts = append(opts, gosolid.WithCSPNonce())
+	}
+	for _, rule := range rewrites {
+		from, to, _ := strings.Cut(rule, "=")
+		opts = append(opts, gosolid.WithRewrite(from, to))
 	}
 	if *buildID != "" {
 		opts = append(opts, gosolid.WithBuildID(*buildID))
