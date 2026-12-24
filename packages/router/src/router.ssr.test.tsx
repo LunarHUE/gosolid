@@ -202,9 +202,7 @@ describe("router on the server", () => {
     const search = v.object({ from: v.optional(v.pipe(v.string(), v.toDate())), tag: v.optional(v.array(v.string()), []) });
     const Report = (props: { readonly search: () => v.InferOutput<typeof search> }) => (
       <>
-        <p>
-          {JSON.stringify(props.search().tag.length)} {props.search().tag.join()} {props.search().from?.toISOString()}
-        </p>
+        <p>{[props.search().tag.length, props.search().tag.join(), props.search().from?.toISOString()].join(" ")}</p>
         <Link to="." search={(prev) => ({ ...prev, page: 2 })}>
           next
         </Link>
@@ -221,7 +219,7 @@ describe("router on the server", () => {
         <RouterView history={createMemoryHistory(["/report?from=2026-01-15&tag=red"])} />
       </RouterProvider>
     ));
-    expect(html.replaceAll(/<!--.*?-->/g, "")).toMatch(/1 red 2026-01-15T00:00:00\.000Z/);
+    expect(html).toContain("1 red 2026-01-15T00:00:00.000Z");
     expect(html).toContain('href="/report?from=2026-01-15&amp;tag=red&amp;page=2"');
     expect(html).toContain('href="/report?from=2026-02-01T00%3A00%3A00.000Z&amp;tag=blue"');
   });
