@@ -38,7 +38,12 @@ declare module "../index.js" {
 
   interface RouteRegistry {
     readonly "/": { readonly params: Record<string, never>; readonly search: { readonly [key: string]: never } };
-    readonly "/machines/[id]": { readonly params: { readonly id: string }; readonly search: { readonly tab: "overview" | "logs" } };
+    readonly "/machines/[id]": {
+      readonly params: { readonly id: string };
+      readonly search: { readonly tab: "overview" | "logs" };
+      readonly meta: { readonly peek: { readonly surface: "peek" } };
+      readonly contract: { input?: { draft: string }; result: Machine };
+    };
     readonly "/docs/[...path]": { readonly params: { readonly path: string }; readonly search: { readonly [key: string]: never } };
     readonly "/guides/[[...slug]]": { readonly params: { readonly slug?: string | undefined }; readonly search: { readonly [key: string]: never } };
   }
