@@ -1,4 +1,5 @@
 import { cap, defineRoute, param } from "@lunarhue/gosolid";
+import { Link } from "@lunarhue/gosolid/router";
 import { Loading, Show } from "solid-js";
 import type { PageProps } from "./$types";
 
@@ -18,10 +19,15 @@ export default function MachinePage(props: PageProps) {
     <section>
       <h1 class="hostname">{props.data.machine.data()?.hostname ?? "Loading…"}</h1>
       <p class="viewer">Viewed by {props.context.auth.viewer.name}</p>
+      <p>
+        <Link to="." hash="metrics">
+          Link to metrics
+        </Link>
+      </p>
       <Loading fallback={<p class="metrics-pending">Loading metrics…</p>}>
         <Show when={props.data.metrics.data()} fallback={<p class="metrics-pending">Loading metrics…</p>}>
           {(m) => (
-            <p class="metrics">
+            <p id="metrics" class="metrics">
               CPU {m().cpu}%, memory {m().memory}%
             </p>
           )}

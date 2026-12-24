@@ -17,7 +17,7 @@ bun run dev            # vite: the same app on http://127.0.0.1:5173, with Go re
 
 In dev, Vite is in front: `gosolid({ go: { addr, args } })` in `vite.config.ts` makes it build and run the Go server on 8080 and proxy every path it doesn't serve itself (pages, `/_data`, the login form) to it. Opening 8080 directly still works, since Go proxies Vite's paths the other way.
 
-`bin/server` takes `--addr`, `--build-id` (or `BUILD_ID`; the default is a hash of the embedded build) and `--slow`, how long the metrics loader takes (800ms by default). Pass them after `--`: `bun run start -- --addr 127.0.0.1:9000`.
+`bin/server` takes `--addr`, `--build-id` (or `BUILD_ID`; the default is a hash of the embedded build) and `--slow`, how long the metrics loader takes (800ms by default). `--rewrite from=to` adds a `WithRewrite` rule, as does `REWRITES`. Pass them after `--`: `bun run start -- --addr 127.0.0.1:9000`.
 
 Sign in as `ada`, an admin, or `bob`, who isn't.
 
