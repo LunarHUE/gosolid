@@ -309,6 +309,8 @@ While the server runs, its PID and binary path are in `.gosolid/tmp/server.pid`.
 
 Every request Vite doesn't serve itself is proxied to Go, so open Vite's port. Vite serves `/@vite/`, `/@fs/`, `/@id/`, `/src/`, `/node_modules/`, `/_client/` and `/__gosolid/`, plus any other file under the Vite root that the app imports, such as `lib/helper.ts`, `data/items.json` or a page under `routesDir: "routes"`. A Go route can share a folder's name: `/data/report` still reaches Go, and so does a file the app never imports, or an imported one opened as a page.
 
+Go has 30 seconds to send response headers before the proxy drops the request and answers 502. After the headers, a response can stay quiet for any length of time, so event streams and long polls work in dev. If Go cuts a response off partway, the proxy cuts the client off too, as in production.
+
 Keep imported files and Go endpoints on distinct URLs. If a route imports `data/items.json`, a browser `fetch("/data/items.json")` can get that file from Vite in dev even when Go handles the same URL in production. Use a separate endpoint such as `/api/items`.
 
 | `go` option | Default          | What it sets                                                                                                   |
@@ -317,6 +319,7 @@ Keep imported files and Go endpoints on distinct URLs. If a route imports `data/
 | `pkg`       | `.`              | The package to build, relative to `dir`.                                                                       |
 | `addr`      | `127.0.0.1:8080` | Where Go listens, and so where Vite proxies. The plugin doesn't pass it to Go: use `args` if your server takes a flag. |
 | `args`      | none             | Arguments for the Go server.                                                                                   |
+| `tags`      | none             | More Go build tags, as a list or a comma-separated string, for the server and for `gosolid gen`. The server also gets `gosolid_dev`, and `-tags` in `GOFLAGS` is kept, whether the environment or `go env -w` sets it. The plugin reads `GOFLAGS` once, so restart Vite after changing it. A string `gen` command doesn't get them. When you run `gosolid gen` yourself, set `GOFLAGS=-tags=...`. |
 | `watch`     | none             | More globs (`**`, `*`, `?`, `{a,b}`), folders or files, relative to `dir`, that rebuild, for files the server reads at runtime. The package graph is watched already (see below). Folders that `dir`'s `.gitignore` ignores, and anything under `.git`, `node_modules`, `.gosolid` or `dist`, are skipped, and symlinks are never followed. |
 | `gen`       | `true`           | `true` runs `gosolid gen` on `pkg` from the `PATH`, or through `go run` when it isn't there, into `.gosolid/capabilities.gen.d.ts`. `{ pkg, out }` runs the same command on another package, relative to `dir`, or into another file, relative to the Vite root. A string runs that shell command from the Vite root instead. `false` skips codegen. |
 | `external`  | none             | The URL of a Go server you run yourself, under Delve or `air`. Vite proxies to it and runs codegen, but doesn't build or start Go. |

@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "vite";
@@ -84,6 +85,7 @@ describe("resolveGoOptions", () => {
       addr: "127.0.0.1:8080",
       args: [],
       tags: [],
+      goflags: "",
       watch: [],
       external: undefined,
       gen: true,
@@ -94,10 +96,21 @@ describe("resolveGoOptions", () => {
   it("merges the tags option with the -tags in GOFLAGS", () => {
     expect(resolveGoOptions("/app", { tags: ["sqlite", "gosolid_dev"] }, {}).tags).toEqual(["sqlite"]);
     expect(resolveGoOptions("/app", { tags: "a,b c" }, {}).tags).toEqual(["a", "b", "c"]);
-    expect(resolveGoOptions("/app", { tags: ["sqlite"] }, { GOFLAGS: "-mod=mod -tags=netgo,osusergo" }).tags).toEqual(["netgo", "osusergo", "sqlite"]);
-    expect(resolveGoOptions("/app", {}, { GOFLAGS: "--tags netgo -trimpath" }).tags).toEqual(["netgo"]);
     expect(devTagsFlag(resolveGoOptions("/app", { tags: ["sqlite"] }, { GOFLAGS: "-tags=netgo" }))).toBe("-tags=gosolid_dev,netgo,sqlite");
     expect(devTagsFlag(go())).toBe("-tags=gosolid_dev");
+  });
+
+  it.each([
+    ["-mod=mod -tags=netgo,osusergo", "netgo,osusergo"],
+    ["--tags=netgo -trimpath", "netgo"],
+    ["'-tags=a b' '-ldflags=-s -w'", "a,b"],
+    ['"-ldflags=-X main.v=-tags=no" "-tags=a b"', "a,b"],
+    [`"-tags='a' 'b'"`, "a,b"],
+    ["'-ldflags=-X -tags=no'\n-tags=a", "a"],
+    ["-tags=a -tags=b", "b"],
+    ["-tags=gosolid_dev,a", "a"],
+  ])("reads the tags in GOFLAGS as go does: %s", (goflags, tags) => {
+    expect(devTagsFlag(go({ goflags }))).toBe(`-tags=gosolid_dev,${tags}`);
   });
 
   it("lets GOSOLID_GO_SERVER override external", () => {
@@ -253,6 +266,36 @@ describe("createGoDev", () => {
     await dev.close();
   });
 
+  it.each([
+    ["", "-tags=extra", "extra"],
+    ["-mod=mod -tags=netgo", "-mod=mod -tags=netgo -tags=netgo,extra", "netgo,extra"],
+    ["-tags=gosolid_dev", "-tags=gosolid_dev -tags=gosolid_dev,extra", "extra"],
+    ["'-tags=a b' '-ldflags=-s -w'", "'-tags=a b' '-ldflags=-s -w' -tags=a,b,extra", "a,b,extra"],
+  ])("passes the tags to gosolid gen and the build on top of GOFLAGS: %j", async (goflags, expected, built) => {
+    for (const gosolid of [true, false]) {
+      const { deps, log } = fakeDeps({ gosolid });
+      const run = vi.spyOn(deps, "run");
+      const dev = createGoDev(options({ tags: ["extra"], goflags }), deps);
+      dev.trigger();
+      await dev.idle();
+      await dev.close();
+      expect(run.mock.calls[0]?.[0]).toMatchObject({ command: gosolid ? "gosolid" : "go", cwd: "/app", env: { GOFLAGS: expected } });
+      expect(log.some((line) => line.startsWith(`run go build -tags=gosolid_dev,${built} `))).toBe(true);
+    }
+  });
+
+  it("leaves GOFLAGS alone without the tags option and for a custom command", async () => {
+    for (const overrides of [{}, { goflags: "-tags=netgo" }, { gen: "make gen", tags: ["extra"] }]) {
+      const { deps } = fakeDeps();
+      const run = vi.spyOn(deps, "run");
+      const dev = createGoDev(options(overrides), deps);
+      dev.trigger();
+      await dev.idle();
+      await dev.close();
+      expect(run.mock.calls[0]?.[0].env).toBeUndefined();
+    }
+  });
+
   it("indents a failed gen's output under the header in a gutter", async () => {
     const { deps, log } = fakeDeps();
     const failing: GoDevDeps = { ...deps, run: () => Promise.resolve({ code: 1, output: "gosolid gen: analyze ./webui:\n\twebui/app.go:12:3: undefined: Foo\n" }) };
@@ -405,6 +448,9 @@ describe("createGoDev", () => {
   });
 });
 
+/** What `go env -json GOFLAGS` prints, after a toolchain download. */
+const reported = (goflags: string) => `go: downloading go1.26.8 (linux/amd64)\n${JSON.stringify({ GOFLAGS: goflags }, null, "\t")}\n`;
+
 describe("installGoDev", () => {
   let dir: string | undefined;
   afterEach(() => {
@@ -450,6 +496,49 @@ describe("installGoDev", () => {
     await server.close();
   });
 
+  it.each([
+    ["what go reports", () => Promise.resolve({ code: 0, output: reported("-mod=mod\n'-tags=saved more'") }), "-mod=mod\n'-tags=saved more'", "saved,more"],
+    ["the environment when go env fails", () => Promise.resolve({ code: 1, output: "go: no\n" }), "-tags=process", "process"],
+    ["the environment when go can't run", () => Promise.reject(new Error("no go")), "-tags=process", "process"],
+  ])("asks go for GOFLAGS once and uses %s everywhere", async (_name, answer, goflags, tags) => {
+    dir = mkdtempSync(join(tmpdir(), "gosolid-go-dev-"));
+    const { deps, log, started } = fakeDeps();
+    const fake = deps.run;
+    const run = vi.spyOn(deps, "run").mockImplementation((cmd) => (cmd.args[0] === "env" ? answer() : fake(cmd)));
+    const server = await createServer({ root: dir, configFile: false, logLevel: "silent", server: { port: 0, host: "127.0.0.1", ws: false } });
+    installGoDev(server, resolveGoOptions(dir, { tags: ["extra"] }, { GOFLAGS: "-tags=process" }), deps);
+    await server.listen();
+    await vi.waitFor(() => expect(started).toHaveLength(1));
+    server.watcher.emit("change", join(dir, "main.go"));
+    await vi.waitFor(() => expect(started).toHaveLength(2));
+    await server.close();
+
+    const commands = run.mock.calls.map(([cmd]) => cmd);
+    expect(commands.filter((cmd) => cmd.args[0] === "env")).toEqual([{ command: "go", args: ["env", "-json", "GOFLAGS"], cwd: dir }]);
+    const gens = commands.filter((cmd) => cmd.command === "gosolid");
+    expect(gens.map((cmd) => cmd.env)).toEqual(gens.map(() => ({ GOFLAGS: `${goflags} -tags=${tags},extra` })));
+    const tagged = log.filter((line) => /^run go (build|list) /.test(line));
+    expect(tagged.length).toBeGreaterThanOrEqual(4);
+    expect(tagged.every((line) => line.includes(` -tags=gosolid_dev,${tags},extra `))).toBe(true);
+  });
+
+  it("starts nothing when Vite closes before go answers", async () => {
+    dir = mkdtempSync(join(tmpdir(), "gosolid-go-dev-"));
+    const { deps, log } = fakeDeps();
+    let answer: ((result: { code: number; output: string }) => void) | undefined;
+    vi.spyOn(deps, "run").mockImplementationOnce(() => new Promise((done) => (answer = done)));
+    const listeners = process.listeners("SIGTERM");
+    const server = await createServer({ root: dir, configFile: false, logLevel: "silent", server: { port: 0, host: "127.0.0.1", ws: false } });
+    installGoDev(server, resolveGoOptions(dir, {}, {}), deps);
+    await server.listen();
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    await server.close();
+    answer?.({ code: 0, output: reported("") });
+    await new Promise((done) => setTimeout(done, 20));
+    expect(log).toEqual([]);
+    expect(process.listeners("SIGTERM")).toEqual(listeners);
+  });
+
   it("does nothing in middleware mode", async () => {
     dir = mkdtempSync(join(tmpdir(), "gosolid-go-dev-"));
     const { deps, log } = fakeDeps();
@@ -457,6 +546,37 @@ describe("installGoDev", () => {
     installGoDev(server, resolveGoOptions(dir, {}, {}), deps);
     expect(log).toEqual(["error   go    ✗ gosolid[GS412]: the go option needs Vite's own HTTP server, so it does nothing in middleware mode"]);
     await server.close();
+  });
+});
+
+const hasGo = spawnSync("go", ["version"]).status === 0;
+
+describe.skipIf(!hasGo || process.platform === "win32")("installGoDev with go", () => {
+  it("builds with the tags go env -w saved", { timeout: 60_000 }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gosolid-go-dev-"));
+    vi.stubEnv("GOENV", join(dir, "goenv"));
+    vi.stubEnv("GOFLAGS", undefined);
+    vi.stubEnv("GOWORK", "off");
+    try {
+      writeFileSync(join(dir, "go.mod"), "module example.com/app\n\ngo 1.26\n");
+      // Builds only with every tag, and Go rejects a GOFLAGS it can't split.
+      writeFileSync(join(dir, "main.go"), "//go:build gosolid_dev && a && b && extra\n\npackage main\n\nfunc main() { select {} }\n");
+      expect(spawnSync("go", ["env", "-w", "GOFLAGS='-tags=a b' '-ldflags=-s -w'"], { cwd: dir }).status).toBe(0);
+      const errors: string[] = [];
+      const { started, deps: fake } = fakeDeps();
+      const deps: GoDevDeps = { ...nodeGoDeps({ info: () => undefined, warn: () => undefined, error: (line) => errors.push(line) }), start: fake.start };
+      const server = await createServer({ root: dir, configFile: false, logLevel: "silent", server: { port: 0, host: "127.0.0.1", ws: false } });
+      const gen = 'test -z "$GOFLAGS"';
+      installGoDev(server, resolveGoOptions(dir, { tags: ["extra"], gen }), deps);
+      await server.listen();
+      await vi.waitFor(() => expect(started.length + errors.length).toBeGreaterThan(0), { timeout: 50_000 });
+      await server.close();
+      expect(errors).toEqual([]);
+      expect(started).toHaveLength(1);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
