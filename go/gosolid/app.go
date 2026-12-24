@@ -47,6 +47,8 @@ type App struct {
 	// rootFiles holds the URL paths of the static files the site root
 	// serves from the client directory. New fills it and nothing changes it.
 	rootFiles map[string]bool
+	// hashedFiles holds the paths under /_client/ that never change.
+	hashedFiles map[string]bool
 	// errs collects option errors for New to return.
 	errs []error
 
@@ -228,6 +230,7 @@ func New(opts ...Option) (*App, error) {
 		a.webFS = web
 		a.routes.Store(m)
 		a.rootFiles = rootFiles(web, m)
+		a.hashedFiles = hashedFiles(web)
 	}
 	if !a.buildIDSet {
 		switch {
@@ -611,7 +614,9 @@ func (a *App) RunMiddleware(ctx context.Context, name string, r *http.Request, r
 //     the first matching rewrite changes the path the steps below see.
 //   - /_client/... from the build's "client" directory (see [WithDist]), with a strong ETag per
 //     encoding: a pre-compressed .br or .gz sibling, or gzip made on the
-//     fly, when Accept-Encoding allows it
+//     fly, when Accept-Encoding allows it. Files under assets/ that the
+//     build lists as named by their hash are immutable, and the rest are
+//     revalidated.
 //   - GET or HEAD of a file in the "client" directory outside assets/, such
 //     as /favicon.ico or /robots.txt, the same way. A file never hides a
 //     route without params at the same path.

@@ -6,9 +6,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -177,11 +180,12 @@ func TestRootStaticFilesWithoutRoutes(t *testing.T) {
 func TestPrecompressedAssets(t *testing.T) {
 	js := []byte(strings.Repeat("console.log(1);", 10))
 	webFS := fstest.MapFS{
-		"client/assets/app.js":    {Data: js},
-		"client/assets/app.js.br": {Data: []byte("brotli-bytes")},
-		"client/assets/app.js.gz": {Data: []byte("gzip-bytes")},
-		"client/robots.txt":       {Data: []byte("User-agent: *")},
-		"client/robots.txt.gz":    {Data: []byte("gz-robots")},
+		"client/.vite/gosolid-assets.json": {Data: []byte(`{"version":1,"hashed":["assets/app-BQDZ5bfZ.js"]}`)},
+		"client/assets/app-BQDZ5bfZ.js":    {Data: js},
+		"client/assets/app-BQDZ5bfZ.js.br": {Data: []byte("brotli-bytes")},
+		"client/assets/app-BQDZ5bfZ.js.gz": {Data: []byte("gzip-bytes")},
+		"client/robots.txt":                {Data: []byte("User-agent: *")},
+		"client/robots.txt.gz":             {Data: []byte("gz-robots")},
 	}
 	h := mustNew(t, gosolid.WithDist(webFS))
 
@@ -198,7 +202,7 @@ func TestPrecompressedAssets(t *testing.T) {
 		{"br;q=0, gzip;q=0", string(js), "", etagOf(js, "")},
 	}
 	for _, c := range cases {
-		rec := getWith(t, h, "/_client/assets/app.js", "Accept-Encoding", c.accept)
+		rec := getWith(t, h, "/_client/assets/app-BQDZ5bfZ.js", "Accept-Encoding", c.accept)
 		hdr := rec.Header()
 		if rec.Code != http.StatusOK || rec.Body.String() != c.body {
 			t.Errorf("Accept-Encoding %q = %d %q, want %q", c.accept, rec.Code, rec.Body.String(), c.body)
@@ -222,16 +226,16 @@ func TestPrecompressedAssets(t *testing.T) {
 	}
 
 	// Each encoding revalidates only against its own ETag.
-	if rec := getWith(t, h, "/_client/assets/app.js", "Accept-Encoding", "br", "If-None-Match", etagOf(js, "-br")); rec.Code != http.StatusNotModified {
+	if rec := getWith(t, h, "/_client/assets/app-BQDZ5bfZ.js", "Accept-Encoding", "br", "If-None-Match", etagOf(js, "-br")); rec.Code != http.StatusNotModified {
 		t.Errorf("br If-None-Match br ETag = %d", rec.Code)
 	}
-	if rec := getWith(t, h, "/_client/assets/app.js", "Accept-Encoding", "gzip", "If-None-Match", etagOf(js, "-br")); rec.Code != http.StatusOK || rec.Body.String() != "gzip-bytes" {
+	if rec := getWith(t, h, "/_client/assets/app-BQDZ5bfZ.js", "Accept-Encoding", "gzip", "If-None-Match", etagOf(js, "-br")); rec.Code != http.StatusOK || rec.Body.String() != "gzip-bytes" {
 		t.Errorf("gzip If-None-Match br ETag = %d %q", rec.Code, rec.Body.String())
 	}
-	if rec := getWith(t, h, "/_client/assets/app.js", "If-None-Match", etagOf(js, "-gz")); rec.Code != http.StatusOK || rec.Body.String() != string(js) {
+	if rec := getWith(t, h, "/_client/assets/app-BQDZ5bfZ.js", "If-None-Match", etagOf(js, "-gz")); rec.Code != http.StatusOK || rec.Body.String() != string(js) {
 		t.Errorf("identity If-None-Match gz ETag = %d %q", rec.Code, rec.Body.String())
 	}
-	if rec := getWith(t, h, "/_client/assets/app.js", "Accept-Encoding", "gzip", "If-None-Match", etagOf(js, "-gz")); rec.Code != http.StatusNotModified || rec.Header().Get("Vary") != "Accept-Encoding" {
+	if rec := getWith(t, h, "/_client/assets/app-BQDZ5bfZ.js", "Accept-Encoding", "gzip", "If-None-Match", etagOf(js, "-gz")); rec.Code != http.StatusNotModified || rec.Header().Get("Vary") != "Accept-Encoding" {
 		t.Errorf("gzip If-None-Match gz ETag = %d, Vary %q", rec.Code, rec.Header().Get("Vary"))
 	}
 
@@ -308,5 +312,96 @@ func TestGzipRange(t *testing.T) {
 	rec := getWith(t, h, "/_client/app.js", "Accept-Encoding", "gzip", "Range", "bytes=0-3")
 	if rec.Code != http.StatusPartialContent || !bytes.Equal(rec.Body.Bytes(), full[:4]) {
 		t.Errorf("Range = %d %x, want the first bytes of the gzip body", rec.Code, rec.Body.Bytes())
+	}
+}
+
+// Only the files the build lists as hashed are immutable, however a name looks.
+func TestAssetCacheControl(t *testing.T) {
+	const (
+		immutable  = "public, max-age=31536000, immutable"
+		revalidate = "public, max-age=0, must-revalidate"
+		listFile   = "client/.vite/gosolid-assets.json"
+	)
+	list, err := os.ReadFile("../../contract/hashed-assets.json")
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skip("contract/hashed-assets.json not present")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"assets/main-BQDZ5bfZ.js":          immutable,
+		"assets/main-Cy9EHmw3.css":         immutable,
+		"assets/work-Dg_pHxeL.js":          immutable,
+		"assets/a-jlzMyZOb.png":            immutable,
+		"assets/dash-x_-Z9-_a.png":         immutable,
+		"assets/long.0123456789abcdef.png": immutable,
+		"assets/short-Ab3xYz.js":           immutable,
+		// Copies from public/assets/.
+		"assets/pub.svg":          revalidate,
+		"assets/my-homepage.svg":  revalidate,
+		"assets/pub-BQDZ5bfZ.svg": revalidate,
+		"assets/fonts/inter.woff": revalidate,
+		// Generated under names without a hash. Vite's manifest has the worker
+		// in an assets array alone, with no name or src.
+		"assets/user-settings.js":       revalidate,
+		"assets/main-production.js":     revalidate,
+		"assets/main-production.css":    revalidate,
+		"assets/work-production.js":     revalidate,
+		"assets/logo-production.png":    revalidate,
+		"assets/data-production.bin":    revalidate,
+		"assets/main.20261201.js":       revalidate,
+		"assets/main.20261201.css":      revalidate,
+		"assets/work.20261201.js":       revalidate,
+		"assets/data.20261201.bin":      revalidate,
+		"assets/main-BQDZ5bfZ.js.map":   revalidate,
+		"assets/main-BQDZ5bfZ.js.other": revalidate,
+		// Only assets/ is immutable, whatever the list says.
+		"root-jlzMyZOb.png": revalidate,
+		"plain.svg":         revalidate,
+	}
+	manifest := `{"src/main.ts":{"file":"assets/main-production.js","name":"main","src":"src/main.ts","isEntry":true,
+"css":["assets/main-production.css"],"assets":["assets/user-settings.js","assets/work-production.js","assets/data.20261201.bin"]}}`
+	webFS := fstest.MapFS{"client/.vite/manifest.json": {Data: []byte(manifest)}}
+	none := map[string]string{}
+	for name := range want {
+		webFS["client/"+name] = &fstest.MapFile{Data: []byte(name)}
+		none[name] = revalidate
+	}
+	check := func(t *testing.T, want map[string]string) {
+		t.Helper()
+		h := mustNew(t, gosolid.WithDist(webFS))
+		for name, cache := range want {
+			rec := getWith(t, h, "/_client/"+name)
+			if got := rec.Header().Get("Cache-Control"); rec.Code != http.StatusOK || got != cache {
+				t.Errorf("%s = %d, Cache-Control %q, want %q", name, rec.Code, got, cache)
+			}
+			rec = getWith(t, h, "/_client/"+name, "If-None-Match", etagOf([]byte(name), ""))
+			if got := rec.Header().Get("Cache-Control"); rec.Code != http.StatusNotModified || got != cache {
+				t.Errorf("%s If-None-Match = %d, Cache-Control %q, want 304 with %q", name, rec.Code, got, cache)
+			}
+		}
+		for _, path := range []string{"/_client/.vite/gosolid-assets.json", "/.vite/gosolid-assets.json"} {
+			if rec := getWith(t, h, path); rec.Code == http.StatusOK || strings.Contains(rec.Body.String(), "hashed") {
+				t.Errorf("%s = %d %q, want it private", path, rec.Code, rec.Body.String())
+			}
+		}
+	}
+
+	t.Run("no list, as from an older plugin", func(t *testing.T) { check(t, none) })
+	for name, data := range map[string]string{
+		"listed":          string(list),
+		"not JSON":        "SECRET",
+		"another version": strings.Replace(string(list), `"version": 1`, `"version": 2`, 1),
+		"another shape":   `{"version":1,"hashed":"assets/main-BQDZ5bfZ.js"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			webFS[listFile] = &fstest.MapFile{Data: []byte(data)}
+			if name == "listed" {
+				check(t, want)
+			} else {
+				check(t, none)
+			}
+		})
 	}
 }
