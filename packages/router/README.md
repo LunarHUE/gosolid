@@ -176,6 +176,8 @@ export const route = defineRoute({
 </Show>
 ```
 
+`retry()` loads the path's data again. The key that failed goes back to `pending`, and the keys that have a value keep it until their new one arrives. If the request itself fails, only the retried key and any others without a value get the error.
+
 `optional()` returns the reference it got plus `optional: true`, so `data()` has the same type either way.
 
 Only the page view decides the status. In a secondary view, such as a drawer, a failed loader shows that view's own not-found page or `error.tsx`, and the page around it stays. A redirect from any view's loader still answers 302.
@@ -364,7 +366,7 @@ The router runs the adapter on the server and in the browser, and hands it the v
 - **Suspension.** On the server `read.data()` suspends until the value lands. Call it inside the accessors you return, not in the adapter's body, and don't check `read.status()` first: it is `pending` until then, so a guard on it renders the empty state.
 - **Errors.** Wrap an adapted call in `optional()` to handle a loader failure through `read.error()` on the server and in the browser. Required failures render the route’s recovery UI. What the adapter throws reaches only the components that read the key. An `error.tsx` reset loads a failed key again, whatever interface you return.
 
-During a reload `read.data()` can be `undefined`; keep the old value in a memo if you want it on screen. Freshness, retries of a live stream and deduplication belong to your client. Take reads from `props.data` when you use them, since a param change makes new ones. A key with an adapter ignores its capability's `subscribe` hook; `hydrate` still runs.
+During a retry or a revalidation `read.data()` keeps its old value until the new one arrives. It is `undefined` while a navigation to another path loads, and while a key that failed loads again. Freshness, retries of a live stream and deduplication belong to your client. Take reads from `props.data` when you use them, since a param change makes new ones. A key with an adapter ignores its capability's `subscribe` hook; `hydrate` still runs.
 
 ## Search params
 
@@ -428,7 +430,9 @@ async function rename(name: string) {
 }
 ```
 
-`revalidate()` loads the data of every view again and drops cached copies; `useRouter().revalidate(path)` does it for the views on one path. The old data stays on screen until the new data arrives, and it doesn't count as a navigation. If the session expired and the middleware answers with a redirect frame, the view follows it, to the login page say, and the promise resolves.
+The new page shows as soon as its first loader answers, and `navigation.state()` stays `"loading"` until the last one has.
+
+`revalidate()` loads the data of every view again and drops cached copies; `useRouter().revalidate(path)` does it for the views on one path. Each value stays on screen until its new one arrives, and it doesn't count as a navigation. The promise resolves when every loader has answered, or the view has moved. If the session expired and the middleware answers with a redirect frame, the view follows it, to the login page say, and the promise resolves.
 
 ### Expired sessions
 

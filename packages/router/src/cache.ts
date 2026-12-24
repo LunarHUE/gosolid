@@ -26,7 +26,7 @@
 // so hovering a link the middleware turns away never moves the page. The
 // entry is dropped instead, and the navigation that follows asks again.
 import { isServer } from "@solidjs/web";
-import { createDataClient, DataLoadError, errorCode, hardNavigate, type DataClient, type DataClientOptions, type DataLoadResult } from "./data-client.js";
+import { createReloadableDataClient, DataLoadError, errorCode, hardNavigate, type DataClient, type DataClientOptions, type DataLoadResult, type ReloadableDataClient } from "./data-client.js";
 import type { DataErrorCode, DataRead, JsonValue, MiddlewareContextValue } from "./index.js";
 import { layoutKey, type LayoutData } from "./internal.js";
 import { pathKey } from "./query.js";
@@ -81,6 +81,11 @@ export interface AcquireOptions {
    * not loaded again.
    */
   readonly layouts?: readonly (LayoutData | undefined)[] | undefined;
+  /**
+   * When `path` was invalidated while held, start the new entry's reads with
+   * the values of the old one. Each stays until the load answers its key.
+   */
+  readonly keepValues?: boolean;
 }
 
 /**
@@ -126,6 +131,7 @@ export interface SharedDataCache {
 }
 
 interface Entry extends DataCacheEntry {
+  readonly client: ReloadableDataClient;
   result: Promise<DataLoadResult> | undefined;
   readonly values: Map<string, JsonValue>;
   readonly streaming: Map<string, Promise<JsonValue>>;
@@ -204,7 +210,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
 
   function create(given: string): Entry {
     const path = pathKey(given);
-    const client = createDataClient({
+    const client = createReloadableDataClient({
       ...clientOptions,
       onData: (key, value) => deliver(entry, key, value),
       onRedirect: (location) => {
@@ -230,7 +236,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       reusable: true,
       // A retry loads the entry through the cache, so its watchers see a
       // redirect or status the retry ends in.
-      client: { ...client, createDataRead: <T>(key: string): DataRead<T> => ({ ...client.createDataRead<T>(key), retry: () => load(entry) }) },
+      client: { ...client, createDataRead: <T>(key: string): DataRead<T> => ({ ...client.createDataRead<T>(key), retry: () => load(entry, { key }) }) },
       context: () => client.context(),
       listen: (fn) => subscribe(entry.listeners, fn),
       watch: (fn) => subscribe(entry.watchers, fn),
@@ -239,8 +245,8 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     return entry;
   }
 
-  function load(entry: Entry, skip?: readonly number[]): void {
-    const result = entry.client.load(entry.path, skip);
+  function load(entry: Entry, reloadOptions?: Parameters<ReloadableDataClient["reload"]>[1]): void {
+    const result = entry.client.reload(entry.path, reloadOptions);
     entry.result = result;
     void result.then((outcome) => {
       // A copy: a watcher that re-subscribes would otherwise run forever.
@@ -262,8 +268,9 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     if (entries.get(entry.path) === entry) entries.delete(entry.path);
   }
 
-  function get(path: string, shouldLoad: boolean, levels: readonly (LayoutData | undefined)[] | undefined): Entry {
+  function get(path: string, { load: shouldLoad = true, layouts: levels, keepValues = false }: AcquireOptions): Entry {
     const found = entries.get(pathKey(path));
+    const old = keepValues ? found?.client : undefined;
     if (found !== undefined && fresh(found)) {
       adopt(found, levels);
       return found;
@@ -272,6 +279,8 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     // layout value still loading has to arrive.
     if (found !== undefined && !(found.reusable && retained(found))) drop(found);
     const entry = create(path);
+    // Only the reads get them: `values` and the layouts' data wait for the load.
+    old?.copyTo(entry.client);
     // Layout data in hand seeds the reads, and its levels aren't loaded again.
     const skip: number[] = [];
     levels?.forEach((layout, level) => {
@@ -281,7 +290,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       skip.push(level);
     });
     adopt(entry, levels);
-    if (shouldLoad) load(entry, skip);
+    if (shouldLoad) load(entry, { skip });
     return entry;
   }
 
@@ -300,7 +309,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
 
   return {
     acquire(path, acquireOptions = {}) {
-      const entry = get(path, acquireOptions.load ?? true, acquireOptions.layouts);
+      const entry = get(path, acquireOptions);
       entry.refs += 1;
       return entry;
     },
@@ -325,7 +334,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
         if (!entry.reusable && !held(entry)) drop(entry);
       };
     },
-    prefetch: (path, prefetchOptions) => get(path, true, prefetchOptions?.layouts),
+    prefetch: (path, prefetchOptions) => get(path, { layouts: prefetchOptions?.layouts }),
     seed(path, values, errors = {}) {
       const entry = entries.get(pathKey(path)) ?? create(path);
       entry.reusable = true;
