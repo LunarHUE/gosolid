@@ -4,6 +4,7 @@ package gosolid
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -24,7 +25,10 @@ var devProxyPrefixes = []string{"/@vite/", "/@fs/", "/@id/", "/src/", "/node_mod
 const (
 	// devServesPath answers 204 when Vite serves the file at the url query
 	// parameter as a module, and anything else when the path is the App's.
+	// The public query parameter asks instead whether public/ has a file.
 	devServesPath = DevInternalPrefix + "serves"
+	// devPublicPath and a path answer the file at that path in public/.
+	devPublicPath = DevInternalPrefix + "public"
 	// Vite answers devServesPath from memory. The limit only matters when
 	// it is down or stuck, and the App then handles the request itself.
 	devServesTimeout = 5 * time.Second
@@ -40,9 +44,11 @@ const (
 //
 // In dev mode the App forwards Vite's client paths (/@vite/, /@fs/, /@id/,
 // /src/, /node_modules/, /_client/), any other file of the app that the
-// browser imports, and Vite's HMR WebSocket to the dev server. Before each page render or /_data request it refetches the
-// route manifest from /__gosolid/routes.json, so route and SSR edits apply
-// without restarting Go. With [WithRuntimeFactory], a page render then
+// browser imports, and Vite's HMR WebSocket to the dev server. Files in the
+// app's public/ directory come from there too, once the App's redirects,
+// proxies and rewrites have run. Before each page render or /_data request
+// it refetches the route manifest from /__gosolid/routes.json, so route and
+// SSR edits apply without restarting Go. With [WithRuntimeFactory], a page render then
 // uses a Runtime built from /__gosolid/ssr.js?route=<id> for just the
 // routes it shows, plus the not-found route. Each set of routes gets its
 // own Runtime the first time it renders after a change, so an edit costs
@@ -115,6 +121,15 @@ func (d *devServer) start(a *App) {
 			pr.Out.Header.Del("Cookie")
 			pr.Out.Header.Del("Authorization")
 		},
+		ModifyResponse: func(resp *http.Response) error {
+			// Vite calls archive.tar.gz in public/ an encoded archive.tar,
+			// and the browser would unpack it.
+			if p := resp.Request.URL.Path; strings.HasPrefix(p, devPublicPath+"/") && isCompressed(p) {
+				resp.Header.Del("Content-Encoding")
+				resp.Header.Set("Content-Type", cmp.Or(contentType(p), "application/octet-stream"))
+			}
+			return nil
+		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			a.logger.WarnContext(r.Context(), "gosolid: dev proxy", "path", r.URL.Path, "err", err)
 			http.Error(w, "gosolid[GS809]: dev server unreachable", http.StatusBadGateway)
@@ -164,10 +179,53 @@ func (d *devServer) servesModule(r *http.Request) bool {
 		r.Header.Get("Sec-Fetch-Dest") == "document" || r.Header.Get("Sec-Fetch-Mode") == "navigate" {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), devServesTimeout)
+	return d.serves(r.Context(), "url", r.URL.RequestURI())
+}
+
+// serves asks Vite's devServesPath about value, a path.
+func (d *devServer) serves(ctx context.Context, param, value string) bool {
+	ctx, cancel := context.WithTimeout(ctx, devServesTimeout)
 	defer cancel()
-	_, status, _, err := d.get(ctx, devServesPath+"?url="+url.QueryEscape(r.URL.RequestURI()), "")
+	_, status, _, err := d.get(ctx, devServesPath+"?"+param+"="+url.QueryEscape(value), "")
 	return err == nil && status == http.StatusNoContent
+}
+
+// servePublic serves r from the app's public/ directory through Vite, and
+// reports whether it did. It runs where a build's root files are served, after
+// the App's redirects, proxies and rewrites, and leaves out the same files
+// (see rootFiles).
+func (d *devServer) servePublic(w http.ResponseWriter, r *http.Request) bool {
+	p := r.URL.Path
+	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || strings.HasSuffix(p, "/") ||
+		p == "/index.html" || strings.HasPrefix(p, "/assets/") || hasDotSegment(p) {
+		return false
+	}
+	esc := r.URL.EscapedPath()
+	if !d.serves(r.Context(), "public", esc) {
+		return false
+	}
+	if isCompressed(p) && d.serves(r.Context(), "public", esc[:strings.LastIndexByte(esc, '.')]) {
+		return false
+	}
+	// A route added since the last render still wins over the file.
+	d.app.devSync(r.Context())
+	if !d.app.matcher().yieldsToFile(p) {
+		return false
+	}
+	traceFrom(r.Context()).claim(KindAsset, "")
+	out := r.Clone(r.Context())
+	out.URL.Path = devPublicPath + p
+	if r.URL.RawPath != "" {
+		out.URL.RawPath = devPublicPath + r.URL.RawPath
+	}
+	// A build ignores the query, and Vite would read one such as ?url.
+	out.URL.RawQuery = ""
+	if out.Header.Get("Accept-Encoding") == "" {
+		// Go's client would ask for gzip and unpack a .gz file.
+		out.Header.Set("Accept-Encoding", "identity")
+	}
+	d.serveProxy(w, out)
+	return true
 }
 
 // NotifyDevServerReady posts to the dev server's /__gosolid/server-ready so

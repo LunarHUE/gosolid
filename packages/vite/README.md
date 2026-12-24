@@ -276,6 +276,8 @@ The server bundle's pages link the hashed entry with `<script type="module">`, i
 
 In dev, the page links each stylesheet the browser will load, as `<path>?direct`, which Vite answers with the compiled CSS, so a full reload paints styled. The plugin reads the list from the dev `ssr.js` build's module graph: what the entry, the root layout and the components they import bring in, then what each route's layouts, error modules and page add. Like a production build it leaves out stylesheets that `*.server` modules import themselves, and `?inline`, `?raw` and `?url` imports. A `page.client.tsx` isn't in `ssr.js`, so its own stylesheets load with it in the browser. The client entry imports `virtual:gosolid/dev-styles` first, which removes each `?direct` link once Vite has injected its `<style>` for the same file, so CSS hot updates aren't shadowed by the copy the server rendered.
 
+An imported image, or any other asset import, has the same URL in the dev `ssr.js` as in the browser, such as `/src/assets/logo.png`. The dev server's URLs all start with Vite's `base`. Go serves the client at `/_client/`, so that is the only `base` besides the default that works in dev and in production.
+
 Without a server entry or a routes folder the plugin leaves the build config alone.
 
 ## Dev endpoints
@@ -288,6 +290,8 @@ Go's dev mode (`GOSOLID_DEV=http://127.0.0.1:5173`) reads these from the Vite de
 | `GET /__gosolid/ssr.js`           | The server bundle, built the same way as `dist/ssr.js`. 404 while there is neither an `ssrEntry` nor a routes folder. |
 | `GET /__gosolid/ssr.js?route=<id>` | The same bundle with only the routes named, one `route` parameter per route id, plus the not-found route. Go asks for this one. |
 | `GET /__gosolid/serves?url=`      | Answers 204 when Vite serves the file at that URL as a module and 404 when the path is Go's. A Go server opened directly asks it before forwarding a file outside Vite's own paths. |
+| `GET /__gosolid/serves?public=`   | Answers 204 when `public/` has a file at that path and 404 when it doesn't.                                |
+| `GET /__gosolid/public/<path>`    | The file at that path in `public/`. Go asks for it once its own rules have run.                            |
 | `POST /__gosolid/server-ready`    | Sends browsers the `gosolid:server-restarted` HMR event, with `{ timestamp }`, and answers 204.            |
 | `POST /__gosolid/symbolicate`     | Rewrites QuickJS `ssr.js:L:C` stack frames to original source paths using the dev bundle's in-memory source map. |
 
@@ -308,6 +312,8 @@ Once Vite is listening, the dev server runs `gosolid gen` into `.gosolid/capabil
 While the server runs, its PID and binary path are in `.gosolid/tmp/server.pid`. If Vite dies without stopping it (`SIGKILL`, a closed terminal, a cancelled task), the server keeps the port and the next `vite` would fail with `bind: address already in use`. So before the first build, the plugin reads that file and stops the server it names, SIGTERM to its process group and SIGKILL after 5 seconds. It checks first that the PID still runs `.gosolid/tmp/server`, through `/proc/<pid>/exe` on Linux and `ps` elsewhere, so a PID the system has since given to another program is never signalled. `gosolid stop` does the same by hand. Neither works on Windows, where the plugin doesn't write the file.
 
 Every request Vite doesn't serve itself is proxied to Go, so open Vite's port. Vite serves `/@vite/`, `/@fs/`, `/@id/`, `/src/`, `/node_modules/`, `/_client/` and `/__gosolid/`, plus any other file under the Vite root that the app imports, such as `lib/helper.ts`, `data/items.json` or a page under `routesDir: "routes"`. A Go route can share a folder's name: `/data/report` still reaches Go, and so does a file the app never imports, or an imported one opened as a page.
+
+Files in `public/` go through Go too, so `WithRedirect`, `WithProxy`, `WithRewrite`, your own handlers and routes without params come before them, as in production. Go then gets the file from Vite. It leaves out what a build doesn't serve from the site root: `assets/`, dotfiles, `index.html`, and a `.br` or `.gz` next to the file it compresses.
 
 Keep imported files and Go endpoints on distinct URLs. If a route imports `data/items.json`, a browser `fetch("/data/items.json")` can get that file from Vite in dev even when Go handles the same URL in production. Use a separate endpoint such as `/api/items`.
 

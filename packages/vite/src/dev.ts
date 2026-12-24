@@ -7,6 +7,7 @@ import { normalizePath, type Logger, type ProxyOptions, type ViteDevServer } fro
 import { CLIENT_TYPES_SUFFIX } from "./client-types.js";
 import { formatBrowserLog, type ResolvedLogOptions } from "./logger.js";
 import { serializeRouteManifest, type RouteManifest } from "./manifest.js";
+import { withBase } from "./virtual.js";
 
 /** The HMR event the dev server sends browsers when Go reports it has restarted. */
 export const SERVER_RESTARTED_EVENT = "gosolid:server-restarted";
@@ -30,6 +31,11 @@ export const VITE_PATH_PREFIXES: readonly string[] = ["/@vite/", "/@fs/", "/@id/
 /** How long the proxy waits for the Go server to answer, in milliseconds, before it answers 504. */
 export const GO_PROXY_TIMEOUT = 30_000;
 
+// Go asks for the file of public/ at the path after this. The proxy sends a
+// request in `fromGo` to Vite, since Go is where it came from.
+const PUBLIC_PREFIX = "/__gosolid/public/";
+const fromGo = new WeakSet();
+
 /** A request as `servesModule` and the proxy's `bypass` read it. */
 export type ModuleRequest = Pick<IncomingMessage, "method" | "url" | "headers">;
 
@@ -42,13 +48,25 @@ const viteQueries = ["import", "direct", "worker_file"];
  * with whatever folder they are in, so no list of prefixes covers them, and a
  * Go route may share the folder's name. So this asks for more than a file at
  * that path: the client or the server has to import it, or the URL has to
- * carry a query Vite wrote. `entries` lists files the page loads that nothing
+ * carry a query Vite wrote. `entries` has files the page loads that nothing
  * imports. Opening the URL as a page is always Go's.
+ *
+ * A `public/` file is Go's too, which asks for it back once its own rules
+ * have run (see `installDevEndpoints`), except as a module that some file
+ * imports. An imported one that production serves only under `/_client/`,
+ * such as `public/assets/logo.png`, is Vite's as well, since dev has no other
+ * URL for it.
+ *
+ * With a `base`, Vite's URLs all start with it, so every other path is Go's.
  */
-export function servesModule(server: ViteDevServer, req: ModuleRequest, entries: readonly string[] = []): boolean {
+export function servesModule(server: ViteDevServer, req: ModuleRequest, entries: ReadonlySet<string> = new Set()): boolean {
   if (req.method !== "GET" && req.method !== "HEAD") return false;
   if (req.headers["sec-fetch-dest"] === "document" || req.headers["sec-fetch-mode"] === "navigate") return false;
+  if (server.config.base !== "/") return false;
   const [path = "", query = ""] = (req.url ?? "").split("?", 2);
+  const keys = new URLSearchParams(query);
+  const shared = publicFile(server.config.publicDir, path);
+  if (shared !== undefined && (keys.has("import") || (entries.has(shared) && /^\/assets\/|\/\./.test(path)))) return true;
   let file: string;
   try {
     file = normalizePath(resolve(server.config.root, `.${decodeURIComponent(path)}`));
@@ -57,10 +75,42 @@ export function servesModule(server: ViteDevServer, req: ModuleRequest, entries:
     // Not a path, or no such file.
     return false;
   }
-  if (entries.includes(file)) return true;
-  const keys = new URLSearchParams(query);
+  if (entries.has(file)) return true;
   if (viteQueries.some((key) => keys.has(key))) return true;
   return Object.values(server.environments).some((environment) => (environment.moduleGraph.getModulesByFile(file)?.size ?? 0) > 0);
+}
+
+/** The file in `publicDir` that `path`, still percent-encoded, names, or undefined when there is none. */
+export function publicFile(publicDir: string, path: string): string | undefined {
+  if (publicDir === "" || path.endsWith("/")) return undefined;
+  try {
+    const file = normalizePath(resolve(publicDir, `.${decodeURIComponent(path)}`));
+    return inside(publicDir, file) && statSync(file).isFile() ? file : undefined;
+  } catch {
+    // Not a path, or no such file.
+    return undefined;
+  }
+}
+
+/**
+ * The module the browser gets for an asset import such as `./logo.png` or
+ * `./app.css?url`: its default export is the asset's URL on the dev server, or
+ * a `data:` URL. The dev ssr.js uses it as is, so both sides render the same
+ * one. Undefined when `id` isn't an asset or a plugin turns it into something
+ * else. `onFile` hears of each file the page will then ask for.
+ */
+export async function loadDevAsset(server: ViteDevServer, id: string, onFile: (file: string) => void): Promise<string | undefined> {
+  const [path = "", query = ""] = id.split("?", 2);
+  const keys = new URLSearchParams(query);
+  if (id.startsWith("\0") || ["raw", "worker", "sharedworker"].some((key) => keys.has(key))) return undefined;
+  const client = server.environments.client;
+  if (!keys.has("url") && !client.config.assetsInclude(path)) return undefined;
+  const loaded = await client.pluginContainer.load(id);
+  const code = typeof loaded === "string" ? loaded : loaded?.code;
+  if (code === undefined || !/^export default "(?:[^"\\]|\\.)*";?\s*$/.test(code)) return undefined;
+  // Vite reads a public/ file's id as its URL, not percent-encoded.
+  onFile(publicFile(server.config.publicDir, encodeURI(path)) ?? path);
+  return code;
 }
 
 /**
@@ -86,7 +136,7 @@ export function goServerProxy(target: string, serves: (req: ModuleRequest) => bo
       agent: new Agent({ keepAlive: false }),
       proxyTimeout: GO_PROXY_TIMEOUT,
       // Returning the URL hands the request back to Vite.
-      bypass: (req) => (serves(req) ? req.url : undefined),
+      bypass: (req) => (fromGo.has(req) || serves(req) ? req.url : undefined),
     },
   };
 }
@@ -255,6 +305,13 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
  *   `gosolid:server-restarted` HMR event and answers 204.
  * - `GET /__gosolid/serves?url=<path and query>`: 204 when Vite serves the
  *   file at that URL as a module, 404 when the path is Go's.
+ * - `GET /__gosolid/serves?public=<path>`: 204 when `public/` has a file at
+ *   that path, 404 when it doesn't.
+ * - `GET /__gosolid/public/<path>`: that file, as Vite serves it. Go asks for
+ *   it after its redirects, proxies and rewrites, so they apply in dev too.
+ *
+ * With a `base`, it also lets Go's dev error page, which doesn't know the
+ * base, load `/@vite/client`.
  *
  * Each change to a watched file outside `ignore` starts a new revision and
  * sends browsers the `gosolid:source-changed` HMR event, unless
@@ -335,8 +392,21 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
   };
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
-    const path = (req.url ?? "").split("?")[0];
+    const path = (req.url ?? "").split("?")[0] ?? "";
     const read = req.method === "GET" || req.method === "HEAD";
+    if (read && path.startsWith(PUBLIC_PREFIX)) {
+      const file = path.slice(PUBLIC_PREFIX.length - 1);
+      if (publicFile(server.config.publicDir, file) === undefined) {
+        res.statusCode = 404;
+        res.end();
+        return true;
+      }
+      // Vite's own middleware serves it next, past the proxy to Go.
+      req.url = withBase(server.config.base, file);
+      fromGo.add(req);
+      return false;
+    }
+    if (path === "/@vite/client") req.url = withBase(server.config.base, req.url ?? path);
     switch (path) {
       case "/__gosolid/routes.json":
         if (!read) break;
@@ -355,8 +425,13 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
       }
       case "/__gosolid/serves": {
         if (!read) break;
-        const url = new URLSearchParams((req.url ?? "").split("?")[1] ?? "").get("url") ?? "";
-        res.statusCode = options.serves?.({ method: "GET", url, headers: {} }) === true ? 204 : 404;
+        const query = new URLSearchParams((req.url ?? "").split("?")[1] ?? "");
+        const shared = query.get("public");
+        const found =
+          shared === null
+            ? options.serves?.({ method: "GET", url: query.get("url") ?? "", headers: {} }) === true
+            : publicFile(server.config.publicDir, shared) !== undefined;
+        res.statusCode = found ? 204 : 404;
         res.setHeader("Cache-Control", "no-cache");
         res.end();
         return true;
@@ -544,14 +619,14 @@ export type DevStylesObserver = new (callback: () => void) => {
  * the link, so CSS hot updates aren't fighting a stale copy. Links without
  * `?direct`, or whose file Vite never injects, stay. It watches `<head>` until
  * no `?direct` link is left. `root` is the Vite root, which Vite's ids start
- * with. It is sent to the browser as source text, so it must not reference
- * anything outside itself.
+ * with, and `base` is what the links' URLs start with. It is sent to the
+ * browser as source text, so it must not reference anything outside itself.
  */
-export function installDevStyles(root: string, doc: DevStylesDocument | undefined, Observer: DevStylesObserver | undefined): void {
+export function installDevStyles(root: string, doc: DevStylesDocument | undefined, Observer: DevStylesObserver | undefined, base = "/"): void {
   if (doc === undefined) return;
   const idOf = (href: string): string | undefined => {
-    if (!href.startsWith("/") || !href.endsWith("?direct")) return undefined;
-    const path = href.slice(0, -"?direct".length);
+    if (!href.startsWith(base) || !href.endsWith("?direct")) return undefined;
+    const path = href.slice(base.length - 1, -"?direct".length);
     if (!path.startsWith("/@fs/")) return root + path;
     const file = path.slice("/@fs".length);
     // /@fs/C:/app/x.css names C:/app/x.css.
@@ -577,9 +652,9 @@ export function installDevStyles(root: string, doc: DevStylesDocument | undefine
   observer.observe(doc.head, { childList: true });
 }
 
-/** The source of `virtual:gosolid/dev-styles` for the Vite root `root`. */
-export function devStylesModule(root: string): string {
-  return `(${installDevStyles.toString()})(${JSON.stringify(root)}, globalThis.document, globalThis.MutationObserver);\n`;
+/** The source of `virtual:gosolid/dev-styles` for the Vite root `root` and the dev server's `base`. */
+export function devStylesModule(root: string, base = "/"): string {
+  return `(${installDevStyles.toString()})(${JSON.stringify(root)}, globalThis.document, globalThis.MutationObserver, ${JSON.stringify(base)});\n`;
 }
 
 /**

@@ -179,7 +179,7 @@ const internalMarker: Plugin = { name: internalName };
 export const isInternal = (config: ResolvedConfig): boolean => config.plugins.some((plugin) => plugin.name === internalName);
 
 // The dev server's ssr.js builder carries this marker too, so the plugin
-// knows that build is for dev: it keeps base at "/" and points the page at
+// knows that build is for dev: it keeps the dev server's base and points the page at
 // Vite's modules instead of a client build. Its api names the routes the
 // build in progress is for.
 const devBundleName = "lunarhue:gosolid-dev-bundle";
@@ -319,8 +319,12 @@ const scopeKey = (routes: readonly string[] | undefined): string => (routes === 
  * An `SsrBundler` for the app `config` belongs to. It sets up its Vite
  * builder once and reuses it. Builds run one at a time, since they share
  * the builder and the marker that says which routes the build is for.
+ *
+ * The builder would give an imported image the URL of a hashed file that
+ * nothing writes in dev, so `loadAsset` gets each module id first and may
+ * return the source of the module the browser loads for it.
  */
-export function createSsrBundler(config: ResolvedConfig): SsrBundler {
+export function createSsrBundler(config: ResolvedConfig, loadAsset?: (id: string) => Promise<string | undefined>): SsrBundler {
   let builder: Promise<ViteBuilder> | undefined;
   const scope: DevBundleScope = { routes: undefined };
   const marker: Plugin<DevBundleScope> = {
@@ -329,6 +333,11 @@ export function createSsrBundler(config: ResolvedConfig): SsrBundler {
     enforce: "pre",
     // Before Solid's own config hook, wherever the app lists its plugin.
     config: { order: "pre", handler: (user) => solidInDevMode(user.plugins) },
+    async load(id) {
+      const code = await loadAsset?.(id);
+      // Unused, the module goes, as Vite's own asset modules do.
+      return code === undefined ? undefined : { code, map: { mappings: "" }, moduleSideEffects: false, moduleType: "js" };
+    },
   };
   const maps = new Map<string, RawSourceMap>();
   let lastMap: RawSourceMap | undefined;
@@ -337,6 +346,8 @@ export function createSsrBundler(config: ResolvedConfig): SsrBundler {
     const existingSsr = config.inlineConfig.environments?.ssr;
     builder ??= createBuilder(
       internalConfig(config, {
+        // The dev server's, since the config file may set another for a build.
+        base: config.base,
         build: { ...config.inlineConfig.build, write: false },
         environments: {
           ...config.inlineConfig.environments,
