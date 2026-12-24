@@ -22,8 +22,9 @@ import (
 func TestClientAssetETag(t *testing.T) {
 	js := []byte("console.log(1)")
 	webFS := fstest.MapFS{
-		"client/client.js":           {Data: js},
-		"client/assets/main-Ab3x.js": {Data: []byte("hashed")},
+		"client/client.js":                 {Data: js},
+		"client/assets/main-Ab3xYz12.js":   {Data: []byte("hashed")},
+		"client/.vite/gosolid-assets.json": {Data: []byte(`{"version":1,"hashed":["assets/main-Ab3xYz12.js"]}`)},
 	}
 	h := mustNew(t, gosolid.WithDist(webFS))
 
@@ -58,7 +59,7 @@ func TestClientAssetETag(t *testing.T) {
 		t.Error("304 lacks nosniff")
 	}
 
-	rec = serve(t, h, http.MethodGet, "/_client/assets/main-Ab3x.js")
+	rec = serve(t, h, http.MethodGet, "/_client/assets/main-Ab3xYz12.js")
 	if cc := rec.Header().Get("Cache-Control"); rec.Code != http.StatusOK || cc != "public, max-age=31536000, immutable" {
 		t.Errorf("hashed asset = %d, Cache-Control %q", rec.Code, cc)
 	}

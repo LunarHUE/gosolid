@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -24,9 +25,13 @@ import (
 // public/ into it.
 const ClientDir = "client"
 
-// Cache-Control values for client assets. Vite writes content-hashed
-// files under assets/, so those never change; anything else, such as an
-// entry named client.js or a favicon, is revalidated with its ETag.
+// hashedAssetsFile is the file of [ClientDir] where @lunarhue/gosolid-vite
+// lists what it named by a content hash. See contract/hashed-assets.json.
+const hashedAssetsFile = ".vite/gosolid-assets.json"
+
+// Cache-Control values for client assets. A file under assets/ with a content
+// hash in its name never changes. Anything else, such as an entry named
+// client.js or a copy of a public/ file, is revalidated with its ETag.
 const (
 	cacheImmutable  = "public, max-age=31536000, immutable"
 	cacheRevalidate = "public, max-age=0, must-revalidate"
@@ -97,7 +102,7 @@ func (a *App) serveAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cache := cacheRevalidate
-	if strings.HasPrefix(name, "assets/") {
+	if a.hashedFiles[name] {
 		cache = cacheImmutable
 	}
 	a.serveFile(w, r, ClientDir+"/"+name, cache)
@@ -357,6 +362,32 @@ func acceptsEncoding(header, encoding string) bool {
 		return listed > 0
 	}
 	return star > 0
+}
+
+// hashedFiles lists the files under assets/ in webFS's client directory whose
+// names hold a hash of their content, for [App.serveAsset]. A name can look
+// hashed without being so, so only the ones the build says it hashed count.
+// Without a list Go can read, as from an older @lunarhue/gosolid-vite, it is
+// empty and every asset is revalidated.
+func hashedFiles(webFS fs.FS) map[string]bool {
+	files := map[string]bool{}
+	b, err := fs.ReadFile(webFS, ClientDir+"/"+hashedAssetsFile)
+	if err != nil {
+		return files
+	}
+	var list struct {
+		Version int      `json:"version"`
+		Hashed  []string `json:"hashed"`
+	}
+	if json.Unmarshal(b, &list) != nil || list.Version != 1 {
+		return files
+	}
+	for _, name := range list.Hashed {
+		if strings.HasPrefix(name, "assets/") {
+			files[name] = true
+		}
+	}
+	return files
 }
 
 // rootFiles lists the URL paths of the files in webFS's client directory

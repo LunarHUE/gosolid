@@ -154,7 +154,7 @@ With a server entry, `vite build` builds the client first and then the server bu
 
 | Output                | What it is                                                                                     |
 | --------------------- | ---------------------------------------------------------------------------------------------- |
-| `dist/client/`        | ES modules for the browser under hashed names, one chunk per dynamic import, with `.vite/manifest.json`. Go serves it at `/_client/`, and the plugin sets that `base` unless the config sets its own. |
+| `dist/client/`        | ES modules for the browser under hashed names, one chunk per dynamic import, with `.vite/manifest.json` and `.vite/gosolid-assets.json`. Go serves it at `/_client/`, and the plugin sets that `base` unless the config sets its own. |
 | `dist/ssr.js`         | One IIFE with every dependency inlined, ES2023, for quickjs-ng. It sets `globalThis.__render`. |
 | `dist/routes.json`    | The route table Go embeds, with each route's merged `meta` and its `data` descriptors.        |
 
@@ -272,7 +272,7 @@ For types, the plugin and `gosolid-vite types` write `Chart.d.client.ts` beside 
 
 `clientBoundaries: false` turns all of this off and deletes the generated files. Pass `--no-client-boundaries` to `gosolid-vite types` as well.
 
-The server bundle's pages link the hashed entry with `<script type="module">`, its CSS with `<link rel="stylesheet">`, and every chunk the entry and the matched route's layouts and page import with `<link rel="modulepreload">`, so a cold cache fetches them side by side. Go serves everything under `assets/` as immutable.
+The server bundle's pages link the hashed entry with `<script type="module">`, its CSS with `<link rel="stylesheet">`, and every chunk the entry and the matched route's layouts and page import with `<link rel="modulepreload">`, so a cold cache fetches them side by side. Go serves the files under `assets/` that were named with `[hash]` as immutable, and revalidates every other file, including copies of `public/assets/` and files your own `entryFileNames`, `chunkFileNames` or `assetFileNames` name without a hash. The plugin lists the hashed ones in `dist/client/.vite/gosolid-assets.json`, which Go reads and never serves. It leaves out a file another plugin renames, or emits as late as `generateBundle`, so Go revalidates those too. Embed the build with `//go:embed all:dist`: plain `dist` leaves that file out, and Go then revalidates everything.
 
 In dev, the page links each stylesheet the browser will load, as `<path>?direct`, which Vite answers with the compiled CSS, so a full reload paints styled. The plugin reads the list from the dev `ssr.js` build's module graph: what the entry, the root layout and the components they import bring in, then what each route's layouts, error modules and page add. Like a production build it leaves out stylesheets that `*.server` modules import themselves, and `?inline`, `?raw` and `?url` imports. A `page.client.tsx` isn't in `ssr.js`, so its own stylesheets load with it in the browser. The client entry imports `virtual:gosolid/dev-styles` first, which removes each `?direct` link once Vite has injected its `<style>` for the same file, so CSS hot updates aren't shadowed by the copy the server rendered.
 
