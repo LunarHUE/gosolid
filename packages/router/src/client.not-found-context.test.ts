@@ -125,6 +125,34 @@ describe("the not-found page's own middleware in the browser", () => {
     expect(fetched).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["status", { type: "status", status: 403 }, ["The server answered 403."]],
+    ["redirect", { type: "redirect", location: "/" }, ["home"]],
+    ["value", ok("item"), ["loaded"]],
+    ["failure", missing("item"), ["404 x beta=true"]],
+  ] as const)("keeps the fallback until /_data answers with a %s", async (kind, last, want) => {
+    const release: (() => void)[] = [];
+    const held = new Promise<void>((resolve) => release.push(resolve));
+    answers["/"] = [done];
+    // A miss the middleware lets through this time has its context.
+    answers["/late/x"] = [context({}), ...(kind === "failure" ? [context(flags("x"))] : []), last, ...(kind === "value" || kind === "failure" ? [done] : [])];
+    fetched.mockImplementationOnce(async (url) => {
+      await held;
+      return fetched(url);
+    });
+    await hydrate("not-found-context-stopped.html", "/late/x");
+    await settle();
+    expect(fetched).toHaveBeenCalledTimes(1);
+    expect(shown()).toEqual([]);
+    expect(document.querySelector("#page")?.textContent).toBe("loading");
+    release.forEach((answer) => answer());
+    await settle();
+    await settle();
+    expect(shown()).toEqual(want);
+    expect(document.querySelector("#page")?.textContent).not.toContain("loading");
+    expect(error).not.toHaveBeenCalled();
+  });
+
   it("shows the page on navigations, and leaves it again", async () => {
     await hydrate("not-found-context.html", "/items/x");
     // An empty context goes first when no data did.

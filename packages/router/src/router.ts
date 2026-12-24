@@ -997,7 +997,17 @@ function readKey(entry: Accessor<DataCacheEntry>, key: string, handles: boolean)
     const loading = streaming.get(key);
     return loading === undefined ? read().data() : loading.then(identity, () => undefined);
   });
-  if (!isServer) return { data: loaded, status: () => read().status(), error: () => read().error(), retry: () => untrack(read).retry() };
+  if (!isServer) {
+    const plain = { data: loaded, status: () => read().status(), error: () => read().error(), retry: () => untrack(read).retry() };
+    if (handles || untrack(entry).notFoundContext !== null) return plain;
+    // The not-found page's middleware stopped the render after the shell, and
+    // `/_data` is asked for its answer. Until then the reads keep the
+    // `<Loading>` fallback the server left, instead of rendering without a
+    // value. Transparent, since the server has no such memo to share ids with.
+    const answered = createMemo(() => (entry().notFoundContext === null && read().status() === "pending" ? new Promise<void>(() => {}) : undefined), { transparent: true });
+    const wait = <T>(get: () => T) => (): T => (answered(), get());
+    return { ...plain, data: wait(loaded), status: wait(plain.status), error: wait(plain.error) };
+  }
   const data = (): unknown => {
     const value = loaded();
     const error = entry().errors.get(key);
