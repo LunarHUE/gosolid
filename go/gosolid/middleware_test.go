@@ -406,6 +406,30 @@ func TestColdLoadMiddlewarePerView(t *testing.T) {
 	}
 }
 
+// Two views under one middleware each get the tenant of their own params, and
+// a view without middleware gets an empty map in its place.
+func TestColdLoadContextsKeepViewsApart(t *testing.T) {
+	const routes = `{"version":1,"routes":[
+		{"id":"/orgs/[org]","path":"/orgs/{org}","params":["org"],"module":"o","layouts":[],"meta":{"tenant":true},"data":{"m":{"capability":"ping"}}},
+		{"id":"/plain","path":"/plain","params":[],"module":"p","layouts":[],"meta":{},"data":{"m":{"capability":"ping"}}}
+	]}`
+	rt := &chainRuntime{}
+	app := mustNew(t, gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(routes)}}), gosolid.WithRuntime(rt))
+	app.Use("tenant", gosolid.NewMiddleware(func(_ context.Context, r *http.Request, _ bool) (string, string, error) {
+		return r.PathValue("org"), r.PathValue("org"), nil
+	}))
+	app.Handle("ping", gosolid.NewLoader(func(context.Context, struct{}) (string, error) { return "ok", nil }))
+	app.ResolveViews(func(*http.Request) []gosolid.ViewRequest {
+		return []gosolid.ViewRequest{{Name: "page", Path: "/orgs/a"}, {Name: "side", Path: "/plain"}, {Name: "peek", Path: "/orgs/b"}}
+	})
+	if rec := serve(t, app, http.MethodGet, "/orgs/a"); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if got := mustString(rt.got.Contexts); got != `[{"tenant":"a"},{},{"tenant":"b"}]` {
+		t.Errorf("Contexts = %s", got)
+	}
+}
+
 // viewsRuntime loads key "m" of every view and writes what each returned.
 type viewsRuntime struct{}
 

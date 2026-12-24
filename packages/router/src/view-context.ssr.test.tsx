@@ -1,0 +1,132 @@
+// Renders fixtures/view-context-app.ts through createServerEntry into the page
+// client.view-context.test.ts hydrates.
+import { renderToString } from "@solidjs/web";
+import { describe, expect, it } from "vitest";
+import { routes } from "./fixtures/view-context-app.js";
+import { createMemoryHistory, createSharedDataCache, RouterProvider, RouterView, type RouterProviderProps } from "./router.js";
+import { createServerEntry, type RenderRequest } from "./server.js";
+
+/** Renders `url` with the page and `drawer`, if Go knows of it, then the side view, which get `contexts` in that order. */
+function render(url: string, drawer: string | undefined, contexts: NonNullable<RenderRequest["contexts"]>): Promise<string> {
+  let out = "";
+  return new Promise((resolve, reject) => {
+    createServerEntry({
+      routes,
+      assets: { entry: "/_client/entry.js", scripts: [], css: [], modulepreload: [], routes: {} },
+      host: {
+        __hostWrite: (chunk) => {
+          out += chunk;
+        },
+        __hostDone: (error) => (error === undefined ? resolve(out) : reject(error)),
+        __goFetch: () => Promise.resolve({ name: "loaded" }),
+      },
+    })({
+      url,
+      buildId: "b1",
+      views: [
+        { name: "page", path: url.replace(/\?.*/, "") },
+        ...(drawer === undefined ? [] : [{ name: "drawer", path: drawer, search: "" }]),
+        { name: "side", path: "/plain" },
+      ],
+      contexts,
+    });
+  });
+}
+
+const shown = (html: string): string[] => [...html.matchAll(/<p[^>]*>([^<]*)<\/p>/g)].map((match) => match[1] ?? "");
+
+const a = { tenant: { name: "A" } };
+const b = { tenant: { name: "B" } };
+
+describe("middleware context of secondary views on a cold load", () => {
+  it("gives each view its own tenant, and none to a view without one", async () => {
+    const html = await render("/teams/a?p=/orgs/b", "/orgs/b", [a, b, {}]);
+    expect(shown(html)).toEqual(["a A", "b B", "plain "]);
+    await expect(html).toMatchFileSnapshot("./fixtures/view-context.html");
+  });
+
+  it("gives a view its context when the page has none", async () => {
+    expect(shown(await render("/?p=/orgs/b", "/orgs/b", [{}, b, {}]))).toEqual(["plain ", "b B", "plain "]);
+    expect(shown(await render("/?p=/orgs/b", "/orgs/b", [null, b, null]))).toEqual(["plain ", "b B", "plain "]);
+  });
+
+  it("gives an empty context, not the page's, when Go sends none for a view", async () => {
+    expect(shown(await render("/teams/a?p=/plain", "/plain", [a, null, null]))).toEqual(["a A", "plain ", "plain "]);
+    expect(shown(await render("/teams/a?p=/plain", "/plain", [a]))).toEqual(["a A", "plain ", "plain "]);
+  });
+
+  it("shares the page's context with a view on the page's path", async () => {
+    expect(shown(await render("/teams/a?p=/teams/a", "/teams/a", [a, a, {}]))).toEqual(["a A", "a A", "plain "]);
+  });
+
+  // The query's value, then the escaped path Go makes of it, then the id both decode.
+  it.each([
+    ["caf%C3%A9", "caf%C3%A9", "café"],
+    ["café", "caf%C3%A9", "café"],
+    ["caf%25C3%25A9", "caf%C3%A9", "café"],
+    ["my%20org", "my%20org", "my org"],
+    ["my+org", "my%20org", "my org"],
+    ["my%2520org", "my%20org", "my org"],
+    ["my%2Borg", "my+org", "my+org"],
+    ["a%252Fb", "a%2Fb", "a/b"],
+    ["my%252520org", "my%2520org", "my%20org"],
+  ])("finds the context and data of a drawer at ?p=/items/%s", async (value, path, id) => {
+    const html = await render(`/teams/a?p=/items/${value}`, `/items/${path}`, [a, b, {}]);
+    expect(shown(html)).toEqual(["a A", `${id}|B|loaded`, "plain "]);
+    expect(html).toContain(`"gosolid:data:/items/${path}"`);
+  });
+
+  it("keeps an escaped slash apart from a real one", async () => {
+    // Go matched another path than the drawer shows, so it has nothing for it.
+    expect(shown(await render("/teams/a?p=/items/a%252Fb", "/items/a/b", [a, b, {}]))).toEqual(["a A", "a/b|-|-", "plain "]);
+  });
+
+  it("gives a view Go doesn't know of an empty context, not the page's", async () => {
+    expect(shown(await render("/teams/a?p=/items/x", undefined, [a, {}]))).toEqual(["a A", "x|-|-", "plain "]);
+    // Without loaders too, the browser has to ask Go for the context.
+    const plain = await render("/teams/a?p=/", undefined, [a, {}]);
+    expect(shown(plain)).toEqual(["a A", "plain ", "plain "]);
+    expect(plain).not.toContain('"gosolid:data:/"');
+    // On the page's own path it is the page's tenant.
+    expect(shown(await render("/teams/a?p=/teams/a", undefined, [a, {}]))).toEqual(["a A", "a A", "plain "]);
+  });
+
+  it("renders the page the client hydrates at an unescaped drawer path", async () => {
+    const html = await render("/teams/a?p=/items/caf%C3%A9", "/items/caf%C3%A9", [a, b, {}]);
+    await expect(html).toMatchFileSnapshot("./fixtures/view-context-escaped.html");
+  });
+
+  it("renders the page the client hydrates with a drawer Go doesn't know of", async () => {
+    const html = await render("/teams/a?p=/items/x", undefined, [a, {}]);
+    await expect(html).toMatchFileSnapshot("./fixtures/view-context-unlisted.html");
+  });
+});
+
+function renderDrawer(path: string, props: Pick<RouterProviderProps, "context" | "serverContexts" | "serverRoutes">): string {
+  const cache = createSharedDataCache();
+  cache.seed("/items/café", { item: { name: "seeded" } });
+  // The root layout has views of its own; these are the page and one beside it.
+  const table = routes.map((route) => ({ ...route, layouts: [] }));
+  return renderToString(() => (
+    <RouterProvider routes={table} cache={cache} {...props}>
+      <RouterView history={createMemoryHistory(["/teams/a"])} />
+      <RouterView name="drawer" history={createMemoryHistory([path])} />
+    </RouterProvider>
+  ));
+}
+
+describe("a hand-written server render", () => {
+  it("still gives every view the one context it passes", () => {
+    const html = renderDrawer("/items/caf%C3%A9", { context: a });
+    expect(shown(html)).toEqual(["a A", "café|A|seeded"]);
+    expect(html).not.toContain("gosolid:view-contexts");
+  });
+
+  it("finds contexts and routes in maps with either spelling", () => {
+    for (const [key, path] of [["/items/café", "/items/caf%C3%A9"], ["/items/caf%C3%A9", "/items/café"]] as const) {
+      const serverContexts = new Map([["/teams/a", a], [key, b]]);
+      const serverRoutes = new Map([[key, { id: "/items/[id]", params: { id: "from Go" } }]]);
+      expect(shown(renderDrawer(path, { context: a, serverContexts, serverRoutes }))).toEqual(["a A", "from Go|B|seeded"]);
+    }
+  });
+});

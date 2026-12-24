@@ -64,7 +64,7 @@ import {
   type LayoutData,
 } from "./internal.js";
 import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type TrailingSlash } from "./match.js";
-import { formatQuery, parseQuery, resolvePath } from "./query.js";
+import { formatQuery, parseQuery, pathKey, resolvePath } from "./query.js";
 import { applyTrailingSlash, publishTrailingSlash } from "./trailing-slash.js";
 
 export {
@@ -276,8 +276,10 @@ export interface ViewHandle {
   readonly pending: Accessor<HistoryLocation | undefined>;
   /**
    * The middleware context of the route it shows, which its pages and layouts
-   * get as `context`: what `/_data` sent for the path, or the router's context
-   * until the view has loaded the path from there. Reactive.
+   * get as `context`: what `/_data` sent for the path. Until the view has
+   * loaded the path from there, it is the context the server rendered the path
+   * with. That is empty for a view beside the page the server got none for,
+   * and the router's context if the server gave none per view. Reactive.
    */
   readonly context: Accessor<{ readonly [name: string]: unknown }>;
   /**
@@ -329,7 +331,7 @@ export interface Router {
    */
   readonly history: RouterHistory | undefined;
   /**
-   * The middleware context the server rendered with. Reactive. Each view
+   * The middleware context the server rendered the page with. Reactive. Each view
    * moves on to the context `/_data` sends for the paths it navigates to;
    * see `ViewHandle.context`.
    */
@@ -403,6 +405,15 @@ export interface RouterProviderProps {
    */
   readonly serverRoutes?: ReadonlyMap<string, ServerRoute> | undefined;
   /**
+   * On the server, the middleware context of each view, the page's included,
+   * by the view's pathname, which `createServerEntry` sets from the render
+   * request. A view on one of these pathnames gets that context, and a view
+   * beside the page on any other gets an empty one. Without the prop, every
+   * view gets `context`. The page carries them to the browser. The client
+   * ignores the prop.
+   */
+  readonly serverContexts?: ReadonlyMap<string, { readonly [name: string]: unknown }> | undefined;
+  /**
    * A data load a view holds ended with an HTTP status instead of data, such
    * as a 401 when the session expired. The view still shows the status in
    * place of the page. Navigations, revalidations, `retry()` and dev server
@@ -442,6 +453,7 @@ export interface RouterProviderProps {
 // hydration channel (getHydrationWriter on the server, takeHydrationValue on
 // the client).
 const CONTEXT_KEY = "gosolid:context";
+const VIEW_CONTEXTS_KEY = "gosolid:view-contexts";
 const dataKey = (path: string): string => `gosolid:data:${path}`;
 
 type Context = { readonly [name: string]: unknown };
@@ -463,9 +475,12 @@ const isLoader = (source: RouteModuleSource): source is () => Promise<RouteModul
 
 const isModule = (module: RouteModule | Promise<RouteModule>): module is RouteModule => !(module instanceof Promise);
 
+const byPathKey = <T>(map: ReadonlyMap<string, T> | undefined): ReadonlyMap<string, T> | undefined =>
+  map && new Map([...map].map(([path, value]) => [pathKey(path), value]));
+
 /** Where a route's data is cached and loaded from, and what the cache needs of its layouts. */
 interface DataPlan {
-  /** The pathname, plus the query params the route's data reads. */
+  /** The pathname as `pathKey` spells it, plus the query params the route's data reads. */
   readonly path: string;
   readonly layouts?: readonly (LayoutData | undefined)[] | undefined;
 }
@@ -482,10 +497,10 @@ function plan(
   pathname: string,
   search: string,
 ): DataPlan {
-  if (!modules.every(isModule)) return { path: pathname + search };
+  if (!modules.every(isModule)) return { path: pathKey(pathname) + search };
   const layouts = modules.slice(0, -1).map((module) => module.route?.data);
   const data = routeData(route.data ?? modules.at(-1)?.route?.data, layouts);
-  return { path: pathname + dataSearch(data, search), layouts: layoutData(layouts, own, params, search) };
+  return { path: pathKey(pathname) + dataSearch(data, search), layouts: layoutData(layouts, own, params, search) };
 }
 
 // Hands each value of `entry` for a key whose capability has a hydrate hook
@@ -529,13 +544,22 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
   // The server sends the context it rendered with; the client adopts it when
   // the app passes none of its own.
   let hydratedContext: Context | undefined;
+  // The contexts of the views the server rendered, by pathKey.
+  let viewContexts: ReadonlyMap<string, Context> | undefined;
   if (isServer) {
     const context = untrack(() => props.context);
-    if (context !== undefined && isHydratable()) getHydrationWriter()?.write(CONTEXT_KEY, context);
+    viewContexts = byPathKey(untrack(() => props.serverContexts));
+    const writer = isHydratable() ? getHydrationWriter() : undefined;
+    if (context !== undefined) writer?.write(CONTEXT_KEY, context);
+    if (viewContexts !== undefined) writer?.write(VIEW_CONTEXTS_KEY, Object.fromEntries(viewContexts));
   } else {
     const taken = takeHydrationValue<Context>(CONTEXT_KEY);
     if (taken?.status === "resolved") hydratedContext = taken.value;
+    const takenViews = takeHydrationValue<{ readonly [pathname: string]: Context }>(VIEW_CONTEXTS_KEY);
+    if (takenViews?.status === "resolved") viewContexts = byPathKey(new Map(Object.entries(takenViews.value)));
   }
+
+  const serverRoutes = isServer ? byPathKey(untrack(() => props.serverRoutes)) : undefined;
 
   const load = (source: RouteModuleSource): RouteModule | Promise<RouteModule> => {
     if (!isLoader(source)) return source;
@@ -571,8 +595,14 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
     cache,
     history: untrack(() => props.history),
     context: () => props.context ?? hydratedContext ?? {},
+    listed: (pathname) => viewContexts?.has(pathKey(pathname)) ?? true,
+    contextAt: (pathname) => {
+      const found = viewContexts?.get(pathKey(pathname));
+      // The page's own is the provider's, so an app's `context` prop still wins.
+      return found === undefined || found === hydratedContext ? router.context() : found;
+    },
     match: (pathname) => {
-      const matched = isServer ? untrack(() => props.serverRoutes)?.get(pathname) : undefined;
+      const matched = serverRoutes?.get(pathKey(pathname));
       if (matched === undefined) return matchRoutes(routes, pathname);
       const route = matched.id === NOT_FOUND_ROUTE_ID ? undefined : routes.find((r) => r.id === matched.id);
       return route === undefined ? undefined : { route, params: { ...matched.params } };
@@ -629,8 +659,8 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
     revalidate(path) {
       if (isServer) return Promise.resolve();
       const pathname = path === undefined ? undefined : resolvePath(path, "/").pathname;
-      const paths = pathname === undefined ? undefined : spellings(pathname);
-      const targets = [...views.values()].filter((view) => paths === undefined || paths.includes(view.location().pathname));
+      const paths = pathname === undefined ? undefined : spellings(pathKey(pathname));
+      const targets = [...views.values()].filter((view) => paths === undefined || paths.includes(pathKey(view.location().pathname)));
       // Unheld copies go; held ones load afresh on the views' next acquire.
       if (paths === undefined) cache.invalidate();
       else for (const spelling of paths) cache.invalidate(spelling);
@@ -679,6 +709,10 @@ interface InternalRouter extends Router {
   readonly notFound: ClientRoute | undefined;
   /** `notFound`'s page module, or its import while that runs. Undefined without one, or when the import failed. Reactive. */
   loadNotFound(): RouteModule | Promise<RouteModule> | undefined;
+  /** False when the server gave contexts per view, and none for `pathname`. */
+  listed(pathname: string): boolean;
+  /** The middleware context the server rendered `pathname` with, or `context`. Reactive. */
+  contextAt(pathname: string): Context;
   /** The provider's `head`. */
   head(): HeadDescriptor | undefined;
   /** Preloads a path already built. */
@@ -1272,13 +1306,17 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   // A closed history, such as a query view's without its param, shows nothing and loads nothing.
   const closed = (): boolean => history.closed?.() === true;
   const initial = closed() ? undefined : resolve(history.location());
+  // What a view beside the page shows on a cold load when the server had no
+  // context for it. It gets an empty one, not the page's, until `/_data`
+  // sends its own, which the browser asks for since the server sends no data.
+  const unlisted = (nested || name !== "page") && (isServer || isHydrating()) && !router.listed(history.location().pathname) ? initial?.entry : undefined;
   current =
     initial === undefined ? bare(history.location(), "closed") : initial.state instanceof Promise ? bare(history.location(), "loading") : initial.state;
   const [state, setState] = createSignal<ViewState>(current, { ownedWrite: true });
   const [pending, setPending] = createSignal<HistoryLocation | undefined>(undefined, { ownedWrite: true });
   stopHydrate = hydrateFrom(current);
   watchEntry(current.entry);
-  publish(current);
+  if (current.entry === undefined || current.entry !== unlisted) publish(current);
   // Only a route in the server's HTML counts: one still loading rendered its fallback.
   if (current.status === "ready" && current.route !== undefined) writer?.write(routeKey(current.route.id), true);
   if (writer !== undefined && router.notFound !== undefined && failureView(current)?.page !== undefined) writer.write(routeKey(router.notFound.id), true);
@@ -1329,8 +1367,13 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   );
 
   // A path loaded from `/_data` carries its own context. One the server
-  // rendered, or one still waiting on its middleware, uses the router's.
-  const context = (): Context => state().entry?.context() ?? router.context();
+  // rendered, or one still waiting on its middleware, uses the server's for
+  // the path. A stopped view keeps the entry of the route before, whose
+  // layouts it shows, so the entry's path comes before the location's.
+  const context = (): Context => {
+    const { entry, location } = state();
+    return entry?.context() ?? (entry !== undefined && entry === unlisted ? {} : router.contextAt(entry?.path.replace(/\?.*$/s, "") ?? location.pathname));
+  };
 
   const view: InternalView = {
     name,
