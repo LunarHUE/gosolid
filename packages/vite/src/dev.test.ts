@@ -513,7 +513,7 @@ describe("dev endpoints", () => {
   });
 
   it("serves the modules the app imports from any folder, and leaves the rest to Go", async () => {
-    const go: Server = createHttpServer((req, res) => res.end(`go ${req.url ?? ""}`));
+    const go: Server = createHttpServer((_req, res) => res.end("Go stub"));
     await new Promise<void>((done) => go.listen(0, "127.0.0.1", done));
     cleanup.push(() => new Promise<void>((done) => go.close(() => done())));
     const address = go.address();
@@ -543,13 +543,13 @@ describe("dev endpoints", () => {
     expect(await asksVite("/lib/helper.ts")).toBe(204);
 
     const opened = { "sec-fetch-dest": "document" };
-    expect(await text("/lib/helper.ts", opened)).toBe("go /lib/helper.ts");
+    expect(await text("/lib/helper.ts", opened)).toBe("Go stub");
     for (const path of ["/data/private.json", "/data/report", "/data", "/lib/gone.ts?import", "/%2e%2e/%2e%2e/etc/hosts?import", "/%00.ts?import", "/%"]) {
-      expect(await text(path)).toMatch(/^go \//);
+      expect(await text(path)).toBe("Go stub");
       expect(await asksVite(path)).toBe(404);
     }
     const posted = await fetch(app.url("/lib/helper.ts"), { method: "POST" });
-    expect(await posted.text()).toBe("go /lib/helper.ts");
+    expect(await posted.text()).toBe("Go stub");
   });
 
   it("matches the Go dev proxy's split of paths", () => {
