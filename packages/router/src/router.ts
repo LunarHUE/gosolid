@@ -1278,6 +1278,24 @@ export function isStackOverflow(error: unknown): boolean {
   return /^(Maximum call stack size exceeded|stack overflow|too much recursion)/i.test(error.message) && (error.name === "RangeError" || error.name === "InternalError");
 }
 
+// The errors boundaries get in place of a stack overflow, and the overflow.
+const hiddenOverflows = new WeakMap<object, unknown>();
+
+/**
+ * What a boundary gets for `error` when it is a stack overflow, else
+ * undefined. A production build of Solid gives boundaries a generic error in
+ * place of the one thrown, which hides the overflow from `withBoundary`. This
+ * gives them the same generic error, but one `withBoundary` can recognize.
+ */
+export function hideStackOverflow(error: unknown): unknown {
+  // A boundary rethrew what it got.
+  if (error instanceof Error && hiddenOverflows.has(error)) return error;
+  if (!isStackOverflow(error)) return undefined;
+  const hidden = new Error("Internal Server Error");
+  hiddenOverflows.set(hidden, error);
+  return hidden;
+}
+
 function withBoundary(component: unknown, error: unknown): unknown {
   if (typeof component !== "function" || typeof error !== "function") return component;
   let byError = boundaries.get(component);
@@ -1294,7 +1312,10 @@ function withBoundary(component: unknown, error: unknown): unknown {
         // a 200 page showing error.tsx.
         fallback: (err, reset) => {
           const caught = err();
-          if (isServer && isStackOverflow(caught)) throw caught;
+          if (isServer && caught instanceof Error) {
+            const overflow = hiddenOverflows.get(caught) ?? caught;
+            if (isStackOverflow(overflow)) throw overflow;
+          }
           return renderDynamic({
             component: error,
             get error() {

@@ -231,6 +231,7 @@ const routes = {
       __hostWrite(e instanceof RangeError ? "range-error" : "other:" + e.name);
     }
   },
+  "/throw-null": () => Promise.reject(null),
   "/iter": () => new Promise((resolve) => {
     Object.getPrototypeOf([][Symbol.iterator]()).next = () => ({ done: true });
     setTimeout((a, b) => { __hostWrite(a + b); resolve(); }, 0, "x", "y");
@@ -329,6 +330,18 @@ func TestMemoryBomb(t *testing.T) {
 	err := rt.Render(context.Background(), req("/oom"), noLoader, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "out of memory") {
 		t.Fatalf("err = %v, want out of memory", err)
+	}
+	wantReplaced(t, rt)
+}
+
+// QuickJS throws null when it has no memory left for an Error, so a bundle
+// that hands null to __hostDone reports a failure.
+func TestNullErrorFailsRender(t *testing.T) {
+	rt := hostileRuntime(t, quickjs.Config{})
+	warm(t, rt)
+	err := rt.Render(context.Background(), req("/throw-null"), noLoader, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "render failed: null") {
+		t.Fatalf("err = %v, want a failed render", err)
 	}
 	wantReplaced(t, rt)
 }

@@ -9,6 +9,7 @@ import {
   createMemoryHistory,
   createQueryViewHistory,
   createSharedDataCache,
+  hideStackOverflow,
   isStackOverflow,
   Link,
   RouterProvider,
@@ -102,6 +103,16 @@ describe("error boundaries on the server", () => {
   it("fails the render on a stack overflow instead of rendering error.tsx", () => {
     const overflow = new RangeError("Maximum call stack size exceeded");
     expect(() => render(crashing(overflow))).toThrow("Maximum call stack size exceeded");
+  });
+
+  it("fails the render on a stack overflow a production build of Solid hid", () => {
+    const overflow = new RangeError("Maximum call stack size exceeded");
+    const hidden = hideStackOverflow(overflow);
+    expect(hidden).toMatchObject({ message: "Internal Server Error" });
+    expect(hideStackOverflow(hidden)).toBe(hidden);
+    expect(hideStackOverflow(new Error("boom"))).toBeUndefined();
+    if (!(hidden instanceof Error)) throw new Error("not an error");
+    expect(() => render(crashing(hidden))).toThrow("Maximum call stack size exceeded");
   });
 
   it("tells a stack overflow from other errors", () => {
