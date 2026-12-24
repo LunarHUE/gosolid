@@ -1222,13 +1222,15 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     }
   }
 
-  // Whether the route of `entry` has no middleware context to render with: a
-  // view beside the page, on a path the server gave none for, that `/_data`
-  // hasn't sent one for yet. The page's may be another tenant's, and an empty
-  // one breaks a page that reads its own, so nothing of the route mounts until
-  // this turns false. Reactive.
-  const contextless = (entry: DataCacheEntry | undefined): boolean =>
-    entry !== undefined && (nested || name !== "page") && entry.context() === undefined && !router.listed(entry.path);
+  // Whether this is a view beside the page, on a path the server gave no
+  // context for. The page's may be another tenant's.
+  const unlisted = (path: string): boolean => (nested || name !== "page") && !router.listed(path);
+
+  // Whether the route of `entry` has no middleware context to render with: its
+  // path is unlisted and `/_data` hasn't sent one yet. An empty one breaks a
+  // page that reads its own, so nothing of the route mounts until this turns
+  // false. Reactive.
+  const contextless = (entry: DataCacheEntry | undefined): boolean => entry !== undefined && entry.context() === undefined && unlisted(entry.path);
 
   // The loads of the entry on screen, such as the first one of a page the
   // server didn't render, a retry or a dev server restart, end the way a
@@ -1402,8 +1404,8 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   // layouts it shows, so the entry's path comes before the location's.
   const context = (): Context => {
     const { entry, location } = state();
-    if (contextless(entry)) return {};
-    return entry?.context() ?? router.contextAt(entry?.path ?? location.pathname);
+    const path = entry?.path ?? location.pathname;
+    return entry?.context() ?? (unlisted(path) ? {} : router.contextAt(path));
   };
 
   const view: InternalView = {

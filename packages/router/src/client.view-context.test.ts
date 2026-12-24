@@ -5,8 +5,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { hydrateApp } from "./client.js";
-import { handles, late, routes } from "./fixtures/view-context-app.js";
+import { hydrateApp, type HydrateAppOptions } from "./client.js";
+import { handles, late, outside, routes } from "./fixtures/view-context-app.js";
 
 async function settle(): Promise<void> {
   for (let i = 0; i < 10; i += 1) {
@@ -180,11 +180,13 @@ async function fail(path: string): Promise<void> {
   answers.delete(path);
 }
 
+const drawerContext = (): unknown => outside.router?.view("drawer")?.context();
+
 /**
  * Hydrates /strict/a with a drawer at /strict/b, whose modules are in, up to
  * its request. Call the function it returns last: it checks the page and the console.
  */
-async function hydrateDrawer(): Promise<() => void> {
+async function hydrateDrawer(options: Partial<HydrateAppOptions> = {}): Promise<() => void> {
   requests.length = 0;
   answers.clear();
   vi.stubGlobal("fetch", (url: string) => {
@@ -196,7 +198,7 @@ async function hydrateDrawer(): Promise<() => void> {
   window.history.replaceState(null, "", "/strict/a?p=/strict/b");
   serverPage(undefined, "view-context-unlisted.html");
   const nodes = [...document.querySelectorAll("p, h2, i")];
-  const dispose = await hydrateApp({ routes });
+  const dispose = await hydrateApp({ routes, ...options });
   await settle();
   // It hydrates the fallback the server rendered, and nothing else moves.
   expect(text("drawer")).toBe("waiting");
@@ -236,7 +238,7 @@ describe("a view Go doesn't know of", () => {
   it("shows the status of a load the middleware stopped, without the route's layouts", async () => {
     const finish = await hydrateDrawer();
     await answer("/strict/b", { status: 403 });
-    expect(text("drawer")).toBe("The server answered 403.");
+    expect(text("drawer")).toBe("denied 403");
     finish();
   });
 
@@ -245,7 +247,7 @@ describe("a view Go doesn't know of", () => {
     await fail("/strict/b");
     await retry();
     await answer("/strict/b", { status: 403 });
-    expect(text("drawer")).toBe("The server answered 403.");
+    expect(text("drawer")).toBe("denied 403");
     finish();
   });
 
@@ -296,6 +298,16 @@ describe("a view Go doesn't know of", () => {
     flush();
     expect(text("late")).toBe("Aa A");
     expect(requests).toEqual(["/strict/b"]);
+    finish();
+  });
+
+  it("keeps the page's context from the fallback, the status and view() while it has none", async () => {
+    const finish = await hydrateDrawer();
+    expect([...(outside.read ?? []), drawerContext()]).toEqual([{}, {}]);
+    outside.read = [];
+    await answer("/strict/b", { status: 403 });
+    expect(text("drawer")).toBe("denied 403");
+    expect([...(outside.read ?? []), drawerContext()]).toEqual([{}, {}]);
     finish();
   });
 });

@@ -2,7 +2,7 @@
 // client.view-context.test.ts hydrates.
 import { renderToString } from "@solidjs/web";
 import { describe, expect, it } from "vitest";
-import { routes } from "./fixtures/view-context-app.js";
+import { outside, routes } from "./fixtures/view-context-app.js";
 import { createMemoryHistory, createSharedDataCache, RouterProvider, RouterView, type RouterProviderProps } from "./router.js";
 import { createServerEntry, type RenderRequest } from "./server.js";
 
@@ -88,6 +88,8 @@ describe("middleware context of secondary views on a cold load", () => {
       const html = await render(`${page}?p=${drawer}`, undefined, [page === "/" ? {} : a, {}]);
       expect(shown(html)).toEqual([page === "/" ? "plain " : "a A", "plain "]);
       expect(html).toMatch(/<i[^>]*>waiting<\/i>/);
+      // The fallback can't read the page's tenant either.
+      expect(outside.read).toEqual([{}, {}]);
       // The browser has to ask Go, whether the route has loaders or not.
       expect(html).not.toContain(`"gosolid:data:${drawer}"`);
     }

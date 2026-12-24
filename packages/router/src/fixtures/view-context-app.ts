@@ -3,10 +3,10 @@
 // view-context.html, and client.view-context.test.ts hydrates that page.
 // Written with createComponent, not JSX, so both builds of Solid run the
 // same code and allocate the same hydration ids.
-import { Dynamic, type JSX } from "@solidjs/web";
-import { createComponent, createSignal, merge, Show, type Component } from "solid-js";
+import { Dynamic, isServer, type JSX } from "@solidjs/web";
+import { createComponent, createSignal, merge, Show, untrack, type Component } from "solid-js";
 import type { DataRead } from "../index.js";
-import { createMemoryHistory, createQueryViewHistory, RouterView, useRouter, useView, type ClientRoute, type RouteModule, type ViewHandle } from "../router.js";
+import { createMemoryHistory, createQueryViewHistory, RouterView, useRouter, useView, type ClientRoute, type RouteModule, type Router, type ViewHandle } from "../router.js";
 
 // Show's overloads leave createComponent on the callback form.
 // oxlint-disable-next-line typescript/no-unsafe-type-assertion
@@ -25,13 +25,39 @@ const section = (id: string, children: () => JSX.Element): JSX.Element =>
     },
   });
 
+/** The router, and the contexts the drawer's fallback or status read as it rendered. */
+export const outside: { router?: Router; read?: readonly unknown[] } = {};
+
+// `view()` too on the server, where a test can't call it from outside. In the
+// browser, a component that calls it while views register is made again.
+function peek(): void {
+  const own = useView()?.context();
+  outside.read = isServer ? [own, useRouter().view("drawer")?.context()] : [own];
+}
+
+function Waiting(): JSX.Element {
+  untrack(peek);
+  return tag("i", { children: "waiting" });
+}
+
+function Denied(props: { readonly status: number }): JSX.Element {
+  untrack(peek);
+  return tag("p", {
+    get children() {
+      return `denied ${props.status}`;
+    },
+  });
+}
+
 /** Mounts a third view beside the page, at `path`. */
 export const late: { open?: (path: string) => void } = {};
 
 // The root layout: the page, a view over ?p=, a view whose path is nowhere
 // in the URL, and one the app mounts later.
 function Shell(props: { readonly children?: JSX.Element }): JSX.Element {
-  const parent = useRouter().history;
+  const router = useRouter();
+  outside.router = router;
+  const parent = router.history;
   if (parent === undefined) throw new Error("the entries give the router a history");
   const [path, setPath] = createSignal("");
   late.open = (to) => void setPath(to);
@@ -42,8 +68,9 @@ function Shell(props: { readonly children?: JSX.Element }): JSX.Element {
         name: "drawer",
         history: createQueryViewHistory(parent, "p"),
         get fallback() {
-          return tag("i", { children: "waiting" });
+          return createComponent(Waiting, {});
         },
+        status: Denied,
       }),
     ),
     section("late", () =>
