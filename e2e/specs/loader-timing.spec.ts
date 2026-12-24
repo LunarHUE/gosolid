@@ -56,6 +56,10 @@ func main() {
 	app.Handle("layout.slow", gosolid.NewLoader(counted("layout", time.Second)))
 	app.Handle("page.slow", gosolid.NewLoader(counted("slow", time.Second)))
 	app.Handle("page.fast", gosolid.NewLoader(counted("fast", 0)))
+	app.Handle("page.moved", gosolid.NewLoader(func(context.Context, none) (string, error) {
+		time.Sleep(200 * time.Millisecond)
+		return "", gosolid.Redirect("/")
+	}))
 	var flaky atomic.Int64
 	app.Handle("page.flaky", gosolid.NewLoader(func(context.Context, none) (string, error) {
 		if flaky.Add(1) == 1 {
@@ -84,6 +88,8 @@ export default function RootLayout(props) {
     <>
       <nav id="state">{navigation.state()}</nav>
       <Link to="/timed">Timed</Link>
+      <Link to="/timed/sibling" id="sibling" preload={false}>Sibling</Link>
+      <Link to="/moved" id="moved" preload={false}>Moved</Link>
       <button type="button" id="revalidate" onClick={reload}>Revalidate</button>
       <main id="log">{props.children}</main>
     </>
@@ -112,7 +118,25 @@ export default function TimedPage(props) {
   );
 }
 `,
+  "src/routes/timed/sibling/page.tsx": `export default function SiblingPage() {
+  return <p>sibling</p>;
+}
+`,
+  "src/routes/moved/page.tsx": `import { cap, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { fast: cap("page.fast", {}), moved: cap("page.moved", {}) } });
+export default function MovedPage(props) {
+  return <p>moved {props.data.fast.data()}</p>;
+}
+`,
 };
+
+/** Holds back every script the page asks for from now on. */
+async function delayChunks(page: Page): Promise<void> {
+  await page.route("**/*.js", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    await route.continue();
+  });
+}
 
 /** Clicks `selector` and records each distinct "state: page text" until the page reads `last`. */
 async function record(page: Page, selector: string, last: string): Promise<readonly string[]> {
@@ -217,5 +241,28 @@ test.describe("loaders that finish at different times in a production build", ()
     // cancelled load may have started only some, so the counts can differ.
     const body = (await (await requests.at(-1)?.response())?.text()) ?? "";
     for (const value of done?.split("|") ?? []) expect(body).toContain(`"data":"${value}"`);
+  });
+
+  test("a shared layout keeps its data while the next page's chunk loads", async ({ page }) => {
+    const requests: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/_data") requests.push(new URL(request.url()).search);
+    });
+    await page.goto(`${server?.url ?? ""}/timed`);
+    await hydrated(page);
+    const name = /layout \d+/.exec((await page.locator("#log").textContent()) ?? "")?.[0] ?? "no layout";
+    await delayChunks(page);
+    const seen = await record(page, "#sibling", `idle: ${name}|sibling`);
+    expect(seen.filter((text) => !text.includes(`${name}|`))).toEqual([]);
+    expect(requests).toEqual(["?path=%2Ftimed%2Fsibling&skip=1"]);
+  });
+
+  test("a redirect after another loader's data is followed while the chunk loads", async ({ page }) => {
+    await page.goto(`${server?.url ?? ""}/timed`);
+    await hydrated(page);
+    await delayChunks(page);
+    const seen = await record(page, "#moved", "idle: home");
+    expect(seen.filter((text) => text.includes("moved"))).toEqual([]);
+    expect(new URL(page.url()).pathname).toBe("/");
   });
 });
