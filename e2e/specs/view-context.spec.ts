@@ -1,0 +1,214 @@
+// A drawer beside the page in a production build: Go matches its path and
+// runs its middleware and loaders, and the drawer has to find what Go sent,
+// however the URL spells the path. The spec builds an app of its own.
+import { execFileSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import { freePort, hydrated, startBinary, type StartedServer } from "../support.ts";
+
+const EXAMPLE = join(import.meta.dirname, "..", "..", "examples", "tailwind");
+
+// Shows the param, the tenant its middleware gave and what its loader returned.
+const tenantPage = (capability: string): string => `import { cap, defineRoute, param } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { item: cap("${capability}", { id: param("id") }) } });
+export default function TenantPage(props) {
+  return <p>{props.params.id}|{props.context.tenant.name}|{props.data.item.data()?.name}</p>;
+}
+`;
+
+const files: Readonly<Record<string, string>> = {
+  "main.go": `package main
+
+import (
+	"context"
+	"embed"
+	"flag"
+	"log"
+	"net/http"
+	"net/url"
+
+	"github.com/lunarhue/gosolid/go/engine/quickjs"
+	"github.com/lunarhue/gosolid/go/gosolid"
+)
+
+//go:embed all:dist
+var dist embed.FS
+
+type named struct {
+	Name string \`json:"name"\`
+}
+
+type input struct {
+	ID string \`json:"id"\`
+}
+
+func main() {
+	addr := flag.String("addr", "", "")
+	flag.Parse()
+	app, err := gosolid.New(gosolid.WithDist(dist), gosolid.WithRuntimeFactory(quickjs.Factory(quickjs.Config{})))
+	if err != nil {
+		log.Fatal(err)
+	}
+	app.Use("tenant", gosolid.NewMiddleware(func(_ context.Context, r *http.Request, kind string) (named, named, error) {
+		n := named{Name: kind + " " + r.PathValue("id")}
+		return n, n, nil
+	}))
+	app.Handle("item.get", gosolid.NewLoader(func(_ context.Context, in input) (named, error) {
+		return named{Name: "data " + in.ID}, nil
+	}))
+	// Only ?p= is a view Go knows of. The layout also has one at ?u=.
+	app.ResolveViews(func(r *http.Request) []gosolid.ViewRequest {
+		views := []gosolid.ViewRequest{{Name: gosolid.DefaultView, Path: r.URL.EscapedPath()}}
+		u, err := url.Parse(r.URL.Query().Get("p"))
+		if err != nil || u.Scheme != "" || u.Host != "" {
+			return views
+		}
+		if path, err := gosolid.ValidatePath(u.EscapedPath()); err == nil {
+			views = append(views, gosolid.ViewRequest{Name: "drawer", Path: path, Search: &u.RawQuery})
+		}
+		return views
+	})
+	log.Fatal(http.ListenAndServe(*addr, app))
+}
+`,
+  "vite.config.ts": `import solid from "@solidjs/vite-plugin";
+import { gosolid } from "@lunarhue/gosolid-vite";
+import { defineConfig } from "vite";
+export default defineConfig({ plugins: [gosolid(), solid({ ssr: true })] });
+`,
+  "src/routes/layout.tsx": `import { createQueryViewHistory, RouterView, useRouter } from "@lunarhue/gosolid/router";
+export default function RootLayout(props) {
+  const drawer = createQueryViewHistory(useRouter().history, "p");
+  const unlisted = createQueryViewHistory(useRouter().history, "u");
+  return (
+    <>
+      <main>{props.children}</main>
+      <aside id="drawer"><RouterView name="drawer" history={drawer} /></aside>
+      <aside id="unlisted"><RouterView name="unlisted" history={unlisted} /></aside>
+      <button type="button" onClick={() => void drawer.push("/orgs/café")}>Open café</button>
+    </>
+  );
+}
+`,
+  "src/routes/page.tsx": `export default function HomePage() {
+  return <p>home</p>;
+}
+`,
+  "src/routes/teams/[id]/layout.tsx": `import { defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ meta: { tenant: "team" } });
+export default (props) => props.children;
+`,
+  "src/routes/teams/[id]/page.tsx": `export default function TeamPage(props) {
+  return <p>{props.params.id}|{props.context.tenant?.name ?? "no tenant"}</p>;
+}
+`,
+  "src/routes/orgs/[id]/layout.tsx": `import { defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ meta: { tenant: "org" } });
+export default (props) => props.children;
+`,
+  "src/routes/orgs/[id]/page.tsx": tenantPage("item.get"),
+};
+
+/** The text of the server's HTML for the element `id`, without tags or comments. */
+const textOf = (html: string, id: string): string =>
+  (new RegExp(`<aside[^>]*id="${id}"[^>]*>(.*?)</aside>`, "s").exec(html)?.[1] ?? "").replaceAll(/<!--.*?-->|<[^>]*>/gs, "");
+
+test.describe("the context and data of a drawer in a production build", () => {
+  // One worker, so the app builds once.
+  test.describe.configure({ mode: "serial" });
+
+  let app = "";
+  let server: StartedServer | undefined;
+
+  test.beforeAll(async () => {
+    test.setTimeout(180_000);
+    // Inside the example, so packages and the Go module resolve from it.
+    app = mkdtempSync(join(EXAMPLE, ".e2e-view-context-"));
+    cpSync(join(EXAMPLE, "package.json"), join(app, "package.json"));
+    writeFileSync(join(app, "tsconfig.json"), JSON.stringify({ extends: "../tsconfig.json" }));
+    for (const [file, text] of Object.entries(files)) {
+      const path = join(app, file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, text);
+    }
+    execFileSync(join(EXAMPLE, "node_modules", ".bin", "vite"), ["build"], { cwd: app, stdio: "pipe" });
+    const binary = join(app, "bin", process.platform === "win32" ? "server.exe" : "server");
+    execFileSync("go", ["build", "-o", binary, `./${basename(app)}`], { cwd: EXAMPLE, stdio: "pipe" });
+    server = await startBinary(binary, await freePort(), "/");
+  });
+
+  test.afterAll(async () => {
+    await server?.stop();
+    if (app !== "") rmSync(app, { recursive: true, force: true });
+  });
+
+  /** Loads `path` cold and returns the server's HTML, and what the page logs as errors and asks `/_data` for. */
+  const open = async (page: Page, path: string): Promise<{ readonly html: string; readonly errors: string[]; readonly data: string[] }> => {
+    const errors: string[] = [];
+    const data: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname === "/_data") data.push(url.searchParams.get("path") ?? "");
+    });
+    const response = await page.goto(`${server?.url ?? ""}${path}`);
+    expect(response?.status()).toBe(200);
+    const html = (await response?.text()) ?? "";
+    await hydrated(page);
+    await page.waitForLoadState("networkidle");
+    return { html, errors, data };
+  };
+
+  for (const [value, id] of [
+    ["b", "b"],
+    ["caf%C3%A9", "café"],
+    ["caf%25C3%25A9", "café"],
+    ["my%20org", "my org"],
+    ["my+org", "my org"],
+    ["my%2520org", "my org"],
+    ["my%2Borg", "my+org"],
+    ["a%252Fb", "a/b"],
+    ["my%252520org", "my%20org"],
+  ] as const) {
+    test(`?p=/orgs/${value} is ${id}'s on the server and after hydration`, async ({ page }) => {
+      const want = `${id}|org ${id}|data ${id}`;
+      for (const [path, main] of [
+        ["/teams/a", "a|team a"],
+        ["/", "home"],
+      ] as const) {
+        const { html, errors, data } = await open(page, `${path}?p=/orgs/${value}`);
+        expect(textOf(html, "drawer")).toBe(want);
+        await expect(page.locator("#drawer p")).toHaveText(want);
+        await expect(page.locator("main p")).toHaveText(main);
+        expect(data).toEqual([]);
+        expect(errors).toEqual([]);
+        page.removeAllListeners();
+      }
+    });
+  }
+
+  test("a drawer opened by push survives a reload", async ({ page }) => {
+    const { errors, data } = await open(page, "/teams/a");
+    await page.getByRole("button", { name: "Open café" }).click();
+    await expect(page.locator("#drawer p")).toHaveText("café|org café|data café");
+    await expect(page).toHaveURL(/\/teams\/a\?p=\/orgs\/caf%C3%A9$/);
+    expect(data).toEqual(["/orgs/caf%C3%A9"]);
+    await page.reload();
+    await hydrated(page);
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator("#drawer p")).toHaveText("café|org café|data café");
+    expect(data).toHaveLength(1);
+    expect(errors).toEqual([]);
+  });
+
+  test("a view Go doesn't know of never shows the page's tenant", async ({ page }) => {
+    // The page's route, whose module the server has loaded, so the view renders there too.
+    const { html, errors, data } = await open(page, "/teams/a?u=/teams/b");
+    expect(textOf(html, "unlisted")).toBe("b|no tenant");
+    // The browser asks Go for what the server's HTML lacked.
+    await expect(page.locator("#unlisted p")).toHaveText("b|team b");
+    expect(data).toEqual(["/teams/b"]);
+    expect(errors).toEqual([]);
+  });
+});

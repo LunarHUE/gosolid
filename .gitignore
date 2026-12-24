@@ -37,7 +37,7 @@ bin/
 !packages/cli/bin/
 e2e/playwright-report
 e2e/test-results
+.e2e-view-context-*
 .typegen-tsc-*
 .build-boundaries-*
 .e2e-boundary-*
-.e2e-view-context-*
