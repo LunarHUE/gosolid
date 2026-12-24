@@ -184,7 +184,7 @@ A read inside `<Loading>` can fail after Go has sent the status and the shell. T
 
 ### When middleware stops a navigation
 
-When middleware turns a navigation away with a status, such as 403, the view moves to the new URL and renders its `status` component in place of the page, inside the layouts the two routes share, and the title becomes the status code, such as `403`. `useViewStatus()` reads the status, and the next navigation clears it. The provider's `onStatus` still hears it.
+When middleware turns a navigation away with a status, such as 403, the view moves to the new URL and renders its `status` component in place of the page, inside the layouts the two routes share, and the title becomes the status code, such as `403`. `useViewStatus()` reads the status, and the next navigation clears it. The provider's `onStatus` still hears it. The shared layouts keep the data and context of the route before. A layout isn't shared when a param in its own folder changes: from `/orgs/a/x` to a stopped `/orgs/b/x`, `orgs/[org]/layout.tsx` leaves the screen and the status shows in the layout above it.
 
 ```tsx
 <RouterView status={(props) => <p role="alert">The server answered {props.status}.</p>} />

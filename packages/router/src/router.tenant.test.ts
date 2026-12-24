@@ -4,6 +4,7 @@
 import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, flush, merge, type Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { defineClientCapability } from "./capabilities.js";
 import type { DataRead } from "./index.js";
 import { createMemoryHistory, createSharedDataCache, RouterProvider, RouterView, useParams, type ClientRoute, type RouteModule } from "./router.js";
 
@@ -172,5 +173,54 @@ describe("a layout loader that reads middleware context", () => {
     expect(app.requests).toEqual(["/orgs/a/items/1", "/orgs/a/items/2 skip 0,1", "/orgs/a/x skip 0,1"]);
     expect(app.layout()).toBe("a|A|A");
     expect(mounts).toEqual(["a"]);
+  });
+});
+
+describe("a navigation the middleware stops", () => {
+  const input = { org: { $param: "org" } };
+
+  it.each([
+    ["the page's middleware", ["/orgs/b/secret"], true],
+    ["the layout's middleware", ["/orgs/c/x"], true],
+    ["the page's middleware, after the org was loaded", ["/orgs/b/x", "/orgs/a/x", "/orgs/b/secret"], true],
+    ["the page's middleware, without layoutIds", ["/orgs/b/secret"], false],
+  ])("takes the layout of another tenant off the screen: %s", async (_, paths, ids) => {
+    const seeded: [unknown, unknown][] = [];
+    cleanups.push(defineClientCapability("tenant.current", { hydrate: (given, value) => void seeded.push([given, value]) }));
+    const app = await open("/orgs/a/x", { input, ids });
+    for (const path of paths) await app.go(path);
+    expect(app.layout()).toBeUndefined();
+    expect(app.page()).toBeUndefined();
+    expect(app.site()).toBe("site ");
+    expect(app.status()).toBe(`403 {"org":"${paths.at(-1)?.split("/")[2]}"}`);
+    // The page calls the capability with no input.
+    const layoutCalls = seeded.filter(([given]) => JSON.stringify(given) !== "{}");
+    expect(layoutCalls).not.toHaveLength(0);
+    for (const [given, value] of layoutCalls) expect(given).toEqual({ org: String(value).toLowerCase() });
+
+    await app.go("/orgs/b/x");
+    expect(app.layout()).toBe("b|B|B");
+    expect(app.status()).toBeUndefined();
+  });
+
+  it("keeps the layout when only a page's param changes", async () => {
+    const app = await open("/orgs/a/items/1", { input });
+    await app.go("/orgs/a/items/denied");
+    expect(app.layout()).toBe("a|A|A");
+    expect(app.status()).toBe('403 {"org":"a","id":"denied"}');
+    expect(mounts).toEqual(["a"]);
+  });
+
+  it("hands hydrate hooks the query the shared layout's data was loaded with", async () => {
+    const seeded: [unknown, unknown][] = [];
+    cleanups.push(defineClientCapability("site.info", { hydrate: (given, value) => void seeded.push([given, value]) }));
+    const app = await open("/orgs/a/x?q=1", { input });
+    // Two in a row: the second stop starts from the first one's view.
+    await app.go("/orgs/a/secret?q=2");
+    await app.go("/orgs/b/secret?q=3");
+    expect(app.status()).toBe('403 {"org":"b"}');
+    expect(app.site()).toBe("site 1");
+    expect(seeded.length).toBeGreaterThan(1);
+    for (const pair of seeded) expect(pair).toEqual([{ q: "1" }, "site 1"]);
   });
 });
