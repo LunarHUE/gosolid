@@ -424,12 +424,14 @@ describe("client/server boundaries", () => {
   it("drops the root layout's Document, and what only it imports, from the browser build", async () => {
     const dir = app(
       {
+        "src/shell.module.css": ".shell { color: blue }",
         "src/db.server.ts": `export const secret = "SECRET";\n`,
         "src/routes/layout.ts": [
           `import { Head, type DocumentProps } from "@lunarhue/gosolid/server";`,
+          `import styles from "../shell.module.css";`,
           `import { secret } from "../db.server.ts";`,
           `export function Document(props: DocumentProps) {`,
-          `  return [Head(), secret, props.children];`,
+          `  return [Head(), styles.shell, secret, props.children];`,
           `}`,
           `export default (props: { children: unknown }) => ["LAYOUT_MARKER", props.children];`,
           "",

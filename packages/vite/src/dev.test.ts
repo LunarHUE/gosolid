@@ -83,16 +83,17 @@ describe("dev endpoints", () => {
     }
   });
 
-  const start = async (files: Record<string, string>, options: GoSolidPluginOptions = {}): Promise<Running> => {
+  const start = async (files: Record<string, string>, options: GoSolidPluginOptions = {}, config: InlineConfig = {}): Promise<Running> => {
     const dir = mkdtempSync(join(tmpdir(), "gosolid-dev-"));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
     for (const [file, content] of Object.entries(files)) write(dir, file, content);
     const server = await createServer({
       root: dir,
-      configFile: false,
+      ...("vite.config.mjs" in files ? {} : { configFile: false }),
       logLevel: "silent",
       plugins: [gosolid({ ssrEntry: "src/entry-server.ts", ...options })],
       server: { middlewareMode: true, ws: false },
+      ...config,
     });
     cleanup.push(() => server.close());
     const http: Server = createHttpServer(server.middlewares);
@@ -550,6 +551,91 @@ describe("dev endpoints", () => {
     }
     const posted = await fetch(app.url("/lib/helper.ts"), { method: "POST" });
     expect(await posted.text()).toBe("Go stub");
+  });
+
+  const goStub = async (): Promise<string> => {
+    const go: Server = createHttpServer((_req, res) => res.end("Go stub"));
+    await new Promise<void>((done) => go.listen(0, "127.0.0.1", done));
+    cleanup.push(() => new Promise<void>((done) => go.close(() => done())));
+    const address = go.address();
+    if (address === null || typeof address === "string") throw new Error("the Go stub has no port");
+    return `127.0.0.1:${address.port}`;
+  };
+
+  it.each(["/", "/_client/"])("sends public/ files to Go, and serves the ones Go asks for, with base %s", async (base) => {
+    const app = await start({ "public/a b.txt": "shared", "public/logo.png": "logo", "secret.txt": "secret" }, { go: { external: await goStub(), gen: false } }, { base });
+    const text = async (path: string): Promise<string> => (await fetch(app.url(path))).text();
+    const has = async (path: string): Promise<number> => (await fetch(app.url(`/__gosolid/serves?public=${encodeURIComponent(path)}`))).status;
+
+    expect(await text("/a%20b.txt")).toBe("Go stub");
+    expect(await has("/a%20b.txt")).toBe(204);
+    expect(await text("/__gosolid/public/a%20b.txt")).toBe("shared");
+    for (const path of ["/", "/a%20b.txt/", "/gone.txt", "/secret.txt", "/../secret.txt", "/%2e%2e/secret.txt", "/%", "/%00"]) expect(await has(path)).toBe(404);
+    for (const path of ["gone.txt", "secret.txt", "%2e%2e%2fsecret.txt"]) expect((await fetch(app.url(`/__gosolid/public/${path}`))).status).toBe(404);
+    // An import of one is a module, which only Vite can serve.
+    expect(await text(`${base}logo.png?import`)).toContain("export default");
+    // Go's error page loads this without the base.
+    expect(await text("/@vite/client")).toContain("ErrorOverlay");
+  });
+
+  it.each([undefined, "/_client/"])("gives ssr.js the URLs the browser's own modules have, with base %s", async (base) => {
+    const pad = "x".repeat(5000);
+    const app = await start(
+      {
+        "src/entry-server.ts": `import assets from "virtual:gosolid/assets";
+import big from "./big.png";
+import small from "./small.png";
+import inlined from "./small.svg";
+import shared from "/logo.png";
+import url from "./print.css?url";
+import raw from "./small.svg?raw";
+globalThis.result = { entry: assets.entry, scripts: assets.scripts, big, small, inlined, shared, url, raw };
+`,
+        "src/entry-client.ts": "export {};\n",
+        "src/big.png": pad,
+        "src/small.png": "x",
+        "src/small.svg": "<svg/>",
+        "src/print.css": "p { color: red; }",
+        "public/logo.png": pad,
+        // ssr.js is built, but for the dev server, so a base for builds isn't its own.
+        ...(base === undefined ? { "vite.config.mjs": `export default ({ command }) => (command === "build" ? { base: "/cdn/" } : {});\n` } : {}),
+      },
+      { clientEntry: "src/entry-client.ts" },
+      base === undefined ? {} : { base },
+    );
+    const scope: { result?: Record<string, unknown> } = {};
+    runInNewContext(await (await fetch(app.url("/__gosolid/ssr.js"))).text(), scope);
+    const prefix = base ?? "/";
+    expect(scope.result).toEqual({
+      entry: `${prefix}src/entry-client.ts`,
+      scripts: [`${prefix}@vite/client`],
+      big: `${prefix}src/big.png`,
+      small: `${prefix}src/small.png`,
+      inlined: "data:image/svg+xml,%3csvg/%3e",
+      shared: `${prefix}logo.png`,
+      url: `${prefix}src/print.css`,
+      raw: "<svg/>",
+    });
+  });
+
+  it("serves an image only ssr.js has loaded so far, and public/ files that have no other URL in dev", async () => {
+    const app = await start(
+      {
+        "src/entry-server.ts": `import a from "../images/a.png";\nimport b from "/assets/b.png";\nimport c from "/c.png";\nglobalThis.urls = [a, b, c];\n`,
+        "images/a.png": "a",
+        "images/other.png": "other",
+        "public/assets/b.png": "b",
+        "public/assets/other.png": "other",
+        "public/c.png": "c",
+      },
+      { go: { external: await goStub(), gen: false } },
+    );
+    const text = async (path: string): Promise<string> => (await fetch(app.url(path))).text();
+    expect(await text("/images/a.png")).toBe("Go stub");
+    await text("/__gosolid/ssr.js");
+    expect(await text("/images/a.png")).toBe("a");
+    expect(await text("/assets/b.png")).toBe("b");
+    for (const path of ["/images/other.png", "/assets/other.png", "/c.png"]) expect(await text(path)).toBe("Go stub");
   });
 
   it("matches the Go dev proxy's split of paths", () => {
@@ -1083,6 +1169,12 @@ describe("dev styles", () => {
     // Links without ?direct aren't the dev server's.
     expect(head.hrefs()).toEqual(["/brand.css"]);
     expect(head.observers[0]?.connected).toBe(false);
+  });
+
+  it("finds the file of a link under the dev server's base", () => {
+    const head = fakeHead(["/_client/src/app.css?direct", "/_client/@fs/repo/ui.css?direct", "/src/app.css?direct"], ["/app/src/app.css", "/repo/ui.css"]);
+    installDevStyles("/app", head.doc, head.Observer, "/_client/");
+    expect(head.hrefs()).toEqual(["/src/app.css?direct"]);
   });
 
   it("removes what is already injected and watches nothing when no link is left", () => {

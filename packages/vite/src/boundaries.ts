@@ -6,7 +6,8 @@
 //   the browser build may not import them.
 // - The root layout's `Document` export only renders on the server, so the
 //   browser build drops it, along with the imports only it uses, such as
-//   `<Head />` from `@lunarhue/gosolid/server`.
+//   `<Head />` from `@lunarhue/gosolid/server`. The stylesheets and assets
+//   those imports lead to stay. See document-files.ts.
 // - A default import of a `*.client.tsx` component in a module both sides run
 //   becomes a clientOnly() boundary. See client-imports.ts.
 // - `clientOnly(() => import("./Widget"))` loses its loader in the server
@@ -170,17 +171,19 @@ const mentions = (code: string, local: string): boolean => new RegExp(`(?<![\\w$
  * mentioned go too, so the browser build never loads
  * `@lunarhue/gosolid/server` for it. What goes becomes spaces, newlines
  * kept, so the module needs no new source map. `file` picks the parser's
- * language by its extension.
+ * language by its extension. `files` has the stylesheets and assets `Document`
+ * needs, by the specifier of the import that leads to them. Each import is
+ * followed by theirs on the same line, or replaced by them if it goes.
  */
-export function stripDocument(code: string, file: string): string | undefined {
+export function stripDocument(code: string, file: string, files: ReadonlyMap<string, readonly string[]> = new Map()): string | undefined {
   if (!code.includes("Document")) return undefined;
   const { program } = parseSync(file.split("?")[0] ?? file, code);
   const documents: (readonly [number, number])[] = [];
-  const imports: { readonly range: readonly [number, number]; readonly locals: readonly string[] }[] = [];
+  const imports: { readonly range: readonly [number, number]; readonly locals: readonly string[]; readonly source: string }[] = [];
   for (const statement of program.body) {
     if (statement.type === "ImportDeclaration") {
       const locals = statement.specifiers.map((specifier) => specifier.local.name);
-      if (locals.length > 0) imports.push({ range: [statement.start, statement.end], locals });
+      if (locals.length > 0) imports.push({ range: [statement.start, statement.end], locals, source: statement.source.value });
       continue;
     }
     if (statement.type !== "ExportNamedDeclaration") continue;
@@ -197,5 +200,15 @@ export function stripDocument(code: string, file: string): string | undefined {
   const inDocument = documents.map(([start, end]) => code.slice(start, end)).join("\n");
   const rest = blank(code, [...documents, ...imports.map((entry) => entry.range)]);
   const unused = imports.filter(({ locals }) => locals.every((local) => mentions(inDocument, local) && !mentions(rest, local)));
-  return blank(code, [...documents, ...unused.map((entry) => entry.range)]);
+  const stripped = blank(code, [...documents, ...unused.map((entry) => entry.range)]);
+  let out = "";
+  let at = 0;
+  const placed = new Set<string>();
+  for (const { range, source } of imports) {
+    if (placed.has(source)) continue;
+    placed.add(source);
+    out += stripped.slice(at, range[1]) + (files.get(source) ?? []).map((id) => `;import ${JSON.stringify(id)};`).join("");
+    at = range[1];
+  }
+  return out + stripped.slice(at);
 }

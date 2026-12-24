@@ -34,7 +34,10 @@ type devServer struct{}
 func (*devServer) start(*App)                                    {}
 func (*devServer) proxies(*http.Request) bool                    { return false }
 func (*devServer) serveProxy(http.ResponseWriter, *http.Request) {}
-func (*devServer) closeRuntimes() error                          { return nil }
+func (*devServer) servePublic(http.ResponseWriter, *http.Request) bool {
+	return false
+}
+func (*devServer) closeRuntimes() error { return nil }
 
 // NotifyDevServerReady tells the Vite dev server that the Go server
 // started. Without -tags gosolid_dev there is no dev server, so it does
