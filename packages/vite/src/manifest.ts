@@ -34,6 +34,7 @@ export interface RouteEntry {
   readonly optionalSplat?: true;
   readonly module: string;
   readonly layouts: readonly string[];
+  /** The merged meta of the layouts and page. Go runs the middlewares in key order: outer layouts first, the page last. */
   readonly meta: { readonly [middleware: string]: JsonValue };
   /** The page's keys, and each layout's as `$layout[i].key`. */
   readonly data: { readonly [key: string]: DataDescriptor };
@@ -123,9 +124,13 @@ function routeOf(module: string, exports: RouteModuleExports | undefined): { rea
 function readMeta(module: string, meta: unknown, into: Map<string, JsonValue>): void {
   if (meta === undefined) return;
   if (!isRecord(meta)) throw new Error(`gosolid[GS304]: ${module}: route.meta must be a plain object.`);
-  for (const [name, rule] of Object.entries(meta)) {
+  // Go runs one level's middlewares alphabetically. Names are ASCII, so this
+  // is the order Go sorts them in.
+  const names = Object.keys(meta);
+  names.sort();
+  for (const name of names) {
     if (!validName.test(name)) throw new Error(`gosolid[GS305]: ${module}: meta key "${name}" is not a valid middleware name.`);
-    into.set(name, toJson(rule, `${module}: meta.${name}`));
+    into.set(name, toJson(meta[name], `${module}: meta.${name}`));
   }
 }
 
@@ -154,8 +159,9 @@ function readData(module: string, data: unknown, params: readonly string[], pref
 
 function routeEntry(route: ScannedRoute, readModule: ReadRouteModule): RouteEntry {
   // Layouts give their meta to every route under them. An inner layout, and
-  // then the page, overrides an outer one key by key. Each layout's data
-  // keeps keys of its own, as `$layout[i].key`.
+  // then the page, overrides an outer one key by key. An overridden key keeps
+  // its place, because Go runs middlewares in the order of these keys. Each
+  // layout's data keeps keys of its own, as `$layout[i].key`.
   const meta = new Map<string, JsonValue>();
   const data: [string, DataDescriptor][] = [];
   route.layouts.forEach((layout, i) => {

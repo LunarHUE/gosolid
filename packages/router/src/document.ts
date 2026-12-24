@@ -31,6 +31,13 @@ export interface ClientAssets {
   readonly modulepreload: readonly string[];
   /** Each route's own chunks and stylesheets, by route id, beyond the entry's. */
   readonly routes: { readonly [id: string]: RouteAssets };
+  /**
+   * What each dynamically imported module needs, by its path from the Vite
+   * root, for the `lazy()` components a page renders. A module's own chunk
+   * comes first in its `modulepreload`. Without it, rendering a `lazy()`
+   * component on the server fails.
+   */
+  readonly modules?: { readonly [path: string]: RouteAssets } | undefined;
 }
 
 /**
@@ -70,6 +77,15 @@ export function el(tag: string, props: Record<string, unknown>): JSX.Element {
 
 const unique = (items: readonly string[]): string[] => [...new Set(items)];
 
+/** The stylesheets and chunks `<Head>` links: the entry's and the routes'. */
+export function headAssets(assets: ClientAssets, ids: readonly string[]): RouteAssets {
+  const routes = ids.map((id) => assets.routes[id]);
+  return {
+    css: unique([...assets.css, ...routes.flatMap((route) => route?.css ?? [])]),
+    modulepreload: unique([...assets.modulepreload, ...routes.flatMap((route) => route?.modulepreload ?? [])]),
+  };
+}
+
 /**
  * The tags GoSolid needs in `<head>`: charset, viewport, the build ID the
  * client checks `/_data` answers against, Solid's hydration script, the
@@ -82,16 +98,14 @@ export function Head(): JSX.Element {
     get children() {
       const doc = useDocument("Head");
       if (doc === undefined) return undefined;
-      const routes = doc.routes.map((id) => doc.assets.routes[id]);
-      const css = unique([...doc.assets.css, ...routes.flatMap((route) => route?.css ?? [])]);
-      const preload = unique([...doc.assets.modulepreload, ...routes.flatMap((route) => route?.modulepreload ?? [])]);
+      const { css, modulepreload } = headAssets(doc.assets, doc.routes);
       return [
         el("meta", { charset: "utf-8" }),
         el("meta", { name: "viewport", content: "width=device-width, initial-scale=1" }),
         el("meta", { name: BUILD_ID_META, content: doc.buildId }),
         createComponent(HydrationScript, doc.nonce ? { nonce: doc.nonce } : {}),
         ...css.map((href) => el("link", { rel: "stylesheet", href })),
-        ...preload.map((href) => el("link", { rel: "modulepreload", href, nonce: doc.nonce })),
+        ...modulepreload.map((href) => el("link", { rel: "modulepreload", href, nonce: doc.nonce })),
       ];
     },
   });

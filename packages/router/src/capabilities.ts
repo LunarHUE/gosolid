@@ -2,7 +2,8 @@
 // for the capability, from server rendering or a `/_data` stream, so a client
 // cache such as GraphQL's can be seeded with it. `subscribe` takes a key over
 // on the client: the router reads the key from the DataRead it returns instead
-// of from `/_data`, which suits live queries.
+// of from `/_data`, which suits live queries. The server never calls it, and
+// renders the loader's value.
 //
 // Pure TypeScript: no Solid, no DOM.
 import type { CapabilityInput, CapabilityName, CapabilityOutput, DataRead, JsonValue } from "./index.js";
@@ -17,7 +18,11 @@ export type ClientCapabilityOutput<Name extends string> = Name extends Capabilit
 export interface ClientCapabilityHooks<Input = never, Output = unknown> {
   /** Gets each value the server sent for a call, with the call's input after params are filled in. */
   hydrate?(input: Input, payload: Output): void;
-  /** Takes the key over on the client. Runs once per page view, inside its reactive owner. */
+  /**
+   * Takes the key over on the client. Runs once per page view, inside its
+   * reactive owner, and never during server rendering. On a cold load the page
+   * hydrates with the server's value and keeps it while this read is pending.
+   */
   subscribe?(input: Input): DataRead<Output>;
 }
 

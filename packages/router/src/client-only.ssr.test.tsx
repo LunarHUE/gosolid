@@ -2,6 +2,7 @@ import { generateHydrationScript, renderToString } from "@solidjs/web";
 import { createComponent } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { ClientOnlyApp, Widget } from "./fixtures/client-only-app.js";
+import { HydratedApp } from "./fixtures/hydrated-app.js";
 import { ClientOnly, clientOnly, createHydrated } from "./index.js";
 
 describe("clientOnly on the server", () => {
@@ -46,5 +47,12 @@ describe("clientOnly on the server", () => {
       return "";
     });
     expect(value).toBe(false);
+  });
+
+  it("createHydrated() and <ClientOnly> render the page the client test hydrates", async () => {
+    const body = renderToString(() => createComponent(HydratedApp, { onClick: () => {} }));
+    expect(body).toContain("loading");
+    expect(body).not.toContain("browser-only");
+    await expect(`${generateHydrationScript()}\n<div id="app">${body}</div>\n`).toMatchFileSnapshot("./fixtures/hydrated.html");
   });
 });

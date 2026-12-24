@@ -40,6 +40,10 @@ test("a cold load of a forbidden route gets 403", async ({ context, baseURL, req
   const admin = await request.get("/admin", { headers: { cookie: "basic_session=ada" } });
   expect(admin.status()).toBe(200);
   expect(await admin.text()).toContain("accounts");
+  // The admin layout's audit middleware runs inside the group's auth, though
+  // its name sorts first: it saw the viewer, and never ran for bob.
+  expect(admin.headers()["x-audit"]).toBe("admin:ada");
+  expect(response.headers()["x-audit"]).toBeUndefined();
 });
 
 test("an SPA navigation to a forbidden route gets a 403 status frame", async ({ page, context, baseURL }) => {

@@ -267,7 +267,7 @@ export default function ProjectPage(props: PageProps) {
   ```ts
   defineClientCapability("graphql", {
     hydrate(input, payload) { clientCache.seed(input.query, input.variables, payload); },
-    subscribe(input) { return clientCache.createQuery(input.query, input.variables); }, // optional SPA override
+    subscribe(input) { return clientCache.createQuery(input.query, input.variables); }, // optional, browser only
   });
   ```
 - **Read adapters:** `cap(name, input, adapter)` sets the interface one declaration gives its page, layout and `head`: `CapabilityRef<Name, Read>` carries `Read` through `defineRoute` into `InferData`. Without an adapter `Read` is `DataRead<Output>`.
