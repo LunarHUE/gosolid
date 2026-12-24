@@ -92,6 +92,26 @@ describe("goServerProxy responses", () => {
     expect(stream.rstCode).toBe(constants.NGHTTP2_INTERNAL_ERROR);
   });
 
+  it("closes a quiet Go response when an HTTP/2 client cancels its stream", async () => {
+    const closed = vi.fn<() => void>();
+    const middlewares = await start((_req, res) => {
+      res.on("close", closed);
+      res.write("partial");
+    }, 1000);
+    const http2 = createHttp2Server();
+    http2.on("request", middlewares);
+    const session = connect(await listen(http2));
+    cleanup.push(() => session.destroy());
+    const stream = session.request({ ":path": "/" });
+    await new Promise<void>((done, fail) => {
+      stream.once("data", () => done()).once("error", fail);
+    });
+    await wait(1500);
+    expect(closed).not.toHaveBeenCalled();
+    stream.close(constants.NGHTTP2_CANCEL);
+    await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce());
+  });
+
   it("keeps a response open while it is quiet for longer than the timeout", async () => {
     const url = await listen(
       createHttpServer(

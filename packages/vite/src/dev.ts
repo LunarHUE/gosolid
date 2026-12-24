@@ -99,6 +99,8 @@ export function goServerProxy(target: string, serves: (req: ModuleRequest) => bo
         proxy.on("proxyRes", (proxyRes, _req, res) => {
           // `proxyTimeout` is a socket idle timeout, so it would cut a quiet response.
           proxyRes.setTimeout(0);
+          // HTTP/2 can report a cancelled stream as finished, so Vite skips cleanup.
+          res.once("close", () => proxyRes.destroy());
           proxyRes.on("close", () => {
             if (!proxyRes.complete) cutResponse(res);
           });
