@@ -24,9 +24,11 @@ export interface ClientCapabilityHooks<Input = never, Output = unknown> {
   hydrate?(input: Input, payload: Output): void;
   /**
    * Takes the key over on the client. Runs once per view and call, inside a
-   * reactive owner the router disposes when the call's input changes or the
-   * view stops showing the key, and never during server rendering. On a cold load the page
-   * hydrates with the server's value and keeps it while this read is pending.
+   * reactive owner, and never during server rendering. The router disposes the
+   * owner when the call's input changes, when the path of a page's key or a
+   * param in the folder of a layout's key does, or when the view stops showing
+   * the key. On a cold load the page hydrates with the server's value and
+   * keeps it while this read is pending.
    */
   subscribe?(input: Input): DataRead<Output>;
 }

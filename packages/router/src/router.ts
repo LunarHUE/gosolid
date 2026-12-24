@@ -829,6 +829,8 @@ interface ViewState {
   /** When `stopped`, the params of `location`. */
   readonly stoppedParams?: { readonly [name: string]: string };
   readonly layouts: readonly RouteModule[];
+  /** The params in each layout's own folder, from `params`. */
+  readonly folderParams?: readonly string[];
   /** Whether `layouts[0]` is the root layout, which a view inside another view leaves out. */
   readonly root?: boolean | undefined;
   /** The error module whose boundary wraps each level of `[...layouts, page]`. */
@@ -1027,15 +1029,26 @@ interface SubscribedCall {
   readonly subscribe: () => DataRead<unknown> | undefined;
 }
 
-function subscribedCalls({ entry, params, search }: ViewState, data: Descriptors): SubscribedCall[] {
+// `subscribe` gets the input alone, so what its value depends on besides, such
+// as a tenant in the URL, has to be in the id: for a layout's key the layout
+// and its folder's params, as in the data cache, and for a page's the path.
+function subscribedCalls({ entry, params, search, layouts, folderParams, location }: ViewState, page: Descriptors | undefined, missing: Descriptors | undefined): SubscribedCall[] {
   if (entry === undefined) return [];
-  return Object.entries(data).flatMap(([key, descriptor]) => {
-    const hooks = getClientCapability(descriptor.capability);
-    // A read adapter takes the hook's place.
-    if (hooks?.subscribe === undefined || readAdapter(descriptor) !== undefined) return [];
-    const input = resolveInput(descriptor, params, search);
-    return [{ id: JSON.stringify([key, objectId(hooks), descriptor.capability, input]), key, entry, subscribe: () => hooks.subscribe?.(input) }];
-  });
+  const calls = (data: Descriptors | undefined, name: (key: string) => string, scope: unknown): SubscribedCall[] =>
+    Object.entries(data ?? {}).flatMap(([own, descriptor]) => {
+      const hooks = getClientCapability(descriptor.capability);
+      // A read adapter takes the hook's place.
+      if (hooks?.subscribe === undefined || readAdapter(descriptor) !== undefined) return [];
+      const input = resolveInput(descriptor, params, search);
+      const key = name(own);
+      return [{ id: JSON.stringify([key, scope, objectId(hooks), descriptor.capability, input]), key, entry, subscribe: () => hooks.subscribe?.(input) }];
+    });
+  const path = pathKey(location.pathname);
+  return [
+    ...layouts.flatMap((layout, level) => calls(layout.route?.data, (key) => layoutKey(level, key), [objectId(layout), folderParams?.[level]])),
+    ...calls(page, identity, path),
+    ...calls(missing, notFoundKey, path),
+  ];
 }
 
 // Runs one `subscribe`. `call` moves on to the entry of each navigation that
@@ -1325,6 +1338,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         params: found?.params ?? {},
         search: location.search,
         layouts: layoutModules,
+        folderParams: router.layoutParams(target, found?.params ?? {}),
         root: target.rootLayout,
         ...chainOf(target, layoutModules, page),
         boundaries: boundariesOf(layouts.length, modules.slice(layouts.length, layouts.length + errors.length), target.errorLevels),
@@ -1361,6 +1375,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       search: current.search,
       stoppedParams,
       layouts,
+      folderParams: current.folderParams ?? [],
       root: resolved.root,
       matches,
       meta: mergeMeta(matches),
@@ -1547,8 +1562,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
           mapArray(
             () => {
               const now = state();
-              const missing = Object.entries(failed()?.page?.route?.data ?? {}).map(([key, descriptor]) => [notFoundKey(key), descriptor]);
-              return subscribedCalls(now, { ...descriptors(now), ...Object.fromEntries(missing) });
+              return subscribedCalls(now, now.route?.data ?? now.page?.route?.data, failed()?.page?.route?.data);
             },
             (call: Accessor<SubscribedCall>) => subscribeRead(call, name),
             { keyed: (call) => call.id },

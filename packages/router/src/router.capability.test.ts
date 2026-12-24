@@ -136,7 +136,7 @@ function mount(views: Readonly<Record<string, RouterHistory>>, viewProps: Router
   const dispose = render(
     () =>
       createComponent(RouterProvider, {
-        routes,
+        routes: table,
         cache: createSharedDataCache({ fetch: fetchData }),
         get children() {
           return createComponent(Views, {});
@@ -269,6 +269,76 @@ describe("subscribe", () => {
     await app.router.revalidate();
     await settle();
     expect(app.container.textContent).toContain("machine=m1 v2;");
+  });
+});
+
+// Neither input names the org: the hook and the loader take it from elsewhere,
+// such as the URL and the middleware.
+describe("subscribe without the org in its input", () => {
+  const { default: Layout } = layout;
+  const { default: Page } = machine;
+  const tenant = { default: Layout, route: { data: { org: { capability: "org.live", input: {} } } } };
+  const page = { default: Page, route: { data: { machine: { capability: "machine.live", input: {} } } } };
+  const other = { default: Layout, route: tenant.route };
+  const table = (ids: boolean): readonly ClientRoute[] => {
+    const shared = { layouts: [tenant], ...(ids ? { layoutIds } : {}) };
+    return [
+      { id: "/orgs/[org]/machines/[id]", path: "/orgs/{org}/machines/{id}", ...shared, page },
+      { id: "/orgs/[org]/disks/[id]", path: "/orgs/{org}/disks/{id}", ...shared, page },
+      { id: "/teams/[org]/about", path: "/teams/{org}/about", layouts: [other], ...(ids ? { layoutIds: ["src/routes/teams/[org]/layout.tsx"] } : {}), page: { default: () => "about" } },
+      { id: "not-found", path: "", page: missing },
+    ];
+  };
+  let at = "";
+
+  beforeEach(() => {
+    for (const label of ["org", "machine", "hint"]) {
+      defineClientCapability(`${label}.live`, {
+        subscribe(): DataRead<string> {
+          const call = `${label} ${at}`;
+          log.push(`+${call}`);
+          onCleanup(() => log.push(`-${call}`));
+          return { data: () => call, status: () => "success", error: () => undefined, retry: () => {} };
+        },
+      });
+    }
+  });
+
+  it.each([true, false])("moves with the params of the layout's folder and of the page (layoutIds: %s)", async (ids) => {
+    const history = createMemoryHistory(["/orgs/a/machines/1"]);
+    const go = (path: string) => {
+      at = path;
+      return changes(() => history.push(path));
+    };
+    at = "/orgs/a/machines/1";
+    denied.add("denied");
+    const app = mount({ page: history }, { status: (props) => [() => String(props.status)] }, table(ids));
+    await settle();
+    expect(app.container.textContent).toContain("org=org /orgs/a/machines/1;machine=machine /orgs/a/machines/1;");
+
+    expect(await go("/orgs/b/machines/1")).toEqual(expect.arrayContaining(["+org /orgs/b/machines/1", "-org /orgs/a/machines/1"]));
+    expect(app.container.textContent).toContain("org=org /orgs/b/machines/1;machine=machine /orgs/b/machines/1;");
+
+    // The layout keeps its own through its pages' params, a search, a reload and a stop.
+    expect(await go("/orgs/b/machines/2")).toEqual(["+machine /orgs/b/machines/2", "-machine /orgs/b/machines/1"]);
+    expect(await go("/orgs/b/machines/2?filter=x")).toEqual([]);
+    expect(await changes(() => app.router.revalidate())).toEqual([]);
+    expect(await go("/orgs/b/disks/2")).toEqual(["+machine /orgs/b/disks/2", "-machine /orgs/b/machines/2"]);
+    expect(await go("/orgs/b/disks/denied")).toEqual(["-machine /orgs/b/disks/2"]);
+    expect(await go("/orgs/b/disks/2")).toEqual(["+machine /orgs/b/disks/2"]);
+
+    // Another layout with the same key, call and params.
+    expect(await go("/teams/b/about")).toEqual(expect.arrayContaining(["+org /teams/b/about", "-org /orgs/b/machines/1"]));
+  });
+
+  it("moves a not-found page's own with the path", async () => {
+    const history = createMemoryHistory(["/nowhere/a"]);
+    at = "/nowhere/a";
+    mount({ page: history }, {}, table(true));
+    await settle();
+    expect(log).toEqual(["+hint /nowhere/a"]);
+    at = "/nowhere/b";
+    expect(await changes(() => history.push(at))).toEqual(["+hint /nowhere/b", "-hint /nowhere/a"]);
   });
 });
 
