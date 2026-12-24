@@ -35,7 +35,10 @@ export function createHydrated(): () => boolean {
   const browser = !isServer;
   const hydrating = isHydrating();
   const [hydrated, setHydrated] = createSignal(browser && !hydrating);
-  if (browser && hydrating) {
+  // onSettled takes a hydration id, so the server has to call it too, though it
+  // never runs the callback. Without that, every id after this one is off by one
+  // and the client can't claim the server's nodes.
+  if (isServer || hydrating) {
     onSettled(() => {
       setHydrated(true);
     });

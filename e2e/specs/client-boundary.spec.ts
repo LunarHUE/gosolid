@@ -120,6 +120,20 @@ export default function BoundaryPage() {
   );
 }
 `;
+// createHydrated() and an inline <ClientOnly>, each with server markup after it.
+const hydratedPage = `import { ClientOnly, createHydrated } from "@lunarhue/gosolid";
+import { createSignal } from "solid-js";
+export default function HydratedPage() {
+  const hydrated = createHydrated();
+  const [count, setCount] = createSignal(0);
+  return (
+    <section class="hydrated-page" data-ready={String(hydrated())}>
+      <ClientOnly fallback={<i class="inline-fallback">waiting</i>}><b class="inline">{window.location.pathname}</b></ClientOnly>
+      <button type="button" class="count" onClick={() => setCount(count() + 1)}>{count()}</button>
+    </section>
+  );
+}
+`;
 
 test.describe("vite dev server", () => {
   test.describe.configure({ mode: "serial" });
@@ -137,6 +151,8 @@ test.describe("vite dev server", () => {
     writeFileSync(join(app, "tsconfig.json"), JSON.stringify({ extends: "../tsconfig.json" }));
     mkdirSync(join(app, "src/routes/boundary"));
     writeFileSync(join(app, "src/routes/boundary/page.tsx"), boundaryPage);
+    mkdirSync(join(app, "src/routes/hydrated"));
+    writeFileSync(join(app, "src/routes/hydrated/page.tsx"), hydratedPage);
     writeFileSync(join(app, "src/components/widget.client.tsx"), widget("first"));
     writeFileSync(join(app, "src/components/inner.client.tsx"), inner);
     writeFileSync(join(app, "src/entry-client.tsx"), clientEntry);
@@ -202,6 +218,17 @@ test.describe("vite dev server", () => {
     await expect(page.locator("#from-entry .inner")).toHaveText("entry");
     await expect(page.locator(".inner-fallback")).toHaveCount(0);
     await expect(page.locator(".inner[fallback]")).toHaveCount(0);
+    expect(found).toEqual([]);
+  });
+
+  test("hydrates a page with createHydrated() and <ClientOnly> without a key miss", async ({ page }) => {
+    const found = problems(page);
+    await page.goto(`${base}/hydrated`);
+    await expect(page.locator(".hydrated-page")).toHaveAttribute("data-ready", "true");
+    await expect(page.locator(".inline")).toHaveText("/hydrated");
+    await expect(page.locator(".inline-fallback")).toHaveCount(0);
+    await page.locator(".count").click();
+    await expect(page.locator(".count")).toHaveText("1");
     expect(found).toEqual([]);
   });
 
