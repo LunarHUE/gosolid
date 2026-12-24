@@ -92,6 +92,28 @@ describe("goServerProxy responses", () => {
     expect(stream.rstCode).toBe(constants.NGHTTP2_INTERNAL_ERROR);
   });
 
+  it.each(["GET", "POST"])("closes a late Go response after an HTTP/2 client cancels %s before headers", async (method) => {
+    const closed = vi.fn<() => void>();
+    const received = vi.fn<RequestListener>();
+    const middlewares = await start(received);
+    const http2 = createHttp2Server();
+    const cancelled = new Promise<void>((done) => {
+      http2.once("request", (_req, res) => res.once("close", done));
+    });
+    http2.on("request", middlewares);
+    const session = connect(await listen(http2));
+    cleanup.push(() => session.destroy());
+    const stream = session.request({ ":path": "/", ":method": method }, { endStream: true });
+    await vi.waitFor(() => expect(received).toHaveBeenCalledOnce());
+    const response = received.mock.calls[0]?.[1];
+    if (!response) throw new Error("missing upstream response");
+    response.on("close", closed);
+    stream.close(constants.NGHTTP2_CANCEL);
+    await cancelled;
+    response.write("partial");
+    await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce());
+  });
+
   it("closes a quiet Go response when an HTTP/2 client cancels its stream", async () => {
     const closed = vi.fn<() => void>();
     const middlewares = await start((_req, res) => {

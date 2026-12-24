@@ -97,12 +97,18 @@ export function goServerProxy(target: string, serves: (req: ModuleRequest) => bo
       proxyTimeout: timeout,
       configure: (proxy) => {
         proxy.on("proxyRes", (proxyRes, _req, res) => {
+          // A client can leave before Go sends headers. Its close event
+          // has already fired, so there is no listener left to notify.
+          if (clientGone(res)) {
+            proxyRes.destroy();
+            return;
+          }
           // `proxyTimeout` is a socket idle timeout, so it would cut a quiet response.
           proxyRes.setTimeout(0);
           // HTTP/2 can report a cancelled stream as finished, so Vite skips cleanup.
           res.once("close", () => proxyRes.destroy());
           proxyRes.on("close", () => {
-            if (!proxyRes.complete) cutResponse(res);
+            if (!proxyRes.complete && !clientGone(res)) cutResponse(res);
           });
         });
       },
@@ -110,6 +116,10 @@ export function goServerProxy(target: string, serves: (req: ModuleRequest) => bo
       bypass: (req) => (serves(req) ? req.url : undefined),
     },
   };
+}
+
+function clientGone(res: ServerResponse | Http2ServerResponse): boolean {
+  return res.destroyed || ("stream" in res && (res.stream.closed || res.stream.destroyed));
 }
 
 /** Ends `res` so its client sees a failed response rather than a short one. */
