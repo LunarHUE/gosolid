@@ -8,6 +8,7 @@
 // project without the DOM lib, such as the Go server's render bundle, can
 // type-check it.
 import { navigationPath } from "./canonical.js";
+import { browserHistories } from "./internal.js";
 import { parseQuery, resolvePath } from "./query.js";
 
 /** One entry of a history. */
@@ -380,7 +381,7 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
     };
   }
 
-  return {
+  const history: RouterHistory = {
     location: () => current,
     push: (to, state) => navigate("push", to, state),
     replace: (to, state) => navigate("replace", to, state),
@@ -396,6 +397,8 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
       syncUnload();
     },
   };
+  if (typeof window !== "undefined" && win === window) browserHistories.add(history);
+  return history;
 }
 
 // Not URL: quickjs-ng, which renders pages on the Go server, has none.
