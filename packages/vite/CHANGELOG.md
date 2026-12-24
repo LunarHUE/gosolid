@@ -1,5 +1,21 @@
 # @lunarhue/gosolid-vite
 
+## 0.3.1
+
+### Patch Changes
+
+- [#323](https://github.com/LunarHUE/gosolid/pull/323) [`b768e86`](https://github.com/LunarHUE/gosolid/commit/b768e869fe28a994f5631a7bcf5b89506b66260d) Thanks [@tristendillon](https://github.com/tristendillon)! - Pre-bundle the GoSolid runtime and what the routes import when `vite` starts with a cold cache, so the first visit no longer reloads the page or crashes hydration with two copies of Solid. Your own `optimizeDeps` settings still apply.
+
+- [#323](https://github.com/LunarHUE/gosolid/pull/323) [`43d3268`](https://github.com/LunarHUE/gosolid/commit/43d32685e0012c29f3a3ec4e0d37b7a5730be41b) Thanks [@tristendillon](https://github.com/tristendillon)! - Serve modules outside `src/` in dev. Files such as `lib/helper.ts` and `data/items.json`, and every route of a `create-gosolid --no-src` app, got Go's 404 page under `vite` and never hydrated. Opening Go's port directly also needs the matching Go module version.
+
+- [#323](https://github.com/LunarHUE/gosolid/pull/323) [`2339d5c`](https://github.com/LunarHUE/gosolid/commit/2339d5c88207b5bf6a5528d1da4eb4f122eafade) Thanks [@tristendillon](https://github.com/tristendillon)! - Compile the dev server's `ssr.js` in the same Solid mode as the browser's modules, so content inside `<Show>` hydrates under `vite` instead of staying dead with a "Hydration key miss" warning. Production builds don't change.
+
+- [#321](https://github.com/LunarHUE/gosolid/pull/321) [`35120ae`](https://github.com/LunarHUE/gosolid/commit/35120ae1b096e165a4017717f2fe5f3f46aafcc1) Thanks [@tristendillon](https://github.com/tristendillon)! - `routes.json` now lists the `meta` keys of one layout or page alphabetically, after those of the layouts around it. With Go module v0.3.1, layout middlewares run from the root layout to the page whatever their names are. Before, Go ran them all alphabetically.
+  
+  Upgrading: update the plugin and the Go module together, and rebuild `dist` with the new plugin. The file's format is unchanged, so either half still runs with the other's 0.3.0. But a `dist` built by the 0.3.0 plugin lists the keys of one layout or page in source order, and Go v0.3.1 follows that order on routes with layouts. Ship `routes.json` as the plugin wrote it, because a tool that re-encodes it with sorted keys loses the order.
+
+- [#322](https://github.com/LunarHUE/gosolid/pull/322) [`e63d944`](https://github.com/LunarHUE/gosolid/commit/e63d944b37eea53843c4dbf9eddce6e692627d06) Thanks [@tristendillon](https://github.com/tristendillon)! - Render Solid `lazy()` components on the server, in production builds and under `vite`. A cold load of a route that used one answered 500. The page now links the component's chunk and stylesheets, and the browser loads the chunk before it hydrates. Upgrade both packages together.
+
 ## 0.3.0
 
 ### Minor Changes

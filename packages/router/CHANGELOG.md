@@ -1,5 +1,25 @@
 # @lunarhue/gosolid
 
+## 0.3.1
+
+### Patch Changes
+
+- [#318](https://github.com/LunarHUE/gosolid/pull/318) [`2ac67c2`](https://github.com/LunarHUE/gosolid/commit/2ac67c2f929d5c9464ac652e2c70dbed67709200) Thanks [@tristendillon](https://github.com/tristendillon)! - A capability's `subscribe` hook no longer runs during server rendering. A cold load renders the Go loader's value, and a hook that reads `window` no longer answers 500. The page hydrates with the server's value, then moves to the subscription once hydration settles and its `status()` is no longer `pending`.
+
+- [#317](https://github.com/LunarHUE/gosolid/pull/317) [`33ccf16`](https://github.com/LunarHUE/gosolid/commit/33ccf163d4538a234c5ff5c2985cfb68e7f082c9) Thanks [@tristendillon](https://github.com/tristendillon)! - `createHydrated()` and `<ClientOnly>` no longer break hydration on a cold load. The server skipped a hydration id the client took, so the markup after the call stayed unhydrated: buttons did nothing, and in a root layout every `<Link>` loaded the page in full.
+
+- [#322](https://github.com/LunarHUE/gosolid/pull/322) [`e63d944`](https://github.com/LunarHUE/gosolid/commit/e63d944b37eea53843c4dbf9eddce6e692627d06) Thanks [@tristendillon](https://github.com/tristendillon)! - Render Solid `lazy()` components on the server, in production builds and under `vite`. A cold load of a route that used one answered 500. The page now links the component's chunk and stylesheets, and the browser loads the chunk before it hydrates. Upgrade both packages together.
+
+- [#316](https://github.com/LunarHUE/gosolid/pull/316) [`3d22f56`](https://github.com/LunarHUE/gosolid/commit/3d22f56eb8013c35020174062a9bc849bf884ad8) Thanks [@tristendillon](https://github.com/tristendillon)! - A layout's data loads again when a param in the layout's own folder changes, such as `[org]` for `orgs/[org]/layout.tsx`, even when no loader input names the param. A layout loader that reads the tenant from middleware no longer keeps the previous tenant's data.
+
+- [#316](https://github.com/LunarHUE/gosolid/pull/316) [`e16d9ef`](https://github.com/LunarHUE/gosolid/commit/e16d9ef361470ef1651d3d5cd91d6dea906a1dcf) Thanks [@tristendillon](https://github.com/tristendillon)! - When middleware stops a navigation that changes a param in a layout's own folder, that layout leaves the screen instead of showing the previous tenant's data under the new param. The layouts that stay keep the params, data and context of the route before, `useParams()` included, and pass their capability hooks the inputs their data was loaded with. The `status` component's `useParams()` reads the new path's params.
+
+- [#319](https://github.com/LunarHUE/gosolid/pull/319) [`c59face`](https://github.com/LunarHUE/gosolid/commit/c59face623e5bc4b64983ffd304f60fac8a9c7e3) Thanks [@tristendillon](https://github.com/tristendillon)! - On a cold load, a view beside the page, such as a drawer in a query param, now gets its own route's middleware context as `props.context`, in the server's HTML and after hydration. It used to get the page's, or none, which could show another tenant's values or answer 500. A view that Go's `ResolveViews` leaves out gets an empty context until `/_data` sends its own.
+  
+  A drawer whose path has spaces or non-ASCII characters, such as `/orgs/café`, now finds the route, context and data Go sent for it, however the URL escapes them.
+  
+  If you render `<RouterProvider>` on the server by hand, pass the views' contexts in the new `serverContexts` prop.
+
 ## 0.3.0
 
 ### Minor Changes
