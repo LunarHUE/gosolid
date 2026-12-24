@@ -272,7 +272,7 @@ export interface ViewHandle {
   readonly location: Accessor<HistoryLocation>;
   /** The params its route matched. While a status shows, those of the route before if any of its layouts stay, as `context` is. Reactive. */
   readonly params: Accessor<{ readonly [name: string]: string }>;
-  /** Where it is moving while route chunks, data or middleware are in flight, else undefined. Reactive. */
+  /** Where it is moving until the route's chunks, middleware and every loader have answered, else undefined. `location` moves on at the first loader's answer. Reactive. */
   readonly pending: Accessor<HistoryLocation | undefined>;
   /**
    * The middleware context of the route it shows, which its pages and layouts
@@ -1213,7 +1213,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     });
   }
 
-  function resolve(location: HistoryLocation): {
+  function resolve(location: HistoryLocation, keepValues = false): {
     readonly state: ViewState | Promise<ViewState>;
     readonly entry?: DataCacheEntry;
   } {
@@ -1242,7 +1242,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         }
       }
       // Data and chunks load side by side.
-      entry = router.cache.acquire(path, { load: !isServer, layouts: levels });
+      entry = router.cache.acquire(path, { load: !isServer, layouts: levels, keepValues });
     }
     const build = (modules: readonly RouteModule[]): ViewState => {
       const page = modules[modules.length - 1];
@@ -1346,17 +1346,27 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   if (current.status === "ready" && current.route !== undefined) writer?.write(routeKey(current.route.id), true);
   if (writer !== undefined && router.notFound !== undefined && failureView(current)?.page !== undefined) writer.write(routeKey(router.notFound.id), true);
 
-  // `quiet` is a revalidation: it doesn't show as a pending navigation.
+  // Ends the wait of the navigation before, whose data the view no longer shows.
+  let moveOn: (() => void) | undefined;
+
+  // `quiet` is a revalidation: it doesn't show as a pending navigation, and
+  // the values on screen stay until their new ones arrive. Resolves when the
+  // view has all of its data, or moved.
   async function navigate(location: HistoryLocation, started?: ReturnType<typeof resolve>, quiet = false): Promise<void> {
     navId += 1;
     const id = navId;
+    const idle = (): void => {
+      if (id === navId) setPending(undefined);
+    };
+    moveOn?.();
+    const moved = new Promise<void>((done) => (moveOn = done));
     if (closed()) {
-      setPending(undefined);
+      idle();
       commit(bare(location, "closed"), setState);
       return;
     }
     if (!quiet) setPending(location);
-    const next = started ?? resolve(location);
+    const next = started ?? resolve(location, quiet);
     let resolved: ViewState;
     let stopped: DataLoadResult | undefined;
     try {
@@ -1366,18 +1376,21 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       if (failure !== undefined && isMissing(failure)) await untrack(() => router.loadNotFound());
     } catch (error) {
       if (next.entry !== undefined) router.cache.release(next.entry);
-      if (id === navId) setPending(undefined);
+      idle();
       throw error;
     }
-    if (id === navId) setPending(undefined);
     // A route the middleware turned away never renders: the view follows a
     // redirect, and a status shows in its place.
     if (id !== navId || stopped !== undefined) {
+      idle();
       if (resolved.entry !== undefined) router.cache.release(resolved.entry);
       if (id === navId && stopped !== undefined && next.entry !== undefined) halt(stopped, next.entry, resolved);
       return;
     }
     commit(resolved, setState);
+    // The page shows from the first answer on; it is pending until the last.
+    if (next.entry !== undefined) await Promise.race([loadEnded(next.entry), moved]);
+    idle();
   }
 
   if (initial?.state instanceof Promise) void navigate(history.location(), initial);
@@ -1417,6 +1430,8 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   const unlisten = history.listen((update) => void navigate(update.location));
   onCleanup(() => {
     navId += 1;
+    setPending(undefined);
+    moveOn?.();
     unlisten();
     unregister();
     stopHydrate?.();
@@ -1676,6 +1691,13 @@ function middlewareStopped(entry: DataCacheEntry): Promise<DataLoadResult | unde
       resolve(outcome.kind === "redirect" || outcome.kind === "status" || outcome.kind === "skew" ? outcome : undefined);
     });
   });
+}
+
+/** Waits for the entry's load to end, and for any that a retry replaced it with. */
+async function loadEnded(entry: DataCacheEntry): Promise<void> {
+  const { result } = entry;
+  await result;
+  return entry.result === result ? undefined : loadEnded(entry);
 }
 
 // Show's overloads leave createComponent on the callback form; the view passes plain children.
@@ -1943,7 +1965,7 @@ export function useRouteMeta(): Accessor<MetaInput> {
 
 /** Whether the nearest view, else `page`, is moving, as `useNavigation()` reports it. */
 export interface Navigation {
-  /** `loading` while the next route's chunks, data or middleware are in flight. */
+  /** `loading` until the next route's chunks, middleware and every loader have answered. The page shows from the first loader's answer on. */
   readonly state: Accessor<"idle" | "loading">;
   /** The location being loaded, or undefined when idle. */
   readonly target: Accessor<HistoryLocation | undefined>;
