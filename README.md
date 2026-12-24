@@ -214,11 +214,25 @@ Each request goes through redirects, then proxies, then rewrites, and the first
 match in each list wins. A path that fails `ValidatePath` gets 400 before any
 rule runs. Patterns use route syntax (`{name}` for one segment, `{name...}` for
 the rest), proxies match whole segments (`/api` never matches `/apiv2`), and no
-rule touches `/_data` or `/_client/` unless it names them. Rewrites change what
-the server serves but not the browser URL, and the client router still matches
-the browser URL, so a rewritten page hydrates as the browser path's route. See
+rule touches `/_data` or `/_client/` unless it names them. See
 `go doc github.com/lunarhue/gosolid/go/gosolid.WithProxy` and its siblings for
 the details.
+
+A rewrite changes what the server serves but not the browser's URL. That suits
+static files. A page also hydrates, and the client router then takes the route,
+params and query from the browser's URL. Rewrite a page only when both URLs
+match the same route and nothing it renders or loads depends on what differs:
+
+| Rewrite | After hydration |
+| --- | --- |
+| `/robots.txt` to `/robots-prod.txt` | A static file, so nothing hydrates. |
+| `/machines` to `/machines?utm_source=qr` | The same page, if nothing reads `utm_source`. |
+| `/machines/m1` to `/machines/m2` | The server sends `m2`, then the browser loads and shows `m1`. |
+| `/machines/newest` to `/machines/m40` | The server sends `m40` with a 200, then the browser asks for a machine called `newest` and shows an error or `not-found.tsx`. |
+
+For the last two, use `WithRedirect`, or have the loader resolve `newest`.
+`<Link>` hrefs and active state follow the browser's URL once the page has
+hydrated. The HTML the server sends has the rewritten path in `<Link to=".">`.
 
 ## Trailing slashes
 
