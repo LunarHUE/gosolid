@@ -24,6 +24,13 @@ The route table the Vite plugin writes to `dist/routes.json` and the Go server e
     A key `$layout[i].name` belongs to the layout `layouts[i]`, which gets it as its own data key `name`. Each layout level has its own keys, so `$layout[0].orgs`, `$layout[1].orgs` and the page's `orgs` are three keys. Every other key starting with `$` is reserved, and `i` is written without leading zeros. A table without layout data has no `$` keys.
     `optional: true` marks a key whose failure stays on its own read. The field is left out for every other key, and those are required: one that fails sets a cold load's status and puts the not-found page or an error view in the page's place. The keys of the `not-found` route's own page never count as required.
 
+## hashed-assets.json
+
+An example of `dist/client/.vite/gosolid-assets.json`, which the Vite plugin writes and the Go server reads to know which files it may cache forever. The server never serves it.
+
+- `version` is `1`. A server ignores a list with any other version.
+- `hashed` lists the files whose names hold a hash of their content, relative to `dist/client/`. The plugin takes this from the bundler and leaves out a file it isn't sure of. The server marks the ones under `assets/` immutable and revalidates every other file. Without a list it revalidates them all.
+
 ## trailing-slash.json
 
 `routes` is a small route table. Each of `cases` gives a `path` and its canonical spelling under the `redirect` and `always` policies of `gosolid.WithTrailingSlash`. Under `preserve` every path is its own. Go answers a page request for any other spelling with a 308, and the router writes the canonical one into links and navigations, so the two have to agree.

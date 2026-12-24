@@ -47,6 +47,7 @@ import {
   type ModuleRequest,
 } from "./dev.js";
 import { goTarget, installGoDev, resolveGoOptions, type GoGoSolidOptions } from "./go-dev.js";
+import { hashedAssets } from "./hashed-assets.js";
 import { createGoSolidLogger, formatEvent, resolveLogOptions, type GoSolidLogOptions } from "./logger.js";
 import { serializeRouteManifest } from "./manifest.js";
 import { scanRoutes, scopeRoutes, type ScannedRoutes } from "./routes.js";
@@ -347,6 +348,7 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
       },
     });
   };
+  const hashed = hashedAssets();
   const clientUrl = (): string =>
     entries.client === ENTRY_CLIENT_ID ? devUrl(ENTRY_CLIENT_ID) : `/${posix.normalize(normalizePath(entries.client ?? build.clientEntry))}`;
   return {
@@ -377,6 +379,8 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
           : {}),
         // Go serves the client build at /_client/.
         ...(app && config.base === undefined && env.command === "build" && !devBundle ? { base: "/_client/" } : {}),
+        // Vite bundles each worker by itself.
+        ...(entries.client === undefined ? {} : { worker: { plugins: () => [hashed] } }),
         // Drops Vite chatter the plugin causes and restyles Vite's lines to match the Go log; an app's own logger stays as it is.
         ...(config.customLogger === undefined
           ? {
@@ -388,6 +392,9 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
           : {}),
         ...(goEnabled() && env.command === "serve" ? { server: { proxy: goServerProxy(goTarget(resolveGoOptions(base, options.go)), (req) => serves?.(req) === true) } } : {}),
       };
+    },
+    configEnvironment(name) {
+      return name === "client" && entries.client !== undefined ? { build: { rolldownOptions: { plugins: [hashed] } } } : undefined;
     },
     configResolved(config) {
       root = config.root;
