@@ -47,7 +47,7 @@ Each pair is the wrong way, then the right way.
 
 **Loaders are required unless wrapped in `optional()`.**
 - Wrong: `if (props.data.machine.error()) throw ...` in a page, or an unwrapped key for a side panel whose failure would replace the whole page.
-- Right: return `gosolid.ErrNotFound` from Go and let the router show `not-found.tsx` with a 404; any other error shows the nearest `error.tsx` with a 500. Write `metrics: optional(cap(...))` when the page works without the key, and read `props.data.metrics.error()` there. A key that decides the status must be read outside `<Loading>`, since the status goes out with the shell.
+- Right: return `gosolid.ErrNotFound` from Go and let the router show `not-found.tsx` with a 404; any other error shows the nearest `error.tsx` with a 500. Write `metrics: optional(cap(...))` when the page works without the key, and read `props.data.metrics.error()` there. A key that decides the status must be read outside `<Loading>` or in `head`, since the status goes out with the shell.
 
 **Loader errors reach the client as opaque codes.**
 - Wrong: showing the Go error text, or matching on `error.message`.
