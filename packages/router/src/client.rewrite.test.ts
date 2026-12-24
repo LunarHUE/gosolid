@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hydrateApp } from "./client.js";
-import { routes } from "./fixtures/rewrite-app.js";
+import { classCases, routes, showFresh } from "./fixtures/rewrite-app.js";
 
 async function settle(): Promise<void> {
   for (let i = 0; i < 10; i += 1) {
@@ -34,6 +34,20 @@ function anchor(id: string): HTMLAnchorElement {
 /** What a link shows of the location: its classes, `aria-current` and whether it has `data-active`. */
 const shown = (id: string): readonly unknown[] => [new Set(anchor(id).classList), anchor(id).getAttribute("aria-current"), anchor(id).hasAttribute("data-active")];
 
+const classSet = (id: string): unknown => new Set(anchor(id).classList);
+
+const caseClasses = (prefix: string): unknown =>
+  Object.keys(classCases).flatMap((name) => ["old", "new"].map((id) => [name, id, anchor(`${prefix}-${name}-${id}`).hasAttribute("class"), classSet(`${prefix}-${name}-${id}`)]));
+
+/** Compares every hydrated link of `classCases` with the same link rendered from scratch. */
+async function expectFreshClasses(): Promise<void> {
+  showFresh(true);
+  await settle();
+  expect(caseClasses("case")).toEqual(caseClasses("fresh"));
+  showFresh(false);
+  await settle();
+}
+
 let dispose: (() => void) | undefined;
 
 async function hydrateAt(url: string): Promise<void> {
@@ -44,6 +58,7 @@ async function hydrateAt(url: string): Promise<void> {
 }
 
 afterEach(() => {
+  showFresh(false);
   dispose?.();
   dispose = undefined;
   vi.restoreAllMocks();
@@ -93,6 +108,24 @@ describe("hydrating a page Go rendered under a rewrite", () => {
     expect(shown("old")).toEqual([new Set(["off"]), null, false]);
     expect(shown("new")).toEqual([new Set(["now", "on"]), "page", true]);
     expect(shown("new-object")).toEqual([new Set(["now", "on", "tab"]), "page", true]);
+  });
+
+  it("gives links the classes a fresh render has, whatever their own `class` shares with the state's", async () => {
+    await hydrateAt("/items/old");
+    await expectFreshClasses();
+    for (const name of ["array", "object", "joined-key"]) {
+      expect(classSet(`case-${name}-new`)).toEqual(new Set(["tab", "on", "off"]));
+      expect(classSet(`case-${name}-off-old`)).toEqual(new Set(["tab", "off", "on", "now"]));
+    }
+    expect(classSet("case-active-only-new")).toEqual(new Set(["tab", "on"]));
+    expect(classSet("case-inactive-only-old")).toEqual(new Set(["tab", "off"]));
+
+    for (const id of ["new", "old"]) {
+      anchor(id).click();
+      await settle();
+      expect(window.location.pathname).toBe(`/items/${id}`);
+      await expectFreshClasses();
+    }
   });
 
   it("writes nothing when the browser is at the URL the server rendered", async () => {

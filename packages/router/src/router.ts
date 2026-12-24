@@ -10,7 +10,7 @@
 // client and in server rendering alike. Each view renders its layouts and page
 // as an ordinary Solid subtree, so `useContext()` inside a view sees providers
 // above the router and those its layouts render.
-import { Dynamic, getHydrationWriter, isServer, takeHydrationValue, useHead, type JSX } from "@solidjs/web";
+import { className as writeClass, Dynamic, getHydrationWriter, isServer, takeHydrationValue, useHead, type JSX } from "@solidjs/web";
 import {
   createComponent,
   createContext,
@@ -2494,8 +2494,6 @@ const linkKeys = [
   "ref",
 ] as const;
 
-const classNames = (value: string | undefined): string[] => value?.split(/\s+/).filter(Boolean) ?? [];
-
 const isFunction = (value: unknown): value is (...args: unknown[]) => unknown => typeof value === "function";
 
 // Calls a user's handler in either of Solid's forms: a function, or `[fn, data]`.
@@ -2593,10 +2591,9 @@ export function Link<const Route extends NavigateTo>(props: LinkProps<Route>): J
     cancel();
     observer?.disconnect();
   });
-  const stateClass = (on: boolean): string | undefined => (on ? props.activeClass : props.inactiveClass);
   const className = (): JSX.AnchorHTMLAttributes<HTMLAnchorElement>["class"] => {
     const own = props.class;
-    const extra = stateClass(active());
+    const extra = active() ? props.activeClass : props.inactiveClass;
     if (extra === undefined) return own;
     if (own === undefined || own === null || own === "") return extra;
     return typeof own === "string" ? `${own} ${extra}` : [own, extra];
@@ -2616,13 +2613,13 @@ export function Link<const Route extends NavigateTo>(props: LinkProps<Route>): J
       if (on) anchor.setAttribute("aria-current", "page");
       else anchor.removeAttribute("aria-current");
     }
-    const value = className();
-    if (typeof value === "string") {
-      anchor.setAttribute("class", value);
-      return;
-    }
-    anchor.classList.remove(...classNames(stateClass(!on)));
-    anchor.classList.add(...classNames(stateClass(on)));
+    // Solid skips class writes on a connected node while it hydrates, so a
+    // detached <a> works out what a fresh render would have.
+    const fresh = document.createElement("a");
+    writeClass(fresh, className());
+    const value = fresh.getAttribute("class");
+    if (value === null) anchor.removeAttribute("class");
+    else anchor.setAttribute("class", value);
   };
 
   return renderDynamic(
