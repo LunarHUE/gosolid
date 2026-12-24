@@ -338,6 +338,19 @@ describe("the data of a shared layout, while the next page's chunk loads", () =>
     expect(app.heading()).toBe("org b");
   });
 
+  it("does not reuse a late layout response after revalidating with the page chunk pending", async () => {
+    const app = await mountOrg();
+    await app.go("/orgs/b/second");
+    const original = app.server.last();
+    void app.router()?.revalidate();
+    await settle();
+    answer(original, "old");
+    app.second.arrive();
+    await settle();
+    await app.go("/orgs/b/nested");
+    expect(app.server.last()).toMatchObject({ path: "/orgs/b/nested", skip: null });
+  });
+
   it("is loaded again after a revalidation that ran before the layout's chunk came in", async () => {
     const app = await mountHome();
     await app.go("/orgs/a/first");
