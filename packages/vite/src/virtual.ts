@@ -306,15 +306,16 @@ export function fillDevAssets(code: string, assets: ClientAssets): string | unde
   return code.replace(devAssetsMarks, () => JSON.stringify(assets));
 }
 
-// The files a chunk and everything it imports statically need, each once.
+// The files a chunk and everything it imports statically need, each once. A
+// chunk's own CSS comes after its imports', so it can override theirs.
 function collect(manifest: ViteManifest, key: string, seen: Set<string>, js: string[], css: string[]): void {
   if (seen.has(key)) return;
   seen.add(key);
   const chunk = manifest[key];
   if (chunk === undefined) return;
   js.push(chunk.file);
-  css.push(...(chunk.css ?? []));
   for (const imported of chunk.imports ?? []) collect(manifest, imported, seen, js, css);
+  css.push(...(chunk.css ?? []).filter((file) => !css.includes(file)));
 }
 
 /**
@@ -340,7 +341,7 @@ export function buildAssets(manifest: ViteManifest, base: string, scanned: Scann
     const routeJs: string[] = [];
     const routeCss: string[] = [];
     for (const module of [...route.layouts, ...route.errors, route.module]) collect(manifest, module, seen, routeJs, routeCss);
-    routes[route.id] = { css: routeCss.map(url), modulepreload: routeJs.map(url) };
+    routes[route.id] = { css: routeCss.filter((file) => !css.includes(file)).map(url), modulepreload: routeJs.map(url) };
   }
   const modules: Record<string, RouteAssets> = {};
   // Not by isDynamicEntry: the Solid plugin emits each dynamic import as a
