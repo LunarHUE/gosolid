@@ -11,8 +11,11 @@
 // Layout data outlives the entry that loaded it. Each layout's values are
 // kept by the params in the layout's folder and the capabilities and inputs
 // its keys call, so a route under the same layout with the same params and
-// inputs starts with them, and its `/_data` load skips that level. They stay while a held entry shows the layout, and for `ttl`
-// after; a revalidation or a refresh drops them.
+// inputs starts with them, and its `/_data` load skips that level. They stay while a held
+// entry shows them, and for `ttl` after; a revalidation or a refresh drops
+// them. Loads are numbered, so the answer of the newest one counts, whichever
+// order they land in. A failure counts too: it takes the value before it out,
+// and the next route under the layout asks again.
 //
 // Every load of an entry goes through the cache, a DataRead's retry too, so
 // the views that show it learn how each one ended through `watch`.
@@ -128,12 +131,23 @@ interface Entry extends DataCacheEntry {
   reusable: boolean;
   /** The keys whose last answer was a failure. */
   readonly failed: Set<string>;
+  /** The number of the entry's last load. */
+  load: number;
+  /** The layout levels that load skipped. */
+  skipped: readonly number[];
+  /** Whether that load ended, in data or a failure, with nothing more to come. */
+  ended: boolean;
+  /** The number of the load each settled key's answer came from. */
+  readonly loads: Map<string, number>;
   layouts?: readonly (LayoutData | undefined)[] | undefined;
 }
 
-/** The values of one layout's data, shared by every entry under it. */
-interface LayoutValues {
-  readonly values: Map<string, JsonValue>;
+/** The last answer for one key of a layout's data, shared by every entry under the layout. */
+interface LayoutAnswer {
+  /** Undefined when the key failed. */
+  readonly value: JsonValue | undefined;
+  /** The number of the load it came from. */
+  readonly load: number;
   expiresAt: number;
 }
 
@@ -146,39 +160,84 @@ function subscribe<T>(set: Set<T>, fn: T): () => void {
 export function createSharedDataCache(options: SharedDataCacheOptions = {}): SharedDataCache {
   const { ttl = 10_000, now = Date.now, onRedirect, onStatus, onVersionSkew = hardNavigate, ...clientOptions } = options;
   const entries = new Map<string, Entry>();
-  const layouts = new Map<string, LayoutValues>();
+  /** By layout id, then by the layout's own key. */
+  const layouts = new Map<string, Map<string, LayoutAnswer>>();
+  let lastLoad = 0;
+  // Loads up to this one ran before the last invalidation, so what they still bring isn't shared.
+  let invalidated = 0;
 
-  // Keeps a value of one of the entry's layout keys for the routes after it.
-  function keep(entry: Entry, key: string, value: JsonValue): void {
-    const match = /^\$layout\[(\d+)\]\.(.+)$/s.exec(key);
-    const layout = match === null ? undefined : entry.layouts?.[Number(match[1])];
-    if (match?.[2] === undefined || layout === undefined) return;
-    let found = layouts.get(layout.id);
-    if (found === undefined) layouts.set(layout.id, (found = { values: new Map(), expiresAt: 0 }));
-    found.values.set(match[2], value);
-    found.expiresAt = now() + ttl;
+  function forgetLayouts(): void {
+    layouts.clear();
+    invalidated = lastLoad;
   }
 
-  function deliver(entry: Entry, key: string, value: JsonValue): void {
+  // Keeps an answer for one of the entry's layout keys for the routes after it.
+  function keep(entry: Entry, key: string, from: number, value: JsonValue | undefined): void {
+    const match = /^\$layout\[(\d+)\]\.(.+)$/s.exec(key);
+    const layout = match === null ? undefined : entry.layouts?.[Number(match[1])];
+    if (match?.[2] === undefined || layout === undefined || from <= invalidated) return;
+    let answers = layouts.get(layout.id);
+    if (answers === undefined) layouts.set(layout.id, (answers = new Map()));
+    const before = answers.get(match[2]);
+    if (before === undefined || before.load <= from) answers.set(match[2], { value, load: from, expiresAt: now() + ttl });
+  }
+
+  function deliver(entry: Entry, key: string, value: JsonValue, from = entry.load): void {
     entry.values.set(key, value);
     entry.failed.delete(key);
-    keep(entry, key, value);
+    entry.loads.set(key, from);
+    keep(entry, key, from, value);
     for (const listener of entry.listeners) listener(key, value);
   }
 
-  // The layout data a held entry shows stays fresh.
-  function freshLayout(layout: LayoutData): LayoutValues | undefined {
-    const found = layouts.get(layout.id);
-    if (found === undefined || !layout.keys.every((key) => found.values.has(key))) return undefined;
-    if (now() < found.expiresAt) return found;
-    for (const entry of entries.values()) if (entry.refs > 0 && entry.layouts?.some((held) => held?.id === layout.id)) return found;
-    return undefined;
+  function fail(entry: Entry, key: string, from = entry.load): void {
+    entry.failed.add(key);
+    entry.loads.set(key, from);
+    keep(entry, key, from, undefined);
+  }
+
+  /** Every layout key of `entry`, with the shared answer for it. */
+  function* layoutAnswers(entry: Entry): Generator<{ readonly level: number; readonly key: string; readonly answer: LayoutAnswer | undefined }> {
+    for (const [level, layout] of (entry.layouts ?? []).entries()) {
+      for (const name of layout?.keys ?? []) yield { level, key: layoutKey(level, name), answer: layouts.get(layout?.id ?? "")?.get(name) };
+    }
+  }
+
+  // A load that broke off leaves the keys it never settled reading as failed
+  // in the views that show it. Nobody saw a preload's, so those don't count.
+  function failMissing(entry: Entry): void {
+    if (!entry.ended || entry.refs === 0) return;
+    for (const { level, key } of layoutAnswers(entry)) {
+      if (!entry.skipped.includes(level) && entry.loads.get(key) === undefined) fail(entry, key);
+    }
+  }
+
+  // The layout's values by key, if none failed and each is recent or on
+  // screen. One a held entry has yet to load, or saw fail, isn't on screen.
+  function freshLayout(layout: LayoutData): ReadonlyMap<string, LayoutAnswer> | undefined {
+    const answers = layouts.get(layout.id);
+    const shown = (answer: LayoutAnswer): boolean => {
+      for (const entry of entries.values()) {
+        if (entry.refs === 0) continue;
+        for (const held of layoutAnswers(entry)) if (held.answer === answer && entry.loads.get(held.key) === answer.load) return true;
+      }
+      return false;
+    };
+    const usable = layout.keys.every((key) => {
+      const answer = answers?.get(key);
+      return answer?.value !== undefined && (now() < answer.expiresAt || shown(answer));
+    });
+    return usable ? answers : undefined;
   }
 
   function adopt(entry: Entry, levels: readonly (LayoutData | undefined)[] | undefined): void {
     if (levels === undefined || entry.layouts !== undefined) return;
     entry.layouts = levels;
-    for (const [key, value] of entry.values) keep(entry, key, value);
+    for (const [key, from] of entry.loads) {
+      if (entry.failed.has(key)) keep(entry, key, from, undefined);
+      else if (entry.values.has(key)) keep(entry, key, from, entry.values.get(key));
+    }
+    failMissing(entry);
   }
 
   function create(given: string): Entry {
@@ -186,7 +245,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     const client = createDataClient({
       ...clientOptions,
       onData: (key, value) => deliver(entry, key, value),
-      onFail: (key) => void entry.failed.add(key),
+      onFail: (key) => fail(entry, key),
       onRedirect: (location) => {
         if (entry.refs > 0) onRedirect?.(location);
       },
@@ -209,6 +268,10 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       expiresAt: now() + ttl,
       reusable: true,
       failed: new Set(),
+      load: 0,
+      skipped: [],
+      ended: false,
+      loads: new Map(),
       // A retry loads the entry through the cache, so its watchers see a
       // redirect or status the retry ends in.
       client: { ...client, createDataRead: <T>(key: string): DataRead<T> => ({ ...client.createDataRead<T>(key), retry: () => load(entry) }) },
@@ -220,11 +283,20 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     return entry;
   }
 
-  function load(entry: Entry, skip?: readonly number[]): void {
+  function load(entry: Entry, skip: readonly number[] = []): void {
+    entry.load = lastLoad += 1;
+    entry.skipped = skip;
+    entry.ended = false;
     entry.failed.clear();
+    // Only a new entry skips levels, and it has nothing but their seeds.
+    if (skip.length === 0) entry.loads.clear();
     const result = entry.client.load(entry.path, skip);
     entry.result = result;
     void result.then((outcome) => {
+      if (entry.result === result && (outcome.kind === "done" || outcome.kind === "failed")) {
+        entry.ended = true;
+        failMissing(entry);
+      }
       // A copy: a watcher that re-subscribes would otherwise run forever.
       for (const fn of Array.from(entry.watchers)) fn(outcome);
       if (entry.result !== result || outcome.kind === "done" || outcome.kind === "superseded") return;
@@ -238,7 +310,12 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     if (entry.refs > 0) return true;
     // Failures the server rendered are for the view that hydrates them, which
     // hasn't acquired the entry yet. A preload's are for nobody.
-    return now() < entry.expiresAt && (entry.failed.size === 0 || entry.result === undefined);
+    if (now() >= entry.expiresAt || (entry.failed.size > 0 && entry.result !== undefined)) return false;
+    // A layout key that failed since on another route is asked for again.
+    for (const { key, answer } of layoutAnswers(entry)) {
+      if (answer !== undefined && answer.value === undefined && answer.load > (entry.loads.get(key) ?? entry.load)) return false;
+    }
+    return true;
   }
 
   function drop(entry: Entry): void {
@@ -258,9 +335,13 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     // Layout data in hand seeds the reads, and its levels aren't loaded again.
     const skip: number[] = [];
     levels?.forEach((layout, level) => {
-      const values = layout === undefined ? undefined : freshLayout(layout);
-      if (values === undefined) return;
-      for (const [key, value] of values.values) entry.client.seed(layoutKey(level, key), value);
+      const answers = layout === undefined ? undefined : freshLayout(layout);
+      if (answers === undefined) return;
+      for (const [name, { value, load: from }] of answers) {
+        if (value === undefined) continue;
+        entry.client.seed(layoutKey(level, name), value);
+        entry.loads.set(layoutKey(level, name), from);
+      }
       skip.push(level);
     });
     adopt(entry, levels);
@@ -269,9 +350,8 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
   }
 
   function release(entry: Entry): void {
-    for (const layout of entry.layouts ?? []) {
-      const found = layout === undefined ? undefined : layouts.get(layout.id);
-      if (found !== undefined) found.expiresAt = now() + ttl;
+    for (const { key, answer } of layoutAnswers(entry)) {
+      if (answer !== undefined && answer.load === entry.loads.get(key)) answer.expiresAt = now() + ttl;
     }
   }
 
@@ -300,9 +380,10 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       const entry = entries.get(pathKey(path)) ?? create(path);
       entry.reusable = true;
       entry.expiresAt = now() + ttl;
+      const from = (lastLoad += 1);
       for (const [key, value] of Object.entries(values)) {
         entry.client.seed(key, value);
-        deliver(entry, key, value);
+        deliver(entry, key, value, from);
       }
       for (const [key, code] of Object.entries(errors)) {
         const error = new DataLoadError(code);
@@ -311,20 +392,21 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
         // A server render reads `errors`; writing a signal there is an error in the making.
         if (isServer) continue;
         entry.client.fail(key, error);
-        entry.failed.add(key);
+        fail(entry, key, from);
       }
     },
     stream(path, values) {
       const entry = entries.get(pathKey(path)) ?? create(path);
       entry.reusable = true;
       entry.expiresAt = now() + ttl;
+      const from = (lastLoad += 1);
       for (const [key, value] of Object.entries(values)) {
         const settled = Promise.resolve(value).then((data) => {
           if (entry.streaming.get(key) === settled) entry.streaming.delete(key);
           // A server render reads streamed keys from `values`, and writing a
           // signal there is an error in the making.
           if (!isServer) entry.client.seed(key, data);
-          deliver(entry, key, data);
+          deliver(entry, key, data, from);
           return data;
         });
         // A failed key is the page's to show, not an unhandled rejection.
@@ -336,7 +418,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     },
     has: (path) => fresh(entries.get(pathKey(path))),
     refresh() {
-      layouts.clear();
+      forgetLayouts();
       for (const entry of entries.values()) {
         if (entry.refs > 0) {
           entry.reusable = true;
@@ -348,7 +430,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     },
     invalidate(given) {
       const path = given === undefined ? undefined : pathKey(given);
-      layouts.clear();
+      forgetLayouts();
       for (const entry of entries.values()) {
         if (path !== undefined && entry.path !== path && !entry.path.startsWith(`${path}?`)) continue;
         if (entry.refs === 0) drop(entry);

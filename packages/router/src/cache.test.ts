@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createSharedDataCache, type SharedDataCache } from "./cache.js";
+import { createSharedDataCache, type AcquireOptions, type SharedDataCache } from "./cache.js";
 
 function respond(data: readonly object[] = []): Response {
   const lines = [{ type: "match", buildId: "b1", route: "/", params: {} }, ...data, { type: "done" }];
@@ -7,6 +7,9 @@ function respond(data: readonly object[] = []): Response {
 }
 
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
+
+/** The layout levels a `/_data` request asks Go to skip. */
+const skipped = (url = ""): string | null => new URL(url, "http://x").searchParams.get("skip");
 
 /** A promise and the function that resolves it. */
 function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void } {
@@ -145,6 +148,122 @@ describe("createSharedDataCache", () => {
       cache.release(entry);
       cache.acquire("/m1");
       expect(fetch).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("a shared layout", () => {
+    const key = "$layout[0].b";
+    const layouts = [{ id: "shop", keys: ["b"] }];
+    const good = (data: unknown, name = key): object => ({ type: "data", key: name, ok: true, data });
+    const bad = (name = key): object => ({ type: "data", key: name, ok: false, error: { code: "loader_failed", message: "loader_failed" } });
+    /** Visits `path` with Go answering `data`, and returns the entry, still held. */
+    const visiting = ({ cache, fetch }: ReturnType<typeof setup>) => async (path: string, data: readonly object[], levels: AcquireOptions["layouts"] = layouts) => {
+      fetch.mockImplementationOnce(() => Promise.resolve(respond(data)));
+      const entry = cache.acquire(path, { layouts: levels });
+      await settle();
+      return entry;
+    };
+
+    it.each([
+      ["while the failed route is on screen", false, 0],
+      ["after leaving the failed route", true, 0],
+      ["within the ttl of the old value", false, 50],
+    ])("loads again after its loader failed: %s", async (_, leave, early) => {
+      const app = setup();
+      const visit = visiting(app);
+      app.cache.release(await visit("/one", [good("b1")]));
+      app.tick(101 - early);
+      const failed = await visit(early > 0 ? "/three" : "/one", [bad()], early > 0 ? undefined : layouts);
+      if (early > 0) app.cache.acquire("/three", { layouts });
+      if (leave) app.cache.release(failed);
+      const two = await visit("/two", [good("b2")]);
+      expect(skipped(app.fetch.mock.lastCall?.[0])).toBeNull();
+      expect(two.client.createDataRead(key).data()).toBe("b2");
+    });
+
+    it("loads again when only one of its keys failed, or hasn't arrived yet", async () => {
+      const both = [{ id: "shop", keys: ["a", "b"] }];
+      for (const second of [[good("a2", "$layout[0].a"), bad()], [good("a2", "$layout[0].a")]]) {
+        const app = setup();
+        const visit = visiting(app);
+        app.cache.release(await visit("/one", [good("a1", "$layout[0].a"), good("b1")], both));
+        app.tick(101);
+        await visit("/one", second, both);
+        await visit("/two", [], both);
+        expect(skipped(app.fetch.mock.lastCall?.[0])).toBeNull();
+      }
+    });
+
+    it("loads again while a route on screen is still loading it", async () => {
+      const app = setup();
+      const visit = visiting(app);
+      app.cache.release(await visit("/one", [good("b1")]));
+      app.tick(101);
+      app.fetch.mockImplementationOnce(() => new Promise(() => {}));
+      app.cache.acquire("/one", { layouts });
+      await visit("/two", [good("b2")]);
+      expect(skipped(app.fetch.mock.lastCall?.[0])).toBeNull();
+    });
+
+    it("loads again after the whole request failed", async () => {
+      const app = setup();
+      const visit = visiting(app);
+      app.cache.release(await visit("/one", [good("b1")]));
+      app.tick(101);
+      app.fetch.mockImplementationOnce(() => Promise.reject(new Error("offline")));
+      app.cache.acquire("/one", { layouts });
+      await settle();
+      await visit("/two", [good("b2")]);
+      expect(skipped(app.fetch.mock.lastCall?.[0])).toBeNull();
+    });
+
+    it("takes a cached sibling with the value from before the failure out of use", async () => {
+      const app = setup();
+      const visit = visiting(app);
+      app.cache.release(await visit("/one", [good("b1")]));
+      const two = await visit("/two", []);
+      app.fetch.mockImplementationOnce(() => Promise.resolve(respond([bad()])));
+      two.client.createDataRead(key).retry();
+      await settle();
+      const one = await visit("/one", [good("b2")]);
+      expect(one.client.createDataRead(key).data()).toBe("b2");
+    });
+
+    it("is reused while on screen, past the ttl, and by a preload", async () => {
+      const app = setup();
+      const visit = visiting(app);
+      await visit("/one", [good("b1")]);
+      app.tick(500);
+      app.cache.prefetch("/two", { layouts });
+      await settle();
+      expect(skipped(app.fetch.mock.lastCall?.[0])).toBe("0");
+      expect(app.cache.acquire("/two", { layouts }).client.createDataRead(key).data()).toBe("b1");
+      expect(app.fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("doesn't take in a load that began before an invalidation", async () => {
+      const app = setup();
+      const visit = visiting(app);
+      const slow = deferred<Response>();
+      app.fetch.mockImplementationOnce(() => slow.promise);
+      app.cache.acquire("/one", { layouts });
+      app.cache.invalidate();
+      slow.resolve(respond([good("b1")]));
+      await settle();
+      await visit("/two", [good("b2")]);
+      expect(skipped(app.fetch.mock.lastCall?.[0])).toBeNull();
+    });
+
+    it("keeps to its own id when another org's fails", async () => {
+      const app = setup();
+      const visit = visiting(app);
+      await visit("/a/one", [good("A")], [{ id: "org a", keys: ["b"] }]);
+      await visit("/b/one", [bad()], [{ id: "org b", keys: ["b"] }]);
+      const a = await visit("/a/two", [], [{ id: "org a", keys: ["b"] }]);
+      expect(skipped(app.fetch.mock.lastCall?.[0])).toBe("0");
+      expect(a.client.createDataRead(key).data()).toBe("A");
+      await visit("/b/two", [good("B")], [{ id: "org b", keys: ["b"] }]);
+      expect(skipped(app.fetch.mock.lastCall?.[0])).toBeNull();
     });
   });
 });
