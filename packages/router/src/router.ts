@@ -272,7 +272,7 @@ export interface ViewHandle {
   readonly location: Accessor<HistoryLocation>;
   /** The params its route matched. While a status shows, those of the route before if any of its layouts stay, as `context` is. Reactive. */
   readonly params: Accessor<{ readonly [name: string]: string }>;
-  /** Where it is moving while route chunks, data or middleware are in flight, else undefined. Reactive. */
+  /** Where it is moving until the route's chunks, middleware and every loader have answered, else undefined. `location` moves on at the first loader's answer. Reactive. */
   readonly pending: Accessor<HistoryLocation | undefined>;
   /**
    * The middleware context of the route it shows, which its pages and layouts
@@ -1351,16 +1351,18 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       if (id === navId) setPending(undefined);
       throw error;
     }
-    if (id === navId) setPending(undefined);
     // A route the middleware turned away never renders: the view follows a
     // redirect, and a status shows in its place.
     if (id !== navId || stopped !== undefined) {
+      if (id === navId) setPending(undefined);
       if (resolved.entry !== undefined) router.cache.release(resolved.entry);
       if (id === navId && stopped !== undefined && next.entry !== undefined) halt(stopped, next.entry, resolved);
       return;
     }
     commit(resolved, setState);
+    // The page shows from the first answer on; it is pending until the last.
     if (next.entry !== undefined) await Promise.race([loadEnded(next.entry), moved]);
+    if (id === navId) setPending(undefined);
   }
 
   if (initial?.state instanceof Promise) void navigate(history.location(), initial);
@@ -1938,7 +1940,7 @@ export function useRouteMeta(): Accessor<MetaInput> {
 
 /** Whether the nearest view, else `page`, is moving, as `useNavigation()` reports it. */
 export interface Navigation {
-  /** `loading` while the next route's chunks, data or middleware are in flight. */
+  /** `loading` until the next route's chunks, middleware and every loader have answered. The page shows from the first loader's answer on. */
   readonly state: Accessor<"idle" | "loading">;
   /** The location being loaded, or undefined when idle. */
   readonly target: Accessor<HistoryLocation | undefined>;

@@ -182,6 +182,69 @@ afterEach(() => {
   delete captured.flaky;
 });
 
+describe("useNavigation()", () => {
+  it("is loading until the last loader answers, while the page shows each key", async () => {
+    const { server, history, text } = await mount();
+    await history.push("/b");
+    await settle();
+    expect(captured.navigation?.state()).toBe("loading");
+    // The layout's value is in hand, so only the page's keys load.
+    expect(server.last()).toMatchObject({ path: "/b", skip: "0" });
+
+    server.last().data("flaky", "flaky b");
+    await settle();
+    expect(captured.router?.view()?.location().pathname).toBe("/b");
+    expect(text()).toContain("ada 1 | ");
+    expect(text()).toContain(" | flaky b");
+    expect(text()).not.toContain("title 1");
+    expect(captured.navigation?.state()).toBe("loading");
+    expect(captured.navigation?.target()?.pathname).toBe("/b");
+
+    server.last().data("title", "title b");
+    server.last().done();
+    await settle();
+    expect(text()).toBe("ada 1 | title b | flaky b");
+    expect(captured.navigation?.state()).toBe("idle");
+    expect(captured.navigation?.target()).toBeUndefined();
+  });
+
+  it("is loading while a preload the view took over still runs", async () => {
+    const { server, history } = await mount();
+    captured.router?.cache.prefetch("/b");
+    server.last().data("flaky", "flaky b");
+    await settle();
+    expect(captured.navigation?.state()).toBe("idle");
+
+    await history.push("/b");
+    await settle();
+    expect(server.requests).toHaveLength(2);
+    expect(captured.navigation?.state()).toBe("loading");
+    server.last().data(VIEWER, "ada b");
+    server.last().data("title", "title b");
+    server.last().done();
+    await settle();
+    expect(captured.navigation?.state()).toBe("idle");
+  });
+
+  it("goes idle when the request breaks off or a cached page takes over", async () => {
+    const { server, history, text } = await mount();
+    await history.push("/b");
+    server.last().data("flaky", "flaky b");
+    await settle();
+    await history.push("/a");
+    await settle();
+    expect(captured.navigation?.state()).toBe("idle");
+    expect(text()).toBe("ada 1 | title 1 | flaky 1");
+
+    await history.push("/b");
+    await settle();
+    expect(captured.navigation?.state()).toBe("loading");
+    server.last().cut();
+    await settle();
+    expect(captured.navigation?.state()).toBe("idle");
+  });
+});
+
 describe("revalidate()", () => {
   it("keeps slower keys' values and resolves with the last loader", async () => {
     const { server, text } = await mount();
