@@ -171,6 +171,7 @@ class FakeObserver {
 
 afterEach(() => {
   captured.preload = undefined;
+  vi.useRealTimers();
   FakeObserver.made.length = 0;
   vi.unstubAllGlobals();
   clearClientCapabilities();
@@ -180,10 +181,12 @@ describe("preload=intent", () => {
   it("fires nothing when the pointer leaves before the delay", async () => {
     const app = mount({ links: [{ id: "m1" }] });
     await settle();
+    vi.useFakeTimers();
     app.anchor("m1").dispatchEvent(new Event("pointerenter"));
-    await sleep(20);
+    await vi.advanceTimersByTimeAsync(20);
     app.anchor("m1").dispatchEvent(new Event("pointerleave"));
-    await sleep(80);
+    await vi.advanceTimersByTimeAsync(80);
+    vi.useRealTimers();
     expect(app.preloads()).toEqual([]);
     expect(app.chunk).not.toHaveBeenCalled();
     app.dispose();
@@ -192,10 +195,13 @@ describe("preload=intent", () => {
   it("loads chunks and data once the pointer stays past the delay", async () => {
     const app = mount({ links: [{ id: "m1" }] });
     await settle();
+    vi.useFakeTimers();
     app.anchor("m1").dispatchEvent(new Event("pointerenter"));
-    await sleep(20);
+    await vi.advanceTimersByTimeAsync(20);
     expect(app.preloads()).toEqual([]);
-    await sleep(60);
+    await vi.advanceTimersByTimeAsync(60);
+    vi.useRealTimers();
+    await settle();
     expect(app.preloads()).toEqual(["/machines/m1"]);
     expect(app.chunk).toHaveBeenCalledTimes(1);
 
@@ -232,13 +238,15 @@ describe("preload=intent", () => {
   it("takes preloadDelay from the link, then from the provider", async () => {
     const app = mount({ links: [{ id: "now", preloadDelay: 0 }, { id: "slow", machine: "m2" }], defaultPreloadDelay: 150 });
     await settle();
+    vi.useFakeTimers();
     app.anchor("now").dispatchEvent(new Event("pointerenter"));
     app.anchor("slow").dispatchEvent(new Event("pointerenter"));
-    await settle();
+    await vi.advanceTimersByTimeAsync(0);
     expect(app.preloads()).toEqual(["/machines/m1"]);
-    await sleep(80);
+    await vi.advanceTimersByTimeAsync(80);
     expect(app.preloads()).toEqual(["/machines/m1"]);
-    await sleep(100);
+    await vi.advanceTimersByTimeAsync(100);
+    vi.useRealTimers();
     expect(app.preloads()).toEqual(["/machines/m1", "/machines/m2"]);
     app.dispose();
   });
