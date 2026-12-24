@@ -3,6 +3,7 @@ export {
   href,
   type HrefArgs,
   type HrefOptions,
+  type RouteContract,
   type RouteId,
   type RouteParams,
   type RouteSearch,
@@ -44,7 +45,11 @@ import { READ_ADAPTER } from "./internal.js";
 // oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type
 export interface AppMeta {}
 
-/** Every route by id, with its params. The Vite plugin generates it. */
+/**
+ * Every route by id, with its `params`, `search` and `contract`. The Vite
+ * plugin generates it. Read an entry through `RouteParams`, `RouteSearch` and
+ * `RouteContract`.
+ */
 // oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type
 export interface RouteRegistry {}
 
@@ -486,6 +491,15 @@ export type InferSearch<Module> = RouteOf<Module> extends { readonly search?: in
     ? StandardSchemaV1.InferOutput<Own>
     : NoSearch
   : NoSearch;
+
+/**
+ * What the generated registry stores for a page's `RouteContract` export: the
+ * type as the page wrote it, or undefined without one. The registry names
+ * the export under a `@ts-ignore`, and TypeScript types a missing one as an
+ * `any` that turns a conditional type testing it into another `any`. Inside a
+ * tuple it can be told apart: 0 fits `1 & Contract` only when Contract is `any`.
+ */
+export type InferContract<Contract> = [0] extends [1 & Contract] ? undefined : Contract;
 
 // ---------------------------------------------------------------------------
 // Standard Schema v1 (https://standardschema.dev). Search schemas may come from

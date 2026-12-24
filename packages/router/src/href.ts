@@ -17,6 +17,14 @@ export type RouteParams<Route extends RouteId> = RouteRegistry[Route] extends { 
 /** The parsed search a route's `search` schema gives. */
 export type RouteSearch<Route extends RouteId> = RouteRegistry[Route] extends { readonly search: infer Search } ? Search : {};
 
+/**
+ * The `RouteContract` type a page exports, as the page wrote it, or undefined
+ * when it exports none. The router never reads it. Its fields are the app's own,
+ * such as the input an edit form takes and the result it gives back. Test for a
+ * field with `"input" extends keyof RouteContract<Route>`.
+ */
+export type RouteContract<Route extends RouteId> = RouteRegistry[Route] extends { readonly contract: infer Contract } ? Contract : undefined;
+
 /** A search value `href` can write. An array repeats the key. */
 export type SearchValue = string | number | boolean | null | undefined | readonly (string | number | boolean)[];
 
