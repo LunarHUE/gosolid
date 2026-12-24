@@ -287,8 +287,9 @@ export interface ViewHandle {
    * The middleware context of the route it shows, which its pages and layouts
    * get as `context`: what `/_data` sent for the path. Until the view has
    * loaded the path from there, it is the context the server rendered the path
-   * with. That is empty for a view beside the page the server got none for,
-   * and the router's context if the server gave none per view. Reactive.
+   * with, or the router's if the server gave none per view. It is empty while a
+   * view beside the page waits for one, and nothing of its route is mounted
+   * then. Reactive.
    */
   readonly context: Accessor<{ readonly [name: string]: unknown }>;
   /**
@@ -402,8 +403,12 @@ export interface RouterProviderProps {
   /** Shared by every view under the provider. Defaults to a new cache. */
   readonly cache?: SharedDataCache;
   /**
-   * The middleware context the server rendered with, which pages and layouts
-   * get as `context`. On the client it defaults to the one the server sent.
+   * The middleware context of the page, which its layouts and page get as
+   * `context`. On the client it defaults to the one the server sent, and one
+   * passed here replaces that. It doesn't replace the context of a view beside
+   * the page when the server gave contexts per view, which `createServerEntry`
+   * does: see `serverContexts`. Otherwise it is every view's. A context from
+   * `/_data` replaces it either way.
    */
   readonly context?: { readonly [name: string]: unknown } | undefined;
   /** Pass `import.meta.hot` in dev, so a Go server restart reloads the data on screen. */
@@ -419,10 +424,10 @@ export interface RouterProviderProps {
   /**
    * On the server, the middleware context of each view, the page's included,
    * by the view's pathname, which `createServerEntry` sets from the render
-   * request. A view on one of these pathnames gets that context, and a view
-   * beside the page on any other gets an empty one. Without the prop, every
-   * view gets `context`. The page carries them to the browser. The client
-   * ignores the prop.
+   * request. A view on one of these pathnames gets that context. A view beside
+   * the page on any other renders its `fallback` until `/_data` sends one.
+   * Without the prop, every view gets `context`. The page carries them to the
+   * browser. The client ignores the prop.
    */
   readonly serverContexts?: ReadonlyMap<string, { readonly [name: string]: unknown }> | undefined;
   /**
@@ -486,6 +491,8 @@ interface Handoff {
 const isLoader = (source: RouteModuleSource): source is () => Promise<RouteModule> => typeof source === "function";
 
 const isModule = (module: RouteModule | Promise<RouteModule>): module is RouteModule => !(module instanceof Promise);
+
+const pathnameKey = (path: string): string => pathKey(path.replace(/\?.*$/s, ""));
 
 const byPathKey = <T>(map: ReadonlyMap<string, T> | undefined): ReadonlyMap<string, T> | undefined =>
   map && new Map([...map].map(([path, value]) => [pathKey(path), value]));
@@ -665,9 +672,9 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
     cache,
     history: untrack(() => props.history),
     context: () => props.context ?? hydratedContext ?? {},
-    listed: (pathname) => viewContexts?.has(pathKey(pathname)) ?? true,
-    contextAt: (pathname) => {
-      const found = viewContexts?.get(pathKey(pathname));
+    listed: (path) => viewContexts?.has(pathnameKey(path)) ?? true,
+    contextAt: (path) => {
+      const found = viewContexts?.get(pathnameKey(path));
       // The page's own is the provider's, so an app's `context` prop still wins.
       return found === undefined || found === hydratedContext ? router.context() : found;
     },
@@ -786,10 +793,10 @@ interface InternalRouter extends Router {
   readonly notFound: ClientRoute | undefined;
   /** `notFound`'s page module, or its import while that runs. Undefined without one, or when the import failed. Reactive. */
   loadNotFound(): RouteModule | Promise<RouteModule> | undefined;
-  /** False when the server gave contexts per view, and none for `pathname`. */
-  listed(pathname: string): boolean;
-  /** The middleware context the server rendered `pathname` with, or `context`. Reactive. */
-  contextAt(pathname: string): Context;
+  /** False when the server gave contexts per view, and none for `path`, whose query doesn't count. */
+  listed(path: string): boolean;
+  /** The middleware context the server rendered `path` with, or `context`. Reactive. */
+  contextAt(path: string): Context;
   /** The provider's `head`. */
   head(): HeadDescriptor | undefined;
   /** Preloads a path already built. */
@@ -829,7 +836,11 @@ export interface RouterViewProps {
    * or any view inside another one, leaves the page's head alone.
    */
   readonly head?: boolean;
-  /** Shown while the first route's chunks load. */
+  /**
+   * Shown while the first route's chunks load. A view beside the page whose
+   * path Go's `ResolveViews` left out also shows it until `/_data` sends the
+   * route's middleware context, in the server's HTML too.
+   */
   readonly fallback?: JSX.Element;
   /** Shown when no route matches, or a required data key finds nothing. Defaults to the `not-found` route, when the routes have one. */
   readonly notFound?: Component<{ readonly pathname: string }>;
@@ -1120,6 +1131,15 @@ function failureOf(state: ViewState, skip: number): LoadFailure | undefined {
   return undefined;
 }
 
+// No route has this key, so its read is pending until the load ends, and fails with it.
+const CONTEXT_READ = "$context";
+
+const contextFailure = (entry: DataCacheEntry | undefined, level: number): LoadFailure => ({
+  key: CONTEXT_READ,
+  level,
+  error: entry?.client.createDataRead(CONTEXT_READ).error() ?? new DataLoadError("network_error"),
+});
+
 /** What a view shows in place of the level a `LoadFailure` takes over. */
 interface FailureView {
   readonly failure: LoadFailure;
@@ -1280,7 +1300,9 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   // loads. Reactive.
   function failureView(state: ViewState): FailureView | undefined {
     const skip = skippedOf(state);
-    const failure = failureOf(state, skip);
+    // A load that ended without a context leaves no level to render: the
+    // failure replaces them all, until a retry brings the context.
+    const failure = state.status === "ready" && contextless(state.entry) ? contextFailure(state.entry, skip) : failureOf(state, skip);
     if (failure === undefined) return undefined;
     if (isMissing(failure)) {
       const own = untrack(() => props.notFound);
@@ -1312,6 +1334,16 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       commit(stoppedState(resolved, outcome.status), setState);
     }
   }
+
+  // Whether this is a view beside the page, on a path the server gave no
+  // context for. The page's may be another tenant's.
+  const unlisted = (path: string): boolean => (nested || name !== "page") && !router.listed(path);
+
+  // Whether the route of `entry` has no middleware context to render with: its
+  // path is unlisted and `/_data` hasn't sent one yet. An empty one breaks a
+  // page that reads its own, so nothing of the route mounts until this turns
+  // false. Reactive.
+  const contextless = (entry: DataCacheEntry | undefined): boolean => entry !== undefined && entry.context() === undefined && unlisted(entry.path);
 
   // The loads of the entry on screen, such as the first one of a page the
   // server didn't render, a retry or a dev server restart, end the way a
@@ -1400,7 +1432,8 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     const before = own(current.params);
     const after = own(stoppedParams);
     const changed = resolved.layouts.findIndex((layout, i) => current.layouts[i] !== layout || before[i] !== after[i]);
-    const layouts = resolved.layouts.slice(0, changed < 0 ? undefined : changed);
+    // Without a context, none of the route before was on screen.
+    const layouts = untrack(() => contextless(current.entry)) ? [] : resolved.layouts.slice(0, changed < 0 ? undefined : changed);
     const matches = resolved.matches.slice(0, layouts.length);
     return {
       location: resolved.location,
@@ -1449,18 +1482,17 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   // A closed history, such as a query view's without its param, shows nothing and loads nothing.
   const closed = (): boolean => history.closed?.() === true;
   const initial = closed() ? undefined : resolve(history.location());
-  // What a view beside the page shows on a cold load when the server had no
-  // context for it. It gets an empty one, not the page's, until `/_data`
-  // sends its own, which the browser asks for since the server sends no data.
-  const unlisted = (nested || name !== "page") && (isServer || isHydrating()) && !router.listed(history.location().pathname) ? initial?.entry : undefined;
+  // The server renders the fallback for a route without a context and sends
+  // nothing about it, so the browser hydrates the fallback and asks `/_data`.
+  const waits = untrack(() => contextless(initial?.entry));
   current =
-    initial === undefined ? bare(history.location(), "closed") : initial.state instanceof Promise ? bare(history.location(), "loading") : initial.state;
+    initial === undefined ? bare(history.location(), "closed") : waits || initial.state instanceof Promise ? bare(history.location(), "loading") : initial.state;
   const [state, setState] = createSignal<ViewState>(current, { ownedWrite: true });
   const [pending, setPending] = createSignal<HistoryLocation | undefined>(undefined, { ownedWrite: true });
   letGo = hold(current);
   stopHydrate = hydrateFrom(current);
   watchEntry(current.entry);
-  if (current.entry === undefined || current.entry !== unlisted) publish(current);
+  publish(current);
   // Only a route in the server's HTML counts: one still loading rendered its fallback.
   if (current.status === "ready" && current.route !== undefined) writer?.write(routeKey(current.route.id), true);
   if (writer !== undefined && router.notFound !== undefined && failureView(current)?.page !== undefined) writer.write(routeKey(router.notFound.id), true);
@@ -1509,7 +1541,8 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       own.entry = entry;
       own.path = entry?.path;
       const answer = async (): Promise<{ readonly resolved: ViewState; readonly stopped: DataLoadResult | undefined }> => {
-        const [resolved, stopped] = await Promise.all([next.state, entry === undefined ? undefined : middlewareStopped(entry)]);
+        const middleware = entry && (untrack(() => contextless(entry)) ? contextAnswered(entry, () => !overtaken()) : middlewareStopped(entry));
+        const [resolved, stopped] = await Promise.all([next.state, middleware]);
         // The not-found page's chunk, so the page it replaces doesn't show first.
         const failure = stopped === undefined ? untrack(() => failureOf(resolved, skippedOf(resolved))) : undefined;
         if (failure !== undefined && isMissing(failure)) await untrack(() => router.loadNotFound());
@@ -1552,7 +1585,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     }
   }
 
-  if (initial?.state instanceof Promise) void navigate(history.location(), initial);
+  if (waits ? !isServer : initial?.state instanceof Promise) void navigate(history.location(), initial);
 
   // Keys that failed after the server wrote the shell hydrate as the HTML has
   // them, still loading, and fail right after.
@@ -1569,7 +1602,8 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   // layouts it shows, so the entry's path comes before the location's.
   const context = (): Context => {
     const { entry, location } = state();
-    return entry?.context() ?? (entry !== undefined && entry === unlisted ? {} : router.contextAt(entry?.path.replace(/\?.*$/s, "") ?? location.pathname));
+    const path = entry?.path ?? location.pathname;
+    return entry?.context() ?? (unlisted(path) ? {} : router.contextAt(path));
   };
 
   const view: InternalView = {
@@ -1856,9 +1890,35 @@ export function RouterView(props: RouterViewProps): JSX.Element {
  * request, or undefined when it went through. An entry that already has
  * data, or isn't loading, answers at once.
  */
-function middlewareStopped(entry: DataCacheEntry): Promise<DataLoadResult | undefined> {
+async function middlewareStopped(entry: DataCacheEntry): Promise<DataLoadResult | undefined> {
   const { result } = entry;
-  if (result === undefined || entry.values.size > 0) return Promise.resolve(undefined);
+  return result === undefined || entry.values.size > 0 ? undefined : stopOf(await nextAnswer(entry, result));
+}
+
+/**
+ * `middlewareStopped` for an entry the view can't render without a context.
+ * Data alone is no answer: it may be a layout's from another path, or the
+ * app's own `cache.seed()`. Starts a load if the entry has none, or if its
+ * load was dropped. Gives up once `wanted` is false, as when the view unmounts
+ * or moves on.
+ */
+async function contextAnswered(entry: DataCacheEntry, wanted: () => boolean): Promise<DataLoadResult | undefined> {
+  // A load writes signals, which the render that may have called this can't.
+  await Promise.resolve();
+  let dropped: DataCacheEntry["result"];
+  while (wanted() && entry.context() === undefined) {
+    if (entry.result === dropped) entry.client.createDataRead(CONTEXT_READ).retry();
+    const { result } = entry;
+    if (result === undefined) break;
+    const outcome = await nextAnswer(entry, result);
+    if (outcome?.kind === "superseded") dropped = result;
+    else if (outcome !== undefined) return stopOf(outcome);
+  }
+  return undefined;
+}
+
+/** Resolves when `entry` gets a value, or to how the load `result` ended if that comes first. */
+function nextAnswer(entry: DataCacheEntry, result: Promise<DataLoadResult>): Promise<DataLoadResult | undefined> {
   return new Promise((resolve) => {
     const stop = entry.listen(() => {
       stop();
@@ -1866,10 +1926,13 @@ function middlewareStopped(entry: DataCacheEntry): Promise<DataLoadResult | unde
     });
     void result.then((outcome) => {
       stop();
-      resolve(outcome.kind === "redirect" || outcome.kind === "status" || outcome.kind === "skew" ? outcome : undefined);
+      resolve(outcome);
     });
   });
 }
+
+const stopOf = (outcome: DataLoadResult | undefined): DataLoadResult | undefined =>
+  outcome?.kind === "redirect" || outcome?.kind === "status" || outcome?.kind === "skew" ? outcome : undefined;
 
 const noop = (): void => undefined;
 

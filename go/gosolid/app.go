@@ -390,7 +390,9 @@ func (a *App) BuildID() string { return a.buildID }
 
 // ResolveViews sets the function that splits a request into router views,
 // e.g. a background page plus a peek drawer read from ?p=. Without it every
-// request renders a single "page" view of the request path.
+// request renders a single "page" view of the request path. A view the app
+// shows on another path that fn leaves out has no middleware context here, so
+// the server renders its fallback and the browser loads its route.
 //
 // fn can call [App.Match] to pick views from the route a path matches, its
 // meta and its parent page, for example to render a bare visit to an
