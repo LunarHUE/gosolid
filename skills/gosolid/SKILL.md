@@ -92,8 +92,8 @@ TypeScript API, with doc comments:
 - `node_modules/@lunarhue/gosolid/README.md` and `node_modules/@lunarhue/gosolid-vite/README.md`: how the parts are meant to be used.
 
 Generated for this app:
-- `.gosolid/types/<folder>/$types.d.ts`: `PageProps`, `LayoutProps`, `ErrorProps`, `NotFoundProps` per folder.
-- `.gosolid/routes.gen.d.ts`: the route registry that types `href()` and `<Link>`.
+- `.gosolid/types/<folder>/$types.d.ts`: `PageProps`, `LayoutProps`, `ErrorProps`, `NotFoundProps` per folder, and `RouteId` for a folder with a page.
+- `.gosolid/routes.gen.d.ts`: the route registry that types `href()`, `<Link>` and `RouteContract<R>`.
 - `.gosolid/capabilities.gen.d.ts`: capability names, inputs and outputs from Go.
 - `dist/routes.json`: what Go loads, after `vite build`.
 

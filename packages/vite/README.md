@@ -91,8 +91,8 @@ The plugin writes these, and rewrites a file only when its content changes, so `
 
 | File                                   | What it holds                                                                                          |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `.gosolid/routes.gen.d.ts`             | Every page route in `RouteRegistry`, keyed by id (`"/machines/[id]"`), with its `params` and `search`. |
-| `.gosolid/types/<folder>/$types.d.ts`  | `PageProps`, `LayoutProps`, `NotFoundProps` or `ErrorProps` for the files in that folder of `src/routes`. |
+| `.gosolid/routes.gen.d.ts`             | Every page route in `RouteRegistry`, keyed by id (`"/machines/[id]"`), with its `params`, `search` and `contract`. |
+| `.gosolid/types/<folder>/$types.d.ts`  | `PageProps`, `LayoutProps`, `NotFoundProps` or `ErrorProps` for the files in that folder of `src/routes`. A folder with a page also gets its `RouteId`. |
 | `.gosolid/context.gen.d.ts`            | `InferContext`, re-exported from `@lunarhue/gosolid`, which the `$types` files use.                    |
 | `<name>.d.client.ts`, beside `<name>.client.tsx` | The component's `fallback` prop and `preload()`. See [Client components](#client-components). |
 | `.gosolid/capabilities.gen.d.ts`       | `ServerCapabilities` and `ServerMiddleware` from the Go registrations. `gosolid gen` writes it, not the plugin, though the `go` option runs it. |
@@ -121,6 +121,10 @@ export default function MachinePage(props: PageProps) {
   return <h1>{props.params.id}</h1>;
 }
 ```
+
+`RouteId` in `./$types` is the id of the folder's own page, here `"/machines/[id]"`. The `RouteId` that `@lunarhue/gosolid` exports is the union of every route's.
+
+A page may export a type named `RouteContract`, and the registry carries it as the route's `contract`. See [Route contracts](https://github.com/LunarHUE/gosolid/blob/main/packages/router/README.md#route-contracts). The registry names the type by import, so adding or changing a contract takes effect without running typegen again. The line has a `@ts-ignore`, because TypeScript reports a page that exports none.
 
 Besides `gosolid` and its option types, the package ships a `gosolid-vite` CLI for generating `.gosolid/` route types and `*.d.client.ts` files in CI or editor tasks without starting Vite:
 

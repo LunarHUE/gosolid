@@ -187,7 +187,7 @@ GoSolid generates **`.gosolid/capabilities.gen.d.ts`** directly from Go source u
 
 ### Vite Plugin (`@lunarhue/gosolid-vite`)
 Scans `src/routes/` with first-class **route groups** (`(authed)/`, `(public)/`, `(marketing)/` — pathless directories that scope layouts, `meta`, and middleware context without adding URL segments) plus `layout.tsx`, `page.tsx`, `error.tsx`, `not-found.tsx`, `[param]`, and `[...splat]`:
-1. **`.gosolid/routes.gen.d.ts`** — flat `RouteRegistry` interface (fast `tsc`, no recursive route-tree generics) powering `<Link>`, `href()`, and `navigate()`.
+1. **`.gosolid/routes.gen.d.ts`** — flat `RouteRegistry` interface (fast `tsc`, no recursive route-tree generics) powering `<Link>`, `href()`, and `navigate()`. Each entry also carries the `RouteContract` type its page exports, if any, which `RouteContract<R>` reads.
 2. **`.gosolid/types/**/$types.d.ts`** — mapped via `tsconfig.json` `rootDirs` (the SvelteKit `$types` pattern). Each route's generated `$types.d.ts` passes its ancestor layout/group chain into `InferContext`, merging the rule-narrowed context types from `ServerMiddleware`:
    ```ts
    // .gosolid/types/(authed)/projects/[id]/$types.d.ts (auto-generated)

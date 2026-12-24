@@ -300,6 +300,34 @@ href("/machines/[id]", { params: { id: "m1" }, search: { tab: "logs" } }); // "/
 
 These hrefs follow the app's trailing-slash policy, which Go sets with `gosolid.WithTrailingSlash`: under `always`, `href("/machines")` is `/machines/`. There is nothing to configure here. Call `href()` where you render, since a call at module scope can run before the policy is known. An app that writes `__render` by hand passes `req.trailingSlash` to `<RouterProvider trailingSlash>` on the server.
 
+### Route contracts
+
+A page can describe what it takes and gives back when an app opens it for a result, such as a picker or an edit form in a drawer. Export a type named `RouteContract`:
+
+```tsx
+// src/routes/projects/[projectId]/edit/page.tsx
+export type RouteContract = {
+  input?: { initialData?: ProjectSummary };
+  result: ProjectReference;
+};
+```
+
+`RouteContract<R>` from `@lunarhue/gosolid` reads it back for any route id, so the app types its own function without a second table of routes:
+
+```ts
+import type { HrefArgs, RouteContract, RouteId } from "@lunarhue/gosolid";
+
+type ResultOf<R extends RouteId> = "result" extends keyof RouteContract<R> ? RouteContract<R>["result"] : undefined;
+
+declare function openForResult<const R extends RouteId>(route: R, ...args: HrefArgs<R>): Promise<ResultOf<R>>;
+
+const project = await openForResult("/projects/[projectId]/edit", { params: { projectId: "p1" } }); // ProjectReference
+```
+
+The fields are yours: GoSolid gives `input` and `result` no meaning and keeps every field as you wrote it. For a page without a contract `RouteContract<R>` is `undefined`. Test for a field with `keyof`, as above. `RouteContract<R> extends { input?: infer Input }` also matches a contract that has no `input`, and infers `unknown`.
+
+A contract is a type and nothing else. It never reaches the bundles or `routes.json`, it adds no props to the page, and nothing passes the input or the result for you. The page's URL has to work without the input, since anyone can load it directly. A contract belongs to its page, so one exported from a layout is ignored. It can be a type alias, an interface or a type re-export, but it can't take type parameters, and a contract that is `any` counts as none.
+
 `defineClientCapability` hooks a client cache into a capability. `hydrate` gets each value the server sent, and `subscribe` takes the key over on the client:
 
 ```ts
