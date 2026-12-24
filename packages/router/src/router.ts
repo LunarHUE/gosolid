@@ -1330,10 +1330,13 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   async function navigate(location: HistoryLocation, started?: ReturnType<typeof resolve>, quiet = false): Promise<void> {
     navId += 1;
     const id = navId;
+    const idle = (): void => {
+      if (id === navId) setPending(undefined);
+    };
     moveOn?.();
     const moved = new Promise<void>((done) => (moveOn = done));
     if (closed()) {
-      setPending(undefined);
+      idle();
       commit(bare(location, "closed"), setState);
       return;
     }
@@ -1348,13 +1351,13 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       if (failure !== undefined && isMissing(failure)) await untrack(() => router.loadNotFound());
     } catch (error) {
       if (next.entry !== undefined) router.cache.release(next.entry);
-      if (id === navId) setPending(undefined);
+      idle();
       throw error;
     }
     // A route the middleware turned away never renders: the view follows a
     // redirect, and a status shows in its place.
     if (id !== navId || stopped !== undefined) {
-      if (id === navId) setPending(undefined);
+      idle();
       if (resolved.entry !== undefined) router.cache.release(resolved.entry);
       if (id === navId && stopped !== undefined && next.entry !== undefined) halt(stopped, next.entry, resolved);
       return;
@@ -1362,7 +1365,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     commit(resolved, setState);
     // The page shows from the first answer on; it is pending until the last.
     if (next.entry !== undefined) await Promise.race([loadEnded(next.entry), moved]);
-    if (id === navId) setPending(undefined);
+    idle();
   }
 
   if (initial?.state instanceof Promise) void navigate(history.location(), initial);
@@ -1666,13 +1669,9 @@ function middlewareStopped(entry: DataCacheEntry): Promise<DataLoadResult | unde
 
 /** Waits for the entry's load to end, and for any that a retry replaced it with. */
 async function loadEnded(entry: DataCacheEntry): Promise<void> {
-  let last: DataCacheEntry["result"];
-  while (entry.result !== last) {
-    last = entry.result;
-    // Each load may start the next.
-    // oxlint-disable-next-line no-await-in-loop
-    await last;
-  }
+  const { result } = entry;
+  await result;
+  return entry.result === result ? undefined : loadEnded(entry);
 }
 
 // Show's overloads leave createComponent on the callback form; the view passes plain children.

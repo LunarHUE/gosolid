@@ -244,7 +244,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
 
   function get(path: string, { load: shouldLoad = true, layouts: levels, keepValues = false }: AcquireOptions): Entry {
     const found = entries.get(pathKey(path));
-    const held = keepValues && found !== undefined && found.refs > 0 ? found.client : undefined;
+    const old = keepValues ? found?.client : undefined;
     if (fresh(found)) {
       adopt(found, levels);
       return found;
@@ -252,7 +252,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     if (found !== undefined) drop(found);
     const entry = create(path);
     // Only the reads get them: `values` and the layouts' data wait for the load.
-    if (held !== undefined) for (const [key, value] of held.loaded()) entry.client.seed(key, value);
+    old?.copyTo(entry.client);
     // Layout data in hand seeds the reads, and its levels aren't loaded again.
     const skip: number[] = [];
     levels?.forEach((layout, level) => {

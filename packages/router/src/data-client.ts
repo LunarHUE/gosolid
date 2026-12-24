@@ -121,8 +121,8 @@ export interface DataClient {
 
 /** What the shared cache needs of a DataClient beyond its public interface. */
 export interface ReloadableDataClient extends DataClient {
-  /** Every value a read has now, by key. */
-  loaded(): ReadonlyMap<string, JsonValue>;
+  /** Seeds `target` with every value a read has now. */
+  copyTo(target: DataClient): void;
   /**
    * Loads `path` as `load` does, except that a read with a value keeps it
    * until the load answers its key. With `key`, a load that breaks off fails
@@ -205,15 +205,6 @@ export function createReloadableDataClient(options: DataClientOptions = {}): Rel
     target.set(state);
   }
 
-  // Keys this load never settled. After a complete stream the route didn't
-  // declare them; after a failure they won't arrive.
-  function failPending(error: DataLoadError): void {
-    unsettled = { status: "error", error };
-    for (const target of slots.values()) {
-      if (target.state.status === "pending") write(target, unsettled);
-    }
-  }
-
   function skew(ac: AbortController, path: string, buildId: string): DataLoadResult {
     ac.abort();
     onVersionSkew(path, buildId);
@@ -240,12 +231,15 @@ export function createReloadableDataClient(options: DataClientOptions = {}): Rel
       if (keep !== undefined && target.state.status === "success") unanswered.set(key, target.state);
       else write(target, pending);
     }
+    // Fails the keys this load never settled. After a complete stream the
+    // route didn't declare them; after a failure they won't arrive. With
+    // `only`, the other values left in place stay. A state written since, such
+    // as a seed, isn't this load's to fail.
     const failUnanswered = (error: DataLoadError, only?: string): void => {
-      failPending(error);
-      for (const [key, state] of unanswered) {
-        const target = slot(key);
-        // A state written since, such as a seed, isn't this load's to fail.
-        if ((only === undefined || key === only) && target.state === state) write(target, { status: "error", error });
+      unsettled = { status: "error", error };
+      for (const [key, target] of slots) {
+        const left = target.state === unanswered.get(key) && (only ?? key) === key;
+        if (left || target.state.status === "pending") write(target, unsettled);
       }
     };
     let loadContext: MiddlewareContextValue | undefined;
@@ -329,7 +323,9 @@ export function createReloadableDataClient(options: DataClientOptions = {}): Rel
     load: (path, skip = []) => start(path, skip),
     reload: (path, { skip = [], key } = {}) => start(path, skip, { key }),
     context,
-    loaded: () => new Map([...slots].flatMap(([key, { state }]) => (state.status === "success" && state.data !== undefined ? [[key, state.data] as const] : []))),
+    copyTo(target) {
+      for (const [key, { state }] of slots) if (state.data !== undefined) target.seed(key, state.data);
+    },
     createDataRead<T = JsonValue>(key: string): DataRead<T> {
       const { get } = slot(key);
       return {
