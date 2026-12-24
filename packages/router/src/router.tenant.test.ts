@@ -96,7 +96,7 @@ async function settle(): Promise<void> {
 
 const cleanups: (() => void)[] = [];
 
-async function open(path: string, { input = {}, ids = true }: { readonly input?: Record<string, { readonly $param: string }>; readonly ids?: boolean } = {}) {
+async function open(path: string, { input = {}, ids = true, routes = table(input, ids) }: { readonly input?: Record<string, { readonly $param: string }>; readonly ids?: boolean; readonly routes?: readonly ClientRoute[] } = {}) {
   const { fetch, requests } = serve();
   let time = 0;
   const history = createMemoryHistory([path]);
@@ -105,7 +105,7 @@ async function open(path: string, { input = {}, ids = true }: { readonly input?:
   const dispose = render(
     () =>
       createComponent(RouterProvider, {
-        routes: table(input, ids),
+        routes,
         cache: createSharedDataCache({ fetch, now: () => time }),
         history,
         get children() {
@@ -180,14 +180,13 @@ describe("a navigation the middleware stops", () => {
   const input = { org: { $param: "org" } };
 
   it.each([
-    ["the page's middleware", ["/orgs/b/secret"], true],
-    ["the layout's middleware", ["/orgs/c/x"], true],
-    ["the page's middleware, after the org was loaded", ["/orgs/b/x", "/orgs/a/x", "/orgs/b/secret"], true],
-    ["the page's middleware, without layoutIds", ["/orgs/b/secret"], false],
-  ])("takes the layout of another tenant off the screen: %s", async (_, paths, ids) => {
+    ["the page's middleware", ["/orgs/b/secret"]],
+    ["the layout's middleware", ["/orgs/c/x"]],
+    ["the page's middleware, after the org was loaded", ["/orgs/b/x", "/orgs/a/x", "/orgs/b/secret"]],
+  ])("takes the layout of another tenant off the screen: %s", async (_, paths) => {
     const seeded: [unknown, unknown][] = [];
     cleanups.push(defineClientCapability("tenant.current", { hydrate: (given, value) => void seeded.push([given, value]) }));
-    const app = await open("/orgs/a/x", { input, ids });
+    const app = await open("/orgs/a/x", { input });
     for (const path of paths) await app.go(path);
     expect(app.layout()).toBeUndefined();
     expect(app.page()).toBeUndefined();
@@ -222,5 +221,72 @@ describe("a navigation the middleware stops", () => {
     expect(app.site()).toBe("site 1");
     expect(seeded.length).toBeGreaterThan(1);
     for (const pair of seeded) expect(pair).toEqual([{ q: "1" }, "site 1"]);
+  });
+
+  it("keeps the old params with the old data and context in a layout it only guesses about, over repeated stops", async () => {
+    const seeded: [unknown, unknown][] = [];
+    cleanups.push(defineClientCapability("tenant.current", { hydrate: (given, value) => void seeded.push([given, value]) }));
+    const app = await open("/orgs/a/x", { input, ids: false });
+    for (const org of ["b", "c"]) {
+      await app.go(`/orgs/${org}/secret`);
+      expect(app.layout()).toBe("a|A|A");
+      expect(app.status()).toBe(`403 {"org":"${org}"}`);
+    }
+    expect(seeded.filter(([given]) => JSON.stringify(given) !== "{}").every(([given, value]) => JSON.stringify(given) === '{"org":"a"}' && value === "A")).toBe(true);
+    expect(mounts).toEqual(["a"]);
+    await app.go("/orgs/b/x");
+    expect(app.layout()).toBe("b|B|B");
+  });
+});
+
+const Outer = (props: LayoutProps): JSX.Element => {
+  const params = useParams<{ readonly org?: string }>();
+  mounts.push(props.params.org ?? "");
+  return [
+    el("h1", { get children() { return `${props.params.org}|${params().org}|${props.data.current.data()}|${props.context.org}`; } }),
+    props.children,
+  ];
+};
+
+// Routes other than the table above: `orgs/layout.tsx`, above `[org]`, and
+// hand-written ones without ids.
+const outer = (input: Record<string, { readonly $param: string }>): RouteModule => ({
+  default: Outer,
+  route: { data: { current: { capability: "tenant.current", input } } },
+});
+const outerIds = ["src/routes/layout.tsx", "src/routes/orgs/layout.tsx"];
+
+describe("a layout above the param", () => {
+  it("keeps its params with the data its input loaded when the org is stopped", async () => {
+    const shared = { rootLayout: true, layouts: [root, outer({ org: { $param: "org" } })], layoutIds: outerIds, page };
+    const app = await open("/orgs/a/x", {
+      routes: [
+        { id: "/orgs/[org]/x", path: "/orgs/{org}/x", ...shared },
+        { id: "/orgs/[org]/secret", path: "/orgs/{org}/secret", ...shared },
+      ],
+    });
+    for (const org of ["b", "c"]) {
+      await app.go(`/orgs/${org}/secret`);
+      expect(app.layout()).toBe("a|a|A|A");
+      expect(app.status()).toBe(`403 {"org":"${org}"}`);
+    }
+    await app.go("/orgs/b/x");
+    expect(app.layout()).toBe("b|b|B|B");
+    expect(app.status()).toBeUndefined();
+    expect(mounts).toEqual(["a"]);
+  });
+
+  it("stays, with its data reused, around a single hand-written route", async () => {
+    const app = await open("/orgs/a/items/1", {
+      routes: [{ id: "/orgs/[org]/items/[id]", path: "/orgs/{org}/items/{id}", rootLayout: true, layouts: [root, outer({})], page }],
+    });
+    await app.go("/orgs/a/items/2");
+    expect(app.requests.at(-1)).toBe("/orgs/a/items/2 skip 0,1");
+    await app.go("/orgs/a/items/denied");
+    expect([app.site(), app.layout()]).toEqual(["site ", "a|a|A|A"]);
+    await app.go("/orgs/b/items/1");
+    expect(app.requests.at(-1)).toBe("/orgs/b/items/1 skip 0");
+    expect(app.layout()).toBe("b|b|B|B");
+    expect(mounts).toEqual(["a"]);
   });
 });

@@ -108,30 +108,30 @@ export interface LayoutData {
   readonly keys: readonly string[];
 }
 
-const names = (text: string, pattern: RegExp): string[] => [...text.matchAll(pattern)].flatMap(([, name]) => name ?? []);
-
 /** The parts of a ClientRoute that say which params belong to a layout. */
 interface LayoutRoute {
   readonly path: string;
   readonly layouts?: readonly unknown[];
   readonly layoutIds?: readonly string[];
+  readonly rootLayout?: boolean | undefined;
 }
 
 /**
  * The matched params in the folder of each of `route`'s layouts, as text to
  * compare: `/orgs/[org]/layout.tsx` has `org`, and not the `id` of a page
- * below it. A route without `layoutIds` doesn't name the folder, so its
- * layout has the params that every one of `routes` with the layout has.
+ * below it. Without `layoutIds` this is a guess: the params that all of
+ * `routes` with the layout have, and that one of them has a segment after,
+ * since a param at the end of every path is most likely the page's.
  */
 export function layoutParams(route: LayoutRoute, routes: readonly LayoutRoute[], params: { readonly [name: string]: string }): string[] {
-  const inPath = ({ path }: LayoutRoute): string[] => names(path, /\{([^}.$]+)/g);
   return (route.layouts ?? []).map((layout, level) => {
-    const file = route.layoutIds?.[level];
-    const own =
+    const file = route.layoutIds?.[level] ?? (level === 0 && route.rootLayout === true ? "" : undefined);
+    const paths = routes.filter((other) => other.layouts?.includes(layout)).map((other) => other.path);
+    const own = ([name]: readonly [string, string]): boolean =>
       file === undefined
-        ? inPath(route).filter((name) => routes.every((other) => other.layouts?.includes(layout) !== true || inPath(other).includes(name)))
-        : names(file, /\[(?:\.{3})?([^[\].]+)\]/g);
-    return JSON.stringify(own.map((name) => [name, params[name]]));
+        ? paths.every((path) => path.includes(`{${name}}`)) && paths.some((path) => path.includes(`{${name}}/`))
+        : file.includes(`[${name}]`) || file.includes(`...${name}]`);
+    return JSON.stringify(Object.entries(params).filter(own));
   });
 }
 
