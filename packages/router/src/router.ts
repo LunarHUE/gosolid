@@ -1367,7 +1367,9 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     let resolved: ViewState;
     let stopped: DataLoadResult | undefined;
     try {
-      [resolved, stopped] = await Promise.all([next.state, next.entry === undefined ? undefined : middlewareStopped(next.entry, untrack(() => contextless(next.entry)))]);
+      const { entry } = next;
+      const answer = entry && (untrack(() => contextless(entry)) ? contextAnswered(entry, () => id === navId) : middlewareStopped(entry));
+      [resolved, stopped] = await Promise.all([next.state, answer]);
       // The not-found page's chunk, so the page it replaces doesn't show first.
       const failure = stopped === undefined ? untrack(() => failureOf(resolved, skippedOf(resolved))) : undefined;
       if (failure !== undefined && isMissing(failure)) await untrack(() => router.loadNotFound());
@@ -1674,13 +1676,37 @@ export function RouterView(props: RouterViewProps): JSX.Element {
  * means it let the request through, and a load that ends without one may
  * have been a redirect or a status. Resolves to the outcome that stopped the
  * request, or undefined when it went through. An entry that already has
- * data, or isn't loading, answers at once, unless the view `needsContext`:
- * the data may be a layout's from another path, or the app's own seed.
+ * data, or isn't loading, answers at once.
  */
-function middlewareStopped(entry: DataCacheEntry, needsContext: boolean): Promise<DataLoadResult | undefined> {
-  if (needsContext && entry.result === undefined) entry.client.createDataRead(CONTEXT_READ).retry();
+async function middlewareStopped(entry: DataCacheEntry): Promise<DataLoadResult | undefined> {
   const { result } = entry;
-  if (result === undefined || (!needsContext && entry.values.size > 0)) return Promise.resolve(undefined);
+  return result === undefined || entry.values.size > 0 ? undefined : stopOf(await nextAnswer(entry, result));
+}
+
+/**
+ * `middlewareStopped` for an entry the view can't render without a context.
+ * Data alone is no answer: it may be a layout's from another path, or the
+ * app's own `cache.seed()`. Starts a load if the entry has none, or if its
+ * load was dropped. Gives up once `wanted` is false, as when the view unmounts
+ * or moves on.
+ */
+async function contextAnswered(entry: DataCacheEntry, wanted: () => boolean): Promise<DataLoadResult | undefined> {
+  // A load writes signals, which the render that may have called this can't.
+  await Promise.resolve();
+  let dropped: DataCacheEntry["result"];
+  while (wanted() && entry.context() === undefined) {
+    if (entry.result === dropped) entry.client.createDataRead(CONTEXT_READ).retry();
+    const { result } = entry;
+    if (result === undefined) break;
+    const outcome = await nextAnswer(entry, result);
+    if (outcome?.kind === "superseded") dropped = result;
+    else if (outcome !== undefined) return stopOf(outcome);
+  }
+  return undefined;
+}
+
+/** Resolves when `entry` gets a value, or to how the load `result` ended if that comes first. */
+function nextAnswer(entry: DataCacheEntry, result: Promise<DataLoadResult>): Promise<DataLoadResult | undefined> {
   return new Promise((resolve) => {
     const stop = entry.listen(() => {
       stop();
@@ -1688,12 +1714,13 @@ function middlewareStopped(entry: DataCacheEntry, needsContext: boolean): Promis
     });
     void result.then((outcome) => {
       stop();
-      // Another load took over, such as one after a dev server restart.
-      if (needsContext && outcome.kind === "superseded" && entry.result !== result) resolve(middlewareStopped(entry, true));
-      else resolve(outcome.kind === "redirect" || outcome.kind === "status" || outcome.kind === "skew" ? outcome : undefined);
+      resolve(outcome);
     });
   });
 }
+
+const stopOf = (outcome: DataLoadResult | undefined): DataLoadResult | undefined =>
+  outcome?.kind === "redirect" || outcome?.kind === "status" || outcome?.kind === "skew" ? outcome : undefined;
 
 // Show's overloads leave createComponent on the callback form; the view passes plain children.
 // oxlint-disable-next-line typescript/no-unsafe-type-assertion

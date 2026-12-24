@@ -348,4 +348,47 @@ describe("a view Go doesn't know of", () => {
     expect(requests).toEqual(["/strict/b"]);
     finish();
   });
+
+  it("loads the context of a path the app seeded, once the view's render is over", async () => {
+    const finish = await hydrateDrawer();
+    outside.router?.cache.seed("/strict/c", { "$layout[1].site": 1 });
+    late.open?.("/strict/c");
+    flush();
+    expect(text("late")).toBe("waiting");
+    await settle();
+    expect(requests).toEqual(["/strict/b", "/strict/c"]);
+    await answer("/strict/c", { tenant: "C" });
+    expect(text("late")).toBe("Cc C");
+    finish();
+  });
+
+  it("asks nothing for a seeded path whose view is gone or moved on by then", async () => {
+    const finish = await hydrateDrawer();
+    outside.router?.cache.seed("/strict/c", { "$layout[1].site": 1 });
+    late.open?.("/strict/c");
+    flush();
+    late.open?.("");
+    flush();
+    await settle();
+    expect(text("late")).toBe("");
+    // The drawer goes to the seeded path and on to another in one go.
+    void outside.router?.view("drawer")?.history.replace("/strict/c");
+    void outside.router?.view("drawer")?.history.replace("/strict/d");
+    await settle();
+    expect(requests).toEqual(["/strict/b", "/strict/d"]);
+    await answer("/strict/d", { tenant: "D" });
+    expect(text("drawer")).toBe("Dd D");
+    finish();
+  });
+
+  it("keeps waiting when the app seeds the path's data", async () => {
+    const finish = await hydrateDrawer();
+    outside.router?.cache.seed("/strict/b", { "$layout[1].site": 2 });
+    await settle();
+    expect(text("drawer")).toBe("waiting");
+    await answer("/strict/b", { tenant: "B" });
+    expect(text("drawer")).toBe("Bb B");
+    expect(requests).toEqual(["/strict/b"]);
+    finish();
+  });
 });
