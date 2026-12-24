@@ -184,6 +184,22 @@ describe("a layout loader that reads middleware context", () => {
 });
 
 describe("page cache lifetime", () => {
+  it.each([true, false])("retries a hydrated failure after a 403 (visit home first: %s)", async (viaHome) => {
+    const app = await open("/orgs/a/x", {
+      wrap(cache) {
+        cache.seed("/orgs/a/x", { "$layout[0].site": "site", "$layout[1].current": "A" }, { own: "loader_failed" });
+        return cache;
+      },
+    });
+    expect(app.requests).toEqual([]);
+    await app.go("/orgs/a/secret");
+    expect(app.status()).toBe('403 {"org":"a"}');
+    if (viaHome) await app.go("/");
+    await app.go("/orgs/a/x");
+    expect(app.requests.at(-1)).toMatch(/^\/orgs\/a\/x\b/);
+    expect(app.page()).toBe("A");
+  });
+
   it.each([
     ["leaving directly", []],
     ["changing only the tab", ["/orgs/a/x?tab=two"]],
