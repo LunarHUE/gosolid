@@ -434,7 +434,7 @@ void navigate(".", { search: (prev) => ({ ...prev, sort: "desc", cursor: undefin
 void navigate(".", { search: (prev) => ({ ...prev, q }), view: "peek" });
 ```
 
-`prev` holds the params the page's schema reads, parsed, and every other param of the URL as a string, so `{ ...prev }` keeps `utm_source` and the like. With `.` it is typed as `{ readonly [key: string]: unknown }`. A route id takes an updater too, and there `prev` and the result are typed with that route's search. Without `search`, `.` keeps the query, and the hash is only what `hash` says. A `<Link>` builds its href from the location its view shows, on the server and in the browser, and follows it. `navigate()` starts from the view's history entry, so two calls in a row both count.
+`prev` holds the params the page's schema reads, parsed, and every other param of the URL as a string, so `{ ...prev }` keeps `utm_source` and the like. With `.` it is typed as `{ readonly [key: string]: unknown }`. A route id takes an updater too, and there `prev` and the result are typed with that route's search. Without `search`, `.` keeps the query, and the hash is only what `hash` says. A `<Link>` builds its href from the location its view shows, on the server and in the browser, and follows it. `navigate()` starts from the view's history entry, so two calls in a row both count. While an async `beforeLeave` listener decides on the first, a second `navigate(".")` waits, then starts from the result. A second call with a route id doesn't wait: it overtakes the first, which resolves to false, even if its `search` is an updater.
 
 The router writes a `Date` in `search` as its ISO string, such as `2026-01-15T00:00:00.000Z`, so the schema has to accept one: `v.pipe(v.string(), v.toDate())` does, `v.isoDate()` alone doesn't. A param that a page's own updater passes along unchanged keeps the text it had in the URL. An invalid `Date` is left out.
 
@@ -472,7 +472,7 @@ async function rename(name: string) {
 
 The new page shows as soon as its first loader answers, and `navigation.state()` stays `"loading"` until the last one has.
 
-`revalidate()` loads the data of every view again and drops cached copies; `useRouter().revalidate(path)` does it for the views on one path. Each value stays on screen until its new one arrives, and it doesn't count as a navigation. The promise resolves when every loader has answered, or the view has moved. When a second call overtakes the first, both promises resolve with the second call's data. During a navigation, `revalidate()` loads the new page's data again, and a view that shows a middleware status asks the middleware again, so the page comes back once access is granted. If the session expired and the middleware answers with a redirect frame, the view follows it, to the login page say, and the promise resolves.
+`revalidate()` loads the data of every view again and drops cached copies; `useRouter().revalidate(path)` does it for the views on one path. The path may hold spaces and non-ASCII characters raw or percent-encoded. A param that can hold `/`, `?`, `#` or `%` has to be encoded, so build its path with `href()`. Each value stays on screen until its new one arrives, and it doesn't count as a navigation. The promise resolves when every loader has answered, or the view has moved. When a second call overtakes the first, both promises resolve with the second call's data. During a navigation, `revalidate()` loads the new page's data again, and a view that shows a middleware status asks the middleware again, so the page comes back once access is granted. If the session expired and the middleware answers with a redirect frame, the view follows it, to the login page say, and the promise resolves.
 
 ### Expired sessions
 
@@ -668,7 +668,20 @@ It takes the loaded component's props plus `fallback`. The server renders `fallb
 
 ## History
 
-The router keeps its own history over the browser's. Each entry gets a `__idx` in `history.state`, so the router knows how far Back or Forward went and can save scroll positions per entry.
+The router keeps its own history over the browser's. Each entry gets a `__idx` in `history.state`, so the router knows how far Back or Forward went and can save scroll positions per entry. If other code replaces that state, as a scroll spy calling `history.replaceState(null, "", "#part")` does, the router finds the entry's position with the browser's Navigation API. In a browser without it, the router goes by the URL, which can't tell every case apart, so pass `history.state` along instead of `null`.
+
+A history of your own may leave out `update`. Search param writes then call its `push` or `replace` at once. If you wrap a history as `{ ...history, replace }`, the copied `update` calls the original's `replace` and not yours. Wrap `update` too, or leave it out:
+
+```ts
+const { update: _, ...rest } = history;
+const logged = {
+  ...rest,
+  replace(to: string, state?: unknown) {
+    console.log("replace", to);
+    return history.replace(to, state);
+  },
+};
+```
 
 ```ts
 import { createBrowserHistory, createScrollManager } from "@lunarhue/gosolid/router";
@@ -706,7 +719,9 @@ The listener may be async, for a dialog of your own: `async (event) => { if (dir
 
 A blocked navigation makes `push` and `replace` resolve to false, and a blocked Back or Forward is undone with `history.go(previous - next)`. Listeners run in the order they were added, and the first one that blocks stops the rest. One that throws or rejects blocks too, and `push` or `replace` rejects with its error. A listener removed while an earlier one is still waiting, because its component unmounted, doesn't run.
 
-While any listener is registered, the browser also asks before the tab closes. `when` narrows that to the times it returns true, such as while a form has unsaved changes. In-app navigations run the listener either way. Pass `view: "peek"` to guard a view other than the nearest one.
+A newer navigation overtakes one whose listener is still deciding, and the answer to the older prompt no longer counts. If the older one was Back or Forward, the router returns the browser to the current entry first. Search param writes with `useSearchParam` or `navigate(".")` wait for each other instead, and the listener runs for each. Don't await such a write inside a listener that is deciding on another one: each would wait for the other, and neither would settle. A listener whose promise never settles holds up later search param writes the same way, until a link, another `push` or `replace`, or Back overtakes them. So settle the promise when your dialog closes or unmounts.
+
+While any listener is registered, the browser also asks before the tab closes. `when` narrows that to the times it returns true, such as while a form has unsaved changes. In-app navigations run the listener either way. Pass `view: "peek"` to guard a view other than the nearest one. The layout may render that view after the component. If no such view has mounted once the render settles, it throws GS510.
 
 Outside a component, call the history's own `beforeLeave`, which returns a function that removes the listener:
 
