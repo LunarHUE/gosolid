@@ -1,5 +1,6 @@
 // Pieces the router, the server entry and the client entry share. Not part
 // of any published entry.
+import type { RouterHistory } from "./history.js";
 import type { DataDescriptor, DataRead, JsonValue } from "./index.js";
 import { formatQuery, parseQuery } from "./query.js";
 
@@ -165,4 +166,22 @@ export function layoutData(
     const id = JSON.stringify([own[level], entries.map(([key, descriptor]) => [key, descriptor.capability, resolveInput(descriptor, params, search)])]);
     return { id, keys: entries.map(([key]) => key) };
   });
+}
+
+const viewsByHistory = new WeakMap<RouterHistory, Set<() => boolean>>();
+
+/** Tells the scroll manager about a view that follows `history`. `loading` is whether a navigation of it still loads. Returns a function that removes it. */
+export function trackView(history: RouterHistory, loading: () => boolean): () => void {
+  const views = viewsByHistory.get(history) ?? new Set();
+  viewsByHistory.set(history, views);
+  views.add(loading);
+  return () => {
+    views.delete(loading);
+  };
+}
+
+/** Whether a view that follows `history` is still loading, or undefined if there is no view. */
+export function viewsLoading(history: RouterHistory): boolean | undefined {
+  const views = viewsByHistory.get(history);
+  return views === undefined || views.size === 0 ? undefined : [...views].some((loading) => loading());
 }

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, type HistoryUpdate } from "./history.js";
+import { trackView } from "./internal.js";
 import { createScrollManager, type OnNavigate, type ScrollPosition, type ScrollTarget } from "./scroll.js";
 
 function fakeTarget(ids: readonly string[] = []) {
@@ -219,5 +220,189 @@ describe("createScrollManager", () => {
     detach();
     expect(window.history.scrollRestoration).toBe("auto");
     heading.remove();
+  });
+});
+
+// A page that can scroll to `max` at most, like a window, and the ids on it.
+function loadingPage() {
+  const page = { max: 2000, ids: new Map<string, number>(), at: { x: 0, y: 0 }, loading: false };
+  const set = ({ x, y }: ScrollPosition): void => {
+    page.at = { x, y: Math.min(y, page.max) };
+  };
+  const target: ScrollTarget = {
+    get: () => page.at,
+    set,
+    scrollToId(id) {
+      const y = page.ids.get(id);
+      if (y !== undefined) set({ x: 0, y });
+      return y !== undefined;
+    },
+  };
+  const history = createMemoryHistory(["/list"]);
+  const untrack = trackView(history, () => page.loading);
+  const scroll = createScrollManager({ target });
+  scroll.attach(history);
+  return { page, history, scroll, untrack };
+}
+
+describe("createScrollManager while a view loads", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "setTimeout", "clearTimeout", "Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("waits for a view that takes longer than a second", async () => {
+    const { page, history } = loadingPage();
+    page.at = { x: 0, y: 1500 };
+    await history.push("/short");
+    Object.assign(page, { max: 100, loading: true });
+    history.go(-1);
+    vi.advanceTimersByTime(5000);
+    expect(page.at.y).toBe(100);
+    Object.assign(page, { max: 2000, loading: false });
+    vi.advanceTimersByTime(20);
+    expect(page.at.y).toBe(1500);
+  });
+
+  it("skips a #hash target of the page being replaced", async () => {
+    const { page, history } = loadingPage();
+    page.ids.set("install", 300);
+    page.loading = true;
+    await history.push("/docs#install");
+    expect(page.at.y).toBe(0);
+    page.ids.set("install", 1200);
+    page.loading = false;
+    vi.advanceTimersByTime(20);
+    expect(page.at.y).toBe(1200);
+    // It has let go by now, so the user can scroll.
+    vi.advanceTimersByTime(200);
+    page.at = { x: 0, y: 10 };
+    vi.advanceTimersByTime(2000);
+    expect(page.at.y).toBe(10);
+  });
+
+  it("saves the offset it is still aiming at when the user leaves first", async () => {
+    const { page, history, scroll } = loadingPage();
+    page.at = { x: 0, y: 1500 };
+    await history.push("/short");
+    Object.assign(page, { max: 100, loading: true });
+    history.go(-1);
+    vi.advanceTimersByTime(50);
+    history.go(1);
+    expect(scroll.position(0)).toEqual({ x: 0, y: 1500 });
+  });
+
+  it("keeps aiming when the page replaces its search params", async () => {
+    const { page, history } = loadingPage();
+    page.at = { x: 0, y: 1500 };
+    await history.push("/short");
+    Object.assign(page, { max: 100, loading: true });
+    history.go(-1);
+    await history.replace("/list?sort=name");
+    Object.assign(page, { max: 2000, loading: false });
+    vi.advanceTimersByTime(20);
+    expect(page.at.y).toBe(1500);
+  });
+
+  it("stops when detached", async () => {
+    const page = { y: 0 };
+    const target: ScrollTarget = { get: () => ({ x: 0, y: page.y }), set: () => undefined, scrollToId: () => false };
+    const history = createMemoryHistory(["/a#later"]);
+    const manager = createScrollManager({ target });
+    const detach = manager.attach(history);
+    await history.push("/b#later");
+    expect(vi.getTimerCount()).toBe(1);
+    detach();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+const attach = () => createScrollManager().attach(createMemoryHistory(["/list"]));
+const visit = (type: string) => vi.stubGlobal("performance", { getEntriesByType: () => [{ type }] });
+
+/** Leaves the page at `y`, as a reload or a link to another document does. */
+function leaveAt(y: number): void {
+  const detach = attach();
+  vi.stubGlobal("scrollY", y);
+  window.dispatchEvent(new Event("pagehide"));
+  detach();
+  vi.stubGlobal("scrollY", 0);
+}
+
+describe("createScrollManager across page loads", () => {
+  const scrollTo = vi.fn<(x: number, y: number) => void>();
+
+  beforeEach(() => {
+    scrollTo.mockReset().mockImplementation((_x, y) => void vi.stubGlobal("scrollY", y));
+    vi.stubGlobal("scrollTo", scrollTo);
+    vi.stubGlobal("scrollY", 0);
+    vi.stubGlobal("navigation", { currentEntry: { key: "one" } });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
+  });
+
+  it("restores the entry a reload comes back to, and no other", () => {
+    leaveAt(600);
+    vi.stubGlobal("navigation", { currentEntry: { key: "two" } });
+    attach()();
+    expect(scrollTo).not.toHaveBeenCalled();
+    vi.stubGlobal("navigation", { currentEntry: { key: "one" } });
+    attach()();
+    expect(scrollTo).toHaveBeenLastCalledWith(0, 600);
+  });
+
+  it("leaves the page alone if the user scrolled before it attached", () => {
+    vi.spyOn(document.documentElement, "scrollHeight", "get").mockReturnValue(5000);
+    leaveAt(600);
+    vi.stubGlobal("scrollY", 250);
+    attach()();
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("hands restoration to the browser while the document is away", () => {
+    const detach = attach();
+    window.dispatchEvent(new Event("pagehide"));
+    expect(window.history.scrollRestoration).toBe("auto");
+    window.dispatchEvent(new Event("pageshow"));
+    expect(window.history.scrollRestoration).toBe("manual");
+    detach();
+  });
+
+  it("puts the styles it changes back", () => {
+    leaveAt(600);
+    const { style } = document.documentElement;
+    style.setProperty("scroll-behavior", "smooth");
+    const detach = attach();
+    detach();
+    expect(style.getPropertyValue("scroll-behavior")).not.toBe("auto");
+    style.removeProperty("scroll-behavior");
+  });
+
+  it("tells entries apart by index and URL without the Navigation API", () => {
+    vi.stubGlobal("navigation", undefined);
+    visit("reload");
+    leaveAt(600);
+    visit("navigate");
+    attach()();
+    expect(scrollTo).not.toHaveBeenCalled();
+    visit("reload");
+    attach()();
+    expect(scrollTo).toHaveBeenLastCalledWith(0, 600);
+  });
+
+  it("ignores storage that is broken or blocked", () => {
+    sessionStorage.setItem("gosolid:scroll", '[["one",{"x":0}],7]');
+    attach()();
+    vi.stubGlobal("sessionStorage", {
+      getItem: () => {
+        throw new Error("blocked");
+      },
+    });
+    leaveAt(600);
+    expect(scrollTo).not.toHaveBeenCalled();
   });
 });

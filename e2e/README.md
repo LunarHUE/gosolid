@@ -17,6 +17,7 @@ bun run e2e                        # builds both examples, then runs the suite
 | --- | --- |
 | `ssr.spec.ts` | The shell streams before the slow loader finishes; hydration makes no `/_data` request; `head` sets the title. |
 | `navigation.spec.ts` | Links navigate over `/_data` NDJSON without a page load; search params; scroll restoration on Back. |
+| `scroll.spec.ts` | Builds a small app with tall, slow and short pages, and checks that a `#hash` link to another page lands on its target, that reload and Back restore the position, also from another document or with a list that takes 1.8 s, and that the user scrolling meanwhile wins. |
 | `auth.spec.ts` | 302 and 403 on a cold load; the redirect and 403 frames on an SPA navigation. |
 | `guard.spec.ts` | `useBeforeLeave` asks before leaving a dirty form, and a refused Back is rolled back. |
 | `skew.spec.ts` | A `/_data` answer with another `X-Build-ID` makes the client load the page in full. |
