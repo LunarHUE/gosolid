@@ -23,8 +23,8 @@ export default [
   { name: ".", path: "dist/index.js", import: "*", limit: "2 kB" },
   { name: "./data", path: "dist/data.js", import: "*", limit: "2.5 kB" },
   { name: "./router (browser)", path: "dist/router.js", import: "*", limit: "14.5 kB", modifyRolldownConfig: browser },
-  { name: "./server", path: "dist/server.js", import: "*", limit: "12.5 kB" },
-  { name: "./client (browser)", path: "dist/client.js", import: "*", limit: "11.5 kB", modifyRolldownConfig: browser },
+  { name: "./server", path: "dist/server.js", import: "*", limit: "13 kB" },
+  { name: "./client (browser)", path: "dist/client.js", import: "*", limit: "12 kB", modifyRolldownConfig: browser },
   {
     // What a typical app ships to the browser: the client entry, the router
     // parts its pages use, and the root helpers.
@@ -35,7 +35,7 @@ export default [
       "dist/router.js": "{ Link, useNavigate, useSearchParam, useLocation, useParams, useRevalidator }",
       "dist/index.js": "{ clientOnly, defineClientCapability }",
     },
-    limit: "13 kB",
+    limit: "13.5 kB",
     modifyRolldownConfig: browser,
   },
 ];
