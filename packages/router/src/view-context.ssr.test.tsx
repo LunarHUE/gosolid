@@ -2,16 +2,16 @@
 // client.view-context.test.ts hydrates.
 import { renderToString } from "@solidjs/web";
 import { describe, expect, it } from "vitest";
-import { routes } from "./fixtures/view-context-app.js";
+import { outside, routes } from "./fixtures/view-context-app.js";
 import { createMemoryHistory, createSharedDataCache, RouterProvider, RouterView, type RouterProviderProps } from "./router.js";
 import { createServerEntry, type RenderRequest } from "./server.js";
 
 /** Renders `url` with the page and `drawer`, if Go knows of it, then the side view, which get `contexts` in that order. */
-function render(url: string, drawer: string | undefined, contexts: NonNullable<RenderRequest["contexts"]>): Promise<string> {
+function render(url: string, drawer: string | undefined, contexts: NonNullable<RenderRequest["contexts"]>, table = routes): Promise<string> {
   let out = "";
   return new Promise((resolve, reject) => {
     createServerEntry({
-      routes,
+      routes: table,
       assets: { entry: "/_client/entry.js", scripts: [], css: [], modulepreload: [], routes: {} },
       host: {
         __hostWrite: (chunk) => {
@@ -78,16 +78,32 @@ describe("middleware context of secondary views on a cold load", () => {
 
   it("keeps an escaped slash apart from a real one", async () => {
     // Go matched another path than the drawer shows, so it has nothing for it.
-    expect(shown(await render("/teams/a?p=/items/a%252Fb", "/items/a/b", [a, b, {}]))).toEqual(["a A", "a/b|-|-", "plain "]);
+    expect(shown(await render("/teams/a?p=/items/a%252Fb", "/items/a/b", [a, b, {}]))).toEqual(["a A", "plain "]);
   });
 
-  it("gives a view Go doesn't know of an empty context, not the page's", async () => {
-    expect(shown(await render("/teams/a?p=/items/x", undefined, [a, {}]))).toEqual(["a A", "x|-|-", "plain "]);
-    // Without loaders too, the browser has to ask Go for the context.
-    const plain = await render("/teams/a?p=/", undefined, [a, {}]);
-    expect(shown(plain)).toEqual(["a A", "plain ", "plain "]);
-    expect(plain).not.toContain('"gosolid:data:/"');
-    // On the page's own path it is the page's tenant.
+  // The last two read the tenant unguarded, one in a layout too. The page is
+  // on the drawer's route or not, and has a tenant or not.
+  it.each(["/teams/a", "/strict/a", "/"])("renders the fallback on %s for a drawer Go doesn't know of", async (page) => {
+    for (const drawer of ["/orgs/x", "/items/x", "/teams/b", "/strict/b"]) {
+      const html = await render(`${page}?p=${drawer}`, undefined, [page === "/" ? {} : a, {}]);
+      expect(shown(html)).toEqual([page === "/" ? "plain " : "a A", "plain "]);
+      expect(html).toMatch(/<i[^>]*>waiting<\/i>/);
+      // The fallback can't read the page's tenant either.
+      expect(outside.read).toEqual([{}, {}]);
+      // The browser has to ask Go, whether the route has loaders or not.
+      expect(html).not.toContain(`"gosolid:data:${drawer}"`);
+    }
+  });
+
+  it("sends nothing about that drawer when its module loads during the render", async () => {
+    const table = routes.map((r) => ({ ...r, page: async () => (typeof r.page === "function" ? r.page() : r.page) }));
+    const html = await render("/items/a?p=/teams/b", undefined, [a, {}], table);
+    expect(shown(html)).toEqual(["a|A|loaded", "plain "]);
+    expect(html).toMatch(/<i[^>]*>waiting<\/i>/);
+    expect(html).not.toContain("/teams/b\"");
+  });
+
+  it("shares the page's context with a drawer Go doesn't know of on the page's path", async () => {
     expect(shown(await render("/teams/a?p=/teams/a", undefined, [a, {}]))).toEqual(["a A", "a A", "plain "]);
   });
 
@@ -97,7 +113,7 @@ describe("middleware context of secondary views on a cold load", () => {
   });
 
   it("renders the page the client hydrates with a drawer Go doesn't know of", async () => {
-    const html = await render("/teams/a?p=/items/x", undefined, [a, {}]);
+    const html = await render("/strict/a?p=/strict/b", undefined, [a, {}]);
     await expect(html).toMatchFileSnapshot("./fixtures/view-context-unlisted.html");
   });
 });
