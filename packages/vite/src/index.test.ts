@@ -113,7 +113,7 @@ describe("gosolid buildStart", () => {
   it("writes route types", async () => {
     const dir = app("src/routes/page.tsx", "src/routes/(authed)/machines/[id]/page.tsx");
     await start(dir, gosolid());
-    expect(readFileSync(join(dir, ".gosolid/routes.gen.d.ts"), "utf8")).toContain(`"/machines/[id]": { params: { id: string };`);
+    expect(readFileSync(join(dir, ".gosolid/routes.gen.d.ts"), "utf8")).toContain(`"/machines/[id]": {\n      params: { id: string };`);
     expect(existsSync(join(dir, ".gosolid/types/(authed)/machines/[id]/$types.d.ts"))).toBe(true);
   });
 

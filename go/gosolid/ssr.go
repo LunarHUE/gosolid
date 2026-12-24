@@ -181,7 +181,7 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if stop != nil && !rw.committed {
-		// A loader redirect wins over a miss, just as it does in /_data.
+		// Honor a loader redirect already recorded before the render stopped.
 		if _, location := rw.control.get(); location != "" {
 			rw.commit()
 			return
