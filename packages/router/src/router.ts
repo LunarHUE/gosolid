@@ -1360,6 +1360,13 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     const next = started ?? resolve(location, quiet);
     let resolved: ViewState;
     let stopped: DataLoadResult | undefined;
+    // A loader can still answer with a redirect after another one's data,
+    // while the chunks load. From the commit on, `watchEntry` hears it.
+    let late = undefined as DataLoadResult | undefined;
+    const unwatch = next.entry?.watch((outcome) => {
+      // A newer load took over, and its own outcome counts.
+      if (outcome.kind !== "superseded") late = outcome.kind === "done" || outcome.kind === "failed" ? undefined : outcome;
+    });
     try {
       [resolved, stopped] = await Promise.all([next.state, next.entry === undefined ? undefined : middlewareStopped(next.entry)]);
       // The not-found page's chunk, so the page it replaces doesn't show first.
@@ -1369,7 +1376,10 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       if (next.entry !== undefined) router.cache.release(next.entry);
       idle();
       throw error;
+    } finally {
+      unwatch?.();
     }
+    stopped ??= late;
     // A route the middleware turned away never renders: the view follows a
     // redirect, and a status shows in its place.
     if (id !== navId || stopped !== undefined) {
