@@ -1,0 +1,176 @@
+// @vitest-environment jsdom
+// A layout under a dynamic folder never pairs one tenant's params with
+// another's data or context, on an allowed navigation or a stopped one.
+import { Dynamic, render, type JSX } from "@solidjs/web";
+import { createComponent, flush, merge, type Component } from "solid-js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DataRead } from "./index.js";
+import { createMemoryHistory, createSharedDataCache, RouterProvider, RouterView, useParams, type ClientRoute, type RouteModule } from "./router.js";
+
+function el(tag: string, props: Record<string, unknown>): JSX.Element {
+  // Dynamic's props are generic over the tag.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return createComponent(Dynamic as unknown as Component<Record<string, unknown>>, merge({ component: tag }, props));
+}
+
+interface LayoutProps {
+  readonly params: { readonly org?: string };
+  readonly context: { readonly org?: string };
+  readonly data: { readonly current: DataRead<string> };
+  readonly children?: JSX.Element;
+}
+
+const mounts: string[] = [];
+
+const root: RouteModule = {
+  default: (props: { readonly data: { readonly site: DataRead<string> }; readonly children?: JSX.Element }) => [
+    el("header", { get children() { return props.data.site.data(); } }),
+    props.children,
+  ],
+  route: { data: { site: { capability: "site.info", input: { q: { $search: "q" } } } } },
+};
+
+const orgLayout = (input: Record<string, { readonly $param: string }>): RouteModule => ({
+  default: (props: LayoutProps) => {
+    mounts.push(props.params.org ?? "");
+    return [
+      el("h1", { get children() { return `${props.params.org}|${props.data.current.data()}|${props.context.org}`; } }),
+      props.children,
+    ];
+  },
+  route: { data: { current: { capability: "tenant.current", input } } },
+});
+
+const page: RouteModule = {
+  default: (props: { readonly data: { readonly own: DataRead<string> } }) => el("p", { get children() { return props.data.own.data(); } }),
+  route: { data: { own: { capability: "tenant.current", input: {} } } },
+};
+
+const files = ["src/routes/layout.tsx", "src/routes/orgs/[org]/layout.tsx"];
+
+function table(input: Record<string, { readonly $param: string }>, ids: boolean): readonly ClientRoute[] {
+  const layouts = [root, orgLayout(input)];
+  const shared = { layouts, ...(ids ? { layoutIds: files } : {}), page };
+  return [
+    { id: "/", path: "/{$}", layouts: [root], ...(ids ? { layoutIds: files.slice(0, 1) } : {}), page },
+    { id: "/orgs/[org]/x", path: "/orgs/{org}/x", ...shared },
+    { id: "/orgs/[org]/secret", path: "/orgs/{org}/secret", ...shared },
+    { id: "/orgs/[org]/items/[id]", path: "/orgs/{org}/items/{id}", ...shared },
+  ];
+}
+
+// Go's answers: the org comes from the middleware, which stops org `c`, every
+// `secret` page and the item `denied`.
+function serve() {
+  const requests: string[] = [];
+  const fetch = vi.fn<(url: string) => Promise<Response>>((url) => {
+    const asked = new URL(url, "http://x").searchParams;
+    const path = new URL(asked.get("path") ?? "", "http://x");
+    const skip = (asked.get("skip") ?? "").split(",").filter((level) => level !== "");
+    requests.push(path.pathname + path.search + (skip.length > 0 ? ` skip ${skip.join(",")}` : ""));
+    const [, , org = "", tab, id] = path.pathname.split("/");
+    const name = org.toUpperCase();
+    const frames =
+      org === "c" || tab === "secret" || id === "denied"
+        ? [{ type: "status", status: 403 }]
+        : [
+            { type: "match", buildId: "dev", route: "", params: {} },
+            { type: "context", context: { org: name } },
+            ...(skip.includes("0") ? [] : [{ type: "data", key: "$layout[0].site", ok: true, data: `site ${path.searchParams.get("q") ?? ""}` }]),
+            ...(org === "" || skip.includes("1") ? [] : [{ type: "data", key: "$layout[1].current", ok: true, data: name }]),
+            { type: "data", key: "own", ok: true, data: name },
+            { type: "done" },
+          ];
+    return Promise.resolve(new Response(frames.map((frame) => `${JSON.stringify(frame)}\n`).join(""), { headers: { "content-type": "application/x-ndjson" } }));
+  });
+  return { fetch, requests };
+}
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 10; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    flush();
+  }
+}
+
+const cleanups: (() => void)[] = [];
+
+async function open(path: string, { input = {}, ids = true }: { readonly input?: Record<string, { readonly $param: string }>; readonly ids?: boolean } = {}) {
+  const { fetch, requests } = serve();
+  let time = 0;
+  const history = createMemoryHistory([path]);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const dispose = render(
+    () =>
+      createComponent(RouterProvider, {
+        routes: table(input, ids),
+        cache: createSharedDataCache({ fetch, now: () => time }),
+        history,
+        get children() {
+          return createComponent(RouterView, {
+            status: (props) => {
+              const params = useParams();
+              return el("b", { get children() { return `${props.status} ${JSON.stringify(params())}`; } });
+            },
+          });
+        },
+      }),
+    container,
+  );
+  cleanups.push(dispose, () => container.remove());
+  await settle();
+  const text = (selector: string): string | undefined => container.querySelector(selector)?.textContent;
+  return {
+    requests,
+    go: async (to: string) => {
+      await history.push(to);
+      await settle();
+    },
+    wait: (ms: number) => (time += ms),
+    site: () => text("header"),
+    layout: () => text("h1"),
+    page: () => text("p"),
+    status: () => text("b"),
+  };
+}
+
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
+  mounts.length = 0;
+});
+
+describe("a layout loader that reads middleware context", () => {
+  it.each([true, false])("loads again when the layout's param changes (layoutIds: %s)", async (ids) => {
+    const app = await open("/orgs/a/x", { ids });
+    expect(app.layout()).toBe("a|A|A");
+    await app.go("/orgs/b/x");
+    expect(app.layout()).toBe("b|B|B");
+    expect(app.page()).toBe("B");
+    // The root layout has no param of its own, so it is still skipped.
+    expect(app.requests).toEqual(["/orgs/a/x", "/orgs/b/x skip 0"]);
+    expect(mounts).toEqual(["a"]);
+
+    await app.go("/orgs/a/x");
+    expect(app.layout()).toBe("a|A|A");
+  });
+
+  it("loads again after a long stay, and by way of a page outside the layout", async () => {
+    const app = await open("/orgs/a/x");
+    app.wait(11_000);
+    await app.go("/orgs/b/x");
+    expect(app.layout()).toBe("b|B|B");
+    await app.go("/");
+    await app.go("/orgs/a/items/1");
+    expect(app.layout()).toBe("a|A|A");
+  });
+
+  it("is reused while only a page's param changes", async () => {
+    const app = await open("/orgs/a/items/1");
+    await app.go("/orgs/a/items/2");
+    await app.go("/orgs/a/x");
+    expect(app.requests).toEqual(["/orgs/a/items/1", "/orgs/a/items/2 skip 0,1", "/orgs/a/x skip 0,1"]);
+    expect(app.layout()).toBe("a|A|A");
+    expect(mounts).toEqual(["a"]);
+  });
+});

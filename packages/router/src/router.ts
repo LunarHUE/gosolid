@@ -50,6 +50,7 @@ import {
   dataSearch,
   layoutData,
   layoutKey,
+  layoutParams,
   notFoundKey,
   readAdapter,
   resolveInput,
@@ -150,7 +151,10 @@ export interface ClientRoute {
   /**
    * The file of each of `layouts`, relative to the app root, as routes.json
    * lists it, such as `src/routes/(auth)/layout.tsx`. The Vite plugin sets
-   * it, and `useRouteMatches()` gives it as each layout's id.
+   * it, and `useRouteMatches()` gives it as each layout's id. Its `[name]`
+   * folders are the params the layout belongs to: when one changes, the
+   * layout's data loads again. Without it, those are the params every route
+   * with the layout has, so a layout around a single page has all of them.
    */
   readonly layoutIds?: readonly string[];
   /**
@@ -463,11 +467,13 @@ interface DataPlan {
 }
 
 // `modules` are the route's layouts and page, as `router.load` gives them.
+// `own` are the params of each layout, as `router.layoutParams` gives them.
 // Until every one is in, the route's data is unknown, so the whole query goes
 // with the path and no layout level is skipped.
 function plan(
   route: ClientRoute,
   modules: readonly (RouteModule | Promise<RouteModule>)[],
+  own: readonly string[],
   params: { readonly [name: string]: string },
   pathname: string,
   search: string,
@@ -475,7 +481,7 @@ function plan(
   if (!modules.every(isModule)) return { path: pathname + search };
   const layouts = modules.slice(0, -1).map((module) => module.route?.data);
   const data = routeData(route.data ?? modules.at(-1)?.route?.data, layouts);
-  return { path: pathname + dataSearch(data, search), layouts: layoutData(layouts, params, search) };
+  return { path: pathname + dataSearch(data, search), layouts: layoutData(layouts, own, params, search) };
 }
 
 // Hands each value of `entry` for a key whose capability has a hydrate hook
@@ -567,6 +573,7 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
       const route = matched.id === NOT_FOUND_ROUTE_ID ? undefined : routes.find((r) => r.id === matched.id);
       return route === undefined ? undefined : { route, params: { ...matched.params } };
     },
+    layoutParams: (route, params) => layoutParams(route, routes, params),
     notFound,
     loadNotFound: () => {
       if (notFound === undefined || notFoundFailed) return undefined;
@@ -597,7 +604,7 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
       const found = router.match(pathname);
       if (found === undefined) return;
       const loading = [...(found.route.layouts ?? []), found.route.page].map(load);
-      const planned = plan(found.route, loading, found.params, pathname, search);
+      const planned = plan(found.route, loading, router.layoutParams(found.route, found.params), found.params, pathname, search);
       const entry = mode === "all" ? cache.prefetch(planned.path, planned) : undefined;
       const loaded = await Promise.all(loading.map(async (module) => module));
       if (entry === undefined) return;
@@ -662,6 +669,8 @@ interface InternalView extends ViewHandle {
 }
 
 interface InternalRouter extends Router {
+  /** The params in each layout's own folder, as text to compare. */
+  layoutParams(route: ClientRoute, params: { readonly [name: string]: string }): readonly string[];
   /** The route `not-found.tsx` makes, if any. */
   readonly notFound: ClientRoute | undefined;
   /** `notFound`'s page module, or its import while that runs. Undefined without one, or when the import failed. Reactive. */
@@ -1150,7 +1159,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     // The not-found route loads its layouts' data too: Go streams it for any path.
     if (found !== undefined || target === router.notFound) {
       const params = found?.params ?? {};
-      const { path, layouts: levels } = plan(target, [...loaded.slice(0, layouts.length), ...loaded.slice(-1)], params, location.pathname, location.search);
+      const { path, layouts: levels } = plan(target, [...loaded.slice(0, layouts.length), ...loaded.slice(-1)], router.layoutParams(target, params), params, location.pathname, location.search);
       if (!isServer) {
         // A path the server rendered comes with its data.
         const taken = takeHydrationValue<Handoff>(dataKey(path));

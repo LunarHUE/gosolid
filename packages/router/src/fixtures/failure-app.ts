@@ -104,6 +104,7 @@ export const routes: readonly ClientRoute[] = [
     path: "/items/{id}",
     rootLayout: true,
     layouts: [root, items],
+    layoutIds: ["src/routes/layout.tsx", "src/routes/items/layout.tsx"],
     errors: [errorView("root-error", "none"), errorView("item-error", "broken")],
     errorLevels: [1, 2],
     page: item,
