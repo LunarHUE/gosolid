@@ -79,6 +79,12 @@ export interface BeforeLeaveOptions {
   readonly when?: () => boolean;
 }
 
+/** Where `RouterHistory.update` goes. */
+export interface HistoryTarget {
+  readonly to: string;
+  readonly state?: unknown;
+}
+
 /**
  * The history a `<RouterView>` drives. The browser history is one; a view
  * beside the page can keep its path in a query param of it, as
@@ -91,6 +97,15 @@ export interface RouterHistory {
   push(to: string, state?: unknown): Promise<boolean>;
   /** Swaps the current entry. Resolves to false if a guard blocked it. */
   replace(to: string, state?: unknown): Promise<boolean>;
+  /**
+   * Pushes or replaces with a target built from the current entry, for writes
+   * that keep the rest of the URL, such as one search param. While an earlier
+   * `update` waits on a guard, the next one waits its turn, so `build` sees
+   * what the first one did. A push, replace or Back drops the ones waiting,
+   * and they resolve to false. Optional: without it, `useNavigate` and
+   * `useSearchParam` build from `location()` at once.
+   */
+  update?(action: "push" | "replace", build: () => HistoryTarget): Promise<boolean>;
   /** Moves `delta` entries back (negative) or forward. Guards may undo it. */
   go(delta: number): void;
   /** Calls `fn` after each navigation. Returns a function that stops it. */
@@ -187,6 +202,8 @@ function stamp(idx: number, state: unknown): StampedState {
 /** Resolves to true when the navigation may go ahead. */
 type LeaveCheck = (update: HistoryUpdate) => boolean | Promise<boolean>;
 
+const isPromise = <T>(value: T | Promise<T>): value is Promise<T> => typeof value === "object" && value !== null && "then" in value;
+
 interface GuardEntry {
   readonly check: LeaveCheck;
   readonly when?: (() => boolean) | undefined;
@@ -194,16 +211,16 @@ interface GuardEntry {
 
 /** Runs a listener and allows the navigation unless it called preventDefault in time. */
 function leaveCheck(listener: BeforeLeaveListener): LeaveCheck {
-  return async (update) => {
+  return (update) => {
     let blocked = false;
-    await listener({
+    const waiting = listener({
       ...update,
       preventDefault: () => {
         blocked = true;
         return undefined;
       },
     });
-    return !blocked;
+    return isPromise(waiting) ? waiting.then(() => !blocked) : !blocked;
   };
 }
 
@@ -223,11 +240,20 @@ function createRegistry() {
     },
     // A guard removed while an earlier one is waiting, as when its component
     // unmounts, is skipped: Set iteration never visits a deleted entry.
-    allow: async (update: HistoryUpdate): Promise<boolean> => {
-      for (const { check } of guards) {
-        if (!(await check(update))) return false;
-      }
-      return true;
+    // Answers at once unless a guard returns a promise, so navigations in a
+    // row each start where the one before ended.
+    allow: (update: HistoryUpdate): boolean | Promise<boolean> => {
+      const rest = guards.values();
+      const next = (): boolean | Promise<boolean> => {
+        // Goes on where it stopped: a Set's iterator has no return().
+        for (const { check } of rest) {
+          const allowed = check(update);
+          if (isPromise(allowed)) return allowed.then((yes) => yes && next());
+          if (!allowed) return false;
+        }
+        return true;
+      };
+      return next();
     },
     add: (check: LeaveCheck, options: BeforeLeaveOptions = {}): (() => void) => {
       const entry: GuardEntry = { check, when: options.when };
@@ -256,6 +282,52 @@ function createRegistry() {
   };
 }
 
+type Move = (action: "push" | "replace", to: string, state: unknown) => boolean | Promise<boolean>;
+
+// The writes both histories share: push and replace overtake what is waiting
+// on a guard, and updates take turns.
+function createWrites(move: Move) {
+  // The last update still waiting, and the count of navigations that overtook them.
+  let last: Promise<unknown> | undefined;
+  let overtaken = 0;
+  const overtake = (): void => {
+    overtaken += 1;
+    last = undefined;
+  };
+  const write =
+    (action: "push" | "replace") =>
+    async (to: string, state?: unknown): Promise<boolean> => {
+      overtake();
+      return move(action, to, state);
+    };
+  return {
+    overtake,
+    push: write("push"),
+    replace: write("replace"),
+    update: async (action: "push" | "replace", build: () => HistoryTarget): Promise<boolean> => {
+      const turn = overtaken;
+      const run = (): boolean | Promise<boolean> => {
+        if (turn !== overtaken) return false;
+        const { to, state } = build();
+        return move(action, to, state);
+      };
+      const moved = last === undefined ? run() : last.then(run);
+      if (!isPromise(moved)) return moved;
+      // The next one runs even if a guard rejected this one.
+      const settled = moved.then(noop, noop);
+      // A listener that navigated while this one started has overtaken it.
+      if (turn === overtaken) last = settled;
+      try {
+        return await moved;
+      } finally {
+        if (last === settled) last = undefined;
+      }
+    },
+  };
+}
+
+const noop = (): void => {};
+
 /** A history over the browser's own, with `__idx` stamped into `history.state`. */
 export function createBrowserHistory(options: BrowserHistoryOptions = {}): RouterHistory {
   const win = options.window ?? globalWindow();
@@ -265,8 +337,9 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
   // Bumped by every navigation. A push still waiting on its guards gives up
   // when a newer navigation starts.
   let navigation = 0;
-  // Set while our own history.go() undoes a blocked pop, so its popstate is skipped.
-  let rollingBack = false;
+  // Set while our own history.go() takes the browser back to `current`, after
+  // a pop that was blocked or overtaken. Its popstate calls `resolve`.
+  let returning: { readonly done: Promise<void>; readonly resolve: () => void } | undefined;
   let unloadAttached = false;
 
   function read(idx: number, state: unknown): HistoryLocation {
@@ -284,6 +357,10 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
   } else {
     current = read(restored.idx, restored.state);
   }
+  // Where the browser is. While a pop waits on its guards, `away` is set: the
+  // browser has moved and `current` hasn't.
+  let at = current.idx;
+  let away = false;
 
   function onBeforeUnload(event: { preventDefault(): void }): void {
     if (registry.armed()) event.preventDefault();
@@ -299,71 +376,99 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
 
   function commit(update: HistoryUpdate): void {
     current = update.location;
+    away = false;
     registry.notify(update);
   }
 
   function target(to: string, idx: number, state: unknown): HistoryLocation {
-    const url = new URL(to, win.location.href);
+    // Not from win.location, which a pop still waiting on its guards has moved.
+    const url = new URL(to, win.location.origin + href(current));
     if (url.origin !== win.location.origin) {
       throw new Error(`gosolid[GS502]: ${url.origin} is another origin`);
     }
     return { pathname: navigationPath(url.pathname, current.pathname), search: url.search, hash: url.hash, state, idx };
   }
 
-  async function navigate(action: "push" | "replace", to: string, state: unknown): Promise<boolean> {
+  // Takes the browser back to `current` after a pop that won't go through.
+  function goBack(): void {
+    away = false;
+    if (at === current.idx) {
+      // A `#hash` link took the place of the entry the pop had left.
+      native.replaceState(stamp(at, current.state), "", href(current));
+      return;
+    }
+    let resolve = noop;
+    const done = new Promise<void>((settle) => (resolve = settle));
+    returning = { done, resolve };
+    native.go(current.idx - at);
+  }
+
+  function returned(): void {
+    returning?.resolve();
+    returning = undefined;
+  }
+
+  function move(action: "push" | "replace", to: string, state: unknown): boolean | Promise<boolean> {
     const id = (navigation += 1);
+    // This overtakes a pop still waiting on its guards, so undo that first.
+    if (away) goBack();
     const previous = current;
     const delta = action === "push" ? 1 : 0;
     const location = target(to, previous.idx + delta, state);
     const update: HistoryUpdate = { action, location, previous, delta };
-    if (registry.guards.size > 0 && !(await registry.allow(update))) return false;
-    if (id !== navigation) return false;
-    if (action === "push") native.pushState(stamp(location.idx, state), "", href(location));
-    else native.replaceState(stamp(location.idx, state), "", href(location));
-    commit(update);
-    return true;
+    const finish = (allowed: boolean): boolean | Promise<boolean> => {
+      if (!allowed || id !== navigation) return false;
+      // The browser is on its way back to `previous`.
+      if (returning !== undefined) return returning.done.then(() => finish(true));
+      if (action === "push") native.pushState(stamp(location.idx, state), "", href(location));
+      else native.replaceState(stamp(location.idx, state), "", href(location));
+      at = location.idx;
+      commit(update);
+      return true;
+    };
+    const allowed = registry.allow(update);
+    return isPromise(allowed) ? allowed.then(finish) : finish(allowed);
   }
+
+  const { overtake, ...writes } = createWrites(move);
 
   async function settlePop(id: number, update: HistoryUpdate): Promise<void> {
     let allowed = false;
     try {
-      allowed = await registry.allow(update);
+      const answer = registry.allow(update);
+      allowed = isPromise(answer) ? await answer : answer;
     } finally {
       // A newer navigation decides where the user ends up.
       if (id === navigation) {
-        if (allowed) {
-          commit(update);
-        } else {
-          rollingBack = true;
-          native.go(update.previous.idx - update.location.idx);
-        }
+        if (allowed) commit(update);
+        else goBack();
       }
     }
   }
 
   function onPopState(): void {
-    if (rollingBack) {
-      rollingBack = false;
-      return;
-    }
-    const id = (navigation += 1);
-    const previous = current;
     const raw = native.state;
     const stamped = readStamp(raw);
-    let location: HistoryLocation;
-    if (stamped !== undefined) {
-      location = read(stamped.idx, stamped.state);
-    } else {
-      // A `#hash` link adds an entry without us. Number it as a push would.
-      location = read(previous.idx + 1, raw);
-      native.replaceState(stamp(location.idx, raw), "");
+    const from = at;
+    // A `#hash` link adds an entry without us. Number it as a push would.
+    at = stamped?.idx ?? from + 1;
+    if (returning !== undefined) {
+      returned();
+      // Anywhere else, the user moved on their own before we were back.
+      if (stamped !== undefined && at === current.idx) return;
     }
-    const update: HistoryUpdate = { action: "pop", location, previous, delta: location.idx - previous.idx };
-    // There is nothing to undo when the index didn't move.
-    if (registry.guards.size === 0 || update.delta === 0) {
+    const id = (navigation += 1);
+    overtake();
+    const previous = current;
+    const location = read(at, stamped === undefined ? raw : stamped.state);
+    if (stamped === undefined) native.replaceState(stamp(at, raw), "");
+    const update: HistoryUpdate = { action: "pop", location, previous, delta: at - previous.idx };
+    // The user went back to where the page still is, so there is nothing to ask.
+    if (stamped !== undefined && update.delta === 0) {
       commit(update);
       return;
     }
+    away = true;
     // A guard that throws leaves an unhandled rejection, after the rollback.
     void settlePop(id, update);
   }
@@ -381,8 +486,7 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
 
   return {
     location: () => current,
-    push: (to, state) => navigate("push", to, state),
-    replace: (to, state) => navigate("replace", to, state),
+    ...writes,
     go(delta) {
       native.go(delta);
     },
@@ -391,6 +495,10 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
     guardLeave: guard,
     dispose() {
       win.removeEventListener("popstate", onPopState);
+      // No popstate comes to end the wait.
+      if (returning !== undefined) navigation += 1;
+      returned();
+      away = false;
       registry.clear();
       syncUnload();
     },
@@ -425,36 +533,40 @@ export function createMemoryHistory(initialEntries: readonly string[] = ["/"]): 
     registry.notify(update);
   }
 
-  async function navigate(action: "push" | "replace", to: string, state: unknown): Promise<boolean> {
+  function move(action: "push" | "replace", to: string, state: unknown): boolean | Promise<boolean> {
     const id = (navigation += 1);
     const previous = at(index);
     const delta = action === "push" ? 1 : 0;
     const parsed = parse(to, href(previous), previous.idx + delta, state);
     const location = { ...parsed, pathname: navigationPath(parsed.pathname, previous.pathname) };
     const update: HistoryUpdate = { action, location, previous, delta };
-    if (registry.guards.size > 0 && !(await registry.allow(update))) return false;
-    if (id !== navigation) return false;
-    // A push drops the entries ahead of the current one, as a browser does.
-    entries.splice(location.idx, entries.length - location.idx, location);
-    commit(update);
-    return true;
+    const finish = (allowed: boolean): boolean => {
+      if (!allowed || id !== navigation) return false;
+      // A push drops the entries ahead of the current one, as a browser does.
+      entries.splice(location.idx, entries.length - location.idx, location);
+      commit(update);
+      return true;
+    };
+    const allowed = registry.allow(update);
+    return isPromise(allowed) ? allowed.then(finish) : finish(allowed);
   }
 
+  const { overtake, ...writes } = createWrites(move);
+
   async function settleGo(id: number, update: HistoryUpdate): Promise<void> {
-    if ((await registry.allow(update)) && id === navigation) commit(update);
+    const answer = registry.allow(update);
+    if ((isPromise(answer) ? await answer : answer) && id === navigation) commit(update);
   }
 
   return {
     location: () => at(index),
-    push: (to, state) => navigate("push", to, state),
-    replace: (to, state) => navigate("replace", to, state),
+    ...writes,
     go(delta) {
       const location = entries[index + delta];
       if (delta === 0 || location === undefined) return;
       const id = (navigation += 1);
-      const update: HistoryUpdate = { action: "pop", location, previous: at(index), delta };
-      if (registry.guards.size === 0) commit(update);
-      else void settleGo(id, update);
+      overtake();
+      void settleGo(id, { action: "pop", location, previous: at(index), delta });
     },
     listen: registry.listen,
     beforeLeave: (listener, options) => registry.add(leaveCheck(listener), options),
@@ -463,6 +575,13 @@ export function createMemoryHistory(initialEntries: readonly string[] = ["/"]): 
       registry.clear();
     },
   };
+}
+
+/** `history.update`, or a push or replace from its location for one without it. */
+export async function updateHistory(history: RouterHistory, action: "push" | "replace", build: () => HistoryTarget): Promise<boolean> {
+  if (history.update !== undefined) return history.update(action, build);
+  const { to, state } = build();
+  return history[action](to, state);
 }
 
 /** The history `createQueryViewHistory` returns. */
@@ -571,6 +690,13 @@ export function createQueryViewHistory(parent: RouterHistory, param: string): Qu
     location,
     push: async (to, state) => parent.push(open(to), state),
     replace: async (to, state) => parent.replace(open(to), state),
+    update: async (action, build) => {
+      const inParent = (): HistoryTarget => {
+        const { to, state } = build();
+        return { to: open(to), state };
+      };
+      return updateHistory(parent, action, inParent);
+    },
     go: (delta) => parent.go(delta),
     listen: (fn) =>
       own(

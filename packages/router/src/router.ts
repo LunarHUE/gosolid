@@ -36,7 +36,7 @@ import {
 import { adoptLayouts, createSharedDataCache, type DataCacheEntry, type SharedDataCache } from "./cache.js";
 import { getClientCapability } from "./capabilities.js";
 import { createHydrated } from "./client-only.js";
-import type { BeforeLeaveListener, BeforeLeaveOptions, HistoryLocation, RouterHistory } from "./history.js";
+import { updateHistory, type BeforeLeaveListener, type BeforeLeaveOptions, type HistoryLocation, type RouterHistory } from "./history.js";
 import { afterShell, DataLoadError, errorCode, type DataLoadResult } from "./data-client.js";
 import { applyHead, headTags, mergeHeads } from "./head.js";
 import {
@@ -79,6 +79,7 @@ export {
   type BrowserHistoryOptions,
   type HistoryAction,
   type HistoryLocation,
+  type HistoryTarget,
   type HistoryUpdate,
   type HistoryWindow,
   type LeaveGuard,
@@ -2186,10 +2187,10 @@ function targetHref(to: string, options: UntypedNavigateOptions | undefined, at:
   return from.location.pathname + (next === undefined ? from.location.search : formatSearch(next)) + formatHash(hash);
 }
 
-function targetView(router: Router, nearest: ViewHandle | null, name: string | undefined): ViewHandle {
 const findView = (router: Router, nearest: ViewHandle | null, name: string | undefined): ViewHandle | undefined =>
   name === undefined ? (nearest ?? router.view()) : router.view(name);
 
+function targetView(router: Router, nearest: ViewHandle | null, name: string | undefined): ViewHandle {
   const view = findView(router, nearest, name);
   if (view === undefined) throw new Error(`gosolid[GS510]: no <RouterView>${name === undefined ? "" : ` named ${name}`} to navigate`);
   return view;
@@ -2212,7 +2213,10 @@ export function useNavigate(): Navigate {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     const untyped = options as (UntypedNavigateOptions & NavigateOptions) | undefined;
     const view = targetView(router, nearest, untyped?.view);
-    return go(view, targetHref(route, untyped, () => here(view, view.history.location())), untyped);
+    const target = (): string => targetHref(route, untyped, () => here(view, view.history.location()));
+    // Built from the entry it lands on, after the writes still waiting on a leave listener.
+    if (route === ".") return updateHistory(view.history, untyped?.replace === true ? "replace" : "push", () => ({ to: target(), state: untyped?.state }));
+    return go(view, target(), untyped);
   };
 }
 
@@ -2289,12 +2293,14 @@ export function useSearchParam<const Schema extends StandardSchemaV1>(
   const read = createMemo(() => parseParam(schema, searchObject(view().location().search)[key]) as SearchParamValue<Schema>);
   const write: SetSearchParam<Schema> = (value, options) => {
     const { history } = view();
-    const { pathname, search, hash, state } = history.location();
-    const query = parseQuery(search).filter(([name]) => name !== key);
-    appendSearch(query, key, value);
-    const text = formatQuery(query);
-    const to = pathname + (text === "" ? "" : `?${text}`) + hash;
-    return options?.push === true ? history.push(to) : history.replace(to, state);
+    const push = options?.push === true;
+    return updateHistory(history, push ? "push" : "replace", () => {
+      const { pathname, search, hash, state } = history.location();
+      const query = parseQuery(search).filter(([name]) => name !== key);
+      appendSearch(query, key, value);
+      const text = formatQuery(query);
+      return { to: pathname + (text === "" ? "" : `?${text}`) + hash, state: push ? undefined : state };
+    });
   };
   return [read, write];
 }
