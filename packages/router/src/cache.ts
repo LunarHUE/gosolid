@@ -464,7 +464,8 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       if (entry.refs > 0) return;
       expireLayouts(entry);
       if (entry.reusable && entry.failed.size === 0) entry.expiresAt = now() + ttl;
-      else if (!retained(entry)) drop(entry);
+      else if (retained(entry)) entry.expiresAt = now();
+      else drop(entry);
     },
     retainLayouts(given, levels) {
       // An entry a newer one replaced can still be on screen in a stopped view.
