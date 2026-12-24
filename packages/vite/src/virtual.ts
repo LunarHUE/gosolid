@@ -27,7 +27,10 @@ export const INTL_ID = "virtual:gosolid/intl";
 /** Every virtual module the plugin serves. */
 export const VIRTUAL_IDS: readonly string[] = [ROUTES_ID, ASSETS_ID, ENTRY_CLIENT_ID, ENTRY_SERVER_ID, INTL_ID];
 
-/** The URL a browser loads a virtual module from in dev. */
+/** `path`, which starts with a slash, under the dev server's `base`, which ends with one. */
+export const withBase = (base: string, path: string): string => `${base.replace(/\/$/, "")}${path}`;
+
+/** The URL a browser loads a virtual module from in dev, before the dev server's base. */
 export const devUrl = (id: string): string => `/@id/__x00__${id}`;
 
 /** One route's chunks and stylesheets. Mirrors `RouteAssets` in `@lunarhue/gosolid/server`. */
@@ -192,34 +195,36 @@ export interface DevStyles {
  * The assets in dev: Vite's client, then the entry, both served by Vite, and
  * the stylesheets and `lazy()` modules `devStyles` found, so the first paint
  * is styled and the browser can import those modules before it hydrates.
+ * `base` is the dev server's, which `entry` leaves out and `styles` has.
  */
-export function devAssets(entry: string, styles: DevStyles = { css: [], routes: {} }): ClientAssets {
-  return { entry, scripts: ["/@vite/client"], css: styles.css, modulepreload: [], routes: styles.routes, modules: styles.modules };
+export function devAssets(entry: string, styles: DevStyles = { css: [], routes: {} }, base = "/"): ClientAssets {
+  return { entry: withBase(base, entry), scripts: [withBase(base, "/@vite/client")], css: styles.css, modulepreload: [], routes: styles.routes, modules: styles.modules };
 }
 
 const styleFile = /\.(?:css|less|sass|scss|styl|stylus|pcss|postcss|sss)$/;
-// `file`'s path from `root`, and the path Vite's dev server serves it at.
-function devPath(file: string, root: string): { readonly rel: string; readonly url: string } {
+// `file`'s path from `root`, and the path Vite's dev server serves it at under `base`.
+function devPath(file: string, root: string, base: string): { readonly rel: string; readonly url: string } {
   const rel = posix.relative(root, file);
   const outside = rel.startsWith("../") || rel === ".." || posix.isAbsolute(rel);
-  return { rel, url: outside ? `/@fs${file.startsWith("/") ? "" : "/"}${file}` : `/${rel}` };
+  return { rel, url: withBase(base, outside ? `/@fs${file.startsWith("/") ? "" : "/"}${file}` : `/${rel}`) };
 }
 // Imports of a stylesheet that don't apply it to the page.
 const unlinked = new Set(["inline", "raw", "url", "worker", "sharedworker"]);
 
 /**
  * The URL Vite's dev server answers with `id`'s compiled CSS: the path from
- * `root`, or `/@fs/` and the absolute path outside it, plus `?direct`.
+ * `root`, or `/@fs/` and the absolute path outside it, under the dev server's
+ * `base`, plus `?direct`.
  * Undefined unless `id` is a stylesheet whose import applies it to the page,
  * so `?inline`, `?raw` and `?url` imports have none.
  */
-export function devStyleUrl(id: string, root: string): string | undefined {
+export function devStyleUrl(id: string, root: string, base = "/"): string | undefined {
   if (id.startsWith("\0")) return undefined;
   const query = id.indexOf("?");
   const file = (query === -1 ? id : id.slice(0, query)).replaceAll("\\", "/");
   if (!styleFile.test(file)) return undefined;
   if (query !== -1 && [...new URLSearchParams(id.slice(query + 1)).keys()].some((key) => unlinked.has(key))) return undefined;
-  return `${devPath(file, root).url}?direct`;
+  return `${devPath(file, root, base).url}?direct`;
 }
 
 /** What `devStyles` reads from the server bundle's module graph. */
@@ -246,7 +251,7 @@ export interface DevStyleGraph {
  * the root that Solid's compiler gives `lazy()`: the URL the browser imports
  * the module from, and the stylesheets it reaches beyond the entry's. Solid
  * takes any URL that doesn't end in .css for a script, so a .scss or .less
- * file is left for Vite to inject.
+ * file is left for Vite to inject. Every URL starts with `base`, the dev server's.
  */
 export function devStyles(
   graph: DevStyleGraph,
@@ -254,12 +259,13 @@ export function devStyles(
   scanned: ScannedRoutes | undefined,
   paths: (module: string) => string,
   root: string,
+  base = "/",
 ): DevStyles {
   const routesId = `\0${ROUTES_ID}`;
   const walk = (id: string, seen: Set<string>, css: string[], start = false): void => {
     if (seen.has(id)) return;
     seen.add(id);
-    const url = devStyleUrl(id, root);
+    const url = devStyleUrl(id, root, base);
     if (url !== undefined) {
       css.push(url);
       return;
@@ -284,7 +290,7 @@ export function devStyles(
     if (id.startsWith("\0")) continue;
     const at = id.indexOf("?");
     const query = at === -1 ? "" : id.slice(at);
-    const { rel, url } = devPath(at === -1 ? id : id.slice(0, at), root);
+    const { rel, url } = devPath(at === -1 ? id : id.slice(0, at), root, base);
     const moduleCss: string[] = [];
     walk(id, new Set(shared), moduleCss);
     modules[rel + query] = { css: moduleCss.filter((href) => href.endsWith(".css?direct")), modulepreload: [url + query] };
@@ -306,15 +312,16 @@ export function fillDevAssets(code: string, assets: ClientAssets): string | unde
   return code.replace(devAssetsMarks, () => JSON.stringify(assets));
 }
 
-// The files a chunk and everything it imports statically need, each once.
+// The files a chunk and everything it imports statically need, each once. A
+// chunk's own CSS comes after its imports', so it can override theirs.
 function collect(manifest: ViteManifest, key: string, seen: Set<string>, js: string[], css: string[]): void {
   if (seen.has(key)) return;
   seen.add(key);
   const chunk = manifest[key];
   if (chunk === undefined) return;
   js.push(chunk.file);
-  css.push(...(chunk.css ?? []));
   for (const imported of chunk.imports ?? []) collect(manifest, imported, seen, js, css);
+  css.push(...(chunk.css ?? []).filter((file) => !css.includes(file)));
 }
 
 /**
@@ -340,7 +347,7 @@ export function buildAssets(manifest: ViteManifest, base: string, scanned: Scann
     const routeJs: string[] = [];
     const routeCss: string[] = [];
     for (const module of [...route.layouts, ...route.errors, route.module]) collect(manifest, module, seen, routeJs, routeCss);
-    routes[route.id] = { css: routeCss.map(url), modulepreload: routeJs.map(url) };
+    routes[route.id] = { css: routeCss.filter((file) => !css.includes(file)).map(url), modulepreload: routeJs.map(url) };
   }
   const modules: Record<string, RouteAssets> = {};
   // Not by isDynamicEntry: the Solid plugin emits each dynamic import as a

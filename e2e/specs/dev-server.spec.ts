@@ -131,7 +131,7 @@ export default function Page() {
         "lib/helper.ts": "export const label = (n: number): string => `clicks ${n}`;\n",
         "styles/app.css": `main { color: rgb(1, 2, 3); background: url("../images/dot.svg"); }\n`,
       },
-      `{ routesDir: "routes" }`,
+      { gosolid: `{ routesDir: "routes" }` },
     );
   });
 

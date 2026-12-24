@@ -18,6 +18,8 @@ bun run e2e                        # builds both examples, then runs the suite
 | `ssr.spec.ts` | The shell streams before the slow loader finishes; hydration makes no `/_data` request; `head` sets the title. |
 | `navigation.spec.ts` | Links navigate over `/_data` NDJSON without a page load; search params; scroll restoration on Back. |
 | `scroll.spec.ts` | Builds a small app with tall, slow and short pages, and checks that a `#hash` link to another page lands on its target, that reload and Back restore the position, also from another document or with a list that takes 1.8 s, and that the user scrolling meanwhile wins. |
+| `location-state.spec.ts` | Checks that `useLocation()` restores history state and the URL hash without a data request. Covers HTML that streams in late and a lazy panel that hydrates after the page. Effects run once when both state and hash are absent. |
+| `csp-nonce.spec.ts` | Builds a small app under a nonce-only policy without `'strict-dynamic'`, and checks that the chunks a `<Link>` preloads carry the nonce and nothing is blocked. |
 | `auth.spec.ts` | 302 and 403 on a cold load; the redirect and 403 frames on an SPA navigation. |
 | `guard.spec.ts` | `useBeforeLeave` asks before leaving a dirty form, and a refused Back is rolled back. |
 | `skew.spec.ts` | A `/_data` answer with another `X-Build-ID` makes the client load the page in full. |
@@ -32,6 +34,7 @@ bun run e2e                        # builds both examples, then runs the suite
 | `loader-timing.spec.ts` | Builds a small app whose loaders finish a second apart, and checks that a navigation stays `loading` until the last one, and that `retry()` and `revalidate()` keep every value until its new one arrives. Revalidating during navigation loads the destination again. With the next page's chunk held back, a shared layout keeps its data without another request, and a late redirect is still followed. |
 | `tailwind.spec.ts` | Starts examples/tailwind itself, on free ports. In production the page links the hashed stylesheet, served immutable, and is styled with scripts blocked; styles hold across SPA navigations and the 404 page. An unknown project answers 404 with `not-found.tsx`, hydrates without a `/_data` request, and shows the same page on an SPA navigation. Under the Vite dev server the server-rendered `<head>` links `/src/app.css?direct` and the page paints styled before any script runs. |
 | `dev-server.spec.ts` | Writes small apps to `.apps/` and starts `vite` on each with a cold dependency cache, in front of the examples/tailwind dev binary. `<Show>` hydrates; the first visit loads the page once; modules and stylesheets outside `src/` load from Vite's port and Go's. |
+| `dev-assets.spec.ts` | Runs `vite` in front of a Go server with redirects and rewrites, with and without `base: "/_client/"`, on both ports. Imported images load on a cold visit, keep their URL through hydration and match a client render; `public/` files follow production's rules; the dev error page shows its overlay. |
 
 On NixOS, run Playwright from the FHS shell so the downloaded browsers find their libraries:
 
