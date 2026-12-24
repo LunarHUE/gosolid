@@ -49,11 +49,9 @@ export function errorCode(error: unknown): DataErrorCode {
 
 /**
  * The failures a server render learned of once the shell was out. A read still
- * waiting then is inside `<Loading>`, since one outside holds the shell. The
- * list takes the owner id of each read the failure ends, which starts with the
- * id of the boundary around it.
+ * waiting then is inside `<Loading>`, since one outside holds the shell.
  */
-export const afterShell = new WeakMap<DataLoadError, string[]>();
+export const afterShell = new WeakSet<DataLoadError>();
 
 /** The init a DataClient passes to `fetch`. */
 export interface DataFetchInit {

@@ -19,7 +19,6 @@ import {
   createRoot,
   createSignal,
   Errored,
-  getOwner,
   isHydratable,
   isHydrating,
   mapArray,
@@ -882,10 +881,7 @@ function parseSearch(schema: StandardSchemaV1 | undefined, search: string): unkn
 // itself throws when a memo re-runs on a value that lands, so this makes the
 // same marked promise by hand. Outside `<Loading>` it would hold the shell for
 // good, so only a failure in `afterShell` may use it.
-function leftToClient(readers: string[]): NotReadyError {
-  readers.push(getOwner()?.id ?? "");
-  return new NotReadyError(Object.assign(new Promise<never>(() => {}), { $clientHole: true }));
-}
+const leftToClient = (): NotReadyError => new NotReadyError(Object.assign(new Promise<never>(() => {}), { $clientHole: true }));
 
 // One key as the page reads it. `data()` goes through a memo on both sides,
 // so the server's and the client's owner trees line up for hydration. On
@@ -914,8 +910,7 @@ function readKey(entry: Accessor<DataCacheEntry>, key: string, handles: boolean)
   const data = (): unknown => {
     const value = loaded();
     const error = entry().errors.get(key);
-    const readers = handles || error === undefined ? undefined : afterShell.get(error);
-    if (readers !== undefined) throw leftToClient(readers);
+    if (!handles && error !== undefined && afterShell.has(error)) throw leftToClient();
     return value;
   };
   return {

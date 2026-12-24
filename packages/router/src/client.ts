@@ -8,7 +8,7 @@ import { createComponent } from "solid-js";
 import { createSharedDataCache } from "./cache.js";
 import { createBrowserHistory } from "./history.js";
 import type { HeadDescriptor } from "./index.js";
-import { BUILD_ID_META, routeKey } from "./internal.js";
+import { BUILD_ID_META, KEPT_FALLBACKS_ID, routeKey } from "./internal.js";
 import { matchRoutes, notFoundRoute } from "./match.js";
 import { preloadRoute, RouterProvider, RouterView, type ClientRoute, type HotEvents } from "./router.js";
 import { createScrollManager } from "./scroll.js";
@@ -67,6 +67,26 @@ async function loadRendered(routes: readonly ClientRoute[], pathname: string): P
   return loaded.flat();
 }
 
+// Takes away the fallback of each `<Loading>` boundary the server left to the
+// client, with Solid's markers around it. Solid then renders the boundary, or
+// what replaces it, in an empty place, whatever is around it. The server entry
+// keeps them for this only when a loader failed late, and says so.
+function clearKeptFallbacks(): void {
+  const kept = document.getElementById(KEPT_FALLBACKS_ID);
+  if (kept === null) return;
+  kept.remove();
+  for (const start of document.querySelectorAll('template[id^="pl-"]')) {
+    const range: ChildNode[] = [start];
+    let node = start.nextSibling;
+    while (node !== null && !(node instanceof Comment && node.data === start.id)) {
+      range.push(node);
+      node = node.nextSibling;
+    }
+    if (node === null) continue;
+    for (const part of [...range, node]) part.remove();
+  }
+}
+
 /**
  * Hydrates the app the server rendered: a `<RouterView>` inside
  * `<RouterProvider>`, with the root layout as the page view's first layout,
@@ -86,6 +106,8 @@ export async function hydrateApp(options: HydrateAppOptions): Promise<() => void
   const history = createBrowserHistory();
   createScrollManager().attach(history);
   const routes = await loadRendered(options.routes, history.location().pathname);
+  // In the same task as the hydration, so the page never shows without them.
+  clearKeptFallbacks();
   const dispose = hydrate(
     () =>
       createComponent(RouterProvider, {

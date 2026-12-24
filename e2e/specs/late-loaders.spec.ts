@@ -27,13 +27,53 @@ export default function LatePage(props) {
 }
 `;
 
-// A page that is one <Loading> and nothing else, so its fallback is a child of
-// the layout's own markup.
-const barePage = `import { Loading } from "solid-js";
+const LOADING = '<Loading fallback={<>please <p id="loading">wait</p></>}>';
+
+// What surrounds the boundary. The last one is a component's element.
+const shapes: Readonly<Record<string, readonly [string, string]>> = {
+  only: ["<main>", "</main>"],
+  beside: ["<main><h1>head</h1>", "<footer>foot</footer></main>"],
+  fragment: ["<><h1>head</h1>", "<footer>foot</footer></>"],
+  bare: ["<>", "</>"],
+  dynamic: ['<Dynamic component="main"><h1>head</h1>', "<footer>foot</footer></Dynamic>"],
+  component: ["<Box><h1>head</h1>", "<footer>foot</footer></Box>"],
+};
+
+// Under each shape: a page that is only a <Loading> and goes with it when its
+// loader fails, one that reads through a memo made outside the <Loading>, and
+// a page inside the layout's own <Loading>, which outlives the failure.
+const boundaryFiles = Object.fromEntries(
+  Object.entries(shapes).flatMap(([shape, [before, after]]) => {
+    const route = `import { createMemo, Loading } from "solid-js";
 import { cap, defineRoute } from "@lunarhue/gosolid";
 export const route = defineRoute({ data: { item: cap("item.get", { id: "broken" }) } });
-export default (props) => <Loading fallback="loading"><p id="value">{props.data.item.data()?.name ?? "nothing"}</p></Loading>;
 `;
+    const layout = (children: string): string => `import { Loading } from "solid-js";
+import { Dynamic } from "@solidjs/web";
+const Box = (props) => <section>{props.children}</section>;
+export default (props) => ${before}${children}${after};
+`;
+    const failure = `export default (props) => <p id="failure">{props.error.message}</p>;
+`;
+    return [
+      [`src/routes/page-${shape}/layout.tsx`, layout("{props.children}")],
+      [`src/routes/page-${shape}/error.tsx`, failure],
+      [`src/routes/page-${shape}/direct/page.tsx`, `${route}export default (props) => ${LOADING}<p id="value">{props.data.item.data()?.name ?? "nothing"}</p></Loading>;
+`],
+      [`src/routes/page-${shape}/memo/page.tsx`, `${route}export default (props) => {
+  const name = createMemo(() => props.data.item.data()?.name);
+  return ${LOADING}<p id="value">{name() ?? "nothing"}</p></Loading>;
+};
+`],
+      [`src/routes/layout-${shape}/layout.tsx`, layout(`${LOADING}{props.children}</Loading>`)],
+      [`src/routes/layout-${shape}/error.tsx`, failure],
+      [`src/routes/layout-${shape}/page.tsx`, `${route}export default (props) => <p id="value">{props.data.item.data()?.name ?? "nothing"}</p>;
+`],
+      [`src/routes/layout-${shape}/unguarded/page.tsx`, `${route}export default (props) => <p id="value">{props.data.item.data().name}</p>;
+`],
+    ];
+  }),
+);
 
 const files: Readonly<Record<string, string>> = {
   "main.go": `package main
@@ -114,23 +154,27 @@ export default (props) => (
   "src/routes/ok/page.tsx": latePage("ok", ""),
   "src/routes/broken/page.tsx": latePage("broken", ""),
   "src/routes/missing/page.tsx": latePage("missing", ""),
-  "src/routes/loose/broken/page.tsx": barePage,
-  "src/routes/boxed/layout.tsx": `export default (props) => <main>{props.children}</main>;
-`,
-  "src/routes/boxed/broken/page.tsx": barePage,
-  "src/routes/beside/layout.tsx": `export default (props) => <main><h1>head</h1>{props.children}<footer>foot</footer></main>;
-`,
-  "src/routes/beside/broken/page.tsx": barePage,
+  ...boundaryFiles,
   "src/routes/optional/page.tsx": latePage("broken", "optional"),
 };
 
-/** Every id that was on the page at some point, recorded from its first script on. */
+/**
+ * Every id that was on the page at some point, recorded from its first script
+ * on, "blank" if a frame showed neither the fallback nor the failure, and
+ * "nothing" if one showed content without its value.
+ */
 async function recordIds(page: Page): Promise<() => Promise<string[]>> {
   await page.addInitScript(() => {
     const seen = new Set<string>();
     Object.assign(window, { seenIds: seen });
     const note = (): void => document.querySelectorAll("p[id]").forEach((element) => seen.add(element.id));
     new MutationObserver(note).observe(document, { childList: true, subtree: true });
+    const frame = (): void => {
+      if (seen.has("loading") && document.querySelector("#loading, #failure, #error") === null) seen.add("blank");
+      if (document.querySelector("#value")?.textContent.includes("nothing") === true) seen.add("nothing");
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
   });
   return () => page.evaluate(() => ("seenIds" in window && window.seenIds instanceof Set ? [...window.seenIds].map(String) : []));
 }
@@ -208,6 +252,9 @@ test.describe("loaders that answer after the shell in a production build", () =>
   for (const [path, message] of [
     ["/broken", "gosolid[GS601]: loader_failed"],
     ["/missing", "not found"],
+    ...Object.keys(shapes).flatMap((shape) =>
+      [`/page-${shape}/direct`, `/page-${shape}/memo`, `/layout-${shape}`, `/layout-${shape}/unguarded`].map((route) => [route, "gosolid[GS601]: loader_failed"] as const),
+    ),
   ] as const) {
     test(`${path} keeps its fallback until the failure's page takes over`, async ({ page }) => {
       const problems = watch(page);
@@ -228,9 +275,19 @@ test.describe("loaders that answer after the shell in a production build", () =>
       await expect(page.locator("#loading")).toBeVisible();
       release.forEach((done) => done());
       await expect(page.locator("#failure")).toHaveText(message);
-      await expect(page.locator("#loading")).toHaveCount(0);
-      expect(await ids()).toEqual(["loading", "failure"]);
+      await hydrated(page);
+      await expect(page.locator("body")).not.toContainText(/please|wait|nothing/);
+      await expect(page.locator("p[id]")).toHaveCount(1);
+      // A boundary the failure outlives renders its content once on the way,
+      // in the same task. No frame shows it.
+      expect((await ids()).filter((id) => id !== "value")).toEqual(["loading", "failure"]);
       expect(problems).toEqual([]);
+
+      // The page is live: the failure leaves with a navigation.
+      await page.getByRole("link", { name: "bare" }).click();
+      await expect(page.locator("#guard")).toHaveText("bare");
+      await expect(page.locator("#failure")).toHaveCount(0);
+      await expect(page.locator("body")).not.toContainText(/please|wait/);
     });
   }
 
@@ -243,18 +300,6 @@ test.describe("loaders that answer after the shell in a production build", () =>
     expect(await ids()).toEqual(["loading", "error"]);
     expect(problems).toEqual([]);
   });
-
-  for (const layout of ["loose", "boxed", "beside"]) {
-    test(`a failed page that is only a <Loading> leaves no fallback in a ${layout} layout`, async ({ page }) => {
-      const problems = watch(page);
-      await page.goto(at(`/${layout}/broken`));
-      await hydrated(page);
-      await expect(page.locator("#failure")).toHaveText("gosolid[GS601]: loader_failed");
-      await expect(page.locator("body")).not.toContainText("loading");
-      await expect(page.locator("#value")).toHaveCount(0);
-      expect(problems).toEqual([]);
-    });
-  }
 
   test("a failed page keeps its fallback with scripts off", async ({ browser }) => {
     const context = await browser.newContext({ javaScriptEnabled: false });

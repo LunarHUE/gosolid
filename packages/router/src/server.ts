@@ -12,7 +12,7 @@ import { DocumentContext, el, Head, headAssets, Scripts, type ClientAssets, type
 import { createMemoryHistory } from "./history.js";
 import type { HeadDescriptor, JsonValue } from "./index.js";
 import { afterShell, DataLoadError, errorCode } from "./data-client.js";
-import { dataSearch, notFoundKey, routeData, type Descriptors } from "./internal.js";
+import { dataSearch, KEPT_FALLBACKS_ID, notFoundKey, routeData, type Descriptors } from "./internal.js";
 import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type TrailingSlash } from "./match.js";
 import { pathKey } from "./query.js";
 import { preloadRoute, RouterProvider, RouterView, type ClientRoute, type RouteModuleSource, type ServerRoute } from "./router.js";
@@ -160,20 +160,11 @@ function moduleResolver(assets: ClientAssets, routes: readonly string[]): ((path
 }
 
 // What Solid streams for a `<Loading>` boundary it leaves to the client. Before
-// 2.0.5 an empty fragment takes the fallback off the screen. Later versions
-// remove the markers around the fallback, and then the client can't take it
-// away with the page a failure replaces.
-const LEFT_BOUNDARY = /<template id="(\w+)" e><\/template>|\(e=>\{[^"]*?\}\)\("pl-(\w+)"\);?/g;
-
-// Leaves the fallback and its markers as they are in the boundaries around
-// `readers`, the owner ids of the reads a late failure ended.
-const keepFallbacks = (chunk: string, readers: readonly string[]): string =>
-  readers.length === 0
-    ? chunk
-    : chunk.replace(LEFT_BOUNDARY, (sent: string, fragment?: string, placeholder?: string) => {
-        const id = fragment ?? placeholder ?? "";
-        return readers.some((reader) => reader.startsWith(id)) ? "" : sent;
-      });
+// 2.0.5 an empty fragment takes the fallback off the screen at once. Later
+// versions keep the fallback but remove the markers around it, and then the
+// client can't always tell what to clear. Without either, the fallback and its
+// markers stay until `hydrateApp` clears them.
+const LEFT_BOUNDARY = /<template id="\w+" e><\/template>|\(e=>\{[^"]*?\}\)\("pl-\w+"\);?/g;
 
 /**
  * Installs `__render` on the host for Go's QuickJS runtime, and returns it.
@@ -219,13 +210,23 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
     // view hands the failure to the client.
     let pass = 0;
     let shellSent = false;
-    const lateReaders: string[] = [];
-    const load = (cacheKey: string, view: number, key: string, onFail?: () => void): Promise<JsonValue> =>
+    // From the first late failure on, boundaries left to the client keep their
+    // fallbacks, and the page says so once, for `hydrateApp` to clear them.
+    let failedLate = false;
+    let kept = false;
+    const keepFallbacks = (chunk: string): string => {
+      if (!failedLate) return chunk;
+      const mark = kept ? "" : `<template id="${KEPT_FALLBACKS_ID}"></template>`;
+      kept = true;
+      return mark + chunk.replace(LEFT_BOUNDARY, "");
+    };
+    const load = (cacheKey: string, view: number, key: string, required = false): Promise<JsonValue> =>
       new Promise((resolve, reject) => {
         host["__goFetch"](view, key).then(resolve, (error: unknown) => {
           if (shellSent) {
             const late = new DataLoadError(errorCode(error));
-            afterShell.set(late, lateReaders);
+            afterShell.add(late);
+            if (required) failedLate = true;
             reject(late);
             return;
           }
@@ -233,7 +234,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
           // without the value.
           const code = errorCode(error);
           cache.seed(cacheKey, {}, { [key]: code });
-          if (code === "not_found") onFail?.();
+          if (required && code === "not_found") preparing = preparing.then(() => showNotFound(cacheKey, view));
           restart();
         });
       });
@@ -272,9 +273,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
       streamed.add(cacheKey);
       const fetches: Record<string, Promise<JsonValue>> = {};
       for (const [key, descriptor] of Object.entries(data)) {
-        fetches[key] = load(cacheKey, index, key, () => {
-          if (descriptor.optional !== true) preparing = preparing.then(() => showNotFound(cacheKey, index));
-        });
+        fetches[key] = load(cacheKey, index, key, descriptor.optional !== true);
       }
       cache.stream(cacheKey, fetches);
     }
@@ -367,7 +366,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
             // with the shell, since Go sends the status with the first byte.
             host["__hostWrite"]("<!DOCTYPE html>");
           }
-          host["__hostWrite"](keepFallbacks(chunk, lateReaders));
+          host["__hostWrite"](keepFallbacks(chunk));
         },
         end: () => {
           if (mine === pass) host["__hostDone"](failure?.error);

@@ -78,6 +78,9 @@ describe("a cold load whose loaders answer late", () => {
     expect(html).not.toContain('class="whole-empty"');
     expect(html).not.toContain('class="page-error"');
     // Nothing takes the fallback's place.
+    expect(html).toMatch(/<template id="pl-\w+">.*whole-loading.*<!--pl-\w+-->/);
+    expect(html).not.toMatch(/\("pl-\w+"\)/);
+    expect(html.match(/id="gosolid-kept-fallbacks"/g)).toHaveLength(1);
     expect(html).not.toMatch(/<template id="\w+"[^>]* e>/);
     expect(html).toContain(`slow:"${code}"`);
     expect(html).not.toContain("hunter2");
