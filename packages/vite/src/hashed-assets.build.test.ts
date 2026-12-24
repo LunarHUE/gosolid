@@ -57,6 +57,44 @@ const generated = (written: readonly string[]): string[] => written.filter((file
 // File names with their hashes, of `length` characters, left out.
 const plain = (names: readonly string[], length = 8): string[] => names.map((name) => name.replace(new RegExp(`-[\\w-]{${length}}(?=\\.\\w+$)`), ""));
 
+// Every way to end up with a name of the plugin's choice for a file the
+// bundler hashed. "homepage" is as long as a hash.
+type Order = "pre" | "post" | null;
+const renames = (["pre", null, "post"] as const).flatMap((order) => ["stable", "production", "homepage"].map((suffix) => ({ order, suffix })));
+const renamer = (order: Order, suffix: string, worker: boolean, reemit = false): Plugin => ({
+  name: "renamer",
+  // Ahead of the plugin's own, wherever that is.
+  enforce: "pre",
+  generateBundle: {
+    order,
+    handler(_output, bundle) {
+      if (this.environment.config.isWorker !== worker) return;
+      for (const output of Object.values(bundle)) {
+        const old = output.fileName;
+        const base = /^assets\/(logo|data|lazy|style|worker-chunk|worker)[-.].*(\.\w+)$/.exec(old);
+        if (base === null) continue;
+        const fileName = `assets/${base[1] ?? ""}-${suffix}${base[2] ?? ""}`;
+        if (!reemit) output.fileName = fileName;
+        else if (output.type === "asset" && output.names[0] !== undefined) {
+          Reflect.deleteProperty(bundle, old);
+          this.emitFile({ type: "asset", name: output.names[0], fileName, source: output.source });
+        }
+      }
+    },
+  },
+});
+const custom = templates("[name].[hash:12]", "[name].[hash:6]");
+interface Built {
+  readonly written: readonly string[];
+  readonly hashed: readonly string[];
+}
+// What a build with a renamer listed, against what it should have.
+const renamed = ({ written, hashed }: Built, suffix: string, names: readonly string[]): { missing: string[]; hashed: readonly string[]; expected: string[] } => ({
+  missing: names.map((name) => `assets/${name.replace(".", `-${suffix}.`)}`).filter((file) => !written.includes(file)),
+  hashed,
+  expected: generated(written).filter((file) => !file.includes(`-${suffix}.`)),
+});
+
 describe("the list of hashed assets", () => {
   const roots: string[] = [];
   afterEach(() => {
@@ -161,7 +199,123 @@ describe("the list of hashed assets", () => {
     };
     const { written, hashed } = await build(undefined, undefined, { plugins: [emit] });
     expect(written).toEqual(expect.arrayContaining(["assets/bare-homepage.txt", "assets/notes-homepage.txt", "assets/twin-homepage.txt"]));
-    expect(hashed.filter((file) => file.endsWith(".txt"))).toEqual([expect.stringMatching(/^assets\/late-[\w-]{8}\.txt$/)]);
+    // late.txt has a hash, but nothing tells it from a file renamed since.
+    expect(written).toContainEqual(expect.stringMatching(/^assets\/late-[\w-]{8}\.txt$/));
+    expect(hashed.filter((file) => file.endsWith(".txt"))).toEqual([]);
+  }, 30_000);
+
+  it.each(renames)("leaves out files a plugin renames to -$suffix, order $order", async ({ order, suffix }) => {
+    const plugins = [renamer(order, suffix, false)];
+    const names = ["logo.png", "lazy.js", "lazy.css"];
+    for (const output of [undefined, custom]) {
+      const { missing, hashed, expected } = renamed(await build(output, output, { plugins }), suffix, names);
+      expect(missing).toEqual([]);
+      expect(hashed).toEqual(expected);
+    }
+  }, 30_000);
+
+  it.each(renames)("leaves out files a plugin emits again as -$suffix, order $order", async ({ order, suffix }) => {
+    const { missing, hashed, expected } = renamed(await build(undefined, undefined, { plugins: [renamer(order, suffix, false, true)] }), suffix, ["logo.png", "lazy.css"]);
+    expect(missing).toEqual([]);
+    expect(hashed).toEqual(expected);
+  }, 30_000);
+
+  it.each(renames)("leaves out files a worker plugin renames to -$suffix, order $order", async ({ order, suffix }) => {
+    const worker = { plugins: () => [renamer(order, suffix, true)] };
+    const { missing, hashed, expected } = renamed(await build(undefined, undefined, { worker }), suffix, ["worker-chunk.js", "worker.bin"]);
+    expect(missing).toEqual([]);
+    expect(hashed).toEqual(expected);
+  }, 30_000);
+
+  it.each([null, "post"] as const)("leaves out the one stylesheet of cssCodeSplit: false once renamed, order %s", async (order) => {
+    // Listed after Vite's own plugins, so it runs after Vite emits the stylesheet.
+    const plugins: Plugin[] = [{ ...renamer(order, "homepage", false), enforce: "post" }];
+    const { missing, hashed, expected } = renamed(await build(undefined, undefined, { plugins, build: { cssCodeSplit: false } }), "homepage", ["style.css"]);
+    expect(missing).toEqual([]);
+    expect(hashed).toEqual(expected);
+  }, 30_000);
+
+  it("follows a watched build from one rebuild to the next", async () => {
+    const root = mkdtempSync(join(tmpdir(), "gosolid-hashed-"));
+    roots.push(root);
+    for (const [file, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), content);
+    }
+    let rename = false;
+    const plugin: Plugin = {
+      name: "sometimes",
+      generateBundle: {
+        order: "pre",
+        handler(_output, bundle) {
+          if (!rename) return;
+          for (const output of Object.values(bundle)) if (output.fileName.startsWith("assets/logo-")) output.fileName = "assets/logo-homepage.png";
+        },
+      },
+    };
+    const builder = await createBuilder({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      plugins: [gosolid({ ssrEntry: "src/entry-server.ts", clientEntry: "src/entry-client.ts" }), plugin],
+      worker: { format: "es" },
+      build: { assetsInlineLimit: 0, watch: {} },
+    });
+    const client = builder.environments.client;
+    if (client === undefined) throw new Error("no client environment");
+    const watcher = await builder.build(client);
+    if (!("on" in watcher)) throw new Error("not watching");
+    const dist = join(root, "dist/client");
+    const rebuilt = async (): Promise<void> =>
+      new Promise((done, fail) => {
+        watcher.on("event", (event) => {
+          if (event.code === "END") done();
+          if (event.code === "ERROR") fail(event.error);
+        });
+      });
+    const check = (): readonly string[] => {
+      const written = readdirSync(join(dist, "assets")).map((file) => `assets/${file}`);
+      written.sort();
+      const hashed = readList(join(dist, HASHED_ASSETS_FILE));
+      expect(hashed).toEqual(generated(written).filter((file) => file !== "assets/logo-homepage.png"));
+      return plain(hashed);
+    };
+    const edit = async (file: string, content: string): Promise<void> => {
+      const next = rebuilt();
+      writeFileSync(join(root, file), content);
+      await next;
+    };
+    try {
+      await rebuilt();
+      expect(check()).toContain("assets/logo.png");
+      rename = true;
+      // The worker's files come from Vite's cache.
+      await edit("src/lazy.ts", `console.log("changed");\n`);
+      expect(check()).toEqual(expect.arrayContaining(workerFiles));
+      expect(check()).not.toContain("assets/logo.png");
+      rename = false;
+      await edit("src/nested.ts", "postMessage(2);\n");
+      expect(check()).toEqual(expect.arrayContaining(["assets/logo.png", ...workerFiles]));
+    } finally {
+      await watcher.close();
+    }
+  }, 30_000);
+
+  it("leaves out assets whose [hash] another plugin takes out of assetFileNames", async () => {
+    const unhash: Plugin = {
+      name: "unhash",
+      applyToEnvironment: ({ name }) => name === "client",
+      outputOptions: {
+        order: "post",
+        handler(options) {
+          const names = options.assetFileNames;
+          return { ...options, assetFileNames: (asset) => String(typeof names === "function" ? names(asset) : names).replace("[hash]", "homepage") };
+        },
+      },
+    };
+    const { written, hashed } = await build(undefined, undefined, { build: { rolldownOptions: { plugins: [unhash] } } });
+    expect(written).toContain("assets/logo-homepage.png");
+    expect(hashed).toEqual(generated(written).filter((file) => !file.includes("-homepage.")));
   }, 30_000);
 
   it("keeps the app's own worker plugins", async () => {
