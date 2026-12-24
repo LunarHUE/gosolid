@@ -102,7 +102,7 @@ if nonce := gosolid.CSPNonce(ctx); nonce != "" {
 }
 ```
 
-The application owns the policy. Use a fresh, unpredictable [nonce for each response](https://www.w3.org/TR/CSP3/#security-nonces). Avoid serving cached HTML with a reused nonce. GoSolid passes it to Solid's streaming renderer, the hydration bootstrap, module preloads and entry scripts. For your own scripts in a custom `Document`, use `<script nonce={props.nonce} src="/analytics.js" />`. Without either option the document has no nonce.
+The application owns the policy. Use a fresh, unpredictable [nonce for each response](https://www.w3.org/TR/CSP3/#security-nonces). Avoid serving cached HTML with a reused nonce. GoSolid passes it to Solid's streaming renderer, the hydration bootstrap, module preloads and entry scripts. `<Head />` also writes it into `<meta property="csp-nonce">`, where Vite reads it for the chunks a `<Link>` preloads in the browser, so a policy without `'strict-dynamic'` works too. For your own scripts in a custom `Document`, use `<script nonce={props.nonce} src="/analytics.js" />`. Without either option the document has no nonce.
 
 ## Entries
 
@@ -469,6 +469,8 @@ async function rename(name: string) {
   await revalidate();
 }
 ```
+
+The browser never sends the `#hash` or an entry's history state to the server. On a cold load or a reload, `location().hash` is `""` and `location().state` is `undefined` while the page hydrates, as in the server's HTML, and both take the browser's values right after. A one-time read during component setup or in `onSettled` can still see the empty values. `onSettled` does not run again when the browser values arrive. To react to the change, read `location()` in JSX, a memo, or the first (tracked) function of `createEffect`. An effect that tracks the location can run twice on a load with a hash or saved state.
 
 The new page shows as soon as its first loader answers, and `navigation.state()` stays `"loading"` until the last one has.
 

@@ -1,6 +1,6 @@
 // Pieces the router, the server entry and the client entry share. Not part
 // of any published entry.
-import type { RouterHistory } from "./history.js";
+import type { HistoryLocation, RouterHistory } from "./history.js";
 import type { DataDescriptor, DataRead, JsonValue } from "./index.js";
 import { formatQuery, parseQuery } from "./query.js";
 
@@ -170,6 +170,12 @@ export function layoutData(
 
 /** The histories that drive the global window, whose entries the browser keeps across page loads. */
 export const browserHistories = new WeakSet<RouterHistory>();
+
+/**
+ * For a history that knows more than the server was sent: its location as
+ * the server rendered it, without the `#hash` and state no request carries.
+ */
+export const serverLocations = new WeakMap<RouterHistory, (location: HistoryLocation) => HistoryLocation>();
 
 const viewsByHistory = new WeakMap<RouterHistory, Set<() => boolean>>();
 

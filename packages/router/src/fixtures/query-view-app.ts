@@ -6,7 +6,7 @@
 import { Dynamic, type JSX } from "@solidjs/web";
 import { createComponent, createSignal, merge, type Component } from "solid-js";
 import type { DataRead } from "../index.js";
-import { createMemoryHistory, createQueryViewHistory, RouterView, useRouter, type ClientRoute, type RouteModule } from "../router.js";
+import { createMemoryHistory, createQueryViewHistory, RouterView, useLocation, useRouter, type ClientRoute, type RouteModule } from "../router.js";
 
 // Dynamic's props are generic over the tag.
 // oxlint-disable-next-line typescript/no-unsafe-type-assertion
@@ -35,13 +35,21 @@ function Shell(props: { readonly children?: JSX.Element }): JSX.Element {
   ];
 }
 
-// Counts clicks next to the name it loads, and has an input to draft in.
+// Counts clicks next to the name it loads, has an input to draft in, and
+// shows its history state.
 function Detail(props: { readonly data: { readonly item: DataRead<{ readonly name: string }> } }): JSX.Element {
   const [count, setCount] = createSignal(0);
+  const location = useLocation();
   return tag("section", {
     get children() {
       return [
         tag("input", { id: "name" }),
+        tag("p", {
+          id: "state",
+          get children() {
+            return JSON.stringify(location().state ?? null);
+          },
+        }),
         tag("button", {
           id: "count",
           onClick: () => setCount((n) => n + 1),
