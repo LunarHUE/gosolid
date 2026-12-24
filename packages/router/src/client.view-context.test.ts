@@ -310,4 +310,42 @@ describe("a view Go doesn't know of", () => {
     expect([...(outside.read ?? []), drawerContext()]).toEqual([{}, {}]);
     finish();
   });
+
+  it("loads again on revalidate() after a redirect the app handled itself", async () => {
+    const onRedirect = vi.fn<(location: string, path: string) => void>();
+    const finish = await hydrateDrawer({ onRedirect });
+    await answer("/strict/b", { redirect: "/login" });
+    expect(onRedirect.mock.calls).toEqual([["/login", "/strict/b"]]);
+    expect(text("drawer")).toBe("waiting");
+    answers.clear();
+    void outside.router?.revalidate("/strict/b");
+    await settle();
+    expect(requests).toEqual(["/strict/b", "/strict/b"]);
+    await answer("/strict/b", { tenant: "B" });
+    expect(text("drawer")).toBe("Bb B");
+    expect(requests).toEqual(["/strict/b", "/strict/b"]);
+    finish();
+  });
+
+  it("does the same for a path it moved to while waiting", async () => {
+    const finish = await hydrateDrawer({ onRedirect: () => {} });
+    await visit("/strict/a?p=/strict/c");
+    await answer("/strict/c", { redirect: "/login" });
+    answers.clear();
+    void outside.router?.revalidate();
+    await settle();
+    await answer("/strict/c", { tenant: "C" });
+    expect(text("drawer")).toBe("Cc C");
+    finish();
+  });
+
+  it("leaves a view the middleware stopped as it is on revalidate()", async () => {
+    const finish = await hydrateDrawer();
+    await answer("/strict/b", { status: 403 });
+    await outside.router?.revalidate("/strict/b");
+    await settle();
+    expect(text("drawer")).toBe("denied 403");
+    expect(requests).toEqual(["/strict/b"]);
+    finish();
+  });
 });

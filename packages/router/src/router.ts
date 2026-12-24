@@ -1419,7 +1419,12 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     parseSearch: (search) => parseSearch(state().page?.route?.search, search),
     matches: () => state().matches,
     meta: () => state().meta,
-    reload: async () => (current.status === "ready" ? navigate(history.location(), undefined, true) : undefined),
+    // A view still waiting for its context loads again too: its last load may
+    // have ended in a redirect that the app's `onRedirect` didn't follow.
+    reload: async () =>
+      current.status === "ready" || (current.status === "loading" && unlisted(history.location().pathname))
+        ? navigate(history.location(), undefined, true)
+        : undefined,
   };
   const unregister = router.register(view);
   const unlisten = history.listen((update) => void navigate(update.location));
