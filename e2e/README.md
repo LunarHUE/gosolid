@@ -18,7 +18,7 @@ bun run e2e                        # builds both examples, then runs the suite
 | `ssr.spec.ts` | The shell streams before the slow loader finishes; hydration makes no `/_data` request; `head` sets the title. |
 | `navigation.spec.ts` | Links navigate over `/_data` NDJSON without a page load; search params; scroll restoration on Back. |
 | `scroll.spec.ts` | Builds a small app with tall, slow and short pages, and checks that a `#hash` link to another page lands on its target, that reload and Back restore the position, also from another document or with a list that takes 1.8 s, and that the user scrolling meanwhile wins. |
-| `location-state.spec.ts` | Builds a small app that renders `useLocation()`, and checks that a reload shows the entry's history state and a cold load the `#hash`, also in a `<Loading>` boundary that hydrates later, without a `/_data` request, and that effects run once when there is neither. |
+| `location-state.spec.ts` | Checks that `useLocation()` restores history state and the URL hash without a data request. Covers HTML that streams in late and a lazy panel that hydrates after the page. Effects run once when both state and hash are absent. |
 | `csp-nonce.spec.ts` | Builds a small app under a nonce-only policy without `'strict-dynamic'`, and checks that the chunks a `<Link>` preloads carry the nonce and nothing is blocked. |
 | `auth.spec.ts` | 302 and 403 on a cold load; the redirect and 403 frames on an SPA navigation. |
 | `guard.spec.ts` | `useBeforeLeave` asks before leaving a dirty form, and a refused Back is rolled back. |
