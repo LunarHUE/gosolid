@@ -9,7 +9,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { freePort, hydrated, startBinary, type StartedServer } from "../support.ts";
 
 const EXAMPLE = join(import.meta.dirname, "..", "..", "examples", "tailwind");
-/** How long the late page's loader takes, well after the rest has hydrated. */
+/** How long the late page's loader takes. The deferred client entry hydrates once the stream has ended, so after it. */
 const LATE_MS = 700;
 
 const files: Readonly<Record<string, string>> = {
@@ -83,7 +83,7 @@ export function Probe() {
   "src/routes/page.tsx": `import { Probe } from "../probe";
 export default () => <Probe />;
 `,
-  // The Loading boundary hydrates after the page around it, reading a location the page looked up.
+  // The Loading boundary's HTML streams in late, and reads a location the page looked up.
   "src/routes/late/page.tsx": `import { Loading } from "solid-js";
 import { cap, defineRoute } from "@lunarhue/gosolid";
 import { useLocation } from "@lunarhue/gosolid/router";
@@ -101,9 +101,37 @@ export default (props) => {
   );
 };
 `,
+  // The server renders the panel, and the browser needs its chunk to hydrate it.
+  "src/late-panel.tsx": `import { createEffect, createSignal } from "solid-js";
+import { useLocation } from "@lunarhue/gosolid/router";
+export default function LatePanel() {
+  const location = useLocation();
+  const [count, setCount] = createSignal(0);
+  const text = () => JSON.stringify(location().state ?? null) + " " + (location().hash || "none");
+  createEffect(text, (now) => void (window.panelSeen ??= []).push(now));
+  return <button id="panel" data-location={text()} onClick={() => setCount((n) => n + 1)}>{text()} {count()}</button>;
+}
+`,
+  "src/routes/lazy/page.tsx": `import { lazy, Loading } from "solid-js";
+import { Probe } from "../../probe";
+const LatePanel = lazy(() => import("../../late-panel"));
+export default () => (
+  <>
+    <Probe />
+    <Loading fallback={<p id="fallback">loading</p>}><LatePanel /></Loading>
+  </>
+);
+`,
 };
 
 const FROM_BUTTON = '{"from":"button"}';
+
+/** A promise to hold a request on, and the function that lets it go. */
+function gate(): { readonly held: Promise<void>; readonly release: () => void } {
+  let open: (() => void) | undefined;
+  const held = new Promise<void>((resolve) => (open = resolve));
+  return { held, release: () => open?.() };
+}
 
 async function shows(page: Page, state: string, hash: string): Promise<void> {
   await expect(page.locator("#text")).toHaveText(state);
@@ -183,7 +211,7 @@ test.describe("useLocation() after a cold load in a production build", () => {
     expect(await page.evaluate(() => Reflect.get(window, "seen") as unknown)).toEqual(["null"]);
   });
 
-  test("a boundary that hydrates later renders them too", async ({ page }) => {
+  test("a boundary whose HTML streams in late renders them too", async ({ page }) => {
     await page.goto(url("/late"));
     await expect(page.locator("#late")).toHaveText("late null none");
     await page.evaluate(() => history.replaceState({ __idx: 0, usr: { from: "button" } }, "", "/late#h"));
@@ -193,5 +221,50 @@ test.describe("useLocation() after a cold load in a production build", () => {
     await expect(page.locator("#late")).toHaveText(`late ${FROM_BUTTON} #h`);
     await shows(page, FROM_BUTTON, "#h");
     await expect(page.locator("#late")).toHaveCount(1);
+  });
+
+  test("a lazy() boundary that hydrates after the page around it renders them too", async ({ page }) => {
+    const problems: string[] = [];
+    page.on("pageerror", (error) => problems.push(error.message));
+    page.on("console", (message) => {
+      if (message.type() === "error" || message.type() === "warning") problems.push(message.text());
+    });
+    await page.goto(url("/lazy"));
+    await hydrated(page);
+    await page.evaluate(() => history.replaceState({ __idx: 0, usr: { from: "button" } }, "", "/lazy#h"));
+
+    const { held, release } = gate();
+    let requests = 0;
+    await page.route("**/late-panel-*.js", async (route) => {
+      requests += 1;
+      await held;
+      await route.continue();
+    });
+    const panel = page.locator("#panel");
+    const panelSeen = (): Promise<unknown> => page.evaluate(() => Reflect.get(window, "panelSeen") as unknown);
+
+    // The held chunk is preloaded, so it holds the load event back too.
+    await page.reload({ waitUntil: "commit" });
+    await shows(page, FROM_BUTTON, "#h");
+    await expect.poll(() => requests).toBeGreaterThan(0);
+    // The page around it has the browser's location, and the panel is still the server's HTML.
+    await expect(panel).toHaveText("null none 0");
+    await expect(panel).toHaveAttribute("data-location", "null none");
+    expect(await panelSeen()).toBeUndefined();
+    const served = await panel.elementHandle();
+
+    release();
+    await expect(panel).toHaveText(`${FROM_BUTTON} #h 0`);
+    await expect(panel).toHaveAttribute("data-location", `${FROM_BUTTON} #h`);
+    await shows(page, FROM_BUTTON, "#h");
+    await expect(panel).toHaveCount(1);
+    await expect(page.locator("#fallback")).toHaveCount(0);
+    // Hydration kept the server's element, and it works.
+    expect(await served?.evaluate((element) => element.isConnected)).toBe(true);
+    await panel.click();
+    await expect(panel).toHaveText(`${FROM_BUTTON} #h 1`);
+    // It hydrates with the server's location, then takes the browser's, each once.
+    expect(await panelSeen()).toEqual(["null none", `${FROM_BUTTON} #h`]);
+    expect(problems).toEqual([]);
   });
 });
