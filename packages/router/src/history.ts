@@ -529,6 +529,14 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
         if (win.location.pathname !== current.pathname) goBack();
         return;
       }
+      // A scroll spy may have replaced our state and hash. Restore the
+      // stamp without cancelling the write that waited for this return.
+      if (stamped === undefined && at === current.idx && path(win.location) === path(current)) {
+        const location = read(at, raw);
+        native.replaceState(stamp(at, raw), "");
+        commit({ action: "pop", location, previous: current, delta: 0 });
+        return;
+      }
     }
     const id = (navigation += 1);
     overtake();

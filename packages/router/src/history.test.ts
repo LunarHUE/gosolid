@@ -728,6 +728,41 @@ describe.each([
     expectAt("/form#spy", 1);
   });
 
+  it("keeps a redirect from a Back listener when the current entry lost its state", async () => {
+    const { tab, history, back, expectAt } = start();
+    await history.push("/form");
+    tab.spy("#spy");
+    let redirect: Promise<boolean> | undefined;
+    const stop = history.beforeLeave((event) => {
+      if (event.action !== "pop") return;
+      event.preventDefault();
+      stop();
+      redirect = history.push("/b");
+    });
+    back();
+    tab.step();
+    await expect(redirect).resolves.toBe(true);
+    expectAt("/b", 2);
+  });
+
+  it.each(["push", "update"])("keeps an allowed %s during Back when the current entry lost its state", async (action) => {
+    const { tab, history, answers, guard, back, expectAt } = start();
+    await history.push("/form");
+    tab.spy("#spy");
+    guard();
+    back();
+    const moved = action === "push" ? history.push("/b") : updateHistory(history, "replace", () => ({ to: "?q=new" }));
+    answers[1]?.(true);
+    await flushPromises();
+    tab.step();
+    await expect(moved).resolves.toBe(true);
+    answers[0]?.(true);
+    await flushPromises();
+    expect(answers).toHaveLength(2);
+    if (action === "push") expectAt("/b", 2);
+    else expectAt("/form?q=new", 1);
+  });
+
   it("waits for a slow browser before an allowed push", async () => {
     vi.useFakeTimers();
     const { tab, history, answers, guard, back, expectAt } = start();
