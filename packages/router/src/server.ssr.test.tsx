@@ -375,4 +375,30 @@ describe("createServerEntry", () => {
     createServerEntry({ routes: [broken], assets, host: h.host })(request("/"));
     await expect(h.html).rejects.toThrow("no chunk");
   });
+
+  // QuickJS throws null when it is out of memory.
+  it.each([null, undefined])("hands a render that throws %s to __hostDone as an error", async (thrown) => {
+    const component = (): never => {
+      throw thrown;
+    };
+    for (const page of [{ default: component }, () => Promise.reject(thrown)]) {
+      const h = host();
+      createServerEntry({ routes: [{ id: "/", path: "/", page }], assets, host: h.host })(request("/"));
+      await expect(h.html).rejects.toContain("null or undefined");
+    }
+  });
+
+  it("writes the doctype and the shell at once, so Go can refuse both", async () => {
+    const h = host();
+    const writes: string[] = [];
+    const recording: ServerHost = {
+      ...h.host,
+      __hostWrite: (chunk) => {
+        writes.push(chunk);
+      },
+    };
+    createServerEntry({ routes, assets, host: recording })(request("/machines/m1"));
+    await h.html;
+    expect(writes[0]).toMatch(/^<!DOCTYPE html><html[^]*<div id="app">/);
+  });
 });

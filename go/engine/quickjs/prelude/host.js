@@ -182,8 +182,10 @@
   define("__hostWrite", (chunk) => {
     raw.Write(SafeString(chunk));
   });
+  // Only undefined means success. QuickJS throws null when it has no memory
+  // left for an Error, so null is a failure.
   define("__hostDone", (error) => {
-    raw.Done(stringify(error === undefined || error === null ? null : show(error)));
+    raw.Done(stringify(error === undefined ? null : error === null ? "null (out of memory, or the render threw it)" : show(error)));
   });
 
   // A failed fetch rejects with an Error whose message and code are one of
