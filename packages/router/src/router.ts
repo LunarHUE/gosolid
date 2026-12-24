@@ -272,7 +272,7 @@ export interface ViewHandle {
   readonly location: Accessor<HistoryLocation>;
   /** The params its route matched. While a status shows, those of the route before if any of its layouts stay, as `context` is. Reactive. */
   readonly params: Accessor<{ readonly [name: string]: string }>;
-  /** Where it is moving while route chunks, data or middleware are in flight, else undefined. Reactive. */
+  /** Where it is moving until the route's chunks, middleware and every loader have answered, else undefined. `location` moves on at the first loader's answer. Reactive. */
   readonly pending: Accessor<HistoryLocation | undefined>;
   /**
    * The middleware context of the route it shows, which its pages and layouts
@@ -1181,6 +1181,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   let navId = 0;
   let current: ViewState;
   let stopHydrate: (() => void) | undefined;
+  let letGo: (() => void) | undefined;
   let lateErrors: { readonly path: string; readonly errors: ErrorCodes } | undefined;
   const writer = isServer && isHydratable() ? getHydrationWriter() : undefined;
 
@@ -1275,7 +1276,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     });
   }
 
-  function resolve(location: HistoryLocation): {
+  function resolve(location: HistoryLocation, keepValues = false): {
     readonly state: ViewState | Promise<ViewState>;
     readonly entry?: DataCacheEntry;
   } {
@@ -1301,7 +1302,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         }
       }
       // Data and chunks load side by side.
-      entry = router.cache.acquire(path, { load: !isServer, layouts: levels });
+      entry = router.cache.acquire(path, { load: !isServer, layouts: levels, keepValues });
     }
     const build = (modules: readonly RouteModule[]): ViewState => {
       const page = modules[modules.length - 1];
@@ -1356,15 +1357,29 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     };
   }
 
+  // What lets go of the entry `state` shows. A route's own was acquired for it.
+  // A stopped view borrows the entry of the route before for its layouts, and
+  // no longer shows that route's page. Undefined there with a cache that can't
+  // retain layouts alone.
+  function hold({ entry, status, layouts }: ViewState): (() => void) | undefined {
+    if (entry === undefined) return undefined;
+    return status === "stopped" ? router.cache.retainLayouts?.(entry, layouts.length) : () => router.cache.release(entry);
+  }
+
   function commit(next: ViewState, set: (state: ViewState) => void): void {
-    const previous = current;
+    let release = letGo;
+    letGo = hold(next);
+    // The stopped view takes over the hold on the entry it borrows.
+    if (letGo === undefined && next.entry !== undefined) [letGo, release] = [release, undefined];
     current = next;
     stopHydrate?.();
     stopHydrate = hydrateFrom(next);
     watchEntry(next.entry);
     publish(next);
     set(next);
-    if (previous.entry !== undefined && previous.entry !== next.entry) router.cache.release(previous.entry);
+    // Every navigation acquires its entry, the one on screen too, so the
+    // previous hold ends here unless a stopped view took it over.
+    release?.();
   }
 
   // A closed history, such as a query view's without its param, shows nothing and loads nothing.
@@ -1378,6 +1393,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     initial === undefined ? bare(history.location(), "closed") : initial.state instanceof Promise ? bare(history.location(), "loading") : initial.state;
   const [state, setState] = createSignal<ViewState>(current, { ownedWrite: true });
   const [pending, setPending] = createSignal<HistoryLocation | undefined>(undefined, { ownedWrite: true });
+  letGo = hold(current);
   stopHydrate = hydrateFrom(current);
   watchEntry(current.entry);
   if (current.entry === undefined || current.entry !== unlisted) publish(current);
@@ -1385,17 +1401,27 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   if (current.status === "ready" && current.route !== undefined) writer?.write(routeKey(current.route.id), true);
   if (writer !== undefined && router.notFound !== undefined && failureView(current)?.page !== undefined) writer.write(routeKey(router.notFound.id), true);
 
-  // `quiet` is a revalidation: it doesn't show as a pending navigation.
+  // Ends the wait of the navigation before, whose data the view no longer shows.
+  let moveOn: (() => void) | undefined;
+
+  // `quiet` is a revalidation: it doesn't show as a pending navigation, and
+  // the values on screen stay until their new ones arrive. Resolves when the
+  // view has all of its data, or moved.
   async function navigate(location: HistoryLocation, started?: ReturnType<typeof resolve>, quiet = false): Promise<void> {
     navId += 1;
     const id = navId;
+    const idle = (): void => {
+      if (id === navId) setPending(undefined);
+    };
+    moveOn?.();
+    const moved = new Promise<void>((done) => (moveOn = done));
     if (closed()) {
-      setPending(undefined);
+      idle();
       commit(bare(location, "closed"), setState);
       return;
     }
     if (!quiet) setPending(location);
-    const next = started ?? resolve(location);
+    const next = started ?? resolve(location, quiet);
     let resolved: ViewState;
     let stopped: DataLoadResult | undefined;
     try {
@@ -1405,18 +1431,21 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       if (failure !== undefined && isMissing(failure)) await untrack(() => router.loadNotFound());
     } catch (error) {
       if (next.entry !== undefined) router.cache.release(next.entry);
-      if (id === navId) setPending(undefined);
+      idle();
       throw error;
     }
-    if (id === navId) setPending(undefined);
     // A route the middleware turned away never renders: the view follows a
     // redirect, and a status shows in its place.
     if (id !== navId || stopped !== undefined) {
+      idle();
       if (resolved.entry !== undefined) router.cache.release(resolved.entry);
       if (id === navId && stopped !== undefined && next.entry !== undefined) halt(stopped, next.entry, resolved);
       return;
     }
     commit(resolved, setState);
+    // The page shows from the first answer on; it is pending until the last.
+    if (next.entry !== undefined) await Promise.race([loadEnded(next.entry), moved]);
+    idle();
   }
 
   if (initial?.state instanceof Promise) void navigate(history.location(), initial);
@@ -1456,11 +1485,13 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   const unlisten = history.listen((update) => void navigate(update.location));
   onCleanup(() => {
     navId += 1;
+    setPending(undefined);
+    moveOn?.();
     unlisten();
     unregister();
     stopHydrate?.();
     stopWatch?.();
-    if (current.entry !== undefined) router.cache.release(current.entry);
+    letGo?.();
   });
 
   const skipped = (): number => skippedOf(state());
@@ -1729,6 +1760,13 @@ function middlewareStopped(entry: DataCacheEntry): Promise<DataLoadResult | unde
   });
 }
 
+/** Waits for the entry's load to end, and for any that a retry replaced it with. */
+async function loadEnded(entry: DataCacheEntry): Promise<void> {
+  const { result } = entry;
+  await result;
+  return entry.result === result ? undefined : loadEnded(entry);
+}
+
 // Show's overloads leave createComponent on the callback form; the view passes plain children.
 // oxlint-disable-next-line typescript/no-unsafe-type-assertion
 const When = Show as unknown as Component<{ readonly when: boolean; readonly fallback: JSX.Element; readonly children: JSX.Element }>;
@@ -1994,7 +2032,7 @@ export function useRouteMeta(): Accessor<MetaInput> {
 
 /** Whether the nearest view, else `page`, is moving, as `useNavigation()` reports it. */
 export interface Navigation {
-  /** `loading` while the next route's chunks, data or middleware are in flight. */
+  /** `loading` until the next route's chunks, middleware and every loader have answered. The page shows from the first loader's answer on. */
   readonly state: Accessor<"idle" | "loading">;
   /** The location being loaded, or undefined when idle. */
   readonly target: Accessor<HistoryLocation | undefined>;
