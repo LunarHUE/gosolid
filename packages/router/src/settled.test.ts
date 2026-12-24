@@ -77,6 +77,7 @@ describe("hydrating a page whose loaders answered late", () => {
   it.each([
     ["settled-required.html", ".page-error", "gosolid[GS601]: loader_failed"],
     ["settled-missing.html", ".page-error", "gosolid[GS601]: not_found"],
+    ["settled-merged.html", ".page-error", "gosolid[GS601]: not_found"],
   ])("goes from the fallback of %s straight to the failure", async (file, selector, content) => {
     serverPage(file, "/whole");
     expect(one(".whole-loading")).not.toBeNull();
