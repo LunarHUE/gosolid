@@ -357,7 +357,12 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
         // Building the app, not one environment, is what makes `vite build` write ssr.js too.
         ...(entries.ssr === undefined ? {} : { builder: { buildApp } }),
         ...(serving && routes
-          ? { optimizeDeps: devOptimizeDeps(base, resolved.routesDir, entries.client === ENTRY_CLIENT_ID ? undefined : entries.client, config.optimizeDeps?.exclude) }
+          ? {
+              optimizeDeps: devOptimizeDeps(base, resolved.routesDir, entries.client === ENTRY_CLIENT_ID ? undefined : entries.client, [
+                ...(config.optimizeDeps?.exclude ?? []),
+                ...(config.environments?.client?.optimizeDeps?.exclude ?? []),
+              ]),
+            }
           : {}),
         // Go serves the client build at /_client/.
         ...(app && config.base === undefined && env.command === "build" && !devBundle ? { base: "/_client/" } : {}),

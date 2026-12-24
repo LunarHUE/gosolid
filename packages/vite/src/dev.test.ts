@@ -609,6 +609,23 @@ describe("devOptimizeDeps", () => {
     expect(devOptimizeDeps(dir, "src/routes", undefined, ["@lunarhue/gosolid"]).include).toEqual([]);
   });
 
+  it("respects exclusions from both the app and its client environment", async () => {
+    install("node_modules/@lunarhue/gosolid");
+    write(dir, "src/routes/page.ts", page("admin"));
+    const config = await resolveConfig(
+      {
+        root: dir,
+        configFile: false,
+        logLevel: "silent",
+        plugins: [gosolid()],
+        optimizeDeps: { exclude: ["@lunarhue/gosolid/data"] },
+        environments: { client: { optimizeDeps: { exclude: ["@lunarhue/gosolid/router"] } } },
+      },
+      "serve",
+    );
+    expect(config.environments.client?.optimizeDeps.include).toEqual(["@lunarhue/gosolid", "@lunarhue/gosolid/client"]);
+  });
+
   it("adds to the app's own optimizeDeps in dev and leaves builds alone", async () => {
     install("node_modules/@lunarhue/gosolid");
     write(dir, "src/routes/page.ts", page("admin"));
