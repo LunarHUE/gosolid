@@ -6,6 +6,7 @@ import { createComponent, flush, Loading, merge, type Component } from "solid-js
 import { afterEach, describe, expect, it } from "vitest";
 import type { DataRead } from "./index.js";
 import {
+  createBrowserHistory,
   createMemoryHistory,
   createQueryViewHistory,
   createSharedDataCache,
@@ -155,6 +156,7 @@ const page: RouteModule = {
 const routes: readonly ClientRoute[] = [
   { id: "/a", path: "/a", layouts: [layout], page },
   { id: "/b", path: "/b", layouts: [layout], page },
+  { id: "/items/[id]", path: "/items/{id}", page },
 ];
 
 const VIEWER = "$layout[0].viewer";
@@ -201,6 +203,43 @@ async function mount(flaky: "ok" | "down" = "ok", now: () => number = Date.now) 
   await settle();
   const text = (): string => ["h1", "h2", "p"].map((tag) => container.querySelector(tag)?.textContent ?? "-").join(" | ");
   return { server, history, text, container, dispose };
+}
+
+/** Mounts a page at `path` and a drawer at `drawer`, both loaded. */
+async function mountItems(path: string, drawer: string) {
+  window.history.replaceState(null, "", `${path}?p=${encodeURIComponent(drawer)}`);
+  const server = fakeServer();
+  const history = createBrowserHistory();
+  const dispose = render(
+    () =>
+      createComponent(RouterProvider, {
+        routes,
+        history,
+        cache: createSharedDataCache({ fetch: server.fetch }),
+        get children() {
+          return [createComponent(Probe, {}), createComponent(RouterView, {}), createComponent(RouterView, { name: "drawer", history: createQueryViewHistory(history, "p") })];
+        },
+      }),
+    document.createElement("div"),
+  );
+  cleanup = () => {
+    dispose();
+    history.dispose();
+    window.history.replaceState(null, "", "/");
+  };
+  for (const request of server.requests) answer(request, "1");
+  await settle();
+  /** What `revalidate(scope)` asks Go for. */
+  const asks = async (scope: string): Promise<readonly string[]> => {
+    const before = server.requests.length;
+    const done = captured.router?.revalidate(scope);
+    await settle();
+    const sent = server.requests.slice(before);
+    for (const request of sent) answer(request, "2");
+    await done;
+    return sent.map((request) => request.path);
+  };
+  return { asks };
 }
 
 afterEach(() => {
@@ -393,6 +432,42 @@ describe("revalidate()", () => {
     await done;
     await settle();
     expect(text()).toBe("ada 3 | title 3 | flaky 3");
+  });
+});
+
+describe("revalidate(path) with an escaped path", () => {
+  it.each([
+    ["two words", "/items/two%20words"],
+    ["café", "/items/caf%C3%A9"],
+    ["日本 語", "/items/%E6%97%A5%E6%9C%AC%20%E8%AA%9E"],
+    ["a+b&c=d", "/items/a+b&c=d"],
+  ])("takes the param %s raw or escaped", async (id, path) => {
+    const { asks } = await mountItems(path, "/items/other");
+    expect(captured.router?.view()?.params()).toEqual({ id });
+    for (const spelling of [`/items/${id}`, path, `/items/${encodeURIComponent(id)}`]) expect(await asks(spelling)).toEqual([path]);
+  });
+
+  it("finds a drawer whose param holds the path raw", async () => {
+    const { asks } = await mountItems("/items/other", "/items/two words");
+    for (const spelling of ["/items/two words", "/items/two%20words"]) expect(await asks(spelling)).toEqual(["/items/two%20words"]);
+  });
+
+  it.each([
+    ["my%2520org", "my%20org"],
+    ["a%252Fb", "a%2Fb"],
+    ["100%2525", "100%25"],
+  ])("unescapes once, so %s and %s are two paths", async (twice, once) => {
+    const { asks } = await mountItems(`/items/${twice}`, `/items/${once}`);
+    expect(await asks(`/items/${twice}`)).toEqual([`/items/${twice}`]);
+    expect(await asks(`/items/${once}`)).toEqual([`/items/${once}`]);
+  });
+
+  it("doesn't take an escaped slash, ? or # for a real one", async () => {
+    const { asks } = await mountItems("/items/a%2Fb", "/items/a%3Fb%23c");
+    expect(await asks("/items/a/b")).toEqual([]);
+    expect(await asks("/items/a?b#c")).toEqual([]);
+    expect(await asks("/items/a%2fb")).toEqual(["/items/a%2Fb"]);
+    expect(await asks("/items/a%3fb%23c")).toEqual(["/items/a%3Fb%23c"]);
   });
 });
 
