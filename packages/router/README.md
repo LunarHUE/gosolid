@@ -160,6 +160,8 @@ A layout's loader fails the layout. The view that takes its place sits where the
 
 `not-found.tsx` can have `data` of its own, which loads only when the page shows. A failure there stays on the read.
 
+It can have middleware of its own in `meta` too. When a required loader finds nothing, Go runs those middlewares, and the root layout's, before the page shows. One the route already ran with the same rule doesn't run again. The page's `context` then has their values beside the route's, and its loaders read them as well. If one of them redirects or answers with a status, that happens instead of the 404, as it does at a path no route matches.
+
 Wrap a key in `optional()` when the page is still worth showing without it. Its failure stays on the read and never changes the status:
 
 ```tsx

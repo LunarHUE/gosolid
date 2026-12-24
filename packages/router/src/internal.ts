@@ -76,6 +76,13 @@ export const layoutKey = (level: number, key: string): string => `$layout[${leve
 /** The `/_data` key of the not-found page's own key `key`, for when that page takes the place of another route's. */
 export const notFoundKey = (key: string): string => `$not-found.${key}`;
 
+/**
+ * What a server render asks Go for to get the not-found page's middleware
+ * context, when that page takes the place of another route's. Go answers null
+ * when a middleware stopped the request.
+ */
+export const NOT_FOUND_CONTEXT_KEY = "$not-found";
+
 /** Every key a route loads: the page's as they are, and each layout's as `$layout[i].key`. */
 export function routeData(page: Descriptors | undefined, layouts: readonly (Descriptors | undefined)[]): Descriptors {
   const all: Record<string, DataDescriptor> = {};

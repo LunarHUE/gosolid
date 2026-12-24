@@ -39,6 +39,14 @@ export interface DataCacheEntry {
    * the context of the path they show.
    */
   context(): MiddlewareContextValue | undefined;
+  /**
+   * The middleware context for the not-found page in place of the path's own,
+   * once a required key found nothing. Undefined when the path's `context`
+   * serves that page too, and null when a server render's middleware stopped
+   * the request after its HTML was on its way. Not reactive: it is in before
+   * the failure that brings the not-found page up.
+   */
+  readonly notFoundContext: MiddlewareContextValue | null | undefined;
   /** Every value a data frame or seed delivered, by key. */
   readonly values: ReadonlyMap<string, JsonValue>;
   /**
@@ -59,7 +67,7 @@ export interface DataCacheEntry {
 }
 
 /** Settings for createSharedDataCache. */
-export interface SharedDataCacheOptions extends Omit<DataClientOptions, "onData" | "onContext"> {
+export interface SharedDataCacheOptions extends Omit<DataClientOptions, "onData" | "onContext" | "onNotFoundContext"> {
   /** How long an entry nobody holds stays fresh, in milliseconds. Defaults to 10 seconds. */
   readonly ttl?: number;
   /** The clock. Defaults to `Date.now`. */
@@ -93,8 +101,16 @@ export interface SharedDataCache {
    * and drops it.
    */
   prefetch(path: string, options?: Pick<AcquireOptions, "layouts">): DataCacheEntry;
-  /** Fills `path` with values the server already rendered, and the codes of the keys that failed there. No request is made. */
-  seed(path: string, values: { readonly [key: string]: JsonValue }, errors?: { readonly [key: string]: DataErrorCode }): void;
+  /**
+   * Fills `path` with values the server already rendered, the codes of the
+   * keys that failed there, and the entry's `notFoundContext`. No request is made.
+   */
+  seed(
+    path: string,
+    values: { readonly [key: string]: JsonValue },
+    errors?: { readonly [key: string]: DataErrorCode },
+    notFoundContext?: MiddlewareContextValue | null,
+  ): void;
   /**
    * Fills `path` with values still on their way, as a server render does
    * with the loaders it started: each key is seeded when its promise
@@ -120,6 +136,7 @@ interface Entry extends DataCacheEntry {
   readonly errors: Map<string, DataLoadError>;
   readonly listeners: Set<(key: string, value: JsonValue) => void>;
   readonly watchers: Set<(outcome: DataLoadResult) => void>;
+  notFoundContext: MiddlewareContextValue | null | undefined;
   refs: number;
   /** When an entry nobody holds goes stale. */
   expiresAt: number;
@@ -182,6 +199,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     const client = createDataClient({
       ...clientOptions,
       onData: (key, value) => deliver(entry, key, value),
+      onNotFoundContext: (context) => (entry.notFoundContext = context),
       onRedirect: (location) => {
         if (entry.refs > 0) onRedirect?.(location);
       },
@@ -207,6 +225,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       // redirect or status the retry ends in.
       client: { ...client, createDataRead: <T>(key: string): DataRead<T> => ({ ...client.createDataRead<T>(key), retry: () => load(entry) }) },
       context: () => client.context(),
+      notFoundContext: undefined,
       listen: (fn) => subscribe(entry.listeners, fn),
       watch: (fn) => subscribe(entry.watchers, fn),
     };
@@ -285,10 +304,11 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       else drop(entry);
     },
     prefetch: (path, prefetchOptions) => get(path, true, prefetchOptions?.layouts),
-    seed(path, values, errors = {}) {
+    seed(path, values, errors = {}, notFoundContext) {
       const entry = entries.get(pathKey(path)) ?? create(path);
       entry.reusable = true;
       entry.expiresAt = now() + ttl;
+      if (notFoundContext !== undefined) entry.notFoundContext = notFoundContext;
       for (const [key, value] of Object.entries(values)) {
         entry.client.seed(key, value);
         deliver(entry, key, value);
