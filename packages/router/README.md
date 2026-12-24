@@ -617,7 +617,11 @@ The server and the client merge heads the same way, so the `<title>` a page load
 
 A template for the whole app goes in the root `src/routes/layout.tsx`, which wraps every route, the not-found route included. Its `Document` takes no `head`: it only runs on the server, so a client-side navigation would never see it. An app with hand-written entries can pass the head to `createServerEntry({ head })` and `hydrateApp({ head })`, or to `<RouterProvider head>`. The routes' heads merge into it as a nested layout's would. Pass the same head on both sides, or the title changes when the page hydrates.
 
-The server renders them into `<head>` with Solid's `useHead`, so the server entry has to render the whole document. On the client the router sets `document.title` and replaces the `<meta>` and `<link>` tags it marked with `data-gosolid-head`. A link both routes have keeps its node, so a stylesheet isn't fetched again. Tags the app wrote itself stay. Only the page view sets the head. A view with `skipLayout`, such as a peek, leaves it alone unless it gets `head`.
+The server renders them into `<head>` with Solid's `useHead`, so the server entry has to render the whole document.
+
+The tags go out with the first HTML, so the server waits for every loader that `head` reads, even one the page only reads inside `<Loading>`. The browser gets nothing until those loaders answer, and that `<Loading>` shows its content instead of its fallback on a cold load. A failure in one of them sets the HTTP status. Loaders `head` doesn't read stream as before. To get the first HTML out sooner, leave slow data out of `head`, or put the fields it needs in a faster loader of their own. A `head` that throws after its data arrives leaves the page without any of its tags, and the server logs the error.
+
+On the client the router sets `document.title` and replaces the `<meta>` and `<link>` tags it marked with `data-gosolid-head`. A link both routes have keeps its node, so a stylesheet isn't fetched again. Tags the app wrote itself stay. Only the page view sets the head. A view with `skipLayout`, such as a peek, leaves it alone unless it gets `head`.
 
 ## Hydration
 

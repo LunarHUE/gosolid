@@ -181,8 +181,8 @@ const LEFT_BOUNDARY = /<template id="\w+" e><\/template>|\(e=>\{[^"]*?\}\)\("pl-
  * the page: `<!DOCTYPE html>`, then the layout's `Document`, or a plain
  * one, with the app inside `<div id="app">`. The app is a `<RouterView>`
  * inside `<RouterProvider>`, so the root layout renders as the page view's
- * first layout. A loader read outside `<Loading>` holds the shell until its
- * value is in; one inside streams its fragment later.
+ * first layout. A loader read outside `<Loading>` or in the page's `head` holds
+ * the shell until its value is in; any other streams its fragment later.
  */
 export function createServerEntry(options: ServerEntryOptions): (req: RenderRequest) => void {
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
