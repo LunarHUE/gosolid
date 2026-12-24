@@ -168,6 +168,26 @@ describe("a chunk that fails to load", () => {
     expect(app.asked).toHaveLength(4);
   });
 
+  it("takes the answer of a load that replaces the one it asked for", async () => {
+    for (const build of ["a", "b"]) {
+      const app = await mount(missing);
+      void app.history.push("/items");
+      await settle();
+      app.cache.refresh();
+      await settle();
+      expect(app.asked).toHaveLength(3);
+      // The two replaced requests end first, as aborted ones do.
+      for (const { resolve } of app.asked.slice(0, 2)) resolve(from(build));
+      await settle();
+      expect(app.rejected).toEqual([]);
+      app.asked.at(-1)?.resolve(from(build));
+      await settle();
+      expect(app.onVersionSkew).toHaveBeenCalledTimes(build === "b" ? 1 : 0);
+      expect(app.rejected).toHaveLength(build === "b" ? 0 : 1);
+      for (const cleanup of cleanups.splice(0)) cleanup();
+    }
+  });
+
   it("does nothing once the user went elsewhere", async () => {
     const app = await mount(missing);
     void app.history.push("/items");

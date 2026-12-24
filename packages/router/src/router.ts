@@ -1647,7 +1647,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         const middleware = entry && (untrack(() => contextless(entry)) ? contextAnswered(entry, () => !overtaken()) : middlewareStopped(entry));
         const chunks = Promise.resolve(next.state).catch(async (error: unknown) => {
           // A deploy replaces the chunks of the build before.
-          if (!overtaken() && (late?.kind === "skew" || (await skewed(entry)))) return undefined;
+          if (!overtaken() && (late?.kind === "skew" || (await skewed(entry, () => !overtaken())))) return undefined;
           throw error;
         });
         const [resolved, stopped] = await Promise.all([chunks, middleware]);
@@ -2038,11 +2038,19 @@ async function contextAnswered(entry: DataCacheEntry, wanted: () => boolean): Pr
  * Whether the server runs another build, once a chunk of the route failed to
  * load. The cache starts the full page load if so. Only an answer asked for
  * after the failure tells: the old server may have sent the one in flight.
+ * A load that replaces that one, such as a dev server restart's, answers for
+ * it. Gives up once `wanted` is false.
  */
-async function skewed(entry: DataCacheEntry | undefined): Promise<boolean> {
+async function skewed(entry: DataCacheEntry | undefined, wanted: () => boolean): Promise<boolean> {
   if (isServer || entry === undefined) return false;
   entry.client.createDataRead(CONTEXT_READ).retry();
-  return entry.result !== undefined && (await nextAnswer(entry, entry.result))?.kind === "skew";
+  let { result } = entry;
+  while (result !== undefined) {
+    const outcome = await nextAnswer(entry, result);
+    if (outcome?.kind !== "superseded" || entry.result === result || !wanted()) return outcome?.kind === "skew";
+    ({ result } = entry);
+  }
+  return false;
 }
 
 /** Resolves when `entry` gets a value, or to how the load `result` ended if that comes first. */
