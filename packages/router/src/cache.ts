@@ -381,7 +381,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
         if (path !== undefined && entry.path !== path && !entry.path.startsWith(`${path}?`)) continue;
         if (!held(entry)) drop(entry);
         // A held entry keeps serving its views; the next acquire loads afresh.
-        else if (path !== undefined) entry.reusable = false;
+        else if (path !== undefined || entry.refs === 0) entry.reusable = false;
       }
     },
   };

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineClientCapability } from "./capabilities.js";
 import type { AcquireOptions, DataCacheEntry, SharedDataCache } from "./cache.js";
 import type { DataErrorCode, DataRead, JsonValue } from "./index.js";
-import { createMemoryHistory, createSharedDataCache, RouterProvider, RouterView, useParams, type ClientRoute, type RouteModule } from "./router.js";
+import { createMemoryHistory, createSharedDataCache, RouterProvider, RouterView, useParams, useRouter, type ClientRoute, type RouteModule } from "./router.js";
 
 function el(tag: string, props: Record<string, unknown>): JSX.Element {
   // Dynamic's props are generic over the tag.
@@ -101,6 +101,7 @@ const cleanups: (() => void)[] = [];
 async function open(path: string, { input = {}, ids = true, routes = table(input, ids), wrap = (cache) => cache }: { readonly wrap?: (cache: SharedDataCache) => SharedDataCache; readonly input?: Record<string, { readonly $param: string }>; readonly ids?: boolean; readonly routes?: readonly ClientRoute[] } = {}) {
   const { fetch, requests, revoked } = serve();
   let time = 0;
+  let router!: ReturnType<typeof useRouter>;
   const history = createMemoryHistory([path]);
   const container = document.createElement("div");
   document.body.append(container);
@@ -111,6 +112,7 @@ async function open(path: string, { input = {}, ids = true, routes = table(input
         cache: wrap(createSharedDataCache({ fetch, now: () => time })),
         history,
         get children() {
+          router = useRouter();
           return createComponent(RouterView, {
             status: (props) => {
               const params = useParams();
@@ -127,6 +129,7 @@ async function open(path: string, { input = {}, ids = true, routes = table(input
   return {
     requests,
     dispose,
+    revalidate: () => router.revalidate(),
     revoke: (pathname: string) => revoked.add(pathname),
     go: async (to: string) => {
       await history.push(to);
@@ -204,6 +207,17 @@ describe("page cache lifetime", () => {
     await app.go("/orgs/a/x");
     expect(app.requests.filter((request) => request.startsWith("/orgs/a/x"))).toHaveLength(elapsed < 10_000 ? 1 : 2);
     expect(app.page()).toBe("A");
+  });
+
+  it("revalidates the hidden page immediately while a 403 retains its layout", async () => {
+    const app = await open("/orgs/a/x");
+    await app.go("/orgs/a/secret");
+    app.revoke("/orgs/a/x");
+    await app.revalidate();
+    await app.go("/orgs/a/x");
+    expect(app.status()).toBe('403 {"org":"a"}');
+    expect(app.page()).toBeUndefined();
+    expect(app.layout()).toBe("a|A|A");
   });
 
   it("shows the 403 of a page whose access was revoked while another 403 was showing", async () => {
