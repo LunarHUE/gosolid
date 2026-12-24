@@ -309,6 +309,8 @@ While the server runs, its PID and binary path are in `.gosolid/tmp/server.pid`.
 
 Every request Vite doesn't serve itself is proxied to Go, so open Vite's port. Vite serves `/@vite/`, `/@fs/`, `/@id/`, `/src/`, `/node_modules/`, `/_client/` and `/__gosolid/`, plus any other file under the Vite root that the app imports, such as `lib/helper.ts`, `data/items.json` or a page under `routesDir: "routes"`. A Go route can share a folder's name: `/data/report` still reaches Go, and so does a file the app never imports, or an imported one opened as a page.
 
+Go has 30 seconds to send response headers before the proxy drops the request and answers 502. After the headers, a response can stay quiet for any length of time, so event streams and long polls work in dev. If Go cuts a response off partway, the proxy cuts the client off too, as in production.
+
 Keep imported files and Go endpoints on distinct URLs. If a route imports `data/items.json`, a browser `fetch("/data/items.json")` can get that file from Vite in dev even when Go handles the same URL in production. Use a separate endpoint such as `/api/items`.
 
 | `go` option | Default          | What it sets                                                                                                   |

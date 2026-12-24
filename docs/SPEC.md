@@ -339,7 +339,7 @@ Once Vite is listening, the plugin:
 - watches the `.go` files (excluding `*_test.go`) of the local packages `go list -deps` reports for `pkg` and `gen.pkg`, each package folder non-recursively, plus their `//go:embed` files, `go.mod`, `go.sum`, `go.work` and `go.watch` (skipping `.gitignore`d folders and never following symlinks), refreshing that list after every rebuild, re-running codegen and cleanly restarting the Go process on changes (keeping the old server alive if a build fails);
 - stops the Go server when Vite exits or receives `SIGINT`/`SIGTERM`;
 - records the running server in `<dir>/.gosolid/tmp/server.pid` (`{"pid":123,"binary":"/abs/<dir>/.gosolid/tmp/server"}`, Unix only) and, before its first build, stops a server an earlier run left there, after checking the PID still runs that binary (`/proc/<pid>/exe` on Linux, `ps` elsewhere). `gosolid stop [--dir] [--timeout]` does the same from the command line;
-- proxies all non-Vite paths to `addr` (or `external`).
+- proxies all non-Vite paths to `addr` (or `external`), answering 502 when Go sends no headers for 30 seconds, leaving a started response open however long it is quiet, and cutting the client off when Go cuts a response off.
 
 Production builds do not use the `go` option: `gosolid gen && vite build && go build` produces the single deployable binary.
 

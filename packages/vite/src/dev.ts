@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { Agent, type IncomingMessage, type ServerResponse } from "node:http";
+import { constants, type Http2ServerResponse } from "node:http2";
 import { createRequire } from "node:module";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { normalizePath, type Logger, type ProxyOptions, type ViteDevServer } from "vite";
@@ -27,7 +28,12 @@ export const SOURCE_CHANGED_EVENT = "gosolid:source-changed";
  */
 export const VITE_PATH_PREFIXES: readonly string[] = ["/@vite/", "/@fs/", "/@id/", "/src/", "/node_modules/", "/_client/", "/__gosolid/"];
 
-/** How long the proxy waits for the Go server to answer, in milliseconds, before it answers 504. */
+/**
+ * How long the proxy lets the connection to Go sit idle before the response
+ * headers arrive, in milliseconds. After that it drops the request and Vite
+ * answers 502. A response that has started may stay quiet for any length of
+ * time, as an event stream does.
+ */
 export const GO_PROXY_TIMEOUT = 30_000;
 
 /** A request as `servesModule` and the proxy's `bypass` read it. */
@@ -75,8 +81,12 @@ export function servesModule(server: ViteDevServer, req: ModuleRequest, entries:
  * change, and a kept-alive socket to the old process can look open until
  * the next write fails, more so through a forwarded port such as VS Code's
  * over SSH, so reusing one turns a restart into a failed request.
+ *
+ * A response Go cuts off is cut off for the client too. Vite's proxy only
+ * pipes the body, which leaves the client waiting for the rest. `timeout` is
+ * how long Go gets to send headers, {@link GO_PROXY_TIMEOUT} by default.
  */
-export function goServerProxy(target: string, serves: (req: ModuleRequest) => boolean = () => false): Record<string, ProxyOptions> {
+export function goServerProxy(target: string, serves: (req: ModuleRequest) => boolean = () => false, timeout: number = GO_PROXY_TIMEOUT): Record<string, ProxyOptions> {
   const vite = VITE_PATH_PREFIXES.map((prefix) => prefix.slice(1).replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
   return {
     [`^/(?!${vite})`]: {
@@ -84,11 +94,27 @@ export function goServerProxy(target: string, serves: (req: ModuleRequest) => bo
       changeOrigin: false,
       xfwd: true,
       agent: new Agent({ keepAlive: false }),
-      proxyTimeout: GO_PROXY_TIMEOUT,
+      proxyTimeout: timeout,
+      configure: (proxy) => {
+        proxy.on("proxyRes", (proxyRes, _req, res) => {
+          // `proxyTimeout` is a socket idle timeout, so it would cut a quiet response.
+          proxyRes.setTimeout(0);
+          proxyRes.on("close", () => {
+            if (!proxyRes.complete) cutResponse(res);
+          });
+        });
+      },
       // Returning the URL hands the request back to Vite.
       bypass: (req) => (serves(req) ? req.url : undefined),
     },
   };
+}
+
+/** Ends `res` so its client sees a failed response rather than a short one. */
+function cutResponse(res: ServerResponse | Http2ServerResponse): void {
+  // Destroying an HTTP/2 response resets its stream with NO_ERROR.
+  if ("stream" in res) res.stream.close(constants.NGHTTP2_INTERNAL_ERROR);
+  else res.destroy();
 }
 
 // What the generated client entry, the transforms and most pages import.
