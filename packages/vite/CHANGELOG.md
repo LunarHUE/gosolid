@@ -1,5 +1,17 @@
 # @lunarhue/gosolid-vite
 
+## 0.3.2
+
+### Patch Changes
+
+- [#336](https://github.com/LunarHUE/gosolid/pull/336) [`92dba29`](https://github.com/LunarHUE/gosolid/commit/92dba292c0fb48598531e773992de9092e09906c) Thanks [@tristendillon](https://github.com/tristendillon)! - A page can export a `RouteContract` type for the input it takes and the result it gives back, and `RouteContract<R>` reads it for any route id. Your app can then type both ends of an interaction, such as an edit form opened in a drawer, without a second table of routes. The fields are your own, and a page without a contract gives `undefined`. Contracts are types only, so bundles and `routes.json` don't change.
+  
+  `./$types` in a page's folder now has `RouteId`, the id of that page.
+
+- [#336](https://github.com/LunarHUE/gosolid/pull/336) [`92dba29`](https://github.com/LunarHUE/gosolid/commit/92dba292c0fb48598531e773992de9092e09906c) Thanks [@tristendillon](https://github.com/tristendillon)! - `RouteMeta<R>` gives the type of a route's merged `route.meta`, with literal values, for any route id. It follows the merge in `routes.json` and `useRouteMeta()`: a page's key replaces its layouts', a key left out inherits, and a key nobody sets isn't in the type. A wrapper around `<Link>` or `navigate` can use it to accept only the routes whose meta opts in. `InferMeta` does the same for a list of route modules.
+  
+  The generated `routes.gen.d.ts` imports new types from `@lunarhue/gosolid`, so upgrade it together with `@lunarhue/gosolid-vite`.
+
 ## 0.3.1
 
 ### Patch Changes
