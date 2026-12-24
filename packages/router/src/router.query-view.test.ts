@@ -79,6 +79,7 @@ const routes: readonly ClientRoute[] = [
 
 function mount(parent: RouterHistory) {
   const { fetch, paths } = fakeFetch();
+  let time = 0;
   const drawer = createQueryViewHistory(parent, "p");
   const container = document.createElement("div");
   document.body.append(container);
@@ -87,7 +88,7 @@ function mount(parent: RouterHistory) {
       createComponent(RouterProvider, {
         routes,
         history: parent,
-        cache: createSharedDataCache({ fetch }),
+        cache: createSharedDataCache({ fetch, now: () => time }),
         get children() {
           return [
             el("section", { id: "page", children: createComponent(RouterView, {}) }),
@@ -100,6 +101,7 @@ function mount(parent: RouterHistory) {
   return {
     drawer,
     paths,
+    wait: (ms: number) => (time += ms),
     text: (id: string): string => container.querySelector(`#${id}`)?.textContent ?? "",
     find: (selector: string) => container.querySelector(selector),
     click: (selector: string): void => {
@@ -205,6 +207,29 @@ describe("a RouterView over createQueryViewHistory", () => {
     await settle();
     expect(view.text("drawer")).toBe("machine m1m3");
     expect(view.paths).toEqual(["/list", "/machines/m1", "/"]);
+    view.dispose();
+  });
+
+  it.each([
+    [9_999, []],
+    [10_000, ["/list", "/machines/m1"]],
+  ])("keeps the page and the drawer for the ttl after they leave, not longer (%i ms)", async (elapsed, loaded) => {
+    const parent = createMemoryHistory(["/list"]);
+    const view = mount(parent);
+    await settle();
+    for (let i = 0; i < 2; i += 1) {
+      view.click("a.open-m1");
+      await settle();
+      await view.drawer.close();
+      await settle();
+    }
+    await parent.push("/");
+    await settle();
+    expect(view.paths).toEqual(["/list", "/machines/m1", "/"]);
+    view.wait(elapsed);
+    await parent.push("/list?p=/machines/m1");
+    await settle();
+    expect(view.paths.slice(3)).toEqual(loaded);
     view.dispose();
   });
 
