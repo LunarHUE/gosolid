@@ -72,9 +72,9 @@ export function appendSearch(query: QueryPair[], key: string, value: unknown): v
     for (const item of value) appendSearch(query, key, item);
   } else if (typeof value === "object") {
     // A Date, or anything else whose JSON is a string, is written as that string, without its quotes.
-    const json: unknown = "toJSON" in value && typeof value.toJSON === "function" ? value.toJSON(key) : value;
+    const json = JSON.stringify(value);
     // An invalid Date gives null and writes nothing.
-    if (json !== undefined && json !== null) query.push([key, typeof json === "string" ? json : JSON.stringify(json)]);
+    if (json !== undefined && json !== "null") query.push([key, json.startsWith('"') ? String(JSON.parse(json)) : json]);
   } else if (typeof value === "string" || typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
     query.push([key, String(value)]);
   }

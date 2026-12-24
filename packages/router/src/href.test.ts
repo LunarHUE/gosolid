@@ -41,6 +41,12 @@ describe("href", () => {
     expect(buildHref("/x", { search: { site: new URL("https://acme.test/") } })).toBe("/x?site=https%3A%2F%2Facme.test%2F");
   });
 
+  it("calls toJSON with the root key and serializes its result only once", () => {
+    const label = { toJSON: (key: string) => `a"${key}b` };
+    const nested = { toJSON: () => new Date("2026-01-15") };
+    expect(buildHref("/x", { search: { label, nested } })).toBe("/x?label=a%22b&nested=%7B%7D");
+  });
+
   it("skips an invalid date and keeps other objects as JSON", () => {
     expect(buildHref("/x", { search: { from: new Date("never"), range: { min: 1 } } })).toBe("/x?range=%7B%22min%22%3A1%7D");
   });
