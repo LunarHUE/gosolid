@@ -111,9 +111,22 @@ function hydrateTo(capability: string): void {
   });
 }
 
+/** Records what the hooks get, and throws for the values in `bad`. */
+function hydrateUnless(bad: ReadonlySet<string>): void {
+  for (const capability of ["machine.live", "plain.get"]) {
+    defineClientCapability(capability, {
+      hydrate(_input, payload) {
+        const got = `${capability} ${String(payload)}`;
+        if (bad.has(got)) throw new Error("hydrate failed");
+        hydrated.push(got);
+      },
+    });
+  }
+}
+
 const disposers: (() => void)[] = [];
 
-function mount(views: Readonly<Record<string, RouterHistory>>, viewProps: RouterViewProps = {}) {
+function mount(views: Readonly<Record<string, RouterHistory>>, viewProps: RouterViewProps = {}, table = routes) {
   const container = document.createElement("div");
   let router: Router | undefined;
   const Views = () => {
@@ -324,7 +337,7 @@ describe("hydrate", () => {
     await settle();
     await page.push("/orgs/a/machines/m2");
     await settle();
-    await app.router.revalidate();
+    await page.push("/orgs/a/machines/m2?again=1");
     await settle();
     await page.push("/orgs/a/machines/m1");
     await settle();
@@ -350,5 +363,67 @@ describe("hydrate", () => {
     await page.push("/orgs/a/machines/m1?filter=x");
     await settle();
     expect(hydrated).toEqual(['["m1"] m1 v1', '["m1"] m1 v1']);
+  });
+
+  describe("when the hook throws", () => {
+    // A navigation reports what a hook throws as an unhandled rejection.
+    const rejected: unknown[] = [];
+    const record = (reason: unknown): void => void rejected.push(reason);
+
+    beforeEach(() => {
+      rejected.length = 0;
+      process.on("unhandledRejection", record);
+    });
+
+    afterEach(() => {
+      process.off("unhandledRejection", record);
+    });
+
+    it("keeps handing another view its values", async () => {
+      hydrateUnless(new Set(["machine.live 2 v1"]));
+      const page = createMemoryHistory(["/machines/1"]);
+      const app = mount({ page, peek: createMemoryHistory(["/machines/1"]) });
+      await settle();
+      // In the cache already, so the hook throws as the view moves there.
+      app.router.cache.prefetch("/machines/2");
+      await settle();
+      await page.push("/machines/2");
+      await settle();
+      expect(rejected).toEqual([new Error("hydrate failed")]);
+      await page.push("/machines/3");
+      await settle();
+      hydrated = [];
+      version = 2;
+      app.router.cache.refresh();
+      await settle();
+      expect(hydrated.filter((got) => got.startsWith("machine")).toString()).toBe("machine.live 1 v2,machine.live 3 v2");
+    });
+
+    it("lets go of the keys before it, and hands the value over again later", async () => {
+      const bad = new Set(["plain.get v1"]);
+      const page = createMemoryHistory(["/"]);
+      const app = mount({ page });
+      // Loaded first, so both values are in when the view shows them.
+      const entry = app.router.cache.prefetch("/machines/1");
+      await settle();
+      const listen = vi.spyOn(entry, "listen");
+      hydrateUnless(bad);
+      await page.push("/machines/1");
+      await settle();
+      expect(rejected).toEqual([new Error("hydrate failed")]);
+      expect(hydrated).toEqual(["machine.live 1 v1"]);
+      expect(listen).toHaveBeenCalledTimes(1);
+
+      await page.push("/");
+      await settle();
+      app.router.cache.seed("/machines/1", { machine: "seeded" });
+      expect(hydrated).toEqual(["machine.live 1 v1"]);
+      app.router.cache.seed("/machines/1", { machine: "1 v1" });
+
+      bad.clear();
+      await page.push("/machines/1");
+      await settle();
+      expect(hydrated).toEqual(["machine.live 1 v1", "plain.get v1"]);
+    });
   });
 });

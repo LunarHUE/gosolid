@@ -534,9 +534,12 @@ function hydrateEntry(
   params: { readonly [name: string]: string },
   search: string,
 ): (() => void) | undefined {
-  const stops = Object.entries(descriptors).flatMap(([key, descriptor]) => {
+  const stops: (() => void)[] = [];
+  // Empties the list, so a second call can't let go of another view's hold.
+  const stopAll = (): void => stops.splice(0).forEach((stop) => stop());
+  for (const [key, descriptor] of Object.entries(descriptors)) {
     const hooks = getClientCapability(descriptor.capability);
-    if (hooks?.hydrate === undefined) return [];
+    if (hooks?.hydrate === undefined) continue;
     const input = resolveInput(descriptor, params, search);
     const id = JSON.stringify([key, objectId(hooks), descriptor.capability, input]);
     let calls = hydrateCalls.get(entry);
@@ -545,24 +548,33 @@ function hydrateEntry(
     calls.set(id, call);
     const deliver = (value: JsonValue): void => {
       call.sent = { value };
-      hooks.hydrate?.(input, value);
+      try {
+        hooks.hydrate?.(input, value);
+      } catch (error) {
+        // The hook doesn't have it, so the next view to show the entry tries again.
+        delete call.sent;
+        throw error;
+      }
     };
     const value = entry.values.get(key);
-    if (value !== undefined && call.sent?.value !== value) deliver(value);
+    try {
+      if (value !== undefined && call.sent?.value !== value) deliver(value);
+    } catch (error) {
+      stopAll();
+      throw error;
+    }
     call.holders += 1;
     // Again for each holder: the cache clears the listeners of an entry it drops.
     call.stop?.();
     call.stop = entry.listen((arrived, next) => {
       if (arrived === key) deliver(next);
     });
-    return [
-      (): void => {
-        call.holders -= 1;
-        if (call.holders === 0) call.stop?.();
-      },
-    ];
-  });
-  return stops.length === 0 ? undefined : () => stops.forEach((stop) => stop());
+    stops.push(() => {
+      call.holders -= 1;
+      if (call.holders === 0) call.stop?.();
+    });
+  }
+  return stops.length === 0 ? undefined : stopAll;
 }
 
 /** Provides routes, the shared data cache and navigation to the views and links under it. */
@@ -1373,6 +1385,8 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     if (letGo === undefined && next.entry !== undefined) [letGo, release] = [release, undefined];
     current = next;
     stopHydrate?.();
+    // A hook can throw, which leaves nothing to stop.
+    stopHydrate = undefined;
     stopHydrate = hydrateFrom(next);
     watchEntry(next.entry);
     publish(next);
