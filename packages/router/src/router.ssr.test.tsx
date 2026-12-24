@@ -1,5 +1,6 @@
 import { generateHydrationScript, renderToStream, renderToString, type JSX } from "@solidjs/web";
 import { createComponent, createContext, Loading, Show, useContext } from "solid-js";
+import * as v from "valibot";
 import { describe, expect, it, vi } from "vitest";
 import { cap, defineRoute, param, type DataRead } from "./index.js";
 import { appHead, routes as titledRoutes, titles } from "./fixtures/head-app.js";
@@ -195,6 +196,34 @@ describe("router on the server", () => {
       "dot /machines/m3?page=2&amp;tab=logs",
       "explicit /machines/m2?page=2&amp;tab=logs",
     ]);
+  });
+
+  it("reads dates and a one-item array from the URL, and links with both", () => {
+    const search = v.object({ from: v.optional(v.pipe(v.string(), v.toDate())), tag: v.optional(v.array(v.string()), []) });
+    const Report = (props: { readonly search: () => v.InferOutput<typeof search> }) => (
+      <>
+        <p>
+          {JSON.stringify(props.search().tag.length)} {props.search().tag.join()} {props.search().from?.toISOString()}
+        </p>
+        <Link to="." search={(prev) => ({ ...prev, page: 2 })}>
+          next
+        </Link>
+        <Link to="." search={{ from: new Date("2026-02-01"), tag: ["blue"] }}>
+          february
+        </Link>
+      </>
+    );
+    const html = renderToString(() => (
+      <RouterProvider
+        routes={[{ id: "/report", path: "/report", page: page(Report, { search }) }]}
+        cache={createSharedDataCache({ fetch: vi.fn<(url: string) => Promise<Response>>() })}
+      >
+        <RouterView history={createMemoryHistory(["/report?from=2026-01-15&tag=red"])} />
+      </RouterProvider>
+    ));
+    expect(html.replaceAll(/<!--.*?-->/g, "")).toMatch(/1 red 2026-01-15T00:00:00\.000Z/);
+    expect(html).toContain('href="/report?from=2026-01-15&amp;tag=red&amp;page=2"');
+    expect(html).toContain('href="/report?from=2026-02-01T00%3A00%3A00.000Z&amp;tag=blue"');
   });
 
   it("renders two views side by side", () => {

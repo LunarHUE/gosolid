@@ -33,6 +33,18 @@ describe("href", () => {
     );
   });
 
+  it("writes dates, and objects that are a string in JSON, without quotes", () => {
+    const date = new Date("2026-01-15T00:00:00.000Z");
+    expect(buildHref("/x", { search: { from: date, days: [date, date] } })).toBe(
+      "/x?from=2026-01-15T00%3A00%3A00.000Z&days=2026-01-15T00%3A00%3A00.000Z&days=2026-01-15T00%3A00%3A00.000Z",
+    );
+    expect(buildHref("/x", { search: { site: new URL("https://acme.test/") } })).toBe("/x?site=https%3A%2F%2Facme.test%2F");
+  });
+
+  it("skips an invalid date and keeps other objects as JSON", () => {
+    expect(buildHref("/x", { search: { from: new Date("never"), range: { min: 1 } } })).toBe("/x?range=%7B%22min%22%3A1%7D");
+  });
+
   it("throws on a missing param", () => {
     expect(() => buildHref("/machines/[id]")).toThrow("needs the param id");
   });

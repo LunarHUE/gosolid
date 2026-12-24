@@ -153,6 +153,71 @@ const pagesPage: RouteModule = {
   route: { search: pagerSchema },
 };
 
+// A filtered report: a calendar day read as a Date, multi-selects and a pager.
+const day = v.pipe(v.string(), v.isoDate(), v.toDate());
+const tagList = v.optional(v.array(v.string()), []);
+const reportSchema = v.object({
+  from: v.optional(v.pipe(v.string(), v.toDate())),
+  day: v.optional(day),
+  days: v.optional(v.array(day), []),
+  ids: v.optional(
+    v.pipe(
+      v.string(),
+      v.transform((text) => text.split(",")),
+    ),
+  ),
+  tag: tagList,
+  color: v.optional(v.array(v.picklist(["red", "blue"])), []),
+  status: v.optional(v.union([v.string(), v.array(v.string())])),
+  page: v.optional(v.pipe(v.string(), v.toNumber()), "1"),
+});
+
+const iso = (date: Date | undefined): string => date?.toISOString() ?? "none";
+const jan15 = new Date("2026-01-15T00:00:00.000Z");
+
+const reportPage: RouteModule = {
+  default: (props: { readonly search: () => v.InferOutput<typeof reportSchema> }) => {
+    const navigate = useNavigate();
+    // RouteRegistry has no /report here.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    const report = "/report" as ".";
+    const [since, setSince] = useSearchParam("since", v.optional(v.pipe(v.string(), v.toDate())));
+    const [tags, setTags] = useSearchParam("tags", tagList);
+    return [
+      el("p", {
+        class: "report",
+        get children() {
+          const { from, day: on, days, ids, tag, color, status, page } = props.search();
+          return JSON.stringify({ from: iso(from), day: iso(on), days: days.map(iso), ids, tag, color, status, page });
+        },
+      }),
+      el("p", {
+        class: "params",
+        get children() {
+          return JSON.stringify({ since: iso(since()), tags: tags() });
+        },
+      }),
+      createComponent(Link<".">, { to: ".", search: (prev) => ({ ...prev, page: 2 }), class: "second", children: "2" }),
+      createComponent(Link<".">, { to: ".", search: { from: jan15, tag: ["red"] }, class: "filter", children: "filter" }),
+      el("button", { class: "route", onClick: () => void navigate(report, { search: (prev) => ({ ...prev, page: 2 }) }), children: "2" }),
+      el("button", {
+        class: "add-tag",
+        onClick: () =>
+          void navigate(".", {
+            search: (prev) => {
+              if (Array.isArray(prev.tag)) prev.tag.push("new");
+              return { ...prev };
+            },
+          }),
+        children: "add",
+      }),
+      el("button", { class: "since", onClick: () => void setSince(jan15), children: "since" }),
+      el("button", { class: "tags", onClick: () => void setTags(["red"]), children: "tags" }),
+    ];
+  },
+  route: { search: reportSchema },
+};
+
 const brandLayout: RouteModule = {
   default: (props: { readonly children: JSX.Element }) => props.children,
   route: {
@@ -179,6 +244,7 @@ const routes: readonly ClientRoute[] = [
   { id: "/list", path: "/list", page: listPage },
   { id: "/pager", path: "/pager", page: pagerPage },
   { id: "/pages", path: "/pages", page: pagesPage },
+  { id: "/report", path: "/report", page: reportPage },
   { id: "/machines/[id]", path: "/machines/{id}", page: { default: () => el("p", { class: "machine", children: "machine" }) } },
   { id: "/docs/a", path: "/docs/a", layouts: [brandLayout], page: docsPage("a") },
   { id: "/docs/b", path: "/docs/b", layouts: [brandLayout], page: docsPage("b") },
@@ -412,6 +478,94 @@ describe("search updates", () => {
     await settle();
     expect(page.location()).toMatchObject({ pathname: "/machines/m2", search: "?page=3&utm=x&sort=asc&tab=logs" });
     expect(view.text("p.machine")).toBe("machine");
+    view.dispose();
+  });
+});
+
+const followLink = async (view: ReturnType<typeof mount>, selector: string): Promise<void> => {
+  view.find(selector)?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+  await settle();
+};
+
+const read = (view: ReturnType<typeof mount>, selector = "p.report"): Record<string, unknown> =>
+  // The page writes an object.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  JSON.parse(view.text(selector)) as Record<string, unknown>;
+
+describe("transformed dates and one-item arrays", () => {
+  it("reads one value as a one-item array on a direct load, only where the schema wants one", async () => {
+    const view = mount({ page: createMemoryHistory(["/report?tag=red&color=blue&status=open&days=2026-01-15&tags=red&page=3"]) });
+    await settle();
+    expect(read(view)).toEqual({
+      from: "none",
+      day: "none",
+      days: [jan15.toISOString()],
+      tag: ["red"],
+      color: ["blue"],
+      status: "open",
+      page: 3,
+    });
+    expect(read(view, "p.params")).toEqual({ since: "none", tags: ["red"] });
+    view.dispose();
+  });
+
+  it("still drops a bad param, and keeps a one-item array beside it", async () => {
+    const view = mount({ page: createMemoryHistory(["/report?tag=red&color=green&from=never"]) });
+    await settle();
+    expect(read(view)).toMatchObject({ from: "none", tag: ["red"], color: [] });
+    view.dispose();
+  });
+
+  it("writes a Date and a one-item array from a link so they read back", async () => {
+    const page = createMemoryHistory(["/report"]);
+    const view = mount({ page });
+    await settle();
+    expect(hrefOf(view, "a.filter")).toBe("/report?from=2026-01-15T00%3A00%3A00.000Z&tag=red");
+    await followLink(view, "a.filter");
+    expect(read(view)).toMatchObject({ from: jan15.toISOString(), tag: ["red"] });
+    view.dispose();
+  });
+
+  it("writes a Date and a one-item array from setters so they read back", async () => {
+    const page = createMemoryHistory(["/report"]);
+    const view = mount({ page });
+    await settle();
+    view.click("button.since");
+    await settle();
+    view.click("button.tags");
+    await settle();
+    expect(page.location().search).toBe("?since=2026-01-15T00%3A00%3A00.000Z&tags=red");
+    expect(read(view, "p.params")).toEqual({ since: jan15.toISOString(), tags: ["red"] });
+    view.dispose();
+  });
+
+  it.each(["a.second", "button.route"])("keeps the query's own text for values %s carries over", async (selector) => {
+    const page = createMemoryHistory(["/report?from=2026-01-15&day=2026-01-15&days=2026-01-15&ids=a,b&tag=red&utm=x"]);
+    const view = mount({ page });
+    await settle();
+    const before = read(view);
+    await followLink(view, selector);
+    const query = new URLSearchParams(page.location().search);
+    expect(Object.fromEntries(query)).toEqual({
+      from: "2026-01-15",
+      day: "2026-01-15",
+      days: "2026-01-15",
+      ids: "a,b",
+      tag: "red",
+      utm: "x",
+      page: "2",
+    });
+    expect(read(view)).toEqual({ ...before, page: 2 });
+    view.dispose();
+  });
+
+  it("writes an array the updater changed in place", async () => {
+    const page = createMemoryHistory(["/report?tag=red"]);
+    const view = mount({ page });
+    await settle();
+    view.click("button.add-tag");
+    await settle();
+    expect(read(view)).toMatchObject({ tag: ["red", "new"] });
     view.dispose();
   });
 });
