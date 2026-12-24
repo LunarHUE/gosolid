@@ -88,8 +88,9 @@ func (rh *ResponseHeaders) edit(key string, f func(h http.Header, key string)) b
 	return true
 }
 
-// Set replaces the values of key, and any an outer handler set. It reports false when key is reserved or
-// the headers already went out, and the value was dropped.
+// Set replaces the values of key, and any an outer handler set. It reports
+// false when key is reserved or the headers already went out, and the value
+// was dropped.
 func (rh *ResponseHeaders) Set(key, value string) bool {
 	return rh.edit(key, func(h http.Header, k string) {
 		h[k] = []string{value}
