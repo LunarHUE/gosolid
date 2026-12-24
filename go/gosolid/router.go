@@ -520,6 +520,9 @@ type ViewMatch struct {
 	// notFound is the data of the not-found page, for when it takes the
 	// place of a matched route. See [Matcher.notFoundData].
 	notFound []ResolvedData
+	// notFoundRoute is that page's route, whose middlewares then run. It is
+	// zero without one, or when Match is already that route.
+	notFoundRoute RouteMatch
 }
 
 // MatchViews matches every view in order, binding its Search to query
@@ -541,6 +544,7 @@ func MatchViews(mx *Matcher, views []ViewRequest, reqPath string, query url.Valu
 		vm := ViewMatch{View: v, Matched: ok, Match: rm}
 		if ok {
 			vm.notFound = mx.notFoundData(q)
+			vm.notFoundRoute, _ = mx.NotFoundQuery(q)
 		} else {
 			vm.Match, _ = mx.NotFoundQuery(q)
 		}

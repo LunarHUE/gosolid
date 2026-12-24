@@ -87,10 +87,14 @@ const parseStream = (text: string): DataStreamFrame[] =>
 // The same order rules as ParseDataStream and CheckStream in Go: either a
 // single redirect or status frame, or match, an optional context frame, one
 // data frame per route key and done. The not-found page's keys may follow a
-// required key that found nothing, and a loader's redirect may end the stream
-// before every key is in.
+// required key that found nothing, whose frame the page's own context frame may
+// come right before. A loader's redirect may end the stream before every key is
+// in, and so may a redirect or status right after that second context frame.
 const sameSet = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === new Set(a).size && a.length === b.length && a.every((item) => b.includes(item));
+
+const stops = (entry: DataStreamFrame | undefined): boolean => entry?.type === "redirect" || entry?.type === "status";
+const nothing = (entry: DataStreamFrame | undefined): boolean => entry?.type === "data" && !entry.ok && entry.error.code === "not_found";
 
 function checkStream(frames: readonly DataStreamFrame[], routes: readonly RouteEntry[]): void {
   const [first, ...rest] = frames;
@@ -106,18 +110,21 @@ function checkStream(frames: readonly DataStreamFrame[], routes: readonly RouteE
     throw new Error(`params ${JSON.stringify(first.params)} do not fill ${route.params.join(", ")}`);
   }
   const last = rest.at(-1);
-  if (last?.type === "status") {
-    throw new Error("status frame must be the only frame");
+  const all = rest[0]?.type === "context" ? rest.slice(1, -1) : rest.slice(0, -1);
+  // A context frame past the first place is the not-found page's.
+  const late = all.findIndex((entry, i) => entry.type === "context" && (nothing(all[i + 1]) || (i === all.length - 1 && stops(last))));
+  if (last?.type === "status" && (late === -1 || late !== all.length - 1)) {
+    throw new Error("status frame must be the only frame, or follow the not-found page's context");
   }
-  if (last?.type !== "done" && last?.type !== "redirect") {
+  if (last?.type !== "done" && last?.type !== "redirect" && last?.type !== "status") {
     throw new Error("stream does not end with done, redirect or status");
   }
-  const body = rest[0]?.type === "context" ? rest.slice(1, -1) : rest.slice(0, -1);
+  const body = all.filter((_, i) => i !== late);
   const keys = body.map((entry) => (entry.type === "data" ? entry.key : `<${entry.type}>`));
   const missing = body.some((entry) => entry.type === "data" && !entry.ok && entry.error.code === "not_found" && route.data[entry.key]?.optional !== true);
   const extra = missing ? Object.keys(routes.find((entry) => entry.id === "not-found")?.data ?? {}).map((key) => `$not-found.${key}`) : [];
   const loaded = keys.filter((key) => !extra.includes(key));
-  if (last.type === "redirect" ? !sameSet(loaded, Object.keys(route.data).filter((key) => loaded.includes(key))) : !sameSet(loaded, Object.keys(route.data))) {
+  if (last.type !== "done" ? !sameSet(loaded, Object.keys(route.data).filter((key) => loaded.includes(key))) : !sameSet(loaded, Object.keys(route.data))) {
     throw new Error(`data keys ${keys.join(", ")} do not match route ${route.id}`);
   }
 }
@@ -187,6 +194,14 @@ describe("contract/data-stream-context.ndjson", () => {
     const frames = parseStream(contract("data-stream-context.ndjson"));
     expect(frames.map((entry) => entry.type)).toEqual(["match", "context", "data", "done"]);
     expect(frames[1]).toEqual({ type: "context", context: { auth: { viewer: { id: "u1", name: "Ada" } } } });
+  });
+});
+
+describe("contract/data-stream-not-found-context.ndjson", () => {
+  it("sends the not-found page's context right before the key that found nothing", () => {
+    const frames = parseStream(contract("data-stream-not-found-context.ndjson"));
+    expect(frames.map((entry) => entry.type)).toEqual(["match", "context", "context", "data", "data", "done"]);
+    expect(frames[2]).toEqual({ type: "context", context: { auth: { viewer: { id: "u1", name: "Ada" } }, flags: { beta: true } } });
   });
 });
 

@@ -160,13 +160,23 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	renderStart := time.Now()
 	rw := &renderWriter{w: w, status: status, start: renderStart, trace: t, headers: headers}
-	data := a.viewData(matches, ctxs, rw.control.observe)
+	missing := a.notFoundChains(r, matches, ctxs, contexts)
+	data := a.viewData(matches, ctxs, missing, rw.control.observe)
 	req := RenderRequest{URL: r.URL.RequestURI(), BuildID: a.buildID, Nonce: CSPNonce(ctx), Views: views, Contexts: contexts, Routes: routes, TrailingSlash: a.trailingSlash}
 	err = rt.Render(ctx, req, data, rw)
 	renderDur := time.Since(renderStart)
 	t.update(func(ev *RequestEvent) { ev.Render = renderDur })
 	if err == nil {
 		rw.commit()
+		return
+	}
+	if stop := missing.stopped(); stop != nil && !rw.committed {
+		// The not-found page's middleware turned the request away, as it
+		// would have for a path no route matches.
+		t.stop(stop)
+		w.Header().Del("Content-Type")
+		headers.apply(w.Header())
+		a.writeChainError(w, r, stop)
 		return
 	}
 	busy := isBusy(err)
@@ -225,23 +235,43 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 // ctxs[i], the view's middleware context. The runtime's ctx still decides
 // when a load is canceled. A key the route doesn't declare, or a view out
 // of range, fails without running anything. The keys of [Matcher.notFoundData]
-// load too. The value is encoded here, so observe hears of every way a
+// load too, under the context of missing's chain for the view, which
+// [notFoundContextKey] gives the runtime. The value is encoded here, so observe hears of every way a
 // declared key can fail, unless the render was canceled.
-func (a *App) viewData(matches []ViewMatch, ctxs []context.Context, observe func(view int, d ResolvedData, err error)) DataFunc {
+func (a *App) viewData(matches []ViewMatch, ctxs []context.Context, missing *notFoundChains, observe func(view int, d ResolvedData, err error)) DataFunc {
 	return func(ctx context.Context, view int, key string) (any, error) {
 		if view < 0 || view >= len(matches) {
 			a.logger.WarnContext(ctx, "gosolid: runtime asked for data of a view that doesn't exist", "view", view, "key", key)
 			return nil, fmt.Errorf("%w: view %d", ErrUndeclaredCapability, view)
 		}
+		if key == notFoundContextKey && matches[view].notFoundRoute.Route.ID != "" {
+			res, err := missing.run(view)
+			if err != nil {
+				return json.RawMessage("null"), nil //nolint:nilerr // serveRender answers with it.
+			}
+			b, err := json.Marshal(res.Context)
+			if err != nil {
+				missing.stop(fmt.Errorf("encode middleware context: %w", err))
+				return json.RawMessage("null"), nil
+			}
+			return json.RawMessage(b), nil
+		}
+		values := ctxs[view]
 		d, ok := findData(matches[view].Match.Data, key)
 		if !ok {
-			d, ok = findData(matches[view].notFound, key)
+			if d, ok = findData(matches[view].notFound, key); ok {
+				res, err := missing.run(view)
+				if err != nil {
+					return nil, err
+				}
+				values = res.Ctx
+			}
 		}
 		if !ok {
 			a.logger.WarnContext(ctx, "gosolid: runtime asked for data the route doesn't declare", "route", matches[view].Match.Route.ID, "key", key)
 			return nil, fmt.Errorf("%w: route %q has no data %q", ErrUndeclaredCapability, matches[view].Match.Route.ID, key)
 		}
-		ctx = withValuesFrom(ctx, ctxs[view])
+		ctx = withValuesFrom(ctx, values)
 		start := time.Now()
 		v, err := a.loadJSON(ctx, d)
 		if t := traceFrom(ctx); t != nil {
@@ -259,6 +289,47 @@ func (a *App) viewData(matches []ViewMatch, ctxs []context.Context, observe func
 		}
 		return v, nil
 	}
+}
+
+// notFoundChains runs the not-found page's middlewares for the views of one
+// render, each at most once and only when the view's data finds nothing.
+type notFoundChains struct {
+	views []func() (ChainResult, error)
+	mu    sync.Mutex
+	err   error
+}
+
+func (a *App) notFoundChains(r *http.Request, matches []ViewMatch, ctxs []context.Context, contexts []map[string]any) *notFoundChains {
+	c := &notFoundChains{views: make([]func() (ChainResult, error), len(matches))}
+	for i := range matches {
+		c.views[i] = sync.OnceValues(func() (ChainResult, error) {
+			vm := &matches[i]
+			res, _, err := a.runNotFoundChain(r, vm.Match, vm.notFoundRoute, ChainResult{Ctx: ctxs[i], Context: contexts[i]})
+			if err != nil {
+				err = fmt.Errorf("view %q: %w", vm.View.Name, err)
+				c.stop(err)
+			}
+			return res, err
+		})
+	}
+	return c
+}
+
+func (c *notFoundChains) run(view int) (ChainResult, error) { return c.views[view]() }
+
+// stop records why the render can't show the not-found page. The first wins.
+func (c *notFoundChains) stop(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err == nil {
+		c.err = err
+	}
+}
+
+func (c *notFoundChains) stopped() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
 }
 
 // loadJSON calls d's capability and encodes what it returns. A panic
