@@ -140,7 +140,7 @@ writeFileSync("dist/routes.json", serializeRouteManifest(manifest));
 
 `generateRouteTypes(scanned, options)` returns the route type files as `{ path, content }` without writing anything, and `writeRouteTypes(root, scanned, options)` writes them the way the plugin does.
 
-The second argument of `buildRouteManifest` returns a page's or layout's exports, and it reads `route.meta` and `route.data` from them. A route's `meta` merges its layouts' `meta`, outermost first, then its own. A module that still exports `meta` or `data` on its own fails the build with a pointer to `defineRoute`.
+The second argument of `buildRouteManifest` returns a page's or layout's exports, and it reads `route.meta` and `route.data` from them. A route's `meta` merges its layouts' `meta`, outermost first, then its own. The order of the merged keys is the order Go runs the middlewares in, so write the string `serializeRouteManifest` returns to `routes.json` as it is, and don't pass it through a tool that sorts keys. A module that still exports `meta` or `data` on its own fails the build with a pointer to `defineRoute`.
 
 ## Builds
 
