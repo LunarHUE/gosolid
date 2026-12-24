@@ -51,6 +51,52 @@ describe("createSharedDataCache", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
+  it("stays fresh until the last of several holders lets go", () => {
+    const { cache, tick } = setup();
+    const entry = cache.acquire("/m1");
+    cache.acquire("/m1");
+    cache.release(entry);
+    tick(1000);
+    expect(cache.has("/m1")).toBe(true);
+    cache.release(entry);
+    tick(99);
+    expect(cache.has("/m1")).toBe(true);
+    tick(1);
+    expect(cache.has("/m1")).toBe(false);
+  });
+
+  it("lets a page expire while its layouts are retained, unless another view holds it", () => {
+    const { cache, tick } = setup();
+    const entry = cache.acquire("/m1");
+    cache.acquire("/m1");
+    const letGo = cache.retainLayouts?.(entry, 1);
+    cache.release(entry);
+    tick(1000);
+    expect(cache.has("/m1")).toBe(true);
+    cache.release(entry);
+    tick(100);
+    expect(cache.has("/m1")).toBe(false);
+    letGo?.();
+    expect(cache.has("/m1")).toBe(false);
+  });
+
+  it("refreshes an entry whose layouts are retained, also after a newer one replaced it", () => {
+    const { cache, fetch, tick } = setup();
+    const entry = cache.acquire("/m1");
+    const letGo = cache.retainLayouts?.(entry, 1);
+    cache.release(entry);
+    tick(100);
+    expect(cache.acquire("/m1")).not.toBe(entry);
+    fetch.mockClear();
+    cache.refresh();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    letGo?.();
+    letGo?.();
+    fetch.mockClear();
+    cache.refresh();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("seeds values without a request, and acquire(load: false) never fetches", () => {
     const { cache, fetch } = setup();
     cache.seed("/m1", { summary: { hostname: "m1" } });
