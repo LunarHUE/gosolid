@@ -66,6 +66,7 @@ export default function RootLayout(props) {
         <Link to="/about" id="about" preload={false}>About</Link>
         <Link to="/items/[id]" id="item" preload={false} params={{ id: "1" }} search={{ view: "compact", filter: "open" }} hash="details">Item</Link>
         <Link to="/items/[id]" id="other" preload={false} params={{ id: "1" }} search={{ view: "full", filter: "done" }}>Other</Link>
+        <Link to="/draft" id="draft" preload={false}>Draft</Link>
         <button id="revalidate" onClick={() => void revalidate()}>Revalidate</button>
         <button id="stateful" onClick={() => void navigate("/items/[id]", { params: { id: "1" }, search: { view: "compact", filter: "open" }, hash: "details", state: { from: "list" } })}>Stateful</button>
       </nav>
@@ -82,6 +83,18 @@ import * as v from "valibot";
 export const route = defineRoute({ search: v.object({ view: v.string() }), data: { item: cap("item.get", { filter: query("filter") }) } });
 export default function ItemPage(props) {
   return <><h1>Item ${build}</h1><div style="height: 3000px" /><p id="details">{props.data.item.data()} view={props.search().view}</p><div style="height: 3000px" /></>;
+}
+`,
+  // Asks in the page before it is left, but not before a page load.
+  "src/routes/draft/page.tsx": `import { useBeforeLeave } from "@lunarhue/gosolid/router";
+import { createSignal, Show } from "solid-js";
+export default function DraftPage() {
+  const [prompt, setPrompt] = createSignal();
+  useBeforeLeave(async (event) => {
+    if (!(await new Promise((resolve) => setPrompt(() => resolve)))) event.preventDefault();
+    setPrompt(undefined);
+  }, { when: () => false });
+  return <><h1>Draft ${build}</h1><Show when={prompt()}><button id="stay" onClick={() => prompt()(false)}>Stay</button></Show></>;
 }
 `,
   // Go gives the second view no context, so each page load asks /_data for it.
@@ -297,6 +310,42 @@ test.describe("a deploy that replaces a route's chunk", () => {
     await page.locator("#item").click();
     await onItem(page, "C");
     expect(seen.documents).toEqual(["/items/1?view=compact&filter=open", "/about", "/items/1?view=compact&filter=open"]);
+    expect(seen.errors).toEqual([]);
+  });
+
+  test("a deploy found while a prompt for Back is open loads the page the prompt is on", async ({ page }) => {
+    const seen = await open(page);
+    await page.locator("#draft").click();
+    await expect(page.locator("h1")).toHaveText("Draft A");
+    await page.goBack();
+    await expect(page.locator("#stay")).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe("/");
+    await serve(apps[1]);
+    await page.locator("#revalidate").click();
+    await expect(page.locator("h1")).toHaveText("Draft B");
+    await hydrated(page);
+    expect(new URL(page.url()).pathname).toBe("/draft");
+    expect(seen.documents).toEqual(["/draft"]);
+    await page.goBack();
+    await expect(page.locator("h1")).toHaveText("Home page");
+    expect(new URL(page.url()).pathname).toBe("/");
+    expect(seen.errors).toEqual([]);
+  });
+
+  test("a deploy found after a refused Back loads the page once and keeps the entry", async ({ page }) => {
+    const seen = await open(page);
+    await page.locator("#draft").click();
+    await expect(page.locator("h1")).toHaveText("Draft A");
+    await page.goBack();
+    await page.locator("#stay").click();
+    await expect.poll(() => new URL(page.url()).pathname).toBe("/draft");
+    await serve(apps[1]);
+    await page.locator("#revalidate").click();
+    await expect(page.locator("h1")).toHaveText("Draft B");
+    await hydrated(page);
+    expect(seen.documents).toEqual(["/draft"]);
+    // The mark is gone, and the entry has the index it had.
+    expect(await page.evaluate((): unknown => window.history.state)).toEqual({ __idx: 1 });
     expect(seen.errors).toEqual([]);
   });
 
