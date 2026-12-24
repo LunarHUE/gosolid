@@ -399,7 +399,10 @@ export interface DataRead<T> {
   readonly status: () => DataStatus;
   /** The error, while status is "error". */
   readonly error: () => Error | undefined;
-  /** Loads the key again. */
+  /**
+   * Loads the path's data again, this key's with it. A failed key goes back to
+   * `pending`. Every key with a value keeps it until its new one arrives.
+   */
   readonly retry: () => void;
 }
 

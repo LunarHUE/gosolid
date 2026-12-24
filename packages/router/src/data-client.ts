@@ -125,6 +125,19 @@ export interface DataClient {
   abort(): void;
 }
 
+/** What the shared cache needs of a DataClient beyond its public interface. */
+export interface ReloadableDataClient extends DataClient {
+  /** Seeds `target` with every value a read has now. */
+  copyTo(target: DataClient): void;
+  /**
+   * Loads `path` as `load` does, except that a read with a value keeps it
+   * until the load answers its key. With `key`, a load that breaks off fails
+   * only that key and those without a value; without it, every key the load
+   * didn't answer.
+   */
+  reload(path: string, options?: { readonly skip?: readonly number[] | undefined; readonly key?: string | undefined }): Promise<DataLoadResult>;
+}
+
 interface SlotState {
   readonly status: DataStatus;
   readonly data?: JsonValue;
@@ -160,6 +173,11 @@ function globalFetch(url: string, init: DataFetchInit): Promise<DataResponse> {
 
 /** Creates a client that loads `/_data` streams into reactive reads. */
 export function createDataClient(options: DataClientOptions = {}): DataClient {
+  return createReloadableDataClient(options);
+}
+
+/** `createDataClient`, for the shared cache. */
+export function createReloadableDataClient(options: DataClientOptions = {}): ReloadableDataClient {
   const endpoint = options.endpoint ?? "/_data";
   const fetchData = options.fetch?.bind(options) ?? globalFetch;
   const onVersionSkew = options.onVersionSkew ?? hardNavigate;
@@ -193,22 +211,15 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
     target.set(state);
   }
 
-  // Keys this load never settled. After a complete stream the route didn't
-  // declare them; after a failure they won't arrive.
-  function failPending(error: DataLoadError): void {
-    unsettled = { status: "error", error };
-    for (const target of slots.values()) {
-      if (target.state.status === "pending") write(target, unsettled);
-    }
-  }
-
   function skew(ac: AbortController, path: string, buildId: string): DataLoadResult {
     ac.abort();
     onVersionSkew(path, buildId);
     return { kind: "skew", buildId };
   }
 
-  async function load(path: string, skip: readonly number[] = []): Promise<DataLoadResult> {
+  // `keep` is a reload: values stay until the load answers their keys. A key
+  // in it is the one being retried.
+  async function start(path: string, skip: readonly number[], keep?: { readonly key?: string | undefined }): Promise<DataLoadResult> {
     navId += 1;
     const id = navId;
     controller?.abort();
@@ -219,7 +230,24 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
     const superseded: DataLoadResult = { kind: "superseded" };
     unsettled = pending;
     const kept = skip.map((level) => `$layout[${level}].`);
-    for (const [key, target] of slots) if (!kept.some((prefix) => key.startsWith(prefix))) write(target, pending);
+    // The values a reload left in place, by key, until it answers them.
+    const unanswered = new Map<string, SlotState>();
+    for (const [key, target] of slots) {
+      if (kept.some((prefix) => key.startsWith(prefix))) continue;
+      if (keep !== undefined && target.state.status === "success") unanswered.set(key, target.state);
+      else write(target, pending);
+    }
+    // Fails the keys this load never settled. After a complete stream the
+    // route didn't declare them; after a failure they won't arrive. With
+    // `only`, the other values left in place stay. A state written since, such
+    // as a seed, isn't this load's to fail.
+    const failUnanswered = (error: DataLoadError, only?: string): void => {
+      unsettled = { status: "error", error };
+      for (const [key, target] of slots) {
+        const left = target.state === unanswered.get(key) && (only ?? key) === key;
+        if (left || target.state.status === "pending") write(target, unsettled);
+      }
+    };
     let loadContext: MiddlewareContextValue | undefined;
     // The first frame past match shows the middleware let the load through.
     // Returns the load's context.
@@ -262,6 +290,7 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
             break;
           case "data":
             adopt(emptyContext);
+            unanswered.delete(frame.key);
             if (frame.ok) {
               write(slot(frame.key), { status: "success", data: frame.data });
               options.onData?.(frame.key, frame.data);
@@ -279,7 +308,7 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
             return { kind: "status", status: frame.status };
           case "done": {
             const loaded = adopt(emptyContext);
-            failPending(new DataLoadError("key_missing"));
+            failUnanswered(new DataLoadError("key_missing"));
             return { kind: "done", context: loaded };
           }
         }
@@ -291,7 +320,7 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
       let error: DataLoadError;
       if (thrown instanceof DataLoadError) error = thrown;
       else error = new DataLoadError(thrown instanceof DataStreamError ? "bad_frame" : "network_error");
-      failPending(error);
+      failUnanswered(error, keep?.key);
       return { kind: "failed", error };
     } finally {
       if (controller === ac) controller = undefined;
@@ -299,8 +328,12 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
   }
 
   return {
-    load,
+    load: (path, skip = []) => start(path, skip),
+    reload: (path, { skip = [], key } = {}) => start(path, skip, { key }),
     context,
+    copyTo(target) {
+      for (const [key, { state }] of slots) if (state.data !== undefined) target.seed(key, state.data);
+    },
     createDataRead<T = JsonValue>(key: string): DataRead<T> {
       const { get } = slot(key);
       return {
@@ -310,7 +343,7 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
         status: () => get().status,
         error: () => get().error,
         retry: () => {
-          if (currentPath !== undefined) void load(currentPath);
+          if (currentPath !== undefined) void start(currentPath, [], { key });
         },
       };
     },

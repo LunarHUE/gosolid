@@ -322,6 +322,72 @@ describe("createDataClient", () => {
     expect(summary.error()).toBeUndefined();
   });
 
+  it("keeps the other keys' values while one is retried", async () => {
+    const again = pipe();
+    const failure = '{"type":"data","key":"flaky","ok":false,"error":{"code":"loader_failed","message":"down"}}\n';
+    const { fetch } = fakeFetch(ndjson(match + dataLine("title", "v1") + failure + done), ndjson(again.stream));
+    const data = client({ fetch });
+    const title = data.createDataRead("title");
+    const flaky = data.createDataRead("flaky");
+    await data.load("/a");
+    flush();
+
+    flaky.retry();
+    flush();
+    expect(flaky.status()).toBe("pending");
+    expect([title.status(), title.data()]).toEqual(["success", "v1"]);
+
+    again.push(match + dataLine("flaky", "up"));
+    await settle();
+    expect(flaky.data()).toBe("up");
+    expect(title.data()).toBe("v1");
+
+    again.push(dataLine("title", "v2") + done);
+    again.close();
+    await settle();
+    expect(title.data()).toBe("v2");
+  });
+
+  it("fails only the retried key when a retry breaks off", async () => {
+    const { fetch } = fakeFetch(ndjson(match + dataLine("title", "v1") + dataLine("logs", "l1") + done), ndjson(match));
+    const data = client({ fetch });
+    const title = data.createDataRead("title");
+    const logs = data.createDataRead("logs");
+    await data.load("/a");
+    flush();
+
+    logs.retry();
+    await settle();
+    expect(logs.error()).toMatchObject({ code: "stream_truncated" });
+    expect([title.status(), title.data()]).toEqual(["success", "v1"]);
+  });
+
+  it("fails a kept value when a complete retry leaves its key out", async () => {
+    const { fetch } = fakeFetch(ndjson(match + dataLine("title", "v1") + dataLine("logs", "l1") + done), ndjson(match + dataLine("logs", "l2") + done));
+    const data = client({ fetch });
+    const title = data.createDataRead("title");
+    const logs = data.createDataRead("logs");
+    await data.load("/a");
+    flush();
+
+    logs.retry();
+    await settle();
+    expect(logs.data()).toBe("l2");
+    expect(title.error()).toMatchObject({ code: "key_missing" });
+  });
+
+  it("starts every key over on a load that isn't a retry", async () => {
+    const { fetch } = fakeFetch(ndjson(match + dataLine("title", "a") + done), ndjson(pipe().stream));
+    const data = client({ fetch });
+    const title = data.createDataRead("title");
+    await data.load("/a");
+    void data.load("/b");
+    flush();
+    expect(title.status()).toBe("pending");
+    expect(title.data()).toBeUndefined();
+    data.abort();
+  });
+
   it("fails keys the stream never sent", async () => {
     const { fetch } = fakeFetch(ndjson(match + done), ndjson(match), ndjson(`${match}{"type":"data"}\n`));
     const data = client({ fetch });
