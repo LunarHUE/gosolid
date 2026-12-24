@@ -25,7 +25,7 @@ A page or layout declares everything Go and the router read about it in one `rou
 
 `param("id")` stands for the matched route param. `query("page")` stands for the `page` query param of the URL, its first value or `""`, so `cap("machine.list", { page: query("page") })` loads `/machines?page=2` with `{ page: "2" }`. Either fits any string field of the input, including optional fields and values nested in objects or arrays. A route whose data reads `query()` params loads again when one of them changes. Any other query param, such as a client-side filter, never reaches `/_data`.
 
-A `layout.tsx` can have `data` too. The layout gets reads of its own keys as `props.data`, apart from the page's, and Go loads them side by side with the page's on a cold load and on `/_data`. Moving between routes under the same layout keeps its data: the router seeds the new route with the values it has and asks `/_data` to skip that layout. A change to the layout's params or `query()` inputs loads it again, and so do `useRevalidator()` and a Go restart in dev.
+A `layout.tsx` can have `data` too. The layout gets reads of its own keys as `props.data`, apart from the page's, and Go loads them side by side with the page's on a cold load and on `/_data`. Moving between routes under the same layout keeps its data: the router seeds the new route with the values it has and asks `/_data` to skip that layout. A change to a param in the layout's own folder, such as `[org]` for `orgs/[org]/layout.tsx`, or to one of its `param()` or `query()` inputs loads it again, and so do `useRevalidator()` and a Go restart in dev. The folder's params count even when no input names them, so a loader can read what the middleware made of them. A layout above that folder is reused: if the loader of `orgs/layout.tsx` depends on `[org]` through the middleware, give it `param("org")` as an input, or it keeps the first org's data. A change to anything else the middleware reads, such as the session, needs `useRevalidator()`.
 
 ```tsx
 // src/routes/(authed)/orgs/[org]/layout.tsx
@@ -80,7 +80,7 @@ export default function RootLayout(props: LayoutProps) {
 }
 ```
 
-`Document` runs on the server only, outside hydration, and the Vite plugin drops it and the imports only it uses from the browser build. `props.children` is the `#app` element and the scripts, so the markup around them can't drift from what the browser hydrates. `<Head />` writes the charset and viewport, the build ID, Solid's hydration script, the stylesheets and a `<link rel="modulepreload">` for every chunk the entry and the route need. `<Scripts />` is the module script that loads the entry; `Document` gets it inside `props.children`.
+`Document` runs on the server only, outside hydration, and the Vite plugin drops it and the imports only it uses from the browser build. `props.children` is the `#app` element and the scripts, so the markup around them can't drift from what the browser hydrates. `<Head />` writes the charset and viewport, the build ID, Solid's hydration script, the stylesheets and a `<link rel="modulepreload">` for every chunk the entry and the route need. Solid adds the same links for the `lazy()` components the page renders. `<Scripts />` is the module script that loads the entry; `Document` gets it inside `props.children`.
 
 With `unsafeHydrateDocument: true` on the Vite plugin, the browser hydrates the whole `document` instead, and the root layout's default export renders `<html>` itself, with `<Head />` and `<Scripts />`. Reactive attributes on `<html>` and `<body>` then work, but anything that edits the document before hydration, such as a browser extension, can break it. `Document` is ignored in that mode.
 
@@ -184,7 +184,7 @@ A read inside `<Loading>` can fail after Go has sent the status and the shell. T
 
 ### When middleware stops a navigation
 
-When middleware turns a navigation away with a status, such as 403, the view moves to the new URL and renders its `status` component in place of the page, inside the layouts the two routes share, and the title becomes the status code, such as `403`. `useViewStatus()` reads the status, and the next navigation clears it. The provider's `onStatus` still hears it.
+When middleware turns a navigation away with a status, such as 403, the view moves to the new URL and renders its `status` component in place of the page, inside the layouts the two routes share, and the title becomes the status code, such as `403`. `useViewStatus()` reads the status, and the next navigation clears it. The provider's `onStatus` still hears it. The shared layouts keep the data, context and params of the route before, `useParams()` included, so they don't mix two tenants. The `status` component's `useParams()` reads the new path's. A layout isn't shared when a param in its own folder changes: from `/orgs/a/x` to a stopped `/orgs/b/x`, `orgs/[org]/layout.tsx` leaves the screen and the status shows in the layout above it.
 
 ```tsx
 <RouterView status={(props) => <p role="alert">The server answered {props.status}.</p>} />
@@ -310,6 +310,8 @@ defineClientCapability("graphql", {
   subscribe(input) { return api.createQuery(input); },
 });
 ```
+
+`subscribe` never runs during server rendering, so it can use browser APIs such as `window`. The server's HTML has the loader's value. On a cold load the page hydrates with that value, then moves to the read `subscribe` returned as soon as its `status()` is no longer `pending`.
 
 ### Read adapters
 

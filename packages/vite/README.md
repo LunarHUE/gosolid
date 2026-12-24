@@ -58,7 +58,7 @@ While the routes folder exists, the plugin serves these, so the app writes no ro
 | Module                              | What it exports                                                                                                     |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `virtual:gosolid/routes`            | `routes`: every route with its id, Go pattern, layouts, `error.tsx` modules and page, `not-found` included. The browser imports each module lazily, so each is its own chunk; the server bundle imports them all statically. |
-| `virtual:gosolid/assets`            | The page's URLs for `@lunarhue/gosolid/server`: the hashed entry, its CSS, and the chunks the entry and each route import, read from `dist/client/.vite/manifest.json`. In dev, `/@vite/client`, the entry Vite serves, and each imported stylesheet as `<path>?direct`. |
+| `virtual:gosolid/assets`            | The page's URLs for `@lunarhue/gosolid/server`: the hashed entry, its CSS, and the chunks the entry, each route and each dynamic import need, read from `dist/client/.vite/manifest.json`. In dev, `/@vite/client`, the entry Vite serves, each imported stylesheet as `<path>?direct`, and the URL of each `lazy()` module. |
 | `virtual:gosolid/entry-client.tsx`  | The browser entry, used when `clientEntry` doesn't exist. It calls `hydrateApp()` from `@lunarhue/gosolid/client`. |
 | `virtual:gosolid/entry-server.tsx`  | The server entry, used when `ssrEntry` doesn't exist. It calls `createServerEntry()` from `@lunarhue/gosolid/server`. |
 
@@ -140,7 +140,7 @@ writeFileSync("dist/routes.json", serializeRouteManifest(manifest));
 
 `generateRouteTypes(scanned, options)` returns the route type files as `{ path, content }` without writing anything, and `writeRouteTypes(root, scanned, options)` writes them the way the plugin does.
 
-The second argument of `buildRouteManifest` returns a page's or layout's exports, and it reads `route.meta` and `route.data` from them. A route's `meta` merges its layouts' `meta`, outermost first, then its own. A module that still exports `meta` or `data` on its own fails the build with a pointer to `defineRoute`.
+The second argument of `buildRouteManifest` returns a page's or layout's exports, and it reads `route.meta` and `route.data` from them. A route's `meta` merges its layouts' `meta`, outermost first, then its own. The order of the merged keys is the order Go runs the middlewares in, so write the string `serializeRouteManifest` returns to `routes.json` as it is, and don't pass it through a tool that sorts keys. A module that still exports `meta` or `data` on its own fails the build with a pointer to `defineRoute`.
 
 ## Builds
 

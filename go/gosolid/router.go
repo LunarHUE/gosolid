@@ -38,6 +38,10 @@ type RouteMatch struct {
 	// keys from outer layouts first, alphabetical within one level. A key
 	// keeps the position where it first appeared even when a later level
 	// overrides its rule.
+	//
+	// The App reads the levels of a route with layouts from the order of
+	// the meta keys in its routes.json. A [Matcher] from [NewMatcher] knows
+	// only the levels [LayoutMeta] gives it, and takes Route.Meta as one.
 	MetaOrder []string
 	// Data lists the route's data descriptors, its layouts' included, sorted
 	// by key, with every {"$param": name} in their inputs replaced by the
@@ -85,6 +89,7 @@ type MatcherOption func(*matcherConfig)
 
 type matcherConfig struct {
 	layoutMeta map[string]map[string]json.RawMessage
+	metaKeys   [][]string // by route index; see withMetaKeys
 }
 
 // LayoutMeta gives the layout file layout (as written in a route's Layouts)
@@ -122,8 +127,12 @@ func NewMatcher(m RouteManifest, opts ...MatcherOption) (*Matcher, error) {
 	}
 
 	mx := &Matcher{mux: http.NewServeMux()}
-	for _, entry := range m.Routes {
-		cr, err := compileRoute(entry, cfg.layoutMeta)
+	for i, entry := range m.Routes {
+		var fileKeys []string
+		if i < len(cfg.metaKeys) {
+			fileKeys = cfg.metaKeys[i]
+		}
+		cr, err := compileRoute(entry, cfg.layoutMeta, fileKeys)
 		if err != nil {
 			return nil, err
 		}
@@ -155,21 +164,20 @@ func NewMatcher(m RouteManifest, opts ...MatcherOption) (*Matcher, error) {
 	return mx, nil
 }
 
-func compileRoute(entry RouteEntry, layoutMeta map[string]map[string]json.RawMessage) (compiledRoute, error) {
+func compileRoute(entry RouteEntry, layoutMeta map[string]map[string]json.RawMessage, fileKeys []string) (compiledRoute, error) {
 	cr := compiledRoute{entry: entry, meta: map[string]json.RawMessage{}}
-	levels := make([]map[string]json.RawMessage, 0, len(entry.Layouts)+1)
-	for _, l := range entry.Layouts {
-		levels = append(levels, layoutMeta[l])
-	}
-	levels = append(levels, entry.Meta)
-	for _, level := range levels {
-		for _, name := range slices.Sorted(maps.Keys(level)) {
+	addLevel := func(level map[string]json.RawMessage, order []string) {
+		for _, name := range order {
 			if _, seen := cr.meta[name]; !seen {
 				cr.metaOrder = append(cr.metaOrder, name)
 			}
 			cr.meta[name] = level[name]
 		}
 	}
+	for _, l := range entry.Layouts {
+		addLevel(layoutMeta[l], slices.Sorted(maps.Keys(layoutMeta[l])))
+	}
+	addLevel(entry.Meta, metaOrder(&entry, fileKeys))
 	for _, key := range slices.Sorted(maps.Keys(entry.Data)) {
 		d := entry.Data[key]
 		t := dataTemplate{key: key, capability: d.Capability, optional: d.Optional}

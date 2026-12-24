@@ -43,6 +43,12 @@ type AuthCtx struct {
 	Viewer *Viewer `json:"viewer" gosolid:"nonnull=session:required|admin"`
 }
 
+// AuditRule is what a route puts under meta.audit.
+type AuditRule struct {
+	// Area names the part of the site the visit is recorded for.
+	Area string `json:"area"`
+}
+
 // SiteInfo is what the home page shows.
 type SiteInfo struct {
 	Name     string `json:"name"`
@@ -107,6 +113,18 @@ var auth = gosolid.NewMiddleware(func(ctx context.Context, r *http.Request, rule
 	return c, c, err
 })
 
+// audit names the viewer and area in a response header. It reads the viewer
+// auth found, so it goes on a layout inside the one that sets auth: Go runs
+// the outer layout's middleware first, whatever the two are called.
+var audit = gosolid.NewMiddleware(func(ctx context.Context, _ *http.Request, rule AuditRule) (gosolid.NoClient, gosolid.NoClient, error) {
+	a, ok := auth.FromContext(ctx)
+	if !ok || a.Viewer == nil {
+		return gosolid.NoClient{}, gosolid.NoClient{}, errors.New("audit: no viewer; put it inside a layout that requires a session")
+	}
+	gosolid.ResponseHeader(ctx).Set("X-Audit", rule.Area+":"+a.Viewer.Name)
+	return gosolid.NoClient{}, gosolid.NoClient{}, nil
+})
+
 func authorize(r *http.Request, rule AuthRule) (AuthCtx, error) {
 	viewer, ok := viewerOf(r)
 	if !ok && rule.Session == "optional" {
@@ -135,6 +153,7 @@ func viewerOf(r *http.Request) (Viewer, bool) {
 // reads these calls to write .gosolid/capabilities.gen.d.ts.
 func register(app *gosolid.App, slow time.Duration) {
 	app.Use("auth", auth)
+	app.Use("audit", audit)
 
 	app.Handle("site.info", gosolid.NewLoaderNoInput(func(context.Context) (SiteInfo, error) {
 		return SiteInfo{Name: "GoSolid basic", Machines: len(fleet)}, nil

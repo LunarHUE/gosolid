@@ -8,9 +8,9 @@
 // what preloading and peek promotion live on.
 //
 // Layout data outlives the entry that loaded it. Each layout's values are
-// kept by the capabilities and inputs its keys call, so a route under the same
-// layout with the same inputs starts with them, and its `/_data` load skips
-// that level. They stay while a held entry shows the layout, and for `ttl`
+// kept by the params in the layout's folder and the capabilities and inputs
+// its keys call, so a route under the same layout with the same params and
+// inputs starts with them, and its `/_data` load skips that level. They stay while a held entry shows the layout, and for `ttl`
 // after; a revalidation or a refresh drops them.
 //
 // Every load of an entry goes through the cache, a DataRead's retry too, so

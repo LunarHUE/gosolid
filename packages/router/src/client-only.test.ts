@@ -8,6 +8,7 @@ import { hydrate, render } from "@solidjs/web";
 import { createComponent, createMemo, createSignal, flush, Errored, merge } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClientOnlyApp, Widget } from "./fixtures/client-only-app.js";
+import { HydratedApp } from "./fixtures/hydrated-app.js";
 import { ClientOnly, clientOnly, createHydrated, eagerClientComponent, type ClientOnlyComponent } from "./index.js";
 
 async function settle(): Promise<void> {
@@ -17,9 +18,9 @@ async function settle(): Promise<void> {
   }
 }
 
-function serverPage(): HTMLElement {
+function serverPage(fixture = "client-only.html"): HTMLElement {
   const container = document.createElement("div");
-  container.innerHTML = readFileSync(join(import.meta.dirname, "fixtures/client-only.html"), "utf8");
+  container.innerHTML = readFileSync(join(import.meta.dirname, "fixtures", fixture), "utf8");
   for (const script of container.querySelectorAll("script")) {
     // The fixture is the router's own server output.
     // oxlint-disable-next-line typescript/no-implied-eval
@@ -158,6 +159,29 @@ describe("clientOnly", () => {
       return "";
     }, container);
     expect(value).toBe(true);
+    dispose();
+  });
+
+  it("createHydrated() and <ClientOnly> keep the server's nodes after them hydrating", async () => {
+    const app = serverPage("hydrated.html");
+    const main = app.querySelector("main");
+    const button = app.querySelector("button");
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const onClick = vi.fn<() => void>();
+    const dispose = hydrate(() => createComponent(HydratedApp, { onClick }), app);
+    await settle();
+
+    expect(app.querySelector("main")).toBe(main);
+    expect(main?.getAttribute("data-ready")).toBe("true");
+    expect(app.textContent).toBe("browser-onlycount");
+    expect(app.querySelector("button")).toBe(button);
+    button?.click();
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(errors).not.toHaveBeenCalled();
+    expect(warnings).not.toHaveBeenCalled();
+    errors.mockRestore();
+    warnings.mockRestore();
     dispose();
   });
 });

@@ -493,11 +493,7 @@ func loadMatcher(webFS fs.FS) (*Matcher, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", RoutesFile, err)
 	}
-	m, err := ParseRouteManifest(b)
-	if err != nil {
-		return nil, err
-	}
-	return NewMatcher(*m)
+	return parseMatcher(b)
 }
 
 // Handle registers a loader or capability under name, which routes use in
