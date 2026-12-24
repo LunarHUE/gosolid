@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire, isBuiltin } from "node:module";
 import { dirname, isAbsolute, posix, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -31,6 +31,7 @@ import {
 } from "./boundaries.js";
 import { isClientComponent, rewriteClientImports, type ClientImporter, type UnsupportedClientImport } from "./client-imports.js";
 import { writeClientTypes } from "./client-types.js";
+import { documentFiles, type DocumentFiles } from "./document-files.js";
 import {
   DEV_CONSOLE_ID,
   DEV_STYLES_ID,
@@ -248,6 +249,9 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
   const devStylesId = `\0${DEV_STYLES_ID}`;
   // Whether the dev server, once it exists, serves a file of the app itself.
   let serves: ((req: ModuleRequest) => boolean) | undefined;
+  // What the root layout's Document needs from the browser build, found in its buildStart.
+  let documentImports: DocumentFiles["imports"] = new Map();
+  const keptModules = new Set<string>();
   const goEnabled = (): boolean => options.go !== undefined || Boolean(process.env.GOSOLID_GO_SERVER);
   const scan = (): ScannedRoutes | undefined =>
     existsSync(resolve(root, resolved.routesDir)) ? scanRoutes(resolved.routesDir, { root }) : undefined;
@@ -353,7 +357,7 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
       entries = { client: pick(build.clientEntry, ENTRY_CLIENT_ID), ssr: pick(build.ssrEntry, ENTRY_SERVER_ID) };
       const app = entries.client !== undefined || entries.ssr !== undefined;
       return {
-        environments: environmentsConfig(build, entries, ssrMinify(config, env.command, devBundle)),
+        environments: environmentsConfig(build, entries, ssrMinify(config, env.command, devBundle), keptModules),
         // Building the app, not one environment, is what makes `vite build` write ssr.js too.
         ...(entries.ssr === undefined ? {} : { builder: { buildApp } }),
         ...(serving && routes
@@ -498,7 +502,7 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
         const prefix = isCustomSsrEntry ? entryImports.map((module) => `import ${JSON.stringify(module)};`).join("") : "";
         return stripped === undefined && marker === "" && prefix === "" ? undefined : { code: prefix + (stripped ?? code) + marker, map: null };
       }
-      const stripped = cleanId === rootLayout() ? stripDocument(code, id) : undefined;
+      const stripped = cleanId === rootLayout() ? stripDocument(code, id, documentImports) : undefined;
       const browserCode = (await withBoundaries(stripped ?? code)) ?? stripped;
       const isClientEntry = config.consumer === "client" && !isInternal(config) && cleanId === modulePath(build.clientEntry);
       const prefix = isClientEntry ? devImports().map((module) => `import ${JSON.stringify(module)};`).join("") : "";
@@ -531,9 +535,25 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
     // instances (the routes.json server, the dev ssr.js builder) call it
     // too. Only the app's own instance writes types, and only when the
     // routes differ from what it last wrote.
-    buildStart() {
+    async buildStart() {
       scanned = scan();
-      if (isInternal(this.environment.config)) return;
+      const { config, mode } = this.environment;
+      if (isInternal(config)) return;
+      const layout = rootLayout();
+      // Before any module loads, since a page may load the same CSS module first.
+      if (mode === "build" && config.consumer === "client" && entries.ssr !== undefined && layout !== undefined && options.unsafeHydrateDocument !== true) {
+        const found = await documentFiles(readFileSync(layout, "utf8"), layout, {
+          resolve: async (specifier, importer) => {
+            const target = await this.resolve(specifier, importer, { skipSelf: true });
+            return target === null || target.external !== false ? undefined : { id: target.id, sideEffects: target.moduleSideEffects !== false };
+          },
+          read: (file) => (existsSync(file) ? readFileSync(file, "utf8") : undefined),
+          isAsset: config.assetsInclude,
+        });
+        documentImports = found.imports;
+        keptModules.clear();
+        for (const id of found.unread) keptModules.add(id);
+      }
       if (!typedClients && entries.ssr !== undefined) {
         writeBoundaryTypes();
         typedClients = true;
