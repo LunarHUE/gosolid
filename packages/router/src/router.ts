@@ -1118,6 +1118,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   let navId = 0;
   let current: ViewState;
   let stopHydrate: (() => void) | undefined;
+  let letGo: (() => void) | undefined;
   let lateErrors: { readonly path: string; readonly errors: ErrorCodes } | undefined;
   const writer = isServer && isHydratable() ? getHydrationWriter() : undefined;
 
@@ -1301,15 +1302,29 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     };
   }
 
+  // What lets go of the entry `state` shows. A route's own was acquired for it.
+  // A stopped view borrows the entry of the route before for its layouts, and
+  // no longer shows that route's page. Undefined there with a cache that can't
+  // retain layouts alone.
+  function hold({ entry, status, layouts }: ViewState): (() => void) | undefined {
+    if (entry === undefined) return undefined;
+    return status === "stopped" ? router.cache.retainLayouts?.(entry, layouts.length) : () => router.cache.release(entry);
+  }
+
   function commit(next: ViewState, set: (state: ViewState) => void): void {
-    const previous = current;
+    let release = letGo;
+    letGo = hold(next);
+    // The stopped view takes over the hold on the entry it borrows.
+    if (letGo === undefined && next.entry !== undefined) [letGo, release] = [release, undefined];
     current = next;
     stopHydrate?.();
     stopHydrate = hydrateFrom(next);
     watchEntry(next.entry);
     publish(next);
     set(next);
-    if (previous.entry !== undefined && previous.entry !== next.entry) router.cache.release(previous.entry);
+    // Every navigation acquires its entry, the one on screen too, so the
+    // previous hold ends here unless a stopped view took it over.
+    release?.();
   }
 
   // A closed history, such as a query view's without its param, shows nothing and loads nothing.
@@ -1323,6 +1338,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     initial === undefined ? bare(history.location(), "closed") : initial.state instanceof Promise ? bare(history.location(), "loading") : initial.state;
   const [state, setState] = createSignal<ViewState>(current, { ownedWrite: true });
   const [pending, setPending] = createSignal<HistoryLocation | undefined>(undefined, { ownedWrite: true });
+  letGo = hold(current);
   stopHydrate = hydrateFrom(current);
   watchEntry(current.entry);
   if (current.entry === undefined || current.entry !== unlisted) publish(current);
@@ -1405,7 +1421,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     unregister();
     stopHydrate?.();
     stopWatch?.();
-    if (current.entry !== undefined) router.cache.release(current.entry);
+    letGo?.();
   });
 
   const skipped = (): number => skippedOf(state());
