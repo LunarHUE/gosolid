@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -251,4 +252,87 @@ func TestResponseHeaderOutsideRender(t *testing.T) {
 	if gosolid.ResponseHeader(context.Background()).Get("Cache-Control") != "" {
 		t.Error("two calls outside a render share headers")
 	}
+}
+
+// An http.Handler around the App may have set headers already. Add keeps
+// them, as http.Header.Add does, and Set replaces them.
+func TestResponseHeadersFromOuterHandler(t *testing.T) {
+	type edit func(h *gosolid.ResponseHeaders)
+	add := func(v string) edit { return func(h *gosolid.ResponseHeaders) { h.Add("Vary", v) } }
+	set := func(v string) edit { return func(h *gosolid.ResponseHeaders) { h.Set("Vary", v) } }
+	del := func(h *gosolid.ResponseHeaders) { h.Del("Vary") }
+	for name, tc := range map[string]struct {
+		middleware, loader []edit
+		want               []string
+	}{
+		"untouched":              {want: []string{"X-Outer"}},
+		"middleware adds":        {middleware: []edit{add("X-MW")}, want: []string{"X-Outer", "X-MW"}},
+		"loader adds":            {loader: []edit{add("X-Loader")}, want: []string{"X-Outer", "X-Loader"}},
+		"both add":               {middleware: []edit{add("X-MW")}, loader: []edit{add("X-Loader")}, want: []string{"X-Outer", "X-MW", "X-Loader"}},
+		"set replaces":           {middleware: []edit{set("X-MW")}, want: []string{"X-MW"}},
+		"set then add":           {middleware: []edit{set("X-MW")}, loader: []edit{add("X-Loader")}, want: []string{"X-MW", "X-Loader"}},
+		"add then set":           {middleware: []edit{add("X-MW")}, loader: []edit{set("X-Loader")}, want: []string{"X-Loader"}},
+		"del drops its own adds": {middleware: []edit{add("X-MW")}, loader: []edit{del}, want: []string{"X-Outer"}},
+		"del undoes set":         {middleware: []edit{set("X-MW")}, loader: []edit{del}, want: []string{"X-Outer"}},
+		"add after set and del":  {middleware: []edit{set("X-MW"), del}, loader: []edit{add("X-Loader")}, want: []string{"X-Outer", "X-Loader"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mw := gosolid.NewMiddleware(func(ctx context.Context, _ *http.Request, _ bool) (string, string, error) {
+				for _, e := range tc.middleware {
+					e(gosolid.ResponseHeader(ctx))
+				}
+				return "", "", nil
+			})
+			rt := &parallelRuntime{calls: []string{"cached"}}
+			app := responseApp(t, rt.calls, rt, mw)
+			handle(app, "cached", func(ctx context.Context) error {
+				for _, e := range tc.loader {
+					e(gosolid.ResponseHeader(ctx))
+				}
+				return nil
+			})
+			rec := serve(t, outerHeaders(app), http.MethodGet, "/page")
+			if got := rec.Header().Values("Vary"); rec.Code != http.StatusOK || !slices.Equal(got, tc.want) {
+				t.Errorf("got %d Vary %q, want %q", rec.Code, got, tc.want)
+			}
+			if got := rec.Header().Values("Set-Cookie"); !slices.Equal(got, []string{"outer=1"}) {
+				t.Errorf("Set-Cookie = %q, want the outer cookie alone", got)
+			}
+		})
+	}
+}
+
+// A redirect or status that stops the page keeps the outer cookies too.
+func TestStoppedPageKeepsOuterCookies(t *testing.T) {
+	for name, tc := range map[string]struct {
+		middleware, loader error
+		code               int
+	}{
+		"middleware redirect": {middleware: gosolid.Redirect("/login"), code: http.StatusFound},
+		"middleware status":   {middleware: gosolid.Status(http.StatusForbidden), code: http.StatusForbidden},
+		"loader redirect":     {loader: gosolid.Redirect("/login"), code: http.StatusFound},
+		"loader status":       {loader: gosolid.Status(http.StatusGone), code: http.StatusGone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mw := gosolid.NewMiddleware(func(ctx context.Context, _ *http.Request, _ bool) (string, string, error) {
+				gosolid.ResponseHeader(ctx).Add("Set-Cookie", "inner=1")
+				return "", "", tc.middleware
+			})
+			rt := &parallelRuntime{calls: []string{"cached"}}
+			app := responseApp(t, rt.calls, rt, mw)
+			handle(app, "cached", func(context.Context) error { return tc.loader })
+			rec := serve(t, outerHeaders(app), http.MethodGet, "/page")
+			if got := rec.Header().Values("Set-Cookie"); rec.Code != tc.code || !slices.Equal(got, []string{"outer=1", "inner=1"}) {
+				t.Errorf("got %d Set-Cookie %q, want %d with both cookies", rec.Code, got, tc.code)
+			}
+		})
+	}
+}
+
+func outerHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Set-Cookie", "outer=1")
+		w.Header().Add("Vary", "X-Outer")
+		next.ServeHTTP(w, r)
+	})
 }
