@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createBrowserHistory,
   createMemoryHistory,
+  createQueryViewHistory,
   createSharedDataCache,
   RouterProvider,
   RouterView,
@@ -41,7 +42,20 @@ function FormPage(): JSX.Element {
   return el("p", { class: "form", children: "form" });
 }
 
+function PeekGuardPage(): JSX.Element {
+  useBeforeLeave((event) => form.listener(event), { view: "peek" });
+  return el("p", { class: "guards-peek", children: "guards peek" });
+}
+
+let thrown: unknown;
+
+function Failed(props: { readonly error: unknown }): JSX.Element {
+  thrown = props.error;
+  return el("p", { class: "failed" });
+}
+
 const routes: readonly ClientRoute[] = [
+  { id: "/guards-peek", path: "/guards-peek", page: { default: PeekGuardPage }, errors: [{ default: Failed }] },
   { id: "/form", path: "/form", page: { default: FormPage } },
   { id: "/other", path: "/other", page: { default: () => el("p", { class: "other", children: "other" }) } },
 ];
@@ -56,7 +70,7 @@ function emptyFetch() {
   );
 }
 
-function mount(history: RouterHistory) {
+function mount(history: RouterHistory, peek?: RouterHistory) {
   const container = document.createElement("div");
   document.body.append(container);
   const dispose = render(
@@ -65,7 +79,10 @@ function mount(history: RouterHistory) {
         routes,
         cache: createSharedDataCache({ fetch: emptyFetch() }),
         get children() {
-          return createComponent(RouterView, { history });
+          return [
+            createComponent(RouterView, { history }),
+            peek === undefined ? undefined : createComponent(RouterView, { name: "peek", history: peek }),
+          ];
         },
       }),
     container,
@@ -183,5 +200,37 @@ describe("useBeforeLeave", () => {
     await expect(history.push("/other")).resolves.toBe(true);
     expect(form.listener).toHaveBeenCalledOnce();
     history.dispose();
+  });
+
+  it("guards a named view that mounts after the component, until it unmounts", async () => {
+    const history = createMemoryHistory(["/guards-peek"]);
+    const parent = createMemoryHistory(["/?p=/other"]);
+    const peek = createQueryViewHistory(parent, "p");
+    form.listener.mockImplementation((event) => event.preventDefault());
+    view = mount(history, peek);
+    await settle();
+    expect(view.shows("p.guards-peek")).toBe(true);
+    await expect(peek.close()).resolves.toBe(false);
+    expect(form.listener).toHaveBeenCalledOnce();
+
+    await history.push("/other");
+    await settle();
+    await expect(peek.close()).resolves.toBe(true);
+    expect(form.listener).toHaveBeenCalledOnce();
+  });
+
+  it("shows the error view with GS510 when the named view never mounts", async () => {
+    const history = createMemoryHistory(["/other"]);
+    view = mount(history);
+    await settle();
+    await history.push("/guards-peek");
+    await settle();
+    expect(view.shows("p.failed")).toBe(true);
+    expect(String(thrown)).toContain("gosolid[GS510]: no <RouterView> named peek");
+
+    // The rest of the app goes on.
+    await history.push("/other");
+    await settle();
+    expect(view.shows("p.other")).toBe(true);
   });
 });
