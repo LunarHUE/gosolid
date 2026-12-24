@@ -358,8 +358,11 @@ export interface Router {
   /**
    * Loads the data of the views on `path` again, with or without its trailing
    * slash, or of every view, and drops cached copies of it. A view keeps its current data on screen until the new
-   * data comes in. A redirect frame, such as an expired session's, moves the
-   * view there. Resolves when every view has its new data or moved.
+   * data comes in. One still loading its next page loads that page's data
+   * again, and one the middleware stopped with a status asks again. A redirect
+   * frame, such as an expired session's, moves the view there. Resolves when
+   * every view has its new data or moved. A call that a later one overtakes
+   * resolves with the later one.
    */
   revalidate(path?: string): Promise<void>;
 }
@@ -729,11 +732,15 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
       if (isServer) return Promise.resolve();
       const pathname = path === undefined ? undefined : resolvePath(path, "/").pathname;
       const paths = pathname === undefined ? undefined : spellings(pathKey(pathname));
-      const targets = [...views.values()].filter((view) => paths === undefined || paths.includes(pathKey(view.location().pathname)));
+      // A view on its way to another path counts for both.
+      const targets = [...views.values()].filter(
+        (view) => paths === undefined || [view.location(), view.history.location()].some((at) => paths.includes(pathKey(at.pathname))),
+      );
       // Unheld copies go; held ones load afresh on the views' next acquire.
-      if (paths === undefined) cache.invalidate();
-      else for (const spelling of paths) cache.invalidate(spelling);
-      for (const view of targets) cache.invalidate(view.location().pathname);
+      if (paths === undefined) {
+        cache.invalidate();
+        for (const view of targets) for (const held of view.held()) cache.invalidate(held.replace(/\?.*$/s, ""));
+      } else for (const spelling of paths) cache.invalidate(spelling);
       return Promise.all(targets.map(async (view) => view.reload())).then(() => undefined);
     },
     load,
@@ -765,8 +772,10 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
 }
 
 interface InternalView extends ViewHandle {
-  /** Resolves the view's location again, with data from a new load. */
+  /** Resolves the history's location again, one the view is still loading too, unless there is nothing to load. */
   reload(): Promise<void>;
+  /** The paths of the entries the view shows and loads. */
+  held(): readonly string[];
   /** Parses a query string with the schema of the page on screen. Reactive. */
   parseSearch(search: string): unknown;
 }
@@ -1360,7 +1369,10 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     });
   }
 
-  function resolve(location: HistoryLocation, keepValues = false): {
+  // `shown` is what the view shows until then. The values on screen stay until
+  // their new ones arrive when the path is the same, or the load is `quiet`,
+  // but a page a status replaced is no longer on screen.
+  function resolve(location: HistoryLocation, shown?: ViewState, quiet = false): {
     readonly state: ViewState | Promise<ViewState>;
     readonly entry?: DataCacheEntry;
   } {
@@ -1389,7 +1401,8 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         }
       }
       // Data and chunks load side by side.
-      entry = router.cache.acquire(path, { load: !isServer, ...levels, keepValues });
+      const keepValues = shown !== undefined && shown.status !== "stopped" && (quiet || shown.entry?.path === path);
+      entry = router.cache.acquire(path, { load: !isServer, ...levels, keepValues, shown: shown?.entry });
     }
     const build = (modules: readonly RouteModule[]): ViewState => {
       const page = modules[modules.length - 1];
@@ -1497,61 +1510,91 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   if (current.status === "ready" && current.route !== undefined) writer?.write(routeKey(current.route.id), true);
   if (writer !== undefined && router.notFound !== undefined && failureView(current)?.page !== undefined) writer.write(routeKey(router.notFound.id), true);
 
-  // Ends the wait of the navigation before, whose data the view no longer shows.
-  let moveOn: (() => void) | undefined;
+  // The newest navigation, which the next one ends.
+  let attempt: Attempt | undefined;
+
+  function abandon(ending: Attempt): void {
+    const { entry } = ending;
+    ending.entry = undefined;
+    if (entry !== undefined) router.cache.release(entry);
+  }
 
   // `quiet` is a revalidation: it doesn't show as a pending navigation, and
   // the values on screen stay until their new ones arrive. Resolves when the
-  // view has all of its data, or moved.
-  async function navigate(location: HistoryLocation, started?: ReturnType<typeof resolve>, quiet = false): Promise<void> {
+  // view has all of its data, or moved. One overtaken by a load of the same
+  // page, such as another revalidation, resolves with that one.
+  function navigate(location: HistoryLocation, started?: ReturnType<typeof resolve>, quiet = false): Promise<void> {
     navId += 1;
-    const id = navId;
-    const idle = (): void => {
-      if (id === navId) setPending(undefined);
-    };
-    moveOn?.();
-    const moved = new Promise<void>((done) => (moveOn = done));
-    if (closed()) {
-      idle();
-      commit(bare(location, "closed"), setState);
-      return;
+    const before = attempt;
+    let end = noop;
+    const ended = new Promise<void>((done) => (end = done));
+    const own: Attempt = { ended, end };
+    attempt = own;
+    const run = show(own, location, started, quiet);
+    if (before !== undefined) {
+      if (quiet || (own.path !== undefined && own.path === before.path)) before.next = run;
+      // After `run` acquired its entry, so one they share stays.
+      abandon(before);
+      before.end();
     }
-    if (!quiet) setPending(location);
-    const next = started ?? resolve(location, quiet);
-    let resolved: ViewState;
-    let stopped: DataLoadResult | undefined;
-    // A loader can still answer with a redirect after another one's data,
-    // while the chunks load. From the commit on, `watchEntry` hears it.
-    let late = undefined as DataLoadResult | undefined;
-    const unwatch = next.entry?.watch((outcome) => {
-      // A newer load took over, and its own outcome counts.
-      if (outcome.kind !== "superseded") late = outcome.kind === "done" || outcome.kind === "failed" ? undefined : outcome;
-    });
+    return run;
+  }
+
+  async function show(own: Attempt, location: HistoryLocation, started: ReturnType<typeof resolve> | undefined, quiet: boolean): Promise<void> {
+    const id = navId;
+    const overtaken = (): boolean => id !== navId;
     try {
-      [resolved, stopped] = await Promise.all([next.state, next.entry === undefined ? undefined : middlewareStopped(next.entry)]);
-      // The not-found page's chunk, so the page it replaces doesn't show first.
-      const failure = stopped === undefined ? untrack(() => failureOf(resolved, skippedOf(resolved))) : undefined;
-      if (failure !== undefined && isMissing(failure)) await untrack(() => router.loadNotFound());
+      if (closed()) {
+        commit(bare(location, "closed"), setState);
+        return;
+      }
+      if (!quiet) setPending(location);
+      const next = started ?? resolve(location, current, quiet);
+      const { entry } = next;
+      own.entry = entry;
+      own.path = entry?.path;
+      const answer = async (): Promise<{ readonly resolved: ViewState; readonly stopped: DataLoadResult | undefined }> => {
+        const [resolved, stopped] = await Promise.all([next.state, entry === undefined ? undefined : middlewareStopped(entry)]);
+        // The not-found page's chunk, so the page it replaces doesn't show first.
+        const failure = stopped === undefined ? untrack(() => failureOf(resolved, skippedOf(resolved))) : undefined;
+        if (failure !== undefined && isMissing(failure)) await untrack(() => router.loadNotFound());
+        return { resolved, stopped };
+      };
+      // Keep watching for a redirect or status while the page chunk loads.
+      let late = undefined as DataLoadResult | undefined;
+      const unwatch = entry?.watch((outcome) => {
+        if (outcome.kind !== "superseded") late = outcome.kind === "done" || outcome.kind === "failed" ? undefined : outcome;
+      });
+      let answered: Awaited<ReturnType<typeof answer>> | void;
+      try {
+        answered = await Promise.race([answer(), own.ended]);
+      } finally {
+        unwatch?.();
+      }
+      if (overtaken() || answered === undefined) return await own.next;
+      const { resolved } = answered;
+      const stopped = answered.stopped ?? late;
+      // A route the middleware turned away never renders: the view follows a
+      // redirect, and a status shows in its place.
+      if (stopped !== undefined) {
+        abandon(own);
+        if (entry !== undefined) halt(stopped, entry, resolved);
+        return;
+      }
+      // The view holds the entry from here on.
+      own.entry = undefined;
+      commit(resolved, setState);
+      // The page shows from the first answer on; it is pending until the last.
+      if (entry !== undefined) await Promise.race([loadEnded(entry), own.ended]);
+      if (overtaken()) return await own.next;
     } catch (error) {
-      if (next.entry !== undefined) router.cache.release(next.entry);
-      idle();
+      abandon(own);
       throw error;
     } finally {
-      unwatch?.();
+      if (!overtaken()) {
+        setPending(undefined);
+      }
     }
-    stopped ??= late;
-    // A route the middleware turned away never renders: the view follows a
-    // redirect, and a status shows in its place.
-    if (id !== navId || stopped !== undefined) {
-      idle();
-      if (resolved.entry !== undefined) router.cache.release(resolved.entry);
-      if (id === navId && stopped !== undefined && next.entry !== undefined) halt(stopped, next.entry, resolved);
-      return;
-    }
-    commit(resolved, setState);
-    // The page shows from the first answer on; it is pending until the last.
-    if (next.entry !== undefined) await Promise.race([loadEnded(next.entry), moved]);
-    idle();
   }
 
   if (initial?.state instanceof Promise) void navigate(history.location(), initial);
@@ -1585,14 +1628,19 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     parseSearch: (search) => parseSearch(state().page?.route?.search, search),
     matches: () => state().matches,
     meta: () => state().meta,
-    reload: async () => (current.status === "ready" ? navigate(history.location(), undefined, true) : undefined),
+    // A handled redirect can leave the previous state closed while the drawer is open.
+    reload: async () => (closed() ? undefined : navigate(history.location(), undefined, true)),
+    held: () => [current.entry, attempt?.entry].filter((entry) => entry !== undefined).map((entry) => entry.path),
   };
   const unregister = router.register(view);
   const unlisten = history.listen((update) => void navigate(update.location));
   onCleanup(() => {
     navId += 1;
     if (!isServer) setPending(undefined);
-    moveOn?.();
+    if (attempt !== undefined) {
+      abandon(attempt);
+      attempt.end();
+    }
     unlisten();
     unregister();
     stopHydrate?.();
@@ -1866,6 +1914,21 @@ function middlewareStopped(entry: DataCacheEntry): Promise<DataLoadResult | unde
       resolve(outcome.kind === "redirect" || outcome.kind === "status" || outcome.kind === "skew" ? outcome : undefined);
     });
   });
+}
+
+const noop = (): void => undefined;
+
+/** One navigation of a view, or a revalidation. */
+interface Attempt {
+  /** What it loads. */
+  path?: string | undefined;
+  /** What it holds in the cache until the view shows it. */
+  entry?: DataCacheEntry | undefined;
+  /** The one that overtook it, when that loads the page it was to show. */
+  next?: Promise<void>;
+  /** Resolves once another overtook it or the view unmounted. */
+  readonly ended: Promise<void>;
+  readonly end: () => void;
 }
 
 /** Waits for the entry's load to end, and for any that a retry replaced it with. */

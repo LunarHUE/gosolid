@@ -247,9 +247,32 @@ const consumers: readonly Consumer[] = [
   { name: "vite-client-types", source: virtualTypesConsumer, installs: ["router", "vite"] },
 ];
 
-// An app that imports a *.client.tsx component. `gosolid-vite types` writes
-// its declarations, then tsc checks the app and those declarations.
+// An app that imports a *.client.tsx component and reads its RouteRegistry.
+// `gosolid-vite types` writes its declarations, then tsc checks the app and those declarations.
 const clientComponentApp: Readonly<Record<string, string>> = {
+  "src/checks.ts": `
+import type { RouteContract, RouteMeta } from "@lunarhue/gosolid";
+declare module "@lunarhue/gosolid" {
+  interface AppMeta { surface?: "peek" | "page" | false }
+}
+export const surface: RouteMeta<"/pick/[kind]"> = { surface: "peek" };
+// @ts-expect-error the page set another surface
+export const wrong: RouteMeta<"/pick/[kind]"> = { surface: "page" };
+export const picked: RouteContract<"/pick/[kind]"> = { result: "a" };
+// @ts-expect-error the result is a string
+export const bad: RouteContract<"/pick/[kind]"> = { result: 1 };
+export const none: RouteContract<"/"> = undefined;
+// @ts-expect-error the home page has no contract
+export const phantom: RouteContract<"/"> = { result: "a" };
+`,
+  "src/routes/pick/[kind]/page.tsx": `
+import { defineRoute } from "@lunarhue/gosolid";
+import type { RouteId } from "./$types";
+export const route = defineRoute({ meta: { surface: "peek" } });
+export type RouteContract = { result: string };
+export const id: RouteId = "/pick/[kind]";
+export default function Pick() { return <p />; }
+`,
   "src/routes/page.tsx": `
 import Chart, { type ChartProps } from "../Chart.client";
 const props: ChartProps = { series: [1] };
@@ -344,8 +367,8 @@ function checkClientComponents(): string | undefined {
     writeFileSync(
       join(dir, "tsconfig.json"),
       JSON.stringify({
-        compilerOptions: { ...compilerOptions, noEmit: true, jsx: "preserve", jsxImportSource: "@solidjs/web", allowArbitraryExtensions: true },
-        include: ["src"],
+        compilerOptions: { ...compilerOptions, noEmit: true, rootDirs: ["src/routes", ".gosolid/types"], jsx: "preserve", jsxImportSource: "@solidjs/web", allowArbitraryExtensions: true },
+        include: ["src", ".gosolid/routes.gen.d.ts"],
       }),
     );
     execFileSync("node", [join(dir, "node_modules", packageName.vite, "dist", "cli.js"), "types"], { cwd: dir, stdio: "pipe" });
