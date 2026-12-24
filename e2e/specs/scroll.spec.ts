@@ -24,6 +24,7 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/lunarhue/gosolid/go/engine/quickjs"
@@ -54,7 +55,20 @@ func main() {
 		}
 		return rows, nil
 	}))
+	app.Handle("rows.fast", gosolid.NewLoader(func(context.Context, none) (int, error) { return 1, nil }))
+	// Loads until the test asks for /release.
+	held := make(chan struct{})
+	release := sync.OnceFunc(func() { close(held) })
+	app.Handle("rows.held", gosolid.NewLoader(func(ctx context.Context, _ none) (int, error) {
+		select {
+		case <-held:
+			return 1, nil
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+	}))
 	mux := http.NewServeMux()
+	mux.HandleFunc("/release", func(http.ResponseWriter, *http.Request) { release() })
 	mux.HandleFunc("/plain", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte("<!doctype html><title>Plain</title><h1>Plain</h1><a href='/list'>List</a>"))
@@ -75,6 +89,8 @@ export default function RootLayout(props) {
       <nav style={{ position: "fixed", top: 0, right: 0 }}>
         <Link to="/docs" hash="install" id="docs" preload={false}>Docs</Link>
         <Link to="/slow-docs" hash="install" id="slow-docs" preload={false}>Slow docs</Link>
+        <Link to="/docs" search={{ p: "/drawer" }} hash="install" id="drawer" preload={false}>Drawer</Link>
+        <Link to="/panes" hash="install" id="panes" preload={false}>Panes</Link>
         <Link to="/short" id="short" preload={false}>Short</Link>
         <Link to="/article" id="article" preload={false}>Article</Link>
         <Link to="/long" id="long" preload={false}>Long</Link>
@@ -135,6 +151,20 @@ export default () => (
     <h2 id="install">Install</h2>
     <div style={{ height: "2000px" }} />
   </>
+);
+`,
+  // The page shows at once, scrolls in an element of its own, and loads until /release.
+  "src/routes/panes/page.tsx": `import { cap, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { fast: cap("rows.fast", {}), held: cap("rows.held", {}) } });
+export default (props) => (
+  <div id="pane" style={{ height: "600px", overflow: "auto" }}>
+    <h1>Panes</h1>
+    <p>{props.data.fast.data()}</p>
+    <div style={{ height: "1000px" }} />
+    <h2 id="install">Install</h2>
+    <div style={{ height: "3000px" }} />
+    <p id="loaded">{props.data.held.data()}</p>
+  </div>
 );
 `,
   "src/routes/slow-docs/page.tsx": `import { For, Loading } from "solid-js";
@@ -245,6 +275,69 @@ test.describe("scroll in a production build", () => {
     await page.waitForTimeout(300);
     expect(await scrollY(page)).toBeLessThan(1000);
   });
+
+  for (const priority of ["", " !important"]) {
+    test(`a #hash link lands on its target with smooth scrolling${priority}, from down the page`, async ({ page }) => {
+      await open(page, "/article");
+      await scrollTo(page, 500);
+      await page.addStyleTag({ content: `html { scroll-behavior: smooth${priority} }` });
+      await page.locator("#docs").click();
+      await expect(page.locator("h1")).toHaveText("Docs");
+      await installInView(page);
+    });
+  }
+
+  test("a push that keeps the page and its #hash never jumps to the top", async ({ page }) => {
+    await open(page, "/docs#install");
+    await installInView(page);
+    await page.evaluate(() => {
+      const seen: number[] = [];
+      Object.assign(window, { seen });
+      window.addEventListener("scroll", () => seen.push(window.scrollY));
+    });
+    await page.locator("#drawer").click();
+    await expect(page).toHaveURL(/p=/);
+    await installInView(page);
+    const seen: unknown = await page.evaluate("Math.min(window.scrollY, ...window.seen)");
+    expect(seen).toBeGreaterThan(1000);
+  });
+
+  test("the user can scroll an element that holds the #hash target while the page still loads", async ({ page }) => {
+    await open(page, "/");
+    await page.locator("#panes").click();
+    await expect(page.locator("h1")).toHaveText("Panes");
+    await installInView(page);
+    const top = (): Promise<number> => page.locator("#pane").evaluate((element) => element.scrollTop);
+    const before = await top();
+    await page.mouse.move(300, 300);
+    await page.mouse.wheel(0, 400);
+    await expect.poll(top).toBe(before + 400);
+    await expect(page.locator("#loaded")).toBeEmpty();
+    await page.request.get(url("/release"));
+    await expect(page.locator("#loaded")).toHaveText("1");
+    await page.waitForTimeout(300);
+    expect(await top()).toBe(before + 400);
+  });
+
+  for (const [name, script] of [
+    ["location.replace()", "location.replace('/article')"],
+    ["a plain link to the same URL", "document.body.append(Object.assign(document.createElement('a'), { href: '/list', id: 'same' })); document.querySelector('#same').click()"],
+  ] as const) {
+    test(`${name} starts at the top, though it keeps the history entry`, async ({ page }) => {
+      await open(page, "/list");
+      await scrollTo(page, 600);
+      const loaded = page.waitForEvent("load");
+      await page.evaluate(script);
+      await loaded;
+      await hydrated(page);
+      expect(await hasMark(page)).toBe(false);
+      await settlesAt(page, 0);
+      // Nor does a reload bring the old position back.
+      await page.reload();
+      await hydrated(page);
+      await settlesAt(page, 0);
+    });
+  }
 
   for (const path of ["/list", "/slow"]) {
     for (const [id, title] of [["short", "Short"], ["article", "Article"], ["long", "Long"]] as const) {

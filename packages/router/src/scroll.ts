@@ -1,5 +1,5 @@
 import type { HistoryUpdate, RouterHistory } from "./history.js";
-import { viewsLoading } from "./internal.js";
+import { browserHistories, viewsLoading } from "./internal.js";
 
 // Scroll positions are saved per history entry, keyed by its `__idx`. Back and
 // Forward put the page back where the user left it; a push starts at the top,
@@ -10,10 +10,11 @@ import { viewsLoading } from "./internal.js";
 // A router renders the page after the history moved, so a saved offset may be
 // past the end of the page still showing, and a `#hash` target may not exist
 // yet. The manager then aims again each frame until the views on that history
-// have loaded and the page has settled. It stops early if anything else scrolls.
+// have loaded and the page has settled. It stops early if the user or anything
+// else scrolls.
 //
-// Positions also go to sessionStorage when the document is left, so a reload,
-// or Back to an entry of an earlier page load, finds them.
+// Positions of a browser history also go to sessionStorage when the document
+// is left, so a reload, or Back to an entry of an earlier page load, finds them.
 
 /** A scroll offset in pixels. */
 export interface ScrollPosition {
@@ -64,17 +65,27 @@ export interface ScrollManager {
   handle(update: HistoryUpdate): void;
   /**
    * Calls `handle` on every navigation of `history` and turns off the
-   * browser's own scroll restoration while the document is showing. Without a
-   * `target` it also keeps positions across page loads, and restores the
-   * current entry's after a reload. Returns a function that undoes it all.
+   * browser's own scroll restoration while the document is showing. The first
+   * manager on a browser history, unless it is `disabled` or has a `target`,
+   * also keeps positions across page loads, and restores the current entry's
+   * after a reload. Returns a function that undoes it all.
    */
   attach(history: RouterHistory): () => void;
 }
 
 interface StyleDeclaration {
   getPropertyValue(name: string): string;
-  setProperty(name: string, value: string): void;
+  getPropertyPriority(name: string): string;
+  setProperty(name: string, value: string, priority: string): void;
 }
+
+/** What the manager reads of an input event. */
+interface InputEvent {
+  readonly type: string;
+  readonly key?: string;
+}
+
+type WindowEvent = "pagehide" | "pageshow" | "wheel" | "touchmove" | "keydown" | "pointerdown" | "pointerup" | "scroll";
 
 // The parts of `window` the default target uses. Named here instead of taken
 // from the DOM lib, like HistoryWindow.
@@ -96,8 +107,8 @@ interface ScrollWindow {
   readonly performance: { getEntriesByType?(type: "navigation"): readonly { readonly type?: string }[] };
   /** The Navigation API, which older browsers don't have. */
   readonly navigation?: { readonly currentEntry: { readonly key: string } | null };
-  addEventListener(type: "pagehide" | "pageshow", listener: () => void): void;
-  removeEventListener(type: "pagehide" | "pageshow", listener: () => void): void;
+  addEventListener(type: WindowEvent, listener: (event: InputEvent) => void, options?: { readonly capture: boolean; readonly passive: boolean }): void;
+  removeEventListener(type: WindowEvent, listener: (event: InputEvent) => void, options?: { readonly capture: boolean }): void;
 }
 
 // The globals as this module uses them, undefined during server rendering.
@@ -118,7 +129,19 @@ interface WindowTarget extends ScrollTarget {
   atEnd(): boolean;
   /** Turns off scroll anchoring and smooth scrolling, which would both look like the user scrolling. Returns a function that puts them back. */
   steady(): () => void;
+  /** Calls `fn` when the user scrolls the window or an element in it. Returns a function that stops it. */
+  onInput(fn: () => void): () => void;
 }
+
+// Arrow left and right are left out: with a modifier they are Back and Forward.
+const SCROLL_KEYS: readonly string[] = ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " ", "Tab"];
+const INPUTS = ["wheel", "touchmove", "keydown", "pointerdown", "pointerup", "scroll"] as const;
+const LISTEN = { capture: true, passive: true };
+
+// The inline styles of <html> that steady() replaced, and how many calls hold
+// them. Managers share the element, so the last one to finish puts them back.
+let steadied = 0;
+let replacedStyles: readonly (readonly [name: string, value: string, priority: string])[] = [];
 
 function windowTarget(): WindowTarget {
   const win = globalWindow();
@@ -135,11 +158,30 @@ function windowTarget(): WindowTarget {
     atEnd: () => win.scrollY + win.innerHeight >= win.document.documentElement.scrollHeight - 1,
     steady() {
       const { style } = win.document.documentElement;
-      const before = (["overflow-anchor", "scroll-behavior"] as const).map((name) => [name, style.getPropertyValue(name)] as const);
-      style.setProperty("overflow-anchor", "none");
-      style.setProperty("scroll-behavior", "auto");
+      if (steadied === 0) {
+        replacedStyles = ["overflow-anchor", "scroll-behavior"].map((name) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)]);
+        style.setProperty("overflow-anchor", "none", "important");
+        style.setProperty("scroll-behavior", "auto", "important");
+        // Chrome scrolls by the last computed style, and reading the layout computes it.
+        void win.document.documentElement.scrollHeight;
+      }
+      steadied += 1;
       return () => {
-        for (const [name, value] of before) style.setProperty(name, value);
+        steadied -= 1;
+        if (steadied > 0) return;
+        for (const args of replacedStyles) style.setProperty(...args);
+      };
+    },
+    onInput(fn) {
+      // A press alone may be a click on a link. With a scroll it drags a scrollbar.
+      let pressed = false;
+      const listener = ({ type, key }: InputEvent): void => {
+        if (type === "pointerdown" || type === "pointerup") pressed = type === "pointerdown";
+        else if (type === "scroll" ? pressed : type !== "keydown" || SCROLL_KEYS.includes(key ?? "")) fn();
+      };
+      for (const type of INPUTS) win.addEventListener(type, listener, LISTEN);
+      return () => {
+        for (const type of INPUTS) win.removeEventListener(type, listener, LISTEN);
       };
     },
   };
@@ -178,7 +220,19 @@ function writeStored(win: ScrollWindow, positions: ReadonlyMap<string, ScrollPos
 
 // Names the browser's current entry across page loads. `__idx` alone can't:
 // it starts at 0 again when the user comes back to the app through a link.
-const entryKey = (win: ScrollWindow, idx: number): string => win.navigation?.currentEntry?.key ?? `${idx} ${win.location.href}`;
+// Older browsers get a digest of the URL with it, since a query or hash can
+// hold secrets that don't belong in storage.
+function entryKey(win: ScrollWindow, idx: number): string {
+  const key = win.navigation?.currentEntry?.key;
+  if (key !== undefined) return key;
+  let digest = 0;
+  // oxlint-disable-next-line unicorn/prefer-code-point
+  for (const char of win.location.href) digest = (Math.imul(digest, 31) + char.charCodeAt(0)) | 0;
+  return `${idx} ${digest}`;
+}
+
+/** The histories whose positions a manager keeps across page loads. A second manager would save where the first one scrolled to. */
+const keptHistories = new WeakSet<RouterHistory>();
 
 function decodeHash(hash: string): string {
   const id = hash.slice(1);
@@ -191,6 +245,8 @@ function decodeHash(hash: string): string {
 
 /** How long to keep aiming once the views have loaded, for a page that isn't long enough or lacks the `#hash` target. */
 const SETTLE_MS = 1000;
+/** The longest to keep aiming at all, so a load that never ends doesn't hold the page. */
+const AIM_MS = 30_000;
 /** How many frames in a row must be on target, with nothing loading, before the manager lets go. */
 const SETTLE_FRAMES = 3;
 
@@ -212,6 +268,28 @@ function nextFrame(fn: () => void): () => void {
   return () => clearTimeout(id);
 }
 
+// Turns off the browser's scroll restoration while the document shows.
+function takeOver(win: ScrollWindow): () => void {
+  const native = win.history;
+  const before = native.scrollRestoration;
+  native.scrollRestoration = "manual";
+  // The browser restores the entry it loads next sooner than a script can.
+  const onHide = (): void => {
+    native.scrollRestoration = "auto";
+  };
+  // Back from the back/forward cache.
+  const onShow = (): void => {
+    native.scrollRestoration = "manual";
+  };
+  win.addEventListener("pagehide", onHide);
+  win.addEventListener("pageshow", onShow);
+  return () => {
+    win.removeEventListener("pagehide", onHide);
+    win.removeEventListener("pageshow", onShow);
+    native.scrollRestoration = before;
+  };
+}
+
 /** Creates a scroll manager. */
 export function createScrollManager(options: ScrollManagerOptions = {}): ScrollManager {
   const positions = new Map<number, ScrollPosition>();
@@ -221,8 +299,9 @@ export function createScrollManager(options: ScrollManagerOptions = {}): ScrollM
   // The goal still being aimed at, whether the last try reached it, where
   // that left the page, and how to give up.
   let aiming: { readonly goal: Goal; reached: boolean; last: ScrollPosition; stop(): void } | undefined;
-  // Positions by entryKey(), for later page loads. Set while attached to the window's history.
-  let kept: { readonly positions: Map<string, ScrollPosition>; key: string } | undefined;
+  // The positions this page load saved by entryKey(), undefined for one to
+  // forget, and the current entry's key. Set while they are kept for later page loads.
+  let kept: { readonly saved: Map<string, ScrollPosition | undefined>; key: string } | undefined;
 
   const loading = (): boolean =>
     (attached !== undefined && viewsLoading(attached) === true) || (page !== undefined && globalWindow().document.readyState !== "complete");
@@ -249,15 +328,20 @@ export function createScrollManager(options: ScrollManagerOptions = {}): ScrollM
     const element = (): object | null | undefined => (typeof goal === "string" ? page?.element(goal) : undefined);
     const old = replaced ? element() : undefined;
     const release = page?.steady();
+    // An element with a scrollbar of its own scrolls without moving the window.
+    const ignore = page?.onInput(() => own.stop());
+    const deadline = Date.now() + AIM_MS;
     let cancel: (() => void) | undefined;
     const own = {
       goal,
       reached: false,
       last: TOP,
       stop() {
+        if (aiming !== own) return;
+        aiming = undefined;
         cancel?.();
+        ignore?.();
         release?.();
-        if (aiming === own) aiming = undefined;
       },
     };
     aiming = own;
@@ -266,13 +350,18 @@ export function createScrollManager(options: ScrollManagerOptions = {}): ScrollM
       own.reached = !stale && tryGoal(goal);
       own.last = target().get();
     };
-    // The view hears of the navigation after the manager, so it isn't loading yet.
-    if (replaced) own.last = target().get();
-    else attempt();
+    // The view hears of the navigation after the manager, so it isn't loading
+    // yet, and the page showing isn't the one to look at.
+    if (!replaced) attempt();
+    // Without its target yet, the page starts at the top.
+    if (typeof goal === "string" && !own.reached) {
+      target().set(TOP);
+      own.last = target().get();
+    }
     let settledAt: number | undefined;
     let frames = 0;
     const retry = (): void => {
-      if (scrolledAway(own.last)) return own.stop();
+      if (scrolledAway(own.last) || Date.now() > deadline) return own.stop();
       attempt();
       frames = own.reached ? frames + 1 : 0;
       if (loading()) {
@@ -295,35 +384,47 @@ export function createScrollManager(options: ScrollManagerOptions = {}): ScrollM
     return aiming.reached ? aiming.last : undefined;
   }
 
-  function saveAs<Key>(map: Map<Key, ScrollPosition>, key: Key, position: ScrollPosition | undefined): void {
+  function savePosition(idx: number, position: ScrollPosition | undefined): void {
+    if (position === undefined) positions.delete(idx);
+    else positions.set(idx, position);
+  }
+
+  function keepPosition(own: NonNullable<typeof kept>, position: ScrollPosition | undefined): void {
     // Deleted first, so the newest entries are last.
-    map.delete(key);
-    if (position !== undefined) map.set(key, position);
+    own.saved.delete(own.key);
+    own.saved.set(own.key, position);
+  }
+
+  function keptPosition({ saved, key }: NonNullable<typeof kept>): ScrollPosition | undefined {
+    return saved.has(key) ? saved.get(key) : readStored(globalWindow()).get(key);
   }
 
   function scroll({ action, location, previous }: HistoryUpdate): void {
     if (action === "replace") return;
     if (action === "pop") {
-      const saved = positions.get(location.idx) ?? kept?.positions.get(kept.key);
+      const saved = positions.get(location.idx) ?? (kept && keptPosition(kept));
       if (saved !== undefined) return aim(saved);
     }
     if (location.hash.length <= 1) return target().set(TOP);
     const id = decodeHash(location.hash);
-    const moves = location.pathname !== previous.pathname || location.search !== previous.search;
     // The page still showing may have an element with the same id. Skip it
-    // when a view is about to replace that page.
-    const replaced = moves && attached !== undefined && viewsLoading(attached) !== undefined;
-    if (!replaced && target().scrollToId(id)) return;
-    target().set(TOP);
+    // when a view is about to replace that page. A new search, such as a
+    // drawer's, keeps the page, but may still load rows above the target.
+    const viewed = attached !== undefined && viewsLoading(attached) !== undefined;
+    const replaced = viewed && location.pathname !== previous.pathname;
+    if (!replaced && target().scrollToId(id)) {
+      if (viewed && location.search !== previous.search) aim(id);
+      return;
+    }
     aim(id, replaced);
   }
 
   function handle(update: HistoryUpdate): void {
     const { action, location, previous } = update;
     const position = leaving();
-    saveAs(positions, previous.idx, position);
+    savePosition(previous.idx, position);
     if (kept !== undefined) {
-      saveAs(kept.positions, kept.key, position);
+      keepPosition(kept, position);
       kept.key = entryKey(globalWindow(), location.idx);
     }
     // A page that writes its search params as it mounts is still on its way to the goal.
@@ -338,61 +439,58 @@ export function createScrollManager(options: ScrollManagerOptions = {}): ScrollM
     options.onNavigate?.(update);
   }
 
-  // Keeps positions across page loads. Returns a function that stops it.
-  function keep(win: ScrollWindow, idx: number): () => void {
-    const own = (kept = { positions: readStored(win), key: entryKey(win, idx) });
-    const native = win.history;
-    const before = native.scrollRestoration;
-    native.scrollRestoration = "manual";
-
+  // Keeps positions across page loads, and restores the current entry's.
+  // Returns a function that stops it.
+  function keep(win: ScrollWindow, history: RouterHistory): () => void {
+    const own = (kept = { saved: new Map<string, ScrollPosition | undefined>(), key: entryKey(win, history.location().idx) });
+    keptHistories.add(history);
     const store = (): void => {
-      saveAs(own.positions, own.key, leaving());
-      // Another manager, such as a drawer's, may have stored positions too.
-      writeStored(win, new Map([...readStored(win), ...own.positions]));
+      keepPosition(own, leaving());
+      // Read again: another document in this tab, such as a frame, may have written since.
+      const stored = readStored(win);
+      for (const [key, position] of own.saved) {
+        stored.delete(key);
+        if (position !== undefined) stored.set(key, position);
+      }
+      writeStored(win, stored);
     };
-    // The browser restores the entry it loads next sooner than a script can.
-    const onHide = (): void => {
-      store();
-      native.scrollRestoration = "auto";
-    };
-    // Back from the back/forward cache.
-    const onShow = (): void => {
-      native.scrollRestoration = "manual";
-    };
-    win.addEventListener("pagehide", onHide);
-    win.addEventListener("pageshow", onShow);
+    win.addEventListener("pagehide", store);
     // A phone can drop a tab in the background without a pagehide.
     win.document.addEventListener("visibilitychange", store);
 
-    const saved = own.positions.get(own.key);
-    // Without the Navigation API, a new visit can have the key of an old one.
-    const fresh = win.navigation === undefined && win.performance.getEntriesByType?.("navigation")[0]?.type === "navigate";
-    if (saved !== undefined && !fresh && options.disabled !== true) {
+    // `location.replace()`, or a link to the page's own URL, loads a new page
+    // into an old entry, whose position isn't this page's.
+    if (win.performance.getEntriesByType?.("navigation")[0]?.type === "navigate") own.saved.set(own.key, undefined);
+    const saved = keptPosition(own);
+    if (saved !== undefined) {
       const now = target().get();
       // Anywhere else, the user has scrolled since the HTML arrived.
       if (same(now, TOP) || near(now, saved) || win.location.hash.length > 1 || page?.atEnd() === true) aim(saved);
     }
     return () => {
-      win.removeEventListener("pagehide", onHide);
-      win.removeEventListener("pageshow", onShow);
+      store();
+      win.removeEventListener("pagehide", store);
       win.document.removeEventListener("visibilitychange", store);
-      native.scrollRestoration = before;
+      keptHistories.delete(history);
       kept = undefined;
     };
   }
 
   return {
-    save: (idx) => saveAs(positions, idx, leaving()),
+    save: (idx) => savePosition(idx, leaving()),
     position: (idx) => positions.get(idx),
     handle,
     attach(history) {
       attached = history;
-      const stopKeeping = options.target === undefined ? keep(globalWindow(), history.location().idx) : undefined;
+      const release = options.target === undefined ? takeOver(globalWindow()) : undefined;
+      const keeps = release !== undefined && options.disabled !== true && browserHistories.has(history) && !keptHistories.has(history);
+      const stopKeeping = keeps ? keep(globalWindow(), history) : undefined;
       const stop = history.listen(handle);
       return () => {
         stop();
-        aiming?.stop();
         stopKeeping?.();
+        aiming?.stop();
+        release?.();
         attached = undefined;
       };
     },

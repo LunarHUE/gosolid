@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createMemoryHistory, type HistoryUpdate } from "./history.js";
+import { createBrowserHistory, createMemoryHistory, createQueryViewHistory, type HistoryUpdate } from "./history.js";
 import { trackView } from "./internal.js";
-import { createScrollManager, type OnNavigate, type ScrollPosition, type ScrollTarget } from "./scroll.js";
+import { createScrollManager, type OnNavigate, type ScrollManagerOptions, type ScrollPosition, type ScrollTarget } from "./scroll.js";
 
 function fakeTarget(ids: readonly string[] = []) {
   let current: ScrollPosition = { x: 0, y: 0 };
@@ -306,6 +306,25 @@ describe("createScrollManager while a view loads", () => {
     expect(page.at.y).toBe(1500);
   });
 
+  it("starts at the target, not the top, when a push keeps the page and its hash", async () => {
+    const { page, history } = loadingPage();
+    page.ids.set("install", 1200);
+    await history.push("/list#install");
+    const seen: number[] = [];
+    const { at } = page;
+    let now = at;
+    Object.defineProperty(page, "at", {
+      get: () => now,
+      set: (to: ScrollPosition) => {
+        now = to;
+        seen.push(to.y);
+      },
+    });
+    await history.push("/list?p=/drawer#install");
+    vi.advanceTimersByTime(100);
+    expect(new Set(seen)).toEqual(new Set([1200]));
+  });
+
   it("stops when detached", async () => {
     const page = { y: 0 };
     const target: ScrollTarget = { get: () => ({ x: 0, y: page.y }), set: () => undefined, scrollToId: () => false };
@@ -319,7 +338,18 @@ describe("createScrollManager while a view loads", () => {
   });
 });
 
-const attach = () => createScrollManager().attach(createMemoryHistory(["/list"]));
+/** Attaches a manager to a new browser history, as a page load does. */
+function attach(options?: ScrollManagerOptions): () => void {
+  const history = createBrowserHistory();
+  const detach = createScrollManager(options).attach(history);
+  return () => {
+    detach();
+    history.dispose();
+  };
+}
+const stored = () => new Map<string, ScrollPosition>(JSON.parse(sessionStorage.getItem("gosolid:scroll") ?? "[]"));
+const key = (name: string) => new KeyboardEvent("keydown", { key: name, bubbles: true });
+const pointer = (type: string) => new Event(type, { bubbles: true });
 const visit = (type: string) => vi.stubGlobal("performance", { getEntriesByType: () => [{ type }] });
 
 /** Leaves the page at `y`, as a reload or a link to another document does. */
@@ -343,6 +373,7 @@ describe("createScrollManager across page loads", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     sessionStorage.clear();
+    window.history.replaceState(null, "", "/");
   });
 
   it("restores the entry a reload comes back to, and no other", () => {
@@ -372,24 +403,112 @@ describe("createScrollManager across page loads", () => {
     detach();
   });
 
-  it("puts the styles it changes back", () => {
-    leaveAt(600);
-    const { style } = document.documentElement;
-    style.setProperty("scroll-behavior", "smooth");
-    const detach = attach();
-    detach();
-    expect(style.getPropertyValue("scroll-behavior")).not.toBe("auto");
-    style.removeProperty("scroll-behavior");
+  it("puts the inline styles it changes back, once every manager is done", async () => {
+    // jsdom doesn't know these properties, so this keeps them itself.
+    const styles = new Map([["scroll-behavior", ["smooth", "important"]]]);
+    // Only the methods the manager uses.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    vi.spyOn(document.documentElement, "style", "get").mockReturnValue({
+      getPropertyValue: (name: string) => styles.get(name)?.[0] ?? "",
+      getPropertyPriority: (name: string) => styles.get(name)?.[1] ?? "",
+      setProperty: (name: string, value: string, priority = "") => void (value === "" ? styles.delete(name) : styles.set(name, [value, priority])),
+    } as unknown as CSSStyleDeclaration);
+    const history = createMemoryHistory(["/"]);
+    const first = createScrollManager().attach(history);
+    const second = createScrollManager().attach(history);
+    await history.push("/docs#missing");
+    expect(styles.get("scroll-behavior")).toEqual(["auto", "important"]);
+    first();
+    expect(styles.get("overflow-anchor")).toEqual(["none", "important"]);
+    second();
+    expect([...styles]).toEqual([["scroll-behavior", ["smooth", "important"]]]);
   });
 
-  it("tells entries apart by index and URL without the Navigation API", () => {
-    vi.stubGlobal("navigation", undefined);
-    visit("reload");
+  it("forgets the position when a new page takes over the entry", () => {
     leaveAt(600);
     visit("navigate");
     attach()();
     expect(scrollTo).not.toHaveBeenCalled();
+    expect(stored().get("one")).toEqual({ x: 0, y: 0 });
+  });
+
+  it("keeps the page's positions when other managers share the window", async () => {
+    const history = createBrowserHistory();
+    const managers = [
+      createScrollManager().attach(history),
+      createScrollManager({ disabled: true }).attach(createQueryViewHistory(history, "p")),
+      createScrollManager().attach(createQueryViewHistory(history, "p")),
+      createScrollManager().attach(history),
+      createScrollManager({ disabled: true }).attach(history),
+    ];
+    vi.stubGlobal("scrollY", 600);
+    // pushState moves currentEntry on before any listener hears of it.
+    vi.stubGlobal("navigation", { currentEntry: { key: "two" } });
+    await history.push("/article?p=/drawer");
+    vi.stubGlobal("scrollY", 50);
+    window.dispatchEvent(new Event("pagehide"));
+    expect([...stored()]).toEqual([
+      ["one", { x: 0, y: 600 }],
+      ["two", { x: 0, y: 50 }],
+    ]);
+    for (const detach of managers) detach();
+    history.dispose();
+  });
+
+  it("evicts the entries saved longest ago", () => {
+    const old = Array.from({ length: 200 }, (_, i) => [i === 0 ? "one" : `old ${i}`, { x: 0, y: i }]);
+    sessionStorage.setItem("gosolid:scroll", JSON.stringify(old));
+    leaveAt(600);
+    vi.stubGlobal("navigation", { currentEntry: { key: "two" } });
+    leaveAt(700);
+    expect(stored().size).toBe(200);
+    expect(stored().get("one")).toEqual({ x: 0, y: 600 });
+    expect(stored().get("two")).toEqual({ x: 0, y: 700 });
+    expect(stored().has("old 1")).toBe(false);
+  });
+
+  it("stops for the user's input, though the window didn't move", async () => {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "setTimeout", "clearTimeout", "Date"] });
+    try {
+      const history = createMemoryHistory(["/"]);
+      let page = 0;
+      const detach = createScrollManager().attach(history);
+      const waitsAfter = async (...events: readonly Event[]): Promise<boolean> => {
+        await history.push(`/${(page += 1)}#missing`);
+        for (const event of events) document.body.dispatchEvent(event);
+        return vi.getTimerCount() > 0;
+      };
+      const scrolled = new Event("scroll");
+      expect(await waitsAfter(new Event("wheel", { bubbles: true }))).toBe(false);
+      expect(await waitsAfter(new Event("touchmove", { bubbles: true }))).toBe(false);
+      expect(await waitsAfter(key("PageDown"))).toBe(false);
+      // Dragging a scrollbar.
+      expect(await waitsAfter(pointer("pointerdown"), scrolled)).toBe(false);
+      // A click, the manager's own scrolling, and Alt+Left.
+      expect(await waitsAfter(pointer("pointerdown"), pointer("pointerup"), scrolled)).toBe(true);
+      expect(await waitsAfter(key("Alt"), key("ArrowLeft"))).toBe(true);
+      // A load that never ends.
+      const untrack = trackView(history, () => true);
+      expect(await waitsAfter()).toBe(true);
+      vi.advanceTimersByTime(31_000);
+      expect(vi.getTimerCount()).toBe(0);
+      untrack();
+      detach();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("tells entries apart by index and URL without the Navigation API", () => {
+    vi.stubGlobal("navigation", undefined);
+    window.history.replaceState(null, "", "/reset?token=secret#hidden");
     visit("reload");
+    leaveAt(600);
+    expect(sessionStorage.getItem("gosolid:scroll")).not.toMatch(/reset|secret|hidden/);
+    window.history.replaceState(window.history.state, "", "/other");
+    attach()();
+    expect(scrollTo).not.toHaveBeenCalled();
+    window.history.replaceState(window.history.state, "", "/reset?token=secret#hidden");
     attach()();
     expect(scrollTo).toHaveBeenLastCalledWith(0, 600);
   });
