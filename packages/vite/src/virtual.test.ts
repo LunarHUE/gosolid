@@ -129,6 +129,26 @@ describe("assets", () => {
     });
   });
 
+  it("lists each dynamic import's files beyond the entry's, its own chunk first", () => {
+    const { modules } = buildAssets(
+      {
+        "src/entry-client.tsx": { file: "entry.js", isEntry: true, imports: ["_web.js", "src/Both.tsx"], dynamicImports: ["src/page.tsx"], css: ["entry.css"] },
+        "src/page.tsx": { file: "page.js", dynamicImports: ["src/Panel.tsx", "src/Both.tsx"] },
+        "_web.js": { file: "web.js" },
+        "_shared.js": { file: "shared.js", css: ["shared.css"] },
+        "src/Panel.tsx": { file: "panel.js", imports: ["_web.js", "_shared.js"], css: ["panel.css", "entry.css"] },
+        "src/Both.tsx": { file: "both.js", imports: ["_web.js"], css: ["both.css"] },
+      },
+      "/_client/",
+      undefined,
+    );
+    expect(modules).toEqual({
+      "src/page.tsx": { css: [], modulepreload: ["/_client/page.js"] },
+      "src/Panel.tsx": { css: ["/_client/panel.css", "/_client/shared.css"], modulepreload: ["/_client/panel.js", "/_client/shared.js"] },
+      "src/Both.tsx": { css: [], modulepreload: ["/_client/both.js"] },
+    });
+  });
+
   it("fails without an entry chunk", () => {
     expect(() => buildAssets({}, "/", scanned)).toThrow("has no entry chunk");
   });
@@ -178,6 +198,28 @@ describe("devStyles", () => {
   const routes = routesFromFiles(["layout.tsx", "page.tsx", "about/page.tsx", "term/page.client.tsx"], "src/routes");
   const entry = "\0virtual:gosolid/entry-server.tsx";
 
+  it("lists each lazy() module by its path from the root, with its URL and the stylesheets beyond the entry's", () => {
+    const { modules } = devStyles(
+      {
+        ...graph({
+          [entry]: ["/repo/app/src/layout.tsx"],
+          "/repo/app/src/layout.tsx": ["/repo/app/src/app.css"],
+          "/repo/app/src/Panel.tsx": ["/repo/app/src/app.css", "/repo/app/src/panel.css", "/repo/app/src/panel.scss"],
+        }),
+        dynamic: ["/repo/app/src/Panel.tsx", "/repo/app/src/Panel.tsx?variant", "/repo/ui/Chart.tsx", "\0virtual:x"],
+      },
+      entry,
+      undefined,
+      (module) => module,
+      "/repo/app",
+    );
+    expect(modules).toEqual({
+      "src/Panel.tsx": { css: ["/src/panel.css?direct"], modulepreload: ["/src/Panel.tsx"] },
+      "src/Panel.tsx?variant": { css: [], modulepreload: ["/src/Panel.tsx?variant"] },
+      "../ui/Chart.tsx": { css: [], modulepreload: ["/@fs/repo/ui/Chart.tsx"] },
+    });
+  });
+
   it("splits the entry's stylesheets from each route's, in import order", () => {
     const styles = devStyles(
       graph({
@@ -217,7 +259,7 @@ describe("devStyles", () => {
       (module) => `/app/${module}`,
       "/app",
     );
-    expect(styles).toEqual({ css: ["/src/app.css?direct"], routes: {} });
+    expect(styles).toEqual({ css: ["/src/app.css?direct"], routes: {}, modules: {} });
   });
 });
 

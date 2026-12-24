@@ -29,6 +29,7 @@ Sign in as `ada`, an admin, or `bob`, who isn't.
 | `app.go` | The `auth` and `audit` middlewares and the loaders. `gosolid gen` reads it to write `.gosolid/capabilities.gen.d.ts`. |
 | `src/routes/layout.tsx` | The root layout. It runs `auth` with `session: "optional"` for every page, so the header knows who is signed in. Without a `Document` export it gets the default `<html>`, and the app hydrates inside `#app`. |
 | `src/routes/(public)/` | `/` with a fast loader and a `head` that reads it, and `/login`. |
+| `src/routes/(public)/about/page.tsx` | A Solid `lazy()` component, rendered on the server from a chunk of its own. |
 | `src/routes/(authed)/layout.tsx` | `session: "required"`: a cold load without a session gets a 302 to `/login`, an SPA navigation a redirect frame. `useViewStatus()` swaps the page for a message when an SPA navigation to `/admin` gets 403. |
 | `src/routes/(authed)/admin/layout.tsx` | `audit`, which reads the viewer `auth` found. Go runs middlewares from the root layout to the page, so it runs after `auth` though its name sorts first. |
 | `src/routes/(authed)/admin/page.tsx` | `session: "admin"`: bob gets 403, as a response on a cold load and as a status frame on an SPA navigation. |

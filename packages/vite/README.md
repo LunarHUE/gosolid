@@ -58,7 +58,7 @@ While the routes folder exists, the plugin serves these, so the app writes no ro
 | Module                              | What it exports                                                                                                     |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `virtual:gosolid/routes`            | `routes`: every route with its id, Go pattern, layouts, `error.tsx` modules and page, `not-found` included. The browser imports each module lazily, so each is its own chunk; the server bundle imports them all statically. |
-| `virtual:gosolid/assets`            | The page's URLs for `@lunarhue/gosolid/server`: the hashed entry, its CSS, and the chunks the entry and each route import, read from `dist/client/.vite/manifest.json`. In dev, `/@vite/client`, the entry Vite serves, and each imported stylesheet as `<path>?direct`. |
+| `virtual:gosolid/assets`            | The page's URLs for `@lunarhue/gosolid/server`: the hashed entry, its CSS, and the chunks the entry, each route and each dynamic import need, read from `dist/client/.vite/manifest.json`. In dev, `/@vite/client`, the entry Vite serves, each imported stylesheet as `<path>?direct`, and the URL of each `lazy()` module. |
 | `virtual:gosolid/entry-client.tsx`  | The browser entry, used when `clientEntry` doesn't exist. It calls `hydrateApp()` from `@lunarhue/gosolid/client`. |
 | `virtual:gosolid/entry-server.tsx`  | The server entry, used when `ssrEntry` doesn't exist. It calls `createServerEntry()` from `@lunarhue/gosolid/server`. |
 
