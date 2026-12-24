@@ -27,9 +27,10 @@ export interface GoGoSolidOptions {
    * list or a comma-separated string. The plugin always builds the server
    * with `gosolid_dev`, which compiles in the dev proxy, and adds these and
    * any `-tags` in `GOFLAGS` to it, since a `-tags` flag on the command line
-   * would otherwise replace the one in `GOFLAGS`. `gosolid gen` gets them
-   * through `GOFLAGS`, without `gosolid_dev`. A `gen` shell command doesn't
-   * get them.
+   * would otherwise replace the one in `GOFLAGS`. `GOFLAGS` can come from the
+   * environment or from `go env -w`, and is read once, when the dev server
+   * starts. `gosolid gen` gets them through `GOFLAGS`, without `gosolid_dev`.
+   * A `gen` shell command doesn't get these.
    */
   readonly tags?: readonly string[] | string;
   /**
@@ -118,8 +119,10 @@ export interface ResolvedGoOptions {
   readonly pkg: string;
   readonly addr: string;
   readonly args: readonly string[];
-  /** Build tags besides `gosolid_dev`: those in `GOFLAGS`, then the `tags` option. */
+  /** The `tags` option, without `gosolid_dev`. */
   readonly tags: readonly string[];
+  /** The `GOFLAGS` the go command uses: the environment's, until `installGoDev` asks go, which also knows what `go env -w` saved. */
+  readonly goflags: string;
   readonly watch: readonly string[];
   readonly external: string | undefined;
   readonly gen: boolean | string | GoGenOptions;
@@ -133,7 +136,8 @@ export function resolveGoOptions(root: string, options: GoGoSolidOptions = {}, e
     pkg: options.pkg ?? ".",
     addr: options.addr ?? "127.0.0.1:8080",
     args: options.args ?? [],
-    tags: [...new Set([...goflagsTags(env.GOFLAGS), ...splitTags(options.tags)])].filter((tag) => tag !== DEV_TAG),
+    tags: [...new Set(splitTags(options.tags))].filter((tag) => tag !== DEV_TAG),
+    goflags: env.GOFLAGS ?? "",
     watch: options.watch ?? [],
     external: external === undefined || external === "" ? undefined : withScheme(external),
     gen: options.gen ?? true,
@@ -143,15 +147,31 @@ export function resolveGoOptions(root: string, options: GoGoSolidOptions = {}, e
 const splitTags = (tags: readonly string[] | string | undefined): string[] =>
   (typeof tags === "string" ? [tags] : (tags ?? [])).flatMap((tag) => tag.split(/[\s,]+/)).filter((tag) => tag !== "");
 
-/** The build tags a `-tags` or `--tags` flag in `GOFLAGS` sets. */
-function goflagsTags(goflags: string | undefined): string[] {
-  const fields = (goflags ?? "").split(/\s+/);
-  const out: string[] = [];
-  for (const [i, field] of fields.entries()) {
-    const m = /^--?tags(?:=(.*))?$/.exec(field);
-    if (m !== null) out.push(...splitTags(m[1] ?? fields[i + 1]));
+/** Splits `GOFLAGS` the way go does: on spaces, with single or double quotes around a whole field and no escapes. */
+const splitGoflags = (goflags: string): string[] => [...goflags.matchAll(/'([^']*)'|"([^"]*)"|[^ \t\r\n]+/g)].map((m) => m[1] ?? m[2] ?? m[0]);
+
+/** The build tags `GOFLAGS` sets. As in go, the last `-tags` replaces earlier ones. */
+function goflagsTags(goflags: string): string[] {
+  const value = splitGoflags(goflags)
+    .map((field) => /^--?tags=([^]*)$/.exec(field)?.[1])
+    .filter((tags) => tags !== undefined)
+    .at(-1);
+  // go accepts the old space-separated form too, with quotes around each tag.
+  return splitTags(splitGoflags(value ?? ""));
+}
+
+/** The `GOFLAGS` go reports in `go.dir`, from the environment or saved by `go env -w`, or `go.goflags` when it can't say. */
+async function reportedGoflags(go: ResolvedGoOptions, run: GoDevDeps["run"]): Promise<string> {
+  try {
+    const { code, output } = await run({ command: "go", args: ["env", "-json", "GOFLAGS"], cwd: go.dir });
+    // go may first write about a toolchain download.
+    const json = /^\{[^]*^\}/m.exec(output)?.[0];
+    if (code !== 0 || json === undefined) return go.goflags;
+    const value: unknown = JSON.parse(json);
+    return typeof value === "object" && value !== null && "GOFLAGS" in value && typeof value.GOFLAGS === "string" ? value.GOFLAGS : go.goflags;
+  } catch {
+    return go.goflags;
   }
-  return out;
 }
 
 const withScheme = (target: string): string => (target.includes("://") ? target : `http://${target}`);
@@ -177,9 +197,9 @@ export const SERVER_BINARY = join(".gosolid", "tmp", process.platform === "win32
 /** The build tag that compiles the dev proxy into the Go server. */
 export const DEV_TAG = "gosolid_dev";
 
-/** The `-tags` flag the dev server binary is built with: `gosolid_dev` and the user's tags. */
-export function devTagsFlag(go: Pick<ResolvedGoOptions, "tags">): string {
-  return `-tags=${[DEV_TAG, ...go.tags].join(",")}`;
+/** The `-tags` flag the dev server binary is built with: `gosolid_dev`, the tags in `GOFLAGS`, then the `tags` option. */
+export function devTagsFlag(go: Pick<ResolvedGoOptions, "tags" | "goflags">): string {
+  return `-tags=${[...new Set([DEV_TAG, ...goflagsTags(go.goflags), ...go.tags])].join(",")}`;
 }
 
 /** The linker flags the dev server binary is built with: no symbol table, no DWARF. */
@@ -290,22 +310,19 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
   };
 
   // gosolid gen reads tags from GOFLAGS, which every release of it honors.
-  // Setting the variable hides what `go env -w` saved, so this starts from
-  // the value go itself reports. The last -tags wins.
-  const genEnv = async (): Promise<Pick<GoCommand, "env">> => {
+  // The last -tags wins, so it repeats the ones already there. Setting the
+  // variable hides what `go env -w` saved, so the rest is kept as it was.
+  const genEnv = (): Pick<GoCommand, "env"> => {
     if (go.tags.length === 0) return {};
-    const reported = await deps.run({ command: "go", args: ["env", "GOFLAGS"], cwd: go.dir }).catch(() => undefined);
-    // The last line, since go may first write about a toolchain download.
-    const goflags = ((reported?.code === 0 ? reported.output.replace(/\r?\n$/, "").split("\n").at(-1) : process.env.GOFLAGS) ?? "").trim();
-    const tags = [...new Set([...goflagsTags(goflags), ...go.tags])];
-    return { env: { GOFLAGS: `${goflags} -tags=${tags.join(",")}`.trim() } };
+    const tags = new Set([...goflagsTags(go.goflags), ...go.tags]);
+    return { env: { GOFLAGS: `${go.goflags} -tags=${[...tags].join(",")}`.trim() } };
   };
 
-  const genCommand = async (): Promise<GoCommand | undefined> => {
+  const genCommand = (): GoCommand | undefined => {
     if (typeof go.gen === "string") return { command: go.gen, args: [], cwd: root, shell: true };
     if (builtin === undefined) return undefined;
     const flags = ["gen", "--pkg", builtin.pkg ?? go.pkg, "--out", genOut];
-    const tagged = await genEnv();
+    const tagged = genEnv();
     return deps.hasGosolid()
       ? { command: "gosolid", args: flags, cwd: go.dir, ...tagged }
       : { command: "go", args: ["run", "github.com/lunarhue/gosolid/go/cmd/gosolid", ...flags], cwd: go.dir, ...tagged };
@@ -325,7 +342,7 @@ export function createGoDev(options: GoDevOptions, deps: GoDevDeps): GoDev {
 
   const gen = async (): Promise<void> => {
     const started = performance.now();
-    const cmd = await genCommand();
+    const cmd = genCommand();
     if (cmd === undefined) return;
     const result = await step(builtin === undefined ? "codegen" : "gen", cmd);
     if (result === undefined) return;
@@ -544,7 +561,7 @@ export function nodeGoDeps(
  */
 export function installGoDev(
   server: ViteDevServer,
-  go: ResolvedGoOptions,
+  options: ResolvedGoOptions,
   deps?: GoDevDeps,
   log: ResolvedLogOptions = resolveLogOptions(),
   generatedDir = ".gosolid",
@@ -569,6 +586,7 @@ export function installGoDev(
   }
   let dev: GoDev | undefined;
   let watcher: GoWatcher | undefined;
+  let closed = false;
   const onSignal = (signal: NodeJS.Signals): void => {
     // The server is in its own process group, so the terminal's signal didn't reach it.
     dev?.kill("SIGTERM");
@@ -578,9 +596,12 @@ export function installGoDev(
   };
   const onExit = (): void => dev?.kill("SIGKILL");
 
-  const begin = (): void => {
+  const begin = async (): Promise<void> => {
     const address = http.address();
     if (address === null || typeof address === "string") return;
+    // Codegen, the build and the watcher's go list all use this one answer.
+    const go: ResolvedGoOptions = { ...options, goflags: await reportedGoflags(options, used.run) };
+    if (closed) return;
     const devUrl = devUrlFor(address);
     const genOut = resolveGenOut(root, go, resolve(root, generatedDir, CAPABILITIES_FILE));
     // Only the package graph's folders are watched, each on its own, rather
@@ -607,13 +628,15 @@ export function installGoDev(
     if (go.external !== undefined) used.info(formatEvent("go", "○", `proxying to ${go.external}, run it with GOSOLID_DEV=${devUrl}`, log));
     dev.trigger();
   };
-  if (http.listening) begin();
-  else http.once("listening", begin);
+  const onListening = (): void => void begin();
+  if (http.listening) onListening();
+  else http.once("listening", onListening);
 
   const close = server.close.bind(server);
   server.close = async () => {
+    closed = true;
     process.off("SIGINT", onSignal).off("SIGTERM", onSignal).off("exit", onExit);
-    http.off("listening", begin);
+    http.off("listening", onListening);
     watcher?.close();
     await Promise.all([dev?.close(), close()]);
   };
