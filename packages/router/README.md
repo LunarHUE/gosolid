@@ -313,6 +313,8 @@ defineClientCapability("graphql", {
 
 `subscribe` never runs during server rendering, so it can use browser APIs such as `window`. The server's HTML has the loader's value. On a cold load the page hydrates with that value, then moves to the read `subscribe` returned as soon as its `status()` is no longer `pending`.
 
+Each view calls `subscribe` once for a key and keeps the subscription while the key, capability and resolved input stay the same. `revalidate()` and a query param the input doesn't read leave it alone. When the input changes or the view stops showing the key, the router disposes the owner `subscribe` ran in, which runs its `onCleanup` callbacks. `hydrate` gets a value once, even when several views show it or a view comes back to it. A reload sends a new value.
+
 ### Read adapters
 
 A key in `route.data` reads as a `DataRead` of its capability's output. When one capability runs many documents, that output is `unknown`. Pass `cap()` a third argument, a read adapter, to choose what the page gets instead:

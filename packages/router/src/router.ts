@@ -503,25 +503,66 @@ function plan(
   return { path: pathKey(pathname) + dataSearch(data, search), layouts: layoutData(layouts, own, params, search) };
 }
 
+// Tells hooks and adapters apart in the id of a call.
+const objectIds = new WeakMap<object, number>();
+let objectCount = 0;
+
+function objectId(object: object): number {
+  let id = objectIds.get(object);
+  if (id === undefined) objectIds.set(object, (id = objectCount += 1));
+  return id;
+}
+
+/** A hydrate hook's call for one key of an entry, shared by every view and preload that has it. */
+interface HydrateCall {
+  holders: number;
+  /** The last value the hook got, in an object since null is one. */
+  sent?: { readonly value: JsonValue };
+  stop?: () => void;
+}
+
+// Outlives the views that show an entry, so a value the hook already has
+// isn't handed to it again when one comes back to the entry.
+const hydrateCalls = new WeakMap<DataCacheEntry, Map<string, HydrateCall>>();
+
 // Hands each value of `entry` for a key whose capability has a hydrate hook
-// to the hook: those in already, then each that arrives until the returned
-// function runs.
+// to the hook, once: those in already, then each that arrives until the
+// returned function runs.
 function hydrateEntry(
   entry: DataCacheEntry,
   descriptors: Descriptors,
   params: { readonly [name: string]: string },
   search: string,
 ): (() => void) | undefined {
-  const calls = Object.entries(descriptors).flatMap(([key, descriptor]) => {
+  const stops = Object.entries(descriptors).flatMap(([key, descriptor]) => {
     const hooks = getClientCapability(descriptor.capability);
-    return hooks?.hydrate === undefined ? [] : [{ key, hooks, input: resolveInput(descriptor, params, search) }];
+    if (hooks?.hydrate === undefined) return [];
+    const input = resolveInput(descriptor, params, search);
+    const id = JSON.stringify([key, objectId(hooks), descriptor.capability, input]);
+    let calls = hydrateCalls.get(entry);
+    if (calls === undefined) hydrateCalls.set(entry, (calls = new Map()));
+    const call: HydrateCall = calls.get(id) ?? { holders: 0 };
+    calls.set(id, call);
+    const deliver = (value: JsonValue): void => {
+      call.sent = { value };
+      hooks.hydrate?.(input, value);
+    };
+    const value = entry.values.get(key);
+    if (value !== undefined && call.sent?.value !== value) deliver(value);
+    call.holders += 1;
+    // Again for each holder: the cache clears the listeners of an entry it drops.
+    call.stop?.();
+    call.stop = entry.listen((arrived, next) => {
+      if (arrived === key) deliver(next);
+    });
+    return [
+      (): void => {
+        call.holders -= 1;
+        if (call.holders === 0) call.stop?.();
+      },
+    ];
   });
-  if (calls.length === 0) return undefined;
-  const deliver = (key: string, value: JsonValue): void => {
-    for (const call of calls) if (call.key === key) call.hooks.hydrate?.(call.input, value);
-  };
-  for (const [key, value] of entry.values) deliver(key, value);
-  return entry.listen(deliver);
+  return stops.length === 0 ? undefined : () => stops.forEach((stop) => stop());
 }
 
 /** Provides routes, the shared data cache and navigation to the views and links under it. */
@@ -942,23 +983,13 @@ interface AdaptedRead {
   readonly get: () => unknown;
 }
 
-// Tells adapters apart in an AdaptedCall's id.
-const adapterIds = new WeakMap<AnyReadAdapter, number>();
-let adapterCount = 0;
-
-function adapterId(adapter: AnyReadAdapter): number {
-  let id = adapterIds.get(adapter);
-  if (id === undefined) adapterIds.set(adapter, (id = adapterCount += 1));
-  return id;
-}
-
 function adaptedCalls({ entry, params, search }: ViewState, data: Descriptors): AdaptedCall[] {
   if (entry === undefined) return [];
   return Object.entries(data).flatMap(([key, descriptor]) => {
     const adapter = readAdapter(descriptor);
     if (adapter === undefined) return [];
     const input = resolveInput(descriptor, params, search);
-    return [{ id: JSON.stringify([key, adapterId(adapter), descriptor.capability, input]), key, entry, adapter, input }];
+    return [{ id: JSON.stringify([key, objectId(adapter), descriptor.capability, input]), key, entry, adapter, input }];
   });
 }
 
@@ -972,6 +1003,39 @@ function adaptRead(call: Accessor<AdaptedCall>): AdaptedRead {
   // In an object, so Solid doesn't await an adapter's thenable.
   const read = createMemo(() => ({ value: untrack(() => adapter(source, input)) }));
   return { key, source, get: () => read().value };
+}
+
+/** One data key whose capability has a `subscribe` hook, as the view shows it now. */
+interface SubscribedCall {
+  /** The same while the view shows the same call, which keeps the subscription alive. */
+  readonly id: string;
+  /** The key in the route's data, a layout's as `$layout[i].key`. */
+  readonly key: string;
+  readonly entry: DataCacheEntry;
+  readonly subscribe: () => DataRead<unknown> | undefined;
+}
+
+function subscribedCalls({ entry, params, search }: ViewState, data: Descriptors): SubscribedCall[] {
+  if (entry === undefined) return [];
+  return Object.entries(data).flatMap(([key, descriptor]) => {
+    const hooks = getClientCapability(descriptor.capability);
+    // A read adapter takes the hook's place.
+    if (hooks?.subscribe === undefined || readAdapter(descriptor) !== undefined) return [];
+    const input = resolveInput(descriptor, params, search);
+    return [{ id: JSON.stringify([key, objectId(hooks), descriptor.capability, input]), key, entry, subscribe: () => hooks.subscribe?.(input) }];
+  });
+}
+
+// Runs one `subscribe`. `call` moves on to the entry of each navigation that
+// keeps the call, for the times the loader's value shows instead.
+function subscribeRead(call: Accessor<SubscribedCall>, view: string): { readonly key: string; readonly get: () => DataRead<unknown> } {
+  const { key, subscribe } = untrack(call);
+  const sent = (): DataRead<unknown> => readKey(() => call().entry, key);
+  // The memo holds what the hook throws, for the readers of the view's data.
+  const read = createMemo(() => ({
+    value: isHydrating() ? hydrateSubscribed(sent(), `gosolid:subscribe:${view}:${key}`, subscribe) : (untrack(subscribe) ?? sent()),
+  }));
+  return { key, get: () => read().value };
 }
 
 /** A required key that failed, and the level of `[...layouts, page]` it belongs to. */
@@ -1428,6 +1492,25 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     return adaptedCalls(now, { ...data, ...Object.fromEntries(missing) });
   }, adaptRead, { keyed: (call) => call.id });
 
+  // The keys whose capability has a `subscribe` hook, kept by call like the
+  // adapters. The server renders the loader's values and makes none of these
+  // owners, so they get a root with an id of its own and take no hydration ids.
+  const subscribed = isServer
+    ? undefined
+    : createRoot(
+        () =>
+          mapArray(
+            () => {
+              const now = state();
+              const missing = Object.entries(failed()?.page?.route?.data ?? {}).map(([key, descriptor]) => [notFoundKey(key), descriptor]);
+              return subscribedCalls(now, { ...descriptors(now), ...Object.fromEntries(missing) });
+            },
+            (call: Accessor<SubscribedCall>) => subscribeRead(call, name),
+            { keyed: (call) => call.id },
+          ),
+        { id: `gosolid:subscribe:${name}` },
+      );
+
   // The reads of one level's keys: the page's, or the layout's at `level`.
   const reads = (now: ViewState, data: Descriptors | undefined, at?: number | "missing"): Record<string, unknown> => {
     const out: Record<string, unknown> = {};
@@ -1443,14 +1526,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         Object.defineProperty(out, key, { enumerable: true, get: own.get });
         continue;
       }
-      // The server renders the loader's value: `subscribe` is the client's.
-      const hooks = isServer ? undefined : getClientCapability(descriptor.capability);
-      const subscribe =
-        hooks?.subscribe === undefined ? undefined : () => hooks.subscribe?.(resolveInput(descriptor, now.params, now.search));
-      const read =
-        subscribe !== undefined && isHydrating()
-          ? hydrateSubscribed(readKey(() => entry, full), `gosolid:subscribe:${name}:${full}`, subscribe)
-          : ((subscribe === undefined ? undefined : untrack(subscribe)) ?? readKey(() => entry, full));
+      const read = subscribed?.().find((live) => live.key === full)?.get() ?? readKey(() => entry, full);
       sources.push(read);
       out[key] = read;
     }

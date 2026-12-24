@@ -219,8 +219,7 @@ describe("a navigation the middleware stops", () => {
     await app.go("/orgs/b/secret?q=3");
     expect(app.status()).toBe('403 {"org":"b"}');
     expect(app.site()).toBe("site 1");
-    expect(seeded.length).toBeGreaterThan(1);
-    for (const pair of seeded) expect(pair).toEqual([{ q: "1" }, "site 1"]);
+    expect(seeded).toEqual([[{ q: "1" }, "site 1"]]);
   });
 
   it("keeps the old params with the old data and context in a layout it only guesses about, over repeated stops", async () => {

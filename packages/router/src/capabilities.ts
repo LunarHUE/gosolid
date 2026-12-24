@@ -16,11 +16,16 @@ export type ClientCapabilityOutput<Name extends string> = Name extends Capabilit
 
 /** The client side of one capability. */
 export interface ClientCapabilityHooks<Input = never, Output = unknown> {
-  /** Gets each value the server sent for a call, with the call's input after params are filled in. */
+  /**
+   * Gets each value the server sent for a call once, however many views show
+   * it, with the call's input after params are filled in. A reload's value is
+   * a new one, even when it is equal.
+   */
   hydrate?(input: Input, payload: Output): void;
   /**
-   * Takes the key over on the client. Runs once per page view, inside its
-   * reactive owner, and never during server rendering. On a cold load the page
+   * Takes the key over on the client. Runs once per view and call, inside a
+   * reactive owner the router disposes when the call's input changes or the
+   * view stops showing the key, and never during server rendering. On a cold load the page
    * hydrates with the server's value and keeps it while this read is pending.
    */
   subscribe?(input: Input): DataRead<Output>;
