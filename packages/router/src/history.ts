@@ -240,7 +240,8 @@ function leaveCheck(listener: BeforeLeaveListener): LeaveCheck {
   };
 }
 
-function href(location: Pick<HistoryLocation, "pathname" | "search" | "hash">): string {
+/** The path, query and hash of `location`. */
+export function hrefOf(location: Pick<HistoryLocation, "pathname" | "search" | "hash">): string {
   return location.pathname + location.search + location.hash;
 }
 
@@ -434,11 +435,18 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
 
   function target(to: string, idx: number, state: unknown): HistoryLocation {
     // Not from win.location, which a pop still waiting on its guards has moved.
-    const url = new URL(to, win.location.origin + href(current));
+    const url = new URL(to, win.location.origin + hrefOf(current));
     if (url.origin !== win.location.origin) {
       throw new Error(`gosolid[GS502]: ${url.origin} is another origin`);
     }
     return { pathname: navigationPath(url.pathname, current.pathname), search: url.search, hash: url.hash, state, idx };
+  }
+
+  // Restore the displayed page in place if the browser cannot return to its entry.
+  function stayHere(): void {
+    current = { ...current, idx: at };
+    native.replaceState(stamp(at, current.state), "", hrefOf(current));
+    arrive(at);
   }
 
   // Takes the browser back to `current` after a pop that won't go through.
@@ -450,9 +458,7 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
     if (delta === 0 || !reachable) {
       // A `#hash` link took the place of the entry the pop had left, or
       // dropped it. Going there would do nothing, or leave the document.
-      current = { ...current, idx: at };
-      native.replaceState(stamp(at, current.state), "", href(current));
-      arrive(at);
+      stayHere();
       return;
     }
     let resolve = noop;
@@ -490,8 +496,8 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
       if (returning !== undefined) return returning.done.then(() => finish(true));
       // Not from `previous`: the browser may never have come back to it.
       const idx = at + delta;
-      if (action === "push") native.pushState(stamp(idx, state), "", href(location));
-      else native.replaceState(stamp(idx, state), "", href(location));
+      if (action === "push") native.pushState(stamp(idx, state), "", hrefOf(location));
+      else native.replaceState(stamp(idx, state), "", hrefOf(location));
       arrive(idx);
       commit(idx === location.idx ? update : { ...update, location: { ...location, idx }, previous: { ...previous, idx: idx - delta } });
       return true;
@@ -501,6 +507,23 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
   }
 
   const { overtake, ...writes } = createWrites(move);
+
+  // Gives up a pop still waiting on its guards and waits until the browser is
+  // on the entry of `current`. A push that waits for the same return goes
+  // first: it runs before what is chained to this promise.
+  async function rejoin(): Promise<void> {
+    // Again if the user went Back or Forward meanwhile and a guard asks.
+    while (away || returning !== undefined) {
+      if (away) {
+        // The guards' answer no longer counts.
+        navigation += 1;
+        goBack();
+      }
+      await returning?.done;
+      // The browser never came back.
+      if (!away && returning === undefined && at !== current.idx) stayHere();
+    }
+  }
 
   async function settlePop(id: number, update: HistoryUpdate): Promise<void> {
     let allowed = false;
@@ -585,8 +608,8 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
       syncUnload();
     },
   };
-  if (typeof window !== "undefined" && win === window) browserHistories.add(history);
   serverLocations.set(history, (entry) => ({ ...entry, hash: "", state: undefined }));
+  if (typeof window !== "undefined" && win === window) browserHistories.set(history, () => (away || returning !== undefined ? rejoin() : undefined));
   return history;
 }
 
@@ -622,7 +645,7 @@ export function createMemoryHistory(initialEntries: readonly string[] = ["/"]): 
     const id = (navigation += 1);
     const previous = at(index);
     const delta = action === "push" ? 1 : 0;
-    const parsed = parse(to, href(previous), previous.idx + delta, state);
+    const parsed = parse(to, hrefOf(previous), previous.idx + delta, state);
     const location = { ...parsed, pathname: navigationPath(parsed.pathname, previous.pathname) };
     const update: HistoryUpdate = { action, location, previous, delta };
     const finish = (allowed: boolean): boolean => {
@@ -753,8 +776,8 @@ export function createQueryViewHistory(parent: RouterHistory, param: string): Qu
   };
   const open = (to: string): string => {
     const from = location();
-    const target = resolvePath(to, href(from));
-    const path = href({ ...target, pathname: navigationPath(target.pathname, from.pathname) });
+    const target = resolvePath(to, hrefOf(from));
+    const path = hrefOf({ ...target, pathname: navigationPath(target.pathname, from.pathname) });
     if (!safePath(path)) throw new Error(`gosolid[GS511]: unsafe query view path ${path}`);
     return withPath(path);
   };
@@ -763,7 +786,7 @@ export function createQueryViewHistory(parent: RouterHistory, param: string): Qu
   const moveOf = (update: HistoryUpdate): HistoryUpdate | undefined => {
     const from = entryAt(update.previous);
     const to = entryAt(update.location);
-    if (to === undefined ? from === undefined : from !== undefined && href(from) === href(to)) return undefined;
+    if (to === undefined ? from === undefined : from !== undefined && hrefOf(from) === hrefOf(to)) return undefined;
     // Opening comes from nowhere and closing goes nowhere: both name one entry.
     const here = to ?? from ?? last;
     return { action: update.action, location: here, previous: from ?? here, delta: update.delta };

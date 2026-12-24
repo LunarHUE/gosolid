@@ -11,7 +11,7 @@ bun run e2e                        # builds both examples, then runs the suite
 
 `bun run e2e` runs `build:app` in `examples/basic` and `examples/tailwind`, which each write `bin/server`. Playwright starts that binary on port 8787 (`E2E_PORT` changes it) and stops it afterwards. With the binary already built, `bun run --cwd e2e test` skips the build.
 
-`E2E_BASE_URL=http://127.0.0.1:8080` points the suite at a server that is already running, and Playwright starts none. The version skew spec starts and restarts servers of its own, so it skips then. `E2E_BROWSER` picks `chromium` (the default), `firefox` or `webkit`.
+`E2E_BASE_URL=http://127.0.0.1:8080` points the suite at a server that is already running, and Playwright starts none. The version skew specs start and restart servers of their own, so they skip then. `E2E_BROWSER` picks `chromium` (the default), `firefox` or `webkit`.
 
 | Spec | What it checks |
 | --- | --- |
@@ -23,6 +23,7 @@ bun run e2e                        # builds both examples, then runs the suite
 | `auth.spec.ts` | 302 and 403 on a cold load; the redirect and 403 frames on an SPA navigation. |
 | `guard.spec.ts` | `useBeforeLeave` asks before leaving a dirty form, and a refused Back is rolled back. |
 | `skew.spec.ts` | A `/_data` answer with another `X-Build-ID` makes the client load the page in full. |
+| `skew-deploy.spec.ts` | Builds a small app three times with different chunks and swaps the binaries on one port. A click loads the new build in full with its query and hash, whichever of the chunk's 404 and the `/_data` headers comes first. A newer click wins, a chunk that fails without a deploy is an error, and a page stuck on the old build loads once, with `sessionStorage` blocked too. A page left open across two deploys loads each build, a full load that was redirected doesn't count as one of its destination, and a deploy found while a leave prompt for Back is open, or after it was refused, loads the page that asked. |
 | `hydrated.spec.ts` | Builds a copy of examples/tailwind that calls `createHydrated()` and `<ClientOnly>` in its root layout, a nested layout, a page and a leaf component, and checks that the production binary's pages hydrate around them. |
 | `capability-hooks.spec.ts` | Builds a copy of examples/tailwind with `defineClientCapability` hooks, and checks that search changes and `revalidate()` neither reconnect `subscribe` nor hand `hydrate` an old value, on a cold load and after a navigation. |
 | `trailing-slash.spec.ts` | Starts servers with each `TRAILING_SLASH` policy: cold loads, server-rendered links, hydration, navigation, Back and Forward agree on the slash. |

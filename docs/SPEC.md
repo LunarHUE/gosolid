@@ -384,7 +384,7 @@ GoSolid eliminates the root cause of server-side JS deserialization RCEs structu
 | Area | Design |
 |---|---|
 | **Navigation guards (`beforeLeave`, `useBeforeLeave`)** | Owned `History` wrapper stamps monotonic `__idx` in `history.state`; `popstate` rolls back on reject (`history.go(prev - next)`), plus `beforeunload` for tab close. |
-| **Version skew across deploys** | Go sends `X-Build-ID` on `/_data`. A mismatched `BuildID` or failed dynamic `import()` falls back to `window.location.assign(target)`. |
+| **Version skew across deploys** | Go sends `X-Build-ID` on `/_data`. On a mismatched `BuildID` the browser loads the destination in full, with its query and hash. A failed dynamic `import()` asks `/_data` again: another `BuildID` loads the page in full, the same one reports the error. If a page loaded this way still comes from the old build, its data load fails instead of loading the page again. |
 | **Dev-mode HMR** | `gosolid({ go: { ... } })` puts Vite in front, proxies app requests to Go, and hot-reloads `/__gosolid/{routes.json,ssr.js}` into QuickJS (~50 ms client HMR, zero Go restart). |
 | **Rapid-click races** | Monotonic `navId` + `AbortController` per navigation; aborts the previous `/_data` stream (cancelling Go goroutines) and drops stale chunks. |
 | **Intent preloading** | `<Link preload="intent">` prefetches the route chunk and short-TTL `/_data` on pointer-enter/focus. |

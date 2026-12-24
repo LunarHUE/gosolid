@@ -67,7 +67,12 @@ export interface DataResponse {
   readonly body: ByteStream | null;
 }
 
-/** Called when the server runs another build than the client. */
+/**
+ * Called when the server runs another build than the client. From a
+ * `<RouterView>`, `targetPath` is the page's whole destination, with its query
+ * and hash. From a client used on its own, it is the path given to `load`.
+ * Throw if a page load can't help: the load then ends as failed.
+ */
 export type VersionSkewHandler = (targetPath: string, serverBuildId?: string) => void;
 
 /** Settings for createDataClient. */
@@ -167,12 +172,16 @@ function isAbortError(error: unknown): boolean {
 }
 
 // The globals as this module uses them, undefined where they don't exist.
-declare const location: { assign(url: string): void } | undefined;
+declare const location: { readonly href: string; assign(url: string): void; reload(): void } | undefined;
 declare const fetch: ((url: string, init: DataFetchInit) => Promise<DataResponse>) | undefined;
 
 /** A full page load of `path`, in a browser. Does nothing elsewhere. */
 export function hardNavigate(path: string): void {
-  if (typeof location === "object") location.assign(path);
+  if (typeof location !== "object") return;
+  // The router moves the URL first. Assigning one that has a hash to the same
+  // page would only scroll.
+  if (new URL(path, location.href).href.split("#")[0] === location.href.split("#")[0]) location.reload();
+  else location.assign(path);
 }
 
 function globalFetch(url: string, init: DataFetchInit): Promise<DataResponse> {

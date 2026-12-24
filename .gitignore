@@ -48,6 +48,7 @@ e2e/test-results
 .build-css-*
 .e2e-boundary-*
 .e2e-hydrated-*
+.e2e-skew-deploy-*
 .e2e-location-*
 .e2e-csp-*
 .e2e-dev-assets-*

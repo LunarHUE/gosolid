@@ -6,9 +6,10 @@
 import { hydrate, takeHydrationValue } from "@solidjs/web";
 import { createComponent } from "solid-js";
 import { createSharedDataCache } from "./cache.js";
-import { createBrowserHistory } from "./history.js";
+import { DataLoadError, hardNavigate } from "./data-client.js";
+import { createBrowserHistory, hrefOf, type RouterHistory } from "./history.js";
 import type { HeadDescriptor } from "./index.js";
-import { BUILD_ID_META, KEPT_FALLBACKS_ID, routeKey } from "./internal.js";
+import { browserHistories, BUILD_ID_META, KEPT_FALLBACKS_ID, routeKey } from "./internal.js";
 import { matchRoutes, notFoundRoute } from "./match.js";
 import { preloadRoute, RouterProvider, RouterView, type ClientRoute, type HotEvents } from "./router.js";
 import { createScrollManager } from "./scroll.js";
@@ -87,6 +88,53 @@ function clearKeptFallbacks(): void {
   }
 }
 
+const SKEW_KEY = "__skew";
+
+/** The state of the browser's history entry, as `createBrowserHistory` stamps it. */
+function entryState(history: RouterHistory): object {
+  const state: unknown = window.history.state;
+  if (typeof state === "object" && state !== null && "__idx" in state) return state;
+  // The app wrote the entry itself. Its state goes where the router looks for it.
+  return { __idx: history.location().idx, usr: state };
+}
+
+/**
+ * Loads the page in full when the server runs another build, unless it was
+ * just loaded for that and still came from the old one, as behind a cache with
+ * stale HTML. Loading it again would repeat for good, so the data load fails
+ * instead, until the user goes elsewhere.
+ *
+ * The history entry keeps the build and URL a load is to replace, next to the
+ * router's own state. It outlives a reload where the browser blocks storage.
+ * A load that brought a new build, or was redirected, matches neither.
+ *
+ * While a Back prompt is open or the browser is undoing a Back navigation, it
+ * may be on a different entry. Return to the displayed page first so the
+ * load keeps that entry's state and hash and the entries around it.
+ */
+function createSkewHandler(history: RouterHistory, buildId: string | undefined): (target: string) => void {
+  const markOf = (target: string): string => `${buildId} ${target}`;
+  const { [SKEW_KEY]: mark, ...state }: { [SKEW_KEY]?: unknown } = entryState(history);
+  const initial = hrefOf(history.location());
+  let triedAt = mark === markOf(initial) ? initial : undefined;
+  if (mark !== undefined) window.history.replaceState(state, "");
+  history.listen(({ location }) => {
+    if (hrefOf(location) !== triedAt) triedAt = undefined;
+  });
+  function reload(target: string): void {
+    if (target === triedAt) throw new DataLoadError("network_error", "build mismatch after reload");
+    // Mark only the entry we reload. If the browser refuses the mark, stop to avoid a reload loop.
+    window.history.replaceState({ ...entryState(history), [SKEW_KEY]: markOf(target) }, "");
+    hardNavigate(target);
+  }
+  return (target) => {
+    const back = browserHistories.get(history)?.();
+    if (back === undefined) return reload(target);
+    // A newer navigation may have won while the browser was returning.
+    void back.then(() => reload(hrefOf(history.location()))).catch(console.error);
+  };
+}
+
 /**
  * Hydrates the app the server rendered: a `<RouterView>` inside
  * `<RouterProvider>`, with the root layout as the page view's first layout,
@@ -100,10 +148,10 @@ export async function hydrateApp(options: HydrateAppOptions): Promise<() => void
   const root = options.unsafeHydrateDocument === true ? document : (options.root ?? document.getElementById("app"));
   if (root === null) throw new Error("gosolid[GS506]: no #app to hydrate");
   const buildId = document.querySelector<HTMLMetaElement>(`meta[name="${BUILD_ID_META}"]`)?.content;
-  const cache = createSharedDataCache(buildId === undefined ? {} : { buildId });
   // Before the route modules load, since they may call href().
   applyTrailingSlash(options.routes);
   const history = createBrowserHistory();
+  const cache = createSharedDataCache({ ...(buildId === undefined ? {} : { buildId }), onVersionSkew: createSkewHandler(history, buildId) });
   createScrollManager().attach(history);
   const routes = await loadRendered(options.routes, history.location().pathname);
   // In the same task as the hydration, so the page never shows without them.

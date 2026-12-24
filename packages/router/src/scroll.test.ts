@@ -399,6 +399,29 @@ describe("createScrollManager across page loads", () => {
     expect(scrollTo).toHaveBeenLastCalledWith(0, 600);
   });
 
+  it("aims at the #hash after a reload that came before the page got there", () => {
+    window.history.replaceState(null, "", "/items#details");
+    const details = document.createElement("p");
+    details.id = "details";
+    const scrollIntoView = vi.fn<() => void>();
+    details.scrollIntoView = scrollIntoView;
+    document.body.append(details);
+    // The entry's position is kept once there is one, and a click on a link aims by itself.
+    visit("navigate");
+    attach()();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    sessionStorage.clear();
+    visit("reload");
+    attach()();
+    expect(scrollIntoView).toHaveBeenCalled();
+    scrollIntoView.mockClear();
+    leaveAt(600);
+    attach()();
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    expect(scrollTo).toHaveBeenLastCalledWith(0, 600);
+    details.remove();
+  });
+
   it("leaves the page alone if the user scrolled before it attached", () => {
     vi.spyOn(document.documentElement, "scrollHeight", "get").mockReturnValue(5000);
     leaveAt(600);
