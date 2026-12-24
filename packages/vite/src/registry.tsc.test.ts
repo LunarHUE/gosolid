@@ -84,7 +84,7 @@ export interface ProjectReference { readonly id: string }
   "src/peek.ts": `
 import type { HrefArgs, RouteContract, RouteId } from "@lunarhue/gosolid";
 export type InputOf<C> = "input" extends keyof C ? {} extends Pick<C, "input"> ? { readonly input?: C["input"] } : { readonly input: C["input"] } : { readonly input?: never };
-export type ResultOf<C> = "result" extends keyof C ? C["result"] : undefined;
+export type ResultOf<C> = C extends unknown ? "result" extends keyof C ? C["result"] : undefined : never;
 type Args<R extends RouteId> = {} extends InputOf<RouteContract<R>>
   ? HrefArgs<R, InputOf<RouteContract<R>>>
   : [options: NonNullable<HrefArgs<R, InputOf<RouteContract<R>>>[0]>];
@@ -176,6 +176,9 @@ export const ids: RouteId[] = ["/", "/projects/new"];
 
 const summary: ProjectSummary = { id: "p1", name: "One" };
 export async function flows() {
+  const target = Math.random() < 0.5 ? "/" : "/projects/new";
+  const maybeCreated = await peek.open(target);
+  check<Equal<typeof maybeCreated, Outcome<ProjectReference | undefined>>>();
   const created = await peek.open("/projects/new");
   check<Equal<typeof created, Outcome<ProjectReference>>>();
   void peek.open("/projects/[projectId]/edit", { params: { projectId: "p1" } });

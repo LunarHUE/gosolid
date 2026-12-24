@@ -317,7 +317,9 @@ export type RouteContract = {
 ```ts
 import type { HrefArgs, RouteContract, RouteId } from "@lunarhue/gosolid";
 
-type ResultOf<R extends RouteId> = "result" extends keyof RouteContract<R> ? RouteContract<R>["result"] : undefined;
+type ResultOf<R extends RouteId> = R extends unknown
+  ? "result" extends keyof RouteContract<R> ? RouteContract<R>["result"] : undefined
+  : never;
 
 declare function openForResult<const R extends RouteId>(route: R, ...args: HrefArgs<R>): Promise<ResultOf<R>>;
 
@@ -326,7 +328,7 @@ const project = await openForResult("/projects/[projectId]/edit", { params: { pr
 
 The fields are yours: GoSolid gives `input` and `result` no meaning and keeps every field as you wrote it. For a page without a contract `RouteContract<R>` is `undefined`. Test for a field with `keyof`, as above. `RouteContract<R> extends { input?: infer Input }` also matches a contract that has no `input`, and infers `unknown`.
 
-A contract is a type and nothing else. It never reaches the bundles or `routes.json`, it adds no props to the page, and nothing passes the input or the result for you. The page's URL has to work without the input, since anyone can load it directly. A contract belongs to its page, so one exported from a layout is ignored. It can be a type alias, an interface or a type re-export, but it can't take type parameters, and a contract that is `any` counts as none.
+A contract is a type and nothing else. It never reaches the bundles or `routes.json`, it adds no props to the page, and nothing passes the input or the result for you. The page's URL has to work without the input, since anyone can load it directly. A contract belongs to its page, so one exported from a layout is ignored. It can be a type alias, an interface or a type re-export, but it must be usable without type arguments, and a contract that is `any` counts as none.
 
 `defineClientCapability` hooks a client cache into a capability. `hydrate` gets each value the server sent, and `subscribe` takes the key over on the client:
 
@@ -553,7 +555,7 @@ The merge follows `useRouteMeta()`:
 
 `RouteMeta<R>` doesn't say which file set a key. `InferMeta<[typeof Page]>`, with `import type * as Page from "./page"`, is what one page declares without its layouts. `InferMeta` takes any list of route modules, outermost first.
 
-This is types only. It doesn't give you a route's meta at run time before the route loads. In a `route.head` function, a helper typed by `RouteMeta` of that same route makes the type of `route` depend on itself, and TypeScript reports TS7022. Using it in the component is fine.
+These types don't make metadata available at runtime before a route loads. In `route.head`, a helper that reads the current route's metadata can make TypeScript infer the type of `route` from itself (TS7022). This includes helpers constrained by `Presentable` above, even if you call them for a different route, because `Presentable` reads every route. Break the cycle by importing `HeadDescriptor` from `@lunarhue/gosolid` and annotating the return type, as in `head: (): HeadDescriptor => ({ title: presentUrl("/settings/profile") })`. You can also call the helper in the component instead.
 
 ## Head
 
