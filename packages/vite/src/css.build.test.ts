@@ -1,0 +1,220 @@
+// Production builds of small apps, checked through what the server bundle
+// links and what lands in dist/client.
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
+import { createBuilder, defaultClientConditions, type InlineConfig } from "vite";
+import { afterEach, describe, expect, it } from "vitest";
+import { gosolid, type GoSolidPluginOptions } from "./index.js";
+import type { ClientAssets } from "./virtual.js";
+
+// Inside the package, so the app resolves @solidjs/web and @lunarhue/gosolid.
+const packageDir = fileURLToPath(new URL("..", import.meta.url));
+
+const entryServer = `
+import assets from "virtual:gosolid/assets";
+import { routes } from "virtual:gosolid/routes";
+import * as layout from "./routes/layout.ts";
+Object.assign(globalThis, { assets, routes, documentOf: () => JSON.stringify(layout.Document?.({})) });
+`;
+const layout = `import "../layout.css";\nexport default (props: { children: unknown }) => props.children;\n`;
+const icon = (name: string): string => `<svg xmlns="http://www.w3.org/2000/svg"><!-- ${name} ${"x".repeat(6000)} --></svg>`;
+
+// The colors `css` sets, in order.
+const colors = (css: string): string[] => [...css.matchAll(/[^-]color:\s*([^;}\s]+)/g)].map((match) => match[1] ?? "");
+
+interface Built {
+  readonly assets: ClientAssets;
+  /** What the server's Document renders. */
+  readonly document: Record<string, string>;
+  /** The contents of the file a server-rendered URL names, or undefined when it is a 404. */
+  readonly get: (url: string | undefined) => string | undefined;
+  /** The CSS a cold load of `route` links, in order. */
+  readonly cascade: (route: string) => string;
+  readonly js: string;
+  readonly files: readonly string[];
+}
+
+// Everything Document renders exists, and "/" is styled by it once.
+const complete = (app: Built): void => {
+  expect(app.get(app.document["icon"])).toContain("ICON");
+  const css = app.cascade("/");
+  expect(css).toContain(`.${app.document["body"]}{`);
+  expect(css.split(`.${app.document["body"]}{`)).toHaveLength(2);
+  const background = /url\(["']?([^"')]+)/.exec(css)?.[1];
+  expect(app.get(background)).toContain("BACKGROUND");
+  expect(app.js).not.toContain("createServerEntry");
+};
+
+describe("production CSS and assets", { timeout: 60_000 }, () => {
+  let root = "";
+  afterEach(() => {
+    if (root !== "") rmSync(root, { recursive: true, force: true });
+    root = "";
+  });
+
+  const build = async (files: Record<string, string>, config: InlineConfig = {}, options: GoSolidPluginOptions = {}): Promise<Built> => {
+    root = mkdtempSync(join(packageDir, ".build-css-"));
+    for (const [file, content] of Object.entries({ "src/layout.css": ".btn { color: blue }", "src/routes/layout.ts": layout, "src/entry-server.ts": entryServer, ...files })) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), content);
+    }
+    const builder = await createBuilder({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      environments: {
+        client: { resolve: { conditions: ["@lunarhue/source", ...defaultClientConditions] } },
+        ssr: { resolve: { conditions: ["@lunarhue/source"] } },
+      },
+      ...config,
+      plugins: [gosolid({ ssrEntry: "src/entry-server.ts", ...options }), config.plugins],
+    });
+    await builder.buildApp();
+    const client = join(root, "dist/client");
+    const context: { assets?: ClientAssets; documentOf?: () => string | undefined } = {};
+    runInNewContext(readFileSync(join(root, "dist/ssr.js"), "utf8"), context);
+    const { assets } = context;
+    if (assets === undefined) throw new Error("ssr.js set no assets");
+    const get = (url: string | undefined): string | undefined => {
+      const file = join(client, (url ?? "missing").replace(config.base ?? "/_client/", ""));
+      return existsSync(file) ? readFileSync(file, "utf8") : undefined;
+    };
+    const names = readdirSync(join(client, "assets"));
+    return {
+      assets,
+      // The fixture's Document returns an object of strings.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+      document: JSON.parse(context.documentOf?.() ?? "{}") as Record<string, string>,
+      get,
+      cascade: (route) => [...assets.css, ...(assets.routes[route]?.css ?? [])].map((url) => get(url) ?? `404 ${url}`).join("\n"),
+      js: names.filter((name) => name.endsWith(".js")).map((name) => readFileSync(join(client, "assets", name), "utf8")).join("\n"),
+      files: names,
+    };
+  };
+
+  // Every route imports tokens.css first. Only /a and /b use the button.
+  const shared = {
+    "src/lib/button.css": ".btn { color: red }",
+    "src/lib/button.ts": `import "./button.css";\nexport const button = (label: string) => ["BUTTON", label];\n`,
+    "src/lib/tokens.css": ".btn { color: gray }",
+    "src/routes/a/a.css": ".btn { color: green }",
+    "src/routes/a/page.ts": `import "../../lib/tokens.css";\nimport { button } from "../../lib/button.ts";\nimport "./a.css";\nexport default () => button("a");\n`,
+    "src/routes/b/page.ts": `import "../../lib/tokens.css";\nimport { button } from "../../lib/button.ts";\nexport default () => button("b");\n`,
+    "src/routes/c/c.css": ".btn { color: purple }",
+    "src/routes/c/page.ts": `import "../../lib/tokens.css";\nimport "./c.css";\nexport default () => "c";\n`,
+  };
+
+  it("links shared CSS before the page's own, in import order", async () => {
+    const app = await build(shared);
+    expect(colors(app.cascade("/a"))).toEqual(["#00f", "gray", "red", "green"]);
+    expect(colors(app.cascade("/b"))).toEqual(["#00f", "gray", "red"]);
+    expect(colors(app.cascade("/c"))).toEqual(["#00f", "gray", "purple"]);
+    for (const { css } of Object.values(app.assets.routes)) expect(new Set(css).size).toBe(css.length);
+  });
+
+  it("preloads stylesheets in the same order on a client navigation", async () => {
+    const app = await build(shared);
+    const listed = /m\.f=(\[[^\]]*\])/.exec(app.js)?.[1];
+    const deps = (listed ?? "").split('"').filter((_, i) => i % 2 === 1);
+    const loads = [...app.js.matchAll(/__vite__mapDeps\(\[([\d,]+)\]\)/g)].map((match) =>
+      (match[1] ?? "").split(",").map((i) => deps[Number(i)] ?? "").filter((file) => file.endsWith(".css")),
+    );
+    const orders = loads.map((files) => colors(files.map((file) => app.get(file) ?? "").join("\n")));
+    expect(orders).toContainEqual(["gray", "red", "green"]);
+    expect(orders).toContainEqual(["gray", "red"]);
+    expect(orders).toContainEqual(["gray", "purple"]);
+  });
+
+  it("links a stylesheet the layout and pages share once", async () => {
+    const app = await build({ ...shared, "src/routes/layout.ts": `import "../lib/tokens.css";\n${layout}` });
+    expect(colors(app.cascade("/a"))).toEqual(["gray", "#00f", "red", "green"]);
+    expect(colors(app.cascade("/c"))).toEqual(["gray", "#00f", "purple"]);
+  });
+
+  it("links the one stylesheet of cssCodeSplit: false on every route", async () => {
+    const app = await build(
+      { ...shared, "src/layout.css": ".layout-only { top: 0 }", "src/routes/a/a.css": ".page-only { top: 1px }" },
+      { build: { cssCodeSplit: false } },
+    );
+    expect(app.files.filter((file) => file.endsWith(".css"))).toHaveLength(1);
+    expect(app.assets.css).toHaveLength(1);
+    expect(app.assets.routes["/a"]?.css).toEqual([]);
+    for (const route of ["/a", "/c"]) {
+      const css = app.cascade(route);
+      for (const rule of [".layout-only{", ".page-only{"]) expect(css).toContain(rule);
+    }
+  });
+
+  it("links nothing with cssCodeSplit: false and no CSS", async () => {
+    const app = await build(
+      { "src/routes/layout.ts": `export default (props: { children: unknown }) => props.children;\n`, "src/routes/page.ts": `export default () => "home";\n` },
+      { build: { cssCodeSplit: false } },
+    );
+    expect(app.assets.css).toEqual([]);
+  });
+
+  describe("only the root layout's Document", () => {
+    const files = {
+      "src/document.module.css": ".body { background: url(./bg.svg); color: navy }",
+      "src/bg.svg": icon("BACKGROUND"),
+      "src/icon.svg": icon("ICON"),
+      "src/print.css": "p { color: black }",
+      "src/theme.css": "html { color: teal }",
+      "src/routes/page.ts": `export default () => "home";\n`,
+    };
+    const head = `import { Head } from "@lunarhue/gosolid/server";\n`;
+    it.each([true, false])("emits its CSS modules, assets and stylesheet URLs with cssCodeSplit: %s", async (cssCodeSplit) => {
+      const app = await build(
+        {
+          ...files,
+          "src/routes/layout.ts": `${head}import styles from "../document.module.css";\nimport icon from "../icon.svg?url";\nimport print from "../print.css?url";\n${layout}export function Document() { return { head: typeof Head, body: styles.body, icon, print }; }\n`,
+        },
+        { build: { cssCodeSplit } },
+      );
+      complete(app);
+      expect(app.get(app.document["print"])).toContain("p{");
+      expect(app.cascade("/")).not.toContain("p{");
+    });
+
+    it("follows helpers, barrels and constants to them", async () => {
+      const app = await build({
+        ...files,
+        "src/ui/index.ts": `export { Shell } from "./shell.ts";\nexport { Unused } from "./unused.ts";\nexport const nav = () => "NAV";\n`,
+        "src/ui/shell.ts": `import "../theme.css";\nimport styles from "../document.module.css";\nimport icon from "../icon.svg";\nexport const Shell = () => ({ body: styles.body, icon });\n`,
+        "src/ui/unused.module.css": ".unused { color: orange }",
+        "src/ui/unused.ts": `import styles from "./unused.module.css";\nexport const Unused = () => styles.unused;\n`,
+        "src/routes/layout.ts": `import { nav, Shell } from "../ui/index.ts";\nimport "../layout.css";\nconst shell = () => Shell();\nexport const Document = () => shell();\nexport default (props: { children: unknown }) => [nav(), props.children];\n`,
+      });
+      complete(app);
+      expect(app.js).toContain("NAV");
+      // In import order, and without what Document doesn't render.
+      expect(colors(app.cascade("/"))).toEqual(["teal", "navy", "#00f"]);
+    });
+
+    it("links them on every route when a page uses them too", async () => {
+      const app = await build({
+        ...files,
+        "src/routes/page.ts": `import styles from "../document.module.css";\nimport icon from "../icon.svg?url";\nexport default () => [styles.body, icon];\n`,
+        "src/routes/about/page.ts": `export default () => "about";\n`,
+        "src/routes/layout.ts": `import styles from "../document.module.css";\nimport icon from "../icon.svg?url";\n${layout}export const Document = () => ({ body: styles.body, icon });\n`,
+      });
+      complete(app);
+      expect(app.cascade("/about")).toContain(`.${app.document["body"]}{`);
+    });
+
+    it("leaves out what the browser can't load and what Document doesn't use", async () => {
+      const app = await build({
+        ...files,
+        "src/shell.server.ts": `import icon from "./icon.svg?url";\nimport "./theme.css";\nexport const secret = "SECRET";\nexport { icon };\n`,
+        "src/routes/layout.ts": `import { icon, secret } from "../shell.server.ts";\nimport type { Styles } from "../types.ts";\n${layout}export const Document = (props: Styles) => ({ icon, secret });\n`,
+        "src/types.ts": `import "./theme.css";\nexport interface Styles { readonly body?: string }\n`,
+      });
+      expect(app.document["secret"]).toBe("SECRET");
+      expect(app.get(app.document["icon"])).toContain("ICON");
+      expect(app.js).not.toContain("SECRET");
+      expect(colors(app.cascade("/"))).toEqual(["#00f"]);
+    });
+  });
+});
