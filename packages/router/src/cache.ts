@@ -86,6 +86,11 @@ export interface AcquireOptions {
    * the values of the old one. Each stays until the load answers its key.
    */
   readonly keepValues?: boolean;
+  /**
+   * The entry on screen. A layout it shares with `path` whose data has to load
+   * again keeps its values until the load answers their keys.
+   */
+  readonly shown?: DataCacheEntry | undefined;
 }
 
 /**
@@ -144,6 +149,8 @@ interface Entry extends DataCacheEntry {
   /** False after a load that didn't end in data, so the next visit asks again. */
   reusable: boolean;
   layouts?: readonly (LayoutData | undefined)[] | undefined;
+  /** The `generation` its load started in. */
+  generation: number;
 }
 
 /** The outermost layouts of an entry, on screen without its page. */
@@ -174,8 +181,16 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
   // Whether a view shows any of the entry, so its loads aren't quiet preloads.
   const held = (entry: Entry): boolean => entry.refs > 0 || retained(entry);
 
+  // Every entry this cache made, those it dropped too: a view may still show one.
+  const made = new WeakSet<DataCacheEntry>();
+  const isEntry = (entry: DataCacheEntry | undefined): entry is Entry => entry !== undefined && made.has(entry);
+  // Counts invalidations. A load from before one may still end on a held entry,
+  // and its layout values are too old for the routes after it.
+  let generation = 0;
+
   // Keeps a value of one of the entry's layout keys for the routes after it.
   function keep(entry: Entry, key: string, value: JsonValue): void {
+    if (entry.generation !== generation) return;
     const match = /^\$layout\[(\d+)\]\.(.+)$/s.exec(key);
     const layout = match === null ? undefined : entry.layouts?.[Number(match[1])];
     if (match?.[2] === undefined || layout === undefined) return;
@@ -234,6 +249,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       refs: 0,
       expiresAt: now() + ttl,
       reusable: true,
+      generation,
       // A retry loads the entry through the cache, so its watchers see a
       // redirect or status the retry ends in.
       client: { ...client, createDataRead: <T>(key: string): DataRead<T> => ({ ...client.createDataRead<T>(key), retry: () => load(entry, { key }) }) },
@@ -242,10 +258,12 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       watch: (fn) => subscribe(entry.watchers, fn),
     };
     entries.set(path, entry);
+    made.add(entry);
     return entry;
   }
 
   function load(entry: Entry, reloadOptions?: Parameters<ReloadableDataClient["reload"]>[1]): void {
+    entry.generation = generation;
     const result = entry.client.reload(entry.path, reloadOptions);
     entry.result = result;
     void result.then((outcome) => {
@@ -268,7 +286,17 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     if (entries.get(entry.path) === entry) entries.delete(entry.path);
   }
 
-  function get(path: string, { load: shouldLoad = true, layouts: levels, keepValues = false }: AcquireOptions): Entry {
+  // Starts the reads of the layouts `from` and `to` share with the values of `from`.
+  function keepLayouts(from: Entry, to: Entry, levels: AcquireOptions["layouts"]): void {
+    levels?.forEach((layout, level) => {
+      const at = layout === undefined ? -1 : (from.layouts?.findIndex((other) => other?.id === layout.id) ?? -1);
+      if (at < 0) return;
+      const prefix = layoutKey(at, "");
+      from.client.copyTo(to.client, (key) => (key.startsWith(prefix) ? layoutKey(level, key.slice(prefix.length)) : undefined));
+    });
+  }
+
+  function get(path: string, { load: shouldLoad = true, layouts: levels, keepValues = false, shown }: AcquireOptions): Entry {
     const found = entries.get(pathKey(path));
     const old = keepValues ? found?.client : undefined;
     if (found !== undefined && fresh(found)) {
@@ -281,6 +309,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     const entry = create(path);
     // Only the reads get them: `values` and the layouts' data wait for the load.
     old?.copyTo(entry.client);
+    if (isEntry(shown)) keepLayouts(shown, entry, levels);
     // Layout data in hand seeds the reads, and its levels aren't loaded again.
     const skip: number[] = [];
     levels?.forEach((layout, level) => {
@@ -385,6 +414,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     },
     invalidate(given) {
       const path = given === undefined ? undefined : pathKey(given);
+      generation += 1;
       layouts.clear();
       for (const entry of entries.values()) {
         if (path !== undefined && entry.path !== path && !entry.path.startsWith(`${path}?`)) continue;
