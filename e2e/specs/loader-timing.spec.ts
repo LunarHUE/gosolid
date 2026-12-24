@@ -1,0 +1,195 @@
+// A route whose loaders finish far apart, in a production build: a
+// navigation, `revalidate()` and `retry()` show each key as it arrives, keep
+// what they have, and end with the last loader. The spec builds an app of its own.
+import { execFileSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { expect, test, type Page } from "@playwright/test";
+import { freePort, hydrated, startBinary, type StartedServer } from "../support.ts";
+
+const EXAMPLE = join(import.meta.dirname, "..", "..", "examples", "tailwind");
+
+const files: Readonly<Record<string, string>> = {
+  "main.go": `package main
+
+import (
+	"context"
+	"embed"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"sync/atomic"
+	"time"
+
+	"github.com/lunarhue/gosolid/go/engine/quickjs"
+	"github.com/lunarhue/gosolid/go/gosolid"
+)
+
+//go:embed all:dist
+var dist embed.FS
+
+type none struct{}
+
+// counted answers after wait with name and how many times it ran.
+func counted(name string, wait time.Duration) func(context.Context, none) (string, error) {
+	var runs atomic.Int64
+	return func(ctx context.Context, _ none) (string, error) {
+		n := runs.Add(1)
+		select {
+		case <-time.After(wait):
+			return fmt.Sprintf("%s %d", name, n), nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+}
+
+func main() {
+	addr := flag.String("addr", "", "")
+	flag.Parse()
+	app, err := gosolid.New(gosolid.WithDist(dist), gosolid.WithRuntimeFactory(quickjs.Factory(quickjs.Config{})))
+	if err != nil {
+		log.Fatal(err)
+	}
+	app.Handle("layout.slow", gosolid.NewLoader(counted("layout", time.Second)))
+	app.Handle("page.slow", gosolid.NewLoader(counted("slow", time.Second)))
+	app.Handle("page.fast", gosolid.NewLoader(counted("fast", 0)))
+	var flaky atomic.Int64
+	app.Handle("page.flaky", gosolid.NewLoader(func(context.Context, none) (string, error) {
+		if flaky.Add(1) == 1 {
+			return "", errors.New("down")
+		}
+		return "flaky up", nil
+	}))
+	log.Fatal(http.ListenAndServe(*addr, app))
+}
+`,
+  "vite.config.ts": `import solid from "@solidjs/vite-plugin";
+import { gosolid } from "@lunarhue/gosolid-vite";
+import { defineConfig } from "vite";
+export default defineConfig({ plugins: [gosolid(), solid({ ssr: true })] });
+`,
+  "src/routes/layout.tsx": `import { Link, useNavigation, useRevalidator } from "@lunarhue/gosolid/router";
+export default function RootLayout(props) {
+  const navigation = useNavigation();
+  const { revalidate } = useRevalidator();
+  const reload = async (event) => {
+    const button = event.currentTarget;
+    await revalidate();
+    button.dataset.done = document.querySelector("#log").textContent;
+  };
+  return (
+    <>
+      <nav id="state">{navigation.state()}</nav>
+      <Link to="/timed">Timed</Link>
+      <button type="button" id="revalidate" onClick={reload}>Revalidate</button>
+      <main id="log">{props.children}</main>
+    </>
+  );
+}
+`,
+  "src/routes/page.tsx": `export default function HomePage() {
+  return <p>home</p>;
+}
+`,
+  "src/routes/timed/layout.tsx": `import { cap, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { name: cap("layout.slow", {}) } });
+export default (props) => <>{props.data.name.data() ?? "-"}|{props.children}</>;
+`,
+  "src/routes/timed/page.tsx": `import { Loading } from "solid-js";
+import { cap, defineRoute, optional } from "@lunarhue/gosolid";
+export const route = defineRoute({
+  data: { slow: cap("page.slow", {}), fast: cap("page.fast", {}), flaky: optional(cap("page.flaky", {})) },
+});
+export default function TimedPage(props) {
+  return (
+    <>
+      <Loading fallback="fallback">{props.data.slow.data() ?? "-"}</Loading>|{props.data.fast.data() ?? "-"}|{props.data.flaky.data() ?? props.data.flaky.status()}
+      <button type="button" id="retry" onClick={() => props.data.flaky.retry()} />
+    </>
+  );
+}
+`,
+};
+
+/** Clicks `selector` and records each distinct "state: page text" until the page reads `last`. */
+async function record(page: Page, selector: string, last: string): Promise<readonly string[]> {
+  return page.evaluate(
+    async (input) => {
+      // It runs in the browser, so it can't move out of the callback.
+      // oxlint-disable-next-line unicorn/consistent-function-scoping
+      const read = (): string => `${document.querySelector("#state")?.textContent}: ${document.querySelector("#log")?.textContent?.trim()}`;
+      const seen = [read()];
+      const button = document.querySelector<HTMLElement>(input.selector);
+      return new Promise<readonly string[]>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`stuck: ${seen.join(" > ")}`)), 10_000);
+        new MutationObserver((_, observer) => {
+          const now = read();
+          if (seen.at(-1) !== now) seen.push(now);
+          if (now !== input.last) return;
+          clearTimeout(timer);
+          observer.disconnect();
+          resolve(seen);
+        }).observe(document.body, { subtree: true, childList: true, characterData: true });
+        button?.click();
+      });
+    },
+    { selector, last },
+  );
+}
+
+test.describe("loaders that finish at different times in a production build", () => {
+  test.describe.configure({ mode: "serial" });
+
+  let app = "";
+  let server: StartedServer | undefined;
+
+  test.beforeAll(async () => {
+    test.setTimeout(180_000);
+    // Inside the example, so packages and the Go module resolve from it.
+    app = mkdtempSync(join(EXAMPLE, ".e2e-loader-timing-"));
+    cpSync(join(EXAMPLE, "package.json"), join(app, "package.json"));
+    writeFileSync(join(app, "tsconfig.json"), JSON.stringify({ extends: "../tsconfig.json" }));
+    for (const [file, text] of Object.entries(files)) {
+      const path = join(app, file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, text);
+    }
+    execFileSync(join(EXAMPLE, "node_modules", ".bin", "vite"), ["build"], { cwd: app, stdio: "pipe" });
+    const binary = join(app, "bin", process.platform === "win32" ? "server.exe" : "server");
+    execFileSync("go", ["build", "-o", binary, `./${basename(app)}`], { cwd: EXAMPLE, stdio: "pipe" });
+    server = await startBinary(binary, await freePort(), "/");
+  });
+
+  test.afterAll(async () => {
+    await server?.stop();
+    if (app !== "") rmSync(app, { recursive: true, force: true });
+  });
+
+  test("navigation, retry() and revalidate() wait for the last loader and never blank a value", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto(server?.url ?? "");
+    await hydrated(page);
+
+    // The page shows its first keys while the navigation is still loading.
+    const moved = await record(page, "a", "idle: layout 1|slow 1|fast 1|error");
+    expect(moved).toContain("loading: -|-|fast 1|error");
+    expect(moved.slice(0, -1).filter((text) => text.startsWith("idle"))).toEqual(["idle: home"]);
+
+    const loaded = /^idle: layout \d\|slow \d\|fast \d\|/;
+    const retried = await record(page, "#retry", "idle: layout 2|slow 2|fast 2|flaky up");
+    expect(retried.filter((text) => !loaded.test(text))).toEqual([]);
+    expect(retried).toContain("idle: layout 1|slow 1|fast 2|flaky up");
+
+    const last = "layout 3|slow 3|fast 3|flaky up";
+    const revalidated = await record(page, "#revalidate", `idle: ${last}`);
+    expect(revalidated.filter((text) => !loaded.test(text))).toEqual([]);
+    expect(revalidated).toContain("idle: layout 2|slow 2|fast 3|flaky up");
+    // What the page read when `await revalidate()` returned.
+    await expect(page.locator("#revalidate")).toHaveAttribute("data-done", last);
+    expect(errors).toEqual([]);
+  });
+});
