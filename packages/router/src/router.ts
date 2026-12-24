@@ -974,13 +974,6 @@ function parseSearch(schema: StandardSchemaV1 | undefined, search: string): unkn
 // good, so only a failure in `afterShell` may use it.
 const leftToClient = (): NotReadyError => new NotReadyError(Object.assign(new Promise<never>(() => {}), { $clientHole: true }));
 
-interface KeyRead {
-  /** What the page gets. */
-  readonly read: DataRead<unknown>;
-  /** The same key for the router, which never suspends in the browser. */
-  readonly plain: DataRead<unknown>;
-}
-
 // One key as the page reads it. `data()` goes through a memo on both sides,
 // so the server's and the client's owner trees line up for hydration. On
 // the server, a key `cache.stream` is still loading makes the memo a
@@ -993,7 +986,7 @@ interface KeyRead {
 // page: one after the shell keeps the `<Loading>` fallback until the client
 // shows it, and otherwise the read renders as still loading.
 // `entry` may move on to another one under the same read.
-function readKey(entry: Accessor<DataCacheEntry>, key: string, handles: boolean): KeyRead {
+function readKey(entry: Accessor<DataCacheEntry>, key: string, handles: boolean): DataRead<unknown> {
   // Failed before this render began, so the failure's own view is on screen.
   const failed = isServer ? entry().errors.get(key) : undefined;
   const read = (): DataRead<unknown> => entry().client.createDataRead(key);
@@ -1006,14 +999,14 @@ function readKey(entry: Accessor<DataCacheEntry>, key: string, handles: boolean)
   });
   if (!isServer) {
     const plain = { data: loaded, status: () => read().status(), error: () => read().error(), retry: () => untrack(read).retry() };
-    if (handles || untrack(entry).notFoundContext !== null) return { read: plain, plain };
+    if (handles || untrack(entry).notFoundContext !== null) return plain;
     // The not-found page's middleware stopped the render after the shell, and
     // `/_data` is asked for its answer. Until then the reads keep the
     // `<Loading>` fallback the server left, instead of rendering without a
     // value. Transparent, since the server has no such memo to share ids with.
     const answered = createMemo(() => (entry().notFoundContext === null && read().status() === "pending" ? new Promise<void>(() => {}) : undefined), { transparent: true });
     const wait = <T>(get: () => T) => (): T => (answered(), get());
-    return { read: { ...plain, data: wait(loaded), status: wait(plain.status), error: wait(plain.error) }, plain };
+    return { ...plain, data: wait(loaded), status: wait(plain.status), error: wait(plain.error) };
   }
   const data = (): unknown => {
     const value = loaded();
@@ -1021,7 +1014,7 @@ function readKey(entry: Accessor<DataCacheEntry>, key: string, handles: boolean)
     if (!handles && error !== undefined && afterShell.has(error)) throw leftToClient();
     return value;
   };
-  const sent: DataRead<unknown> = {
+  return {
     data,
     status: () => {
       data();
@@ -1036,7 +1029,6 @@ function readKey(entry: Accessor<DataCacheEntry>, key: string, handles: boolean)
     },
     retry: () => untrack(read).retry(),
   };
-  return { read: sent, plain: sent };
 }
 
 /** One data key with a ReadAdapter, as the view shows it now. */
@@ -1052,10 +1044,9 @@ interface AdaptedCall {
   readonly handles: boolean;
 }
 
-/** What the page gets for an adapted key, beside the router's own read of it. */
+/** What the page gets for an adapted key. */
 interface AdaptedRead {
   readonly key: string;
-  readonly source: LevelSource;
   /** Throws what the adapter threw, and suspends while it does. */
   readonly get: () => unknown;
 }
@@ -1076,10 +1067,10 @@ function adaptedCalls({ entry, params, search, route }: ViewState, data: Descrip
 // the components that read this key.
 function adaptRead(call: Accessor<AdaptedCall>): AdaptedRead {
   const { key, adapter, input, handles } = untrack(call);
-  const { read: source, plain } = readKey(() => call().entry, key, handles);
+  const source = readKey(() => call().entry, key, handles);
   // In an object, so Solid doesn't await an adapter's thenable.
   const read = createMemo(() => ({ value: untrack(() => adapter(source, input)) }));
-  return { key, source: { read: plain, handles }, get: () => read().value };
+  return { key, get: () => read().value };
 }
 
 /** One data key whose capability has a `subscribe` hook, as the view shows it now. */
@@ -1118,6 +1109,8 @@ interface SubscribedRead {
   readonly key: string;
   /** What the page reads: the subscription, or `sent`, the loader's read, where that shows instead. */
   readonly over: (sent: DataRead<unknown>) => DataRead<unknown>;
+  /** Whether that is the subscription, which stays so while it reconnects. */
+  readonly live: () => boolean;
 }
 
 // Runs one `subscribe`. A key in the server's HTML hydrates with the server's
@@ -1134,6 +1127,10 @@ function subscribeRead(call: Accessor<SubscribedCall>): SubscribedRead {
   });
   return {
     key,
+    live: () => {
+      const { live, taken } = started();
+      return live !== undefined && taken?.() !== false;
+    },
     over: (sent) => {
       const { live, taken } = started();
       if (live === undefined) return sent;
@@ -1230,21 +1227,16 @@ function boundariesOf(page: number, errors: readonly RouteModule[], at: readonly
   return out;
 }
 
-/** A DataRead behind a level's data, and whether the component shows its failure itself. */
-interface LevelSource {
-  readonly read: DataRead<unknown>;
-  readonly handles: boolean;
-}
-
 // The DataReads behind each level's data, which an adapter may have replaced
-// with an interface that has no status or retry. None of them suspends.
-const levelSources = new WeakMap<object, readonly LevelSource[]>();
+// with an interface that has no status or retry. They come from the entry, not
+// from what the page reads, since that may suspend. The server has no resets.
+const levelSources = new WeakMap<object, readonly DataRead<unknown>[]>();
 
 // Loads every key of the level's data that failed again. `data` is the
 // record of reads the router built for the level.
 function retryFailed(data: unknown): void {
   const sources = typeof data === "object" && data !== null ? levelSources.get(data) : undefined;
-  for (const { read } of sources ?? []) if (read.status() === "error") read.retry();
+  for (const read of sources ?? []) if (read.status() === "error") read.retry();
 }
 
 // A level wrapped in the boundary of its error module. Kept per pair, so a
@@ -1501,16 +1493,24 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   // change isn't shared. Only `layoutIds` tell: a guess doesn't unmount one.
   // Neither is one whose required key still waits for what the not-found
   // page's middleware answers: this status was it, so its reads would suspend
-  // for good, and the status with them.
+  // for good, and the status with them. A subscription that took the key over
+  // doesn't wait for the loader, pending or not. Nothing tells whether a
+  // ReadAdapter reads the loader's value, so its key counts as waiting even
+  // when the adapter ignores that value and the layout could have stayed.
   function stoppedState(resolved: ViewState, status: number): ViewState {
     const { route, stoppedParams = resolved.params } = resolved;
     const own = (params: ViewState["params"]): readonly string[] => (route?.layoutIds === undefined ? [] : router.layoutParams(route, params));
     const before = own(current.params);
     const after = own(stoppedParams);
-    const shown = current.entry?.notFoundContext === null ? untrack(data).layouts : [];
+    const { entry } = current;
     const waits = (i: number): boolean =>
-      i >= skippedOf(current) && (levelSources.get(shown[i] ?? {}) ?? []).some(({ read, handles }) => !handles && untrack(read.status) === "pending");
-    const changed = resolved.layouts.findIndex((layout, i) => current.layouts[i] !== layout || before[i] !== after[i] || waits(i));
+      entry?.notFoundContext === null &&
+      i >= skippedOf(current) &&
+      Object.entries(current.layouts[i]?.route?.data ?? {}).some(([field, { optional }]) => {
+        const key = layoutKey(i, field);
+        return optional !== true && entry.client.createDataRead(key).status() === "pending" && subscribed?.().find((read) => read.key === key)?.live() !== true;
+      });
+    const changed = resolved.layouts.findIndex((layout, i) => current.layouts[i] !== layout || before[i] !== after[i] || untrack(() => waits(i)));
     // Without a context, none of the route before was on screen.
     const layouts = untrack(() => contextless(current.entry)) ? [] : resolved.layouts.slice(0, changed < 0 ? undefined : changed);
     const matches = resolved.matches.slice(0, layouts.length);
@@ -1775,22 +1775,22 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     const out: Record<string, unknown> = {};
     const { entry } = now;
     if (entry === undefined) return out;
-    const sources: LevelSource[] = [];
+    const sources: DataRead<unknown>[] = [];
     levelSources.set(out, sources);
     for (const [key, descriptor] of Object.entries(data ?? {})) {
       const full = at === "missing" ? notFoundKey(key) : at === undefined ? key : layoutKey(at, key);
       const own = readAdapter(descriptor) === undefined ? undefined : adapted().find((read) => read.key === full);
+      const loader = isServer ? undefined : entry.client.createDataRead(full);
+      const live = subscribed?.().find((one) => one.key === full);
+      // An adapted key has no subscription.
+      if (loader !== undefined) sources.push(live?.over(loader) ?? loader);
       if (own !== undefined) {
-        sources.push(own.source);
         Object.defineProperty(out, key, { enumerable: true, get: own.get });
         continue;
       }
       // Made for a subscribed key too, as on the server: skipping one would
       // shift the hydration ids of the reads after it onto each other's values.
-      const handles = handlesFailure(now.route, full, descriptor);
-      const { read, plain } = readKey(() => entry, full, handles);
-      const live = subscribed?.().find((one) => one.key === full);
-      sources.push({ read: live?.over(plain) ?? plain, handles });
+      const read = readKey(() => entry, full, handlesFailure(now.route, full, descriptor));
       out[key] = live?.over(read) ?? read;
     }
     return out;

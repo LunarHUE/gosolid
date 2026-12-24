@@ -69,6 +69,15 @@ const HeldLayout = (props: { readonly data: { readonly item: Read }; readonly ch
     },
   });
 
+// Reads a key a `subscribe` hook can take over.
+const LiveLayout = (props: { readonly data: { readonly live: Read }; readonly children?: JSX.Element }): JSX.Element =>
+  createComponent(Loading, {
+    fallback: "loading",
+    get children() {
+      return [tag("h1", {}, () => `${props.data.live.data()?.name ?? "-"} ${props.data.live.status()}`), props.children];
+    },
+  });
+
 /** Makes the page of /late-reset throw, beside a read that is still waiting. */
 export const [crashed, setCrashed] = createSignal(false);
 
@@ -92,6 +101,8 @@ const NotFound = (props: NotFoundProps): JSX.Element =>
   tag("p", { class: "missing" }, () => `404 ${props.context.flags.id} beta=${String(props.context.flags.beta)}`);
 
 const item = { capability: "item.get", input: { id: { $param: "id" } } };
+const live = { capability: "live.get", input: { id: { $param: "id" } } };
+const liveLayout: RouteModule = { default: LiveLayout, route: { data: { live } } };
 const root: RouteModule = { default: Shell };
 
 const route = (id: string, path: string, page: RouteModule, ...layouts: RouteModule[]): ClientRoute => ({
@@ -114,6 +125,8 @@ export const routes: readonly ClientRoute[] = [
     { default: (props: { readonly children?: JSX.Element }) => [tag("h1", {}, () => "outer"), props.children] },
     { default: HeldLayout, route: { data: { item } } },
   ),
+  route("/late-live/[id]", "/late-live/{id}", { default: Late, route: { data: { item } } }, liveLayout),
+  route("/late-live-org/[id]", "/late-live-org/{id}", { default: () => tag("p", {}, () => "page") }, { default: (props: { readonly children?: JSX.Element }) => [tag("h2", {}, () => "outer"), props.children] }, liveLayout),
   { ...route("/late-reset/[id]", "/late-reset/{id}", { default: Crashing, route: { data: { item } } }), errors: [{ default: Reset }] },
   route("not-found", "/_not-found", {
     default: NotFound,
