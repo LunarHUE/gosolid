@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire, isBuiltin } from "node:module";
 import { dirname, isAbsolute, posix, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { BuildEnvironment, createIdResolver, createLogger, normalizePath, type Plugin, type ResolvedConfig, type ViteBuilder } from "vite";
+import { createLogger, normalizePath, type Plugin, type ResolvedConfig, type ViteBuilder } from "vite";
 import {
   buildManifestFor,
   CLIENT_DIR,
@@ -32,6 +32,7 @@ import {
 import { isClientComponent, rewriteClientImports, type ClientImporter, type UnsupportedClientImport } from "./client-imports.js";
 import { writeClientTypes } from "./client-types.js";
 import { documentFiles, type DocumentFiles } from "./document-files.js";
+import { documentResolver } from "./document-resolver.js";
 import {
   DEV_CONSOLE_ID,
   DEV_STYLES_ID,
@@ -546,22 +547,12 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
       const layout = rootLayout();
       // Before any module loads, since a page may load the same CSS module first.
       if (mode === "build" && config.consumer === "client" && entries.ssr !== undefined && layout !== undefined && options.unsafeHydrateDocument !== true) {
-        // Document runs in the server bundle, so its imports resolve with that
-        // bundle's conditions. The browser build then says what it calls the
-        // file, and finds what only another plugin resolves.
-        const topLevel = this.environment.getTopLevelConfig();
-        const server = new BuildEnvironment("ssr", topLevel);
-        const resolveForServer = createIdResolver(topLevel);
+        const resolveImport = documentResolver(this.environment, (specifier, importer) => this.resolve(specifier, importer, { skipSelf: true }));
         const found = await documentFiles(readFileSync(layout, "utf8"), layout, {
           resolve: async (specifier, importer) => {
             searching = importer;
             try {
-              const id = await resolveForServer(server, specifier, importer).catch(() => undefined);
-              const target = await this.resolve(id ?? specifier, importer, { skipSelf: true });
-              return target === null || target.external !== false ? undefined : { id: target.id, sideEffects: target.moduleSideEffects !== false };
-            } catch {
-              // Whichever build really imports it reports what is wrong with it.
-              return undefined;
+              return await resolveImport(specifier, importer);
             } finally {
               searching = undefined;
             }

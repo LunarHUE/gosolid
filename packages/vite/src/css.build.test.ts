@@ -281,6 +281,72 @@ describe("production CSS and assets", { timeout: 60_000 }, () => {
       expect(colors(app.cascade("/"))).toEqual(["#00f"]);
     });
 
+    // The server file imports ./effects.js only to run it, and that links theme.css.
+    const mapped = (browser: unknown, sideEffects?: unknown): Record<string, string> => ({
+      ...packageWith(undefined),
+      "node_modules/shell/package.json": JSON.stringify({ name: "shell", type: "module", main: "./index.js", browser, sideEffects }),
+      "node_modules/shell/index.js": `import "./effects.js";\nexport { shell } from "./worker.js";\n`,
+      "node_modules/shell/worker.js": `import icon from "./icon.svg?url";\nexport const shell = () => ({ icon, secret: "SECRET" });\n`,
+      "node_modules/shell/effects.js": `import "./theme.css";\nglobalThis.effects = "SECRET";\n`,
+      "node_modules/shell/theme.css": "html { color: teal }",
+    });
+
+    it.each([
+      ["its entry", { "./index.js": "./browser.js" }],
+      ["an inner module", { "./worker.js": "./browser.js" }],
+      ["nothing instead of its entry", { "./index.js": false }],
+      ["nothing instead of an inner module", { "./worker.js": false }],
+    ])("emits the server's assets of a package whose browser map swaps %s", async (_what, browser) => {
+      const app = await build({ ...mapped(browser), "src/routes/layout.ts": documentWith("shell", "shell") });
+      expect(app.document["secret"]).toBe("SECRET");
+      expect(app.get(app.document["icon"])).toContain("ICON");
+      expect(app.js).not.toContain("SECRET");
+      expect(app.files.some((file) => file.startsWith("browser"))).toBe(false);
+      expect(colors(app.cascade("/"))).toEqual(["teal", "#00f"]);
+    });
+
+    it.each([
+      ["the server's", ["./effects.js", "*.css"], ["teal", "#00f"]],
+      ["the browser's", ["./browser.js", "*.css"], ["#00f"]],
+      ["neither", false, ["#00f"]],
+    ])("follows a swapped module when %s file is listed in sideEffects", async (_whose, sideEffects, expected) => {
+      const app = await build({ ...mapped({ "./effects.js": "./browser.js" }, sideEffects), "src/routes/layout.ts": documentWith("shell", "shell") });
+      expect(app.get(app.document["icon"])).toContain("ICON");
+      expect(colors(app.cascade("/"))).toEqual(expected);
+    });
+
+    it("keeps a package's browser code in a page beside the server's in Document", async () => {
+      const page = `import { shell } from "shell";\nexport default () => shell().icon;\n`;
+      const app = await build({ ...mapped({ "./worker.js": "./browser.js" }), "src/routes/layout.ts": documentWith("shell", "shell"), "src/routes/page.ts": page });
+      expect(app.get(app.document["icon"])).toContain("ICON");
+      expect(app.files.some((file) => file.startsWith("browser"))).toBe(true);
+    });
+
+    it.each([
+      ["an installed package", "shell"],
+      ["a relative path", "../shell.ts"],
+    ])("emits the assets of the module a plugin puts in place of %s", async (_what, source) => {
+      const plugin = {
+        name: "test:replace",
+        enforce: "pre" as const,
+        resolveId: (id: string) => (id === source ? join(root, "src/custom.server.ts") : undefined),
+      };
+      const app = await build(
+        {
+          ...packageWith("./browser.js"),
+          "src/shell.ts": `import icon from "./unused.svg?url";\nexport const shell = () => ({ icon });\n`,
+          "src/unused.svg": icon("UNUSED"),
+          "src/custom.server.ts": `import icon from "./icon.svg?url";\nexport const shell = () => ({ icon, secret: "SECRET" });\n`,
+          "src/routes/layout.ts": documentWith("shell", source),
+        },
+        { plugins: [plugin] },
+      );
+      expect(app.document["secret"]).toBe("SECRET");
+      expect(app.get(app.document["icon"])).toContain("ICON");
+      expect(app.js).not.toContain("SECRET");
+      expect(app.files.filter((file) => file.endsWith(".svg"))).toHaveLength(1);
+    });
+
     it("still refuses a package only the server can import in a page", async () => {
       const page = `import { shell } from "shell";\nexport default () => shell();\n`;
       const app = build({ ...packageWith({ ".": { worker: "./worker.js" } }), "src/routes/layout.ts": documentWith("shell", "shell"), "src/routes/page.ts": page });
