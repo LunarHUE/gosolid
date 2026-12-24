@@ -1,5 +1,7 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { headTags, mergeHeads } from "./head.js";
+import { applyHead, headTags, mergeHeads } from "./head.js";
+import type { HeadDescriptor } from "./index.js";
 
 describe("mergeHeads", () => {
   it("wraps the innermost title in the nearest template above it", () => {
@@ -69,5 +71,29 @@ describe("headTags", () => {
       { tag: "meta", props: { name: "a", content: "b", "data-gosolid-head": "" } },
       { tag: "link", props: { rel: "canonical", href: "/x", "data-gosolid-head": "" } },
     ]);
+  });
+});
+
+describe("applyHead", () => {
+  // Without exactOptionalPropertyTypes, an app can write `media: undefined`.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  const head = {
+    meta: [{ name: "theme-color", content: "red", media: undefined }],
+    links: [{ rel: "stylesheet", href: "/x.css", as: undefined, media: undefined, integrity: undefined }],
+  } as unknown as HeadDescriptor;
+
+  it("leaves undefined attributes out", () => {
+    const doc = document.implementation.createHTMLDocument();
+    applyHead(doc, head);
+    expect(doc.head.innerHTML).toBe('<meta name="theme-color" content="red" data-gosolid-head=""><link rel="stylesheet" href="/x.css" data-gosolid-head="">');
+  });
+
+  it("keeps the server's link node when an attribute is undefined", () => {
+    const doc = new DOMParser().parseFromString('<head><link rel="stylesheet" href="/x.css" data-gosolid-head=""></head>', "text/html");
+    const link = doc.querySelector("link");
+    applyHead(doc, head);
+    applyHead(doc, head);
+    expect(doc.querySelectorAll("link")).toHaveLength(1);
+    expect(doc.querySelector("link")).toBe(link);
   });
 });
