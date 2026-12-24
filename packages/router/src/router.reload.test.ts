@@ -183,6 +183,19 @@ afterEach(() => {
 });
 
 describe("useNavigation()", () => {
+  it("clears a retained handle when the view unmounts between answers", async () => {
+    const { server, history, dispose } = await mount();
+    const view = captured.router?.view();
+    await history.push("/b");
+    await settle();
+    server.last().data("flaky", "flaky b");
+    await settle();
+    expect(view?.pending()?.pathname).toBe("/b");
+    dispose();
+    await settle();
+    expect(view?.pending()).toBeUndefined();
+  });
+
   it("is loading until the last loader answers, while the page shows each key", async () => {
     const { server, history, text } = await mount();
     await history.push("/b");

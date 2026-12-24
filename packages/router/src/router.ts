@@ -1405,6 +1405,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   const unlisten = history.listen((update) => void navigate(update.location));
   onCleanup(() => {
     navId += 1;
+    setPending(undefined);
     moveOn?.();
     unlisten();
     unregister();
