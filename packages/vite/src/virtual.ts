@@ -43,7 +43,7 @@ export interface ClientAssets {
   readonly css: readonly string[];
   readonly modulepreload: readonly string[];
   readonly routes: { readonly [id: string]: RouteAssets };
-  readonly modules?: { readonly [path: string]: RouteAssets };
+  readonly modules?: { readonly [path: string]: RouteAssets } | undefined;
 }
 
 /** One chunk of a Vite manifest, as far as the plugin reads it. */
@@ -181,21 +181,29 @@ export function intlModule(input: IntlVirtualInput): string {
   ].join("\n");
 }
 
-/** The stylesheets a dev page links: the entry's, and each route's beyond them. */
+/** The stylesheets a dev page links: the entry's, and each route's beyond them. `modules` has the files of each `lazy()` module. */
 export interface DevStyles {
   readonly css: readonly string[];
   readonly routes: { readonly [id: string]: RouteAssets };
+  readonly modules?: { readonly [path: string]: RouteAssets };
 }
 
 /**
  * The assets in dev: Vite's client, then the entry, both served by Vite, and
- * the stylesheets `devStyles` found, so the first paint is styled.
+ * the stylesheets and `lazy()` modules `devStyles` found, so the first paint
+ * is styled and the browser can import those modules before it hydrates.
  */
 export function devAssets(entry: string, styles: DevStyles = { css: [], routes: {} }): ClientAssets {
-  return { entry, scripts: ["/@vite/client"], css: styles.css, modulepreload: [], routes: styles.routes };
+  return { entry, scripts: ["/@vite/client"], css: styles.css, modulepreload: [], routes: styles.routes, modules: styles.modules };
 }
 
 const styleFile = /\.(?:css|less|sass|scss|styl|stylus|pcss|postcss|sss)$/;
+// `file`'s path from `root`, and the path Vite's dev server serves it at.
+function devPath(file: string, root: string): { readonly rel: string; readonly url: string } {
+  const rel = posix.relative(root, file);
+  const outside = rel.startsWith("../") || rel === ".." || posix.isAbsolute(rel);
+  return { rel, url: outside ? `/@fs${file.startsWith("/") ? "" : "/"}${file}` : `/${rel}` };
+}
 // Imports of a stylesheet that don't apply it to the page.
 const unlinked = new Set(["inline", "raw", "url", "worker", "sharedworker"]);
 
@@ -211,9 +219,7 @@ export function devStyleUrl(id: string, root: string): string | undefined {
   const file = (query === -1 ? id : id.slice(0, query)).replaceAll("\\", "/");
   if (!styleFile.test(file)) return undefined;
   if (query !== -1 && [...new URLSearchParams(id.slice(query + 1)).keys()].some((key) => unlinked.has(key))) return undefined;
-  const rel = posix.relative(root, file);
-  const path = rel.startsWith("../") || rel === ".." || posix.isAbsolute(rel) ? `/@fs${file.startsWith("/") ? "" : "/"}${file}` : `/${rel}`;
-  return `${path}?direct`;
+  return `${devPath(file, root).url}?direct`;
 }
 
 /** What `devStyles` reads from the server bundle's module graph. */
@@ -222,6 +228,8 @@ export interface DevStyleGraph {
   readonly imports: (id: string) => readonly string[] | undefined;
   /** Whether `id` only runs on the server: the browser never loads what it imports. */
   readonly serverOnly: (id: string) => boolean;
+  /** The modules the bundle imports with `import()`. */
+  readonly dynamic?: Iterable<string>;
 }
 
 /**
@@ -233,6 +241,12 @@ export interface DevStyleGraph {
  * themselves, the server entry's own stylesheets included, and follows
  * static imports only. A `page.client.tsx` isn't in the server bundle, so
  * its stylesheets aren't either.
+ *
+ * `modules` lists what the bundle imports with `import()`, by the path from
+ * the root that Solid's compiler gives `lazy()`: the URL the browser imports
+ * the module from, and the stylesheets it reaches beyond the entry's. Solid
+ * takes any URL that doesn't end in .css for a script, so a .scss or .less
+ * file is left for Vite to inject.
  */
 export function devStyles(
   graph: DevStyleGraph,
@@ -265,7 +279,17 @@ export function devStyles(
     for (const module of [...route.layouts, ...route.errors, route.module]) walk(paths(module), seen, routeCss);
     if (routeCss.length > 0) routes[route.id] = { css: routeCss, modulepreload: [] };
   }
-  return { css, routes };
+  const modules: Record<string, RouteAssets> = {};
+  for (const id of graph.dynamic ?? []) {
+    if (id.startsWith("\0")) continue;
+    const at = id.indexOf("?");
+    const query = at === -1 ? "" : id.slice(at);
+    const { rel, url } = devPath(at === -1 ? id : id.slice(0, at), root);
+    const moduleCss: string[] = [];
+    walk(id, new Set(shared), moduleCss);
+    modules[rel + query] = { css: moduleCss.filter((href) => href.endsWith(".css?direct")), modulepreload: [url + query] };
+  }
+  return { css, routes, modules };
 }
 
 // The dev server bundle's `virtual:gosolid/assets` exports this string until

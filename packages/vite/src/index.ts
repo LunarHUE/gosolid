@@ -495,7 +495,9 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
     renderChunk(code, chunk) {
       if (!dev || this.environment.config.consumer !== "server" || this.environment.mode !== "build" || chunk.facadeModuleId === null) return undefined;
       const inlined = new Set<string>();
+      const dynamic = new Set<string>();
       for (const id of this.getModuleIds()) {
+        for (const imported of this.getModuleInfo(id)?.dynamicallyImportedIds ?? []) dynamic.add(imported);
         const [file, query] = id.split("?");
         if (file !== undefined && query !== undefined && query !== "direct" && isStylesheet(file)) inlined.add(file);
       }
@@ -503,7 +505,7 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
       const bundles = inlinedStyles.get(root) ?? new Map<string, Set<string>>();
       bundles.set(JSON.stringify(scope ?? null), inlined);
       inlinedStyles.set(root, bundles);
-      const graph: DevStyleGraph = { imports: (id) => this.getModuleInfo(id)?.importedIds, serverOnly: isServerOnly };
+      const graph: DevStyleGraph = { imports: (id) => this.getModuleInfo(id)?.importedIds, serverOnly: isServerOnly, dynamic };
       const routes = (scanned ??= scan());
       const styles = devStyles(graph, chunk.facadeModuleId, routes && scopeRoutes(routes, scope), modulePath, root);
       const filled = fillDevAssets(code, devAssets(clientUrl(), styles));

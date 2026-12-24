@@ -198,6 +198,28 @@ describe("devStyles", () => {
   const routes = routesFromFiles(["layout.tsx", "page.tsx", "about/page.tsx", "term/page.client.tsx"], "src/routes");
   const entry = "\0virtual:gosolid/entry-server.tsx";
 
+  it("lists each lazy() module by its path from the root, with its URL and the stylesheets beyond the entry's", () => {
+    const { modules } = devStyles(
+      {
+        ...graph({
+          [entry]: ["/repo/app/src/layout.tsx"],
+          "/repo/app/src/layout.tsx": ["/repo/app/src/app.css"],
+          "/repo/app/src/Panel.tsx": ["/repo/app/src/app.css", "/repo/app/src/panel.css", "/repo/app/src/panel.scss"],
+        }),
+        dynamic: ["/repo/app/src/Panel.tsx", "/repo/app/src/Panel.tsx?variant", "/repo/ui/Chart.tsx", "\0virtual:x"],
+      },
+      entry,
+      undefined,
+      (module) => module,
+      "/repo/app",
+    );
+    expect(modules).toEqual({
+      "src/Panel.tsx": { css: ["/src/panel.css?direct"], modulepreload: ["/src/Panel.tsx"] },
+      "src/Panel.tsx?variant": { css: [], modulepreload: ["/src/Panel.tsx?variant"] },
+      "../ui/Chart.tsx": { css: [], modulepreload: ["/@fs/repo/ui/Chart.tsx"] },
+    });
+  });
+
   it("splits the entry's stylesheets from each route's, in import order", () => {
     const styles = devStyles(
       graph({
@@ -237,7 +259,7 @@ describe("devStyles", () => {
       (module) => `/app/${module}`,
       "/app",
     );
-    expect(styles).toEqual({ css: ["/src/app.css?direct"], routes: {} });
+    expect(styles).toEqual({ css: ["/src/app.css?direct"], routes: {}, modules: {} });
   });
 });
 

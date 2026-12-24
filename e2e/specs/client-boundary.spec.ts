@@ -1,7 +1,7 @@
 // A default import of a *.client.tsx component becomes a clientOnly()
 // boundary. The production tests read examples/tailwind's binary, whose
 // LocalTime imports local-time.client.tsx. The dev tests run Vite on a copy
-// of that example with a page of their own, so they can edit its files.
+// of that example with pages of their own, so they can edit its files.
 import { spawn, type ChildProcess } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -121,6 +121,21 @@ export default function BoundaryPage() {
 }
 `;
 
+// The dev app also has a Solid lazy() component, which the server does render.
+const lazyPanel = `import { createSignal } from "solid-js";
+import "./lazy-panel.css";
+export default function LazyPanel() {
+  const [count, setCount] = createSignal(0);
+  return <button type="button" class="lazy-panel" onClick={() => setCount((n) => n + 1)}>count {count()}</button>;
+}
+`;
+const lazyPage = `import { lazy, Loading } from "solid-js";
+const LazyPanel = lazy(() => import("../../components/lazy-panel"));
+export default function LazyPage() {
+  return <Loading fallback={<p>waiting</p>}><LazyPanel /></Loading>;
+}
+`;
+
 test.describe("vite dev server", () => {
   test.describe.configure({ mode: "serial" });
 
@@ -140,6 +155,10 @@ test.describe("vite dev server", () => {
     writeFileSync(join(app, "src/components/widget.client.tsx"), widget("first"));
     writeFileSync(join(app, "src/components/inner.client.tsx"), inner);
     writeFileSync(join(app, "src/entry-client.tsx"), clientEntry);
+    mkdirSync(join(app, "src/routes/lazy"));
+    writeFileSync(join(app, "src/routes/lazy/page.tsx"), lazyPage);
+    writeFileSync(join(app, "src/components/lazy-panel.tsx"), lazyPanel);
+    writeFileSync(join(app, "src/components/lazy-panel.css"), ".lazy-panel { font-variant-numeric: tabular-nums; }\n");
 
     const [vitePort, goPort] = await Promise.all([freePort(), freePort()]);
     base = `http://127.0.0.1:${vitePort}`;
@@ -217,5 +236,36 @@ test.describe("vite dev server", () => {
     await expect(page.locator("section .inner")).toHaveText("inner edited");
     expect(await hasMark(page)).toBe(true);
     await expect(page.locator(".draft")).toHaveValue("kept");
+  });
+
+  test("renders a lazy() component on cold and repeat loads, and hydrates it", async ({ page, request }) => {
+    const found = problems(page);
+    const panel = page.locator(".lazy-panel");
+    // The first load has Go fetch a bundle for this route. The rest are warm.
+    for (let load = 0; load < 3; load++) {
+      const response = await request.get(`${base}/lazy`);
+      const html = await response.text();
+      expect(response.status(), html).toBe(200);
+      expect(html).toMatch(/<button[^>]*class="?lazy-panel/);
+      expect(html.match(/<link rel="modulepreload" href="\/src\/components\/lazy-panel\.tsx"/g)).toHaveLength(1);
+      expect(html.match(/<link rel="stylesheet" href="\/src\/components\/lazy-panel\.css\?direct"/g)).toHaveLength(1);
+    }
+    for (let load = 0; load < 2; load++) {
+      await page.goto(`${base}/lazy`);
+      await expect(panel).toHaveText("count 0");
+      await expect(panel).toHaveCSS("font-variant-numeric", "tabular-nums");
+      await expect(page.locator("#from-entry .inner")).toBeVisible();
+      await panel.click();
+      await expect(panel).toHaveText("count 1");
+    }
+    // An edit makes a new bundle and a new copy of the module in the browser.
+    writeFileSync(join(app, "src/components/lazy-panel.tsx"), lazyPanel.replace("count {", "edited {"));
+    await expect(panel).toHaveText(/^edited/);
+    await page.reload();
+    await expect(panel).toHaveText("edited 0");
+    await expect(page.locator("#from-entry .inner")).toBeVisible();
+    await panel.click();
+    await expect(panel).toHaveText("edited 1");
+    expect(found).toEqual([]);
   });
 });
