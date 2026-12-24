@@ -21,6 +21,7 @@ bun run e2e                        # builds both examples, then runs the suite
 | `guard.spec.ts` | `useBeforeLeave` asks before leaving a dirty form, and a refused Back is rolled back. |
 | `skew.spec.ts` | A `/_data` answer with another `X-Build-ID` makes the client load the page in full. |
 | `hydrated.spec.ts` | Builds a copy of examples/tailwind that calls `createHydrated()` and `<ClientOnly>` in its root layout, a nested layout, a page and a leaf component, and checks that the production binary's pages hydrate around them. |
+| `capability-hooks.spec.ts` | Builds a copy of examples/tailwind with `defineClientCapability` hooks, and checks that search changes and `revalidate()` neither reconnect `subscribe` nor hand `hydrate` an old value, on a cold load and after a navigation. |
 | `trailing-slash.spec.ts` | Starts servers with each `TRAILING_SLASH` policy: cold loads, server-rendered links, hydration, navigation, Back and Forward agree on the slash. |
 | `data-cache.spec.ts` | Builds a small app whose loaders fail when told to, and checks that a failed page or preload asks Go again, that a sibling route loads a shared layout again after it failed, and that a cached sibling keeps the layout's newer data. |
 | `view-context.spec.ts` | Builds a small app with a drawer in `?p=`, and checks that the drawer gets its own tenant and data on a cold load, whether its path is raw or escaped, and that a view Go doesn't know of never gets the page's tenant. |

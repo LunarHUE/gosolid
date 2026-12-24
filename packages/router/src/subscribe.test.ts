@@ -3,11 +3,12 @@
 // subscribe.ssr.test.tsx rendered, then who subscribes and who cleans up.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createMemo, createSignal, flush, onCleanup } from "solid-js";
+import { createMemo, createSignal, flush, onCleanup, untrack } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hydrateApp } from "./client.js";
 import { routes } from "./fixtures/subscribe-app.js";
 import { clearClientCapabilities, defineClientCapability, type DataRead, type DataStatus } from "./index.js";
+import { useRouter, type Router } from "./router.js";
 
 async function settle(): Promise<void> {
   for (let i = 0; i < 10; i += 1) {
@@ -151,6 +152,37 @@ describe("subscribe on a hydrated page", () => {
     expect(error).not.toHaveBeenCalled();
   });
 
+  // Hydration keeps the server's text, so only the values show a key that took another one's.
+  it.each<DataStatus>(["pending", "success"])("reads each key's own streamed value beside a %s subscription", async (status) => {
+    subscribeWith(status, status === "success" ? "pushed" : undefined);
+    let values: (() => readonly unknown[]) | undefined;
+    const table = routes.map((route) => {
+      const page = route.page;
+      if (route.id !== "/late/[id]" || typeof page === "function") return route;
+      const Page = (props: Parameters<typeof page.default>[0]) => {
+        const own: { readonly data: Readonly<Record<"live" | "plain", DataRead<string>>> } = props;
+        values = () => untrack(() => [own.data.live.data(), own.data.plain.data()]);
+        return page.default(props);
+      };
+      return { ...route, page: { ...page, default: Page } };
+    });
+    window.history.replaceState(null, "", "/late/a");
+    serverPage("subscribe-late.html");
+    dispose = await hydrateApp({ routes: table });
+    await settle();
+    const live = status === "success" ? "pushed" : "server live";
+    expect(values?.()).toEqual([live, "server plain"]);
+    await go("/late/a?filter=x");
+    expect(values?.()).toEqual([live, "server plain"]);
+    push("next");
+    await settle();
+    expect(values?.()).toEqual(["next", "server plain"]);
+    expect(log).toEqual(["subscribe a"]);
+    expect(fetchData).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+  });
+
   it("disposes the hydrated subscription when the page leaves", async () => {
     subscribeWith("success", "pushed");
     await hydrate("subscribe.html", "/live/a");
@@ -164,6 +196,38 @@ describe("subscribe on a hydrated page", () => {
     expect(text("home")).toBe("home");
     expect(log).toHaveLength(4);
     expect(new Set(log)).toEqual(new Set(["dispose a", "dispose b", "subscribe a", "subscribe b"]));
+  });
+
+  it.each<DataStatus>(["pending", "success"])("keeps a %s subscription through a search change and a revalidation", async (status) => {
+    subscribeWith(status, status === "success" ? "live" : undefined);
+    let router: Router | undefined;
+    const table = routes.map((route) => {
+      const page = route.page;
+      if (route.id !== "/live/[id]" || typeof page === "function") return route;
+      const Page = (props: Parameters<typeof page.default>[0]) => {
+        router = useRouter();
+        return page.default(props);
+      };
+      return { ...route, page: { ...page, default: Page } };
+    });
+    window.history.replaceState(null, "", "/live/a");
+    serverPage("subscribe.html");
+    dispose = await hydrateApp({ routes: table });
+    await settle();
+    await go("/live/a?filter=x");
+    expect(text("live")).toBe(status === "success" ? "live success" : "server live success");
+    expect(fetchData).not.toHaveBeenCalled();
+    await router?.revalidate();
+    await settle();
+    // Until the subscription answers, the page shows the loader's newest value.
+    expect(text("live")).toBe(status === "success" ? "live success" : "loaded live /live/a success");
+    expect(text("plain")).toBe("loaded plain /live/a success");
+    push("pushed");
+    await settle();
+    expect(text("live")).toBe("pushed success");
+    expect(log).toEqual(["subscribe a"]);
+    expect(fetchData).toHaveBeenCalledTimes(1);
+    expect(error).not.toHaveBeenCalled();
   });
 
   it("disposes the subscription with the app", async () => {
