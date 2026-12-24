@@ -1,5 +1,27 @@
 # @lunarhue/gosolid-vite
 
+## 0.3.3
+
+### Patch Changes
+
+- [#354](https://github.com/LunarHUE/gosolid/pull/354) [`6551fef`](https://github.com/LunarHUE/gosolid/commit/6551fefa3f396b19027613f30293eb80f4876641) Thanks [@tristendillon](https://github.com/tristendillon)! - Images, `public/` files and `base: "/_client/"` now work in `vite` dev as they do in production.
+  
+  - An imported image has the same URL in server-rendered HTML as in the browser. It used to be a hashed `/assets/` URL that nothing served, so the image stayed broken after hydration.
+  - Files in `public/` load on Vite's port and on Go's, directly and through `WithRewrite`. Go's redirects, proxies, handlers and routes without params still come first.
+  - With `base: "/_client/"`, pages load their scripts and stylesheets under it instead of getting 404s.
+  
+  Upgrade the Go module along with the npm packages: `public/` files need both.
+
+- [#352](https://github.com/LunarHUE/gosolid/pull/352) [`37acce9`](https://github.com/LunarHUE/gosolid/commit/37acce9e1a9d9c9ec2849d2c90b0c76d03405635) Thanks [@tristendillon](https://github.com/tristendillon)! - The dev proxy no longer leaves the client hanging when Go cuts a response off partway. The client's request now fails at once, as it does in production. Event streams and long polls that stay quiet for more than 30 seconds stay open: the 30-second limit now covers only the wait for response headers.
+
+- [#352](https://github.com/LunarHUE/gosolid/pull/352) [`37acce9`](https://github.com/LunarHUE/gosolid/commit/37acce9e1a9d9c9ec2849d2c90b0c76d03405635) Thanks [@tristendillon](https://github.com/tristendillon)! - `go.tags` now reaches the `gosolid gen` the dev server runs, so `capabilities.gen.d.ts` includes capabilities registered in files behind those build tags. A custom `go.gen` shell command still sets its own tags.
+  
+  The dev server also keeps `-tags` saved with `go env -w` when it builds the Go server, and reads quoted `GOFLAGS` such as `'-tags=a b' '-ldflags=-s -w'` as Go does.
+
+- [#347](https://github.com/LunarHUE/gosolid/pull/347) [`d703c9b`](https://github.com/LunarHUE/gosolid/commit/d703c9b63263d372ace1aff3954cfec2d1db1274) Thanks [@tristendillon](https://github.com/tristendillon)! - Stop browsers from keeping files without a hash in their name for a year. Go used to serve everything under `/_client/assets/` as immutable, so a changed `public/assets/logo.svg`, or a file your own `entryFileNames` or `assetFileNames` name without `[hash]`, stayed stale after a deploy. `vite build` now lists the files it named by their hash in `dist/client/.vite/gosolid-assets.json`, and Go revalidates the rest. Upgrade the Go module along with the npm packages: the new Go module revalidates every asset of a build without that list.
+
+- [#343](https://github.com/LunarHUE/gosolid/pull/343) [`6c36f72`](https://github.com/LunarHUE/gosolid/commit/6c36f72899e70787182f67c12debacbd8483d7f2) Thanks [@tristendillon](https://github.com/tristendillon)! - Style production pages the way dev does. A cold load now links the CSS of shared modules before the page's own, in import order, so a page's overrides win. CSS modules and imported assets that only the root layout's `Document` uses are now in the browser build. With `build.cssCodeSplit: false`, every page links the one stylesheet Vite writes.
+
 ## 0.3.2
 
 ### Patch Changes
