@@ -680,7 +680,7 @@ createScrollManager({
 }).attach(history);
 ```
 
-The scroll manager puts the page back where it was on Back and Forward and starts a push at the top or the `#hash` target. A peek view passes `disabled: true`, or a `shouldScroll` hook, so opening it doesn't move the page behind it. `createMemoryHistory` does the same without a window, for server rendering and tests.
+The scroll manager puts the page back where it was on Back and Forward and starts a push at the top or the `#hash` target. While the views on its history load, it keeps aiming until the page is long enough or the target exists, for up to a second after they finish. It stops as soon as the user scrolls, in the window or in an element. On the history from `createBrowserHistory`, the first manager that isn't `disabled` also saves positions in `sessionStorage`, so they survive a reload and Back to an entry of an earlier page load. A peek view passes `disabled: true`, or a `shouldScroll` hook, so opening it doesn't move the page behind it. `createMemoryHistory` does the same without a window, for server rendering and tests.
 
 ### Leaving a page
 

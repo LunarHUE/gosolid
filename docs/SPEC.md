@@ -388,7 +388,7 @@ GoSolid eliminates the root cause of server-side JS deserialization RCEs structu
 | **Dev-mode HMR** | `gosolid({ go: { ... } })` puts Vite in front, proxies app requests to Go, and hot-reloads `/__gosolid/{routes.json,ssr.js}` into QuickJS (~50 ms client HMR, zero Go restart). |
 | **Rapid-click races** | Monotonic `navId` + `AbortController` per navigation; aborts the previous `/_data` stream (cancelling Go goroutines) and drops stale chunks. |
 | **Intent preloading** | `<Link preload="intent">` prefetches the route chunk and short-TTL `/_data` on pointer-enter/focus. |
-| **Scroll & focus** | Scroll positions keyed by history `__idx` (restored on Back/Forward, top/`#hash` on forward, preserved for background views); `onNavigate` hook for focus announcements. |
+| **Scroll & focus** | Scroll positions keyed by history `__idx` (restored on Back/Forward and, through `sessionStorage`, on reload; top/`#hash` on forward, once the view has loaded; preserved for background views); `onNavigate` hook for focus announcements. |
 | **`<head>` management** | `route.head` renders into `<head>` on SSR and patches `document.title` + managed `<meta>` on client navigations. |
 | **SSR XSS & isolation** | Escapes `<`, `>`, `&`, `\u2028`, `\u2029` in all streamed `<script>` JSON; resets or recycles pooled engines between renders; supports fresh-context-per-request mode. |
 
