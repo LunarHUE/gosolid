@@ -68,6 +68,8 @@ interface Folder {
   /** The folder's own layout, if a page under it uses it. */
   layout?: string;
   page?: string;
+  /** The page's route id. */
+  pageId?: string;
   /** Whether the page is page.client.tsx, which gets no data and no meta of its own from Go. */
   clientPage?: boolean;
   notFound?: string;
@@ -80,11 +82,12 @@ interface Folder {
  * the output without touching disk:
  *
  * - `<generatedDir>/routes.gen.d.ts` adds every page route to `RouteRegistry`
- *   by id, with its params and search.
+ *   by id, with its params, search, effective meta and the `RouteContract`
+ *   type it exports.
  * - `<generatedDir>/context.gen.d.ts` holds the `InferContext` helper.
  * - `<generatedDir>/types/<folder>/$types.d.ts` gives each folder with a page,
  *   layout, not-found or error file its `PageProps`, `LayoutProps`,
- *   `NotFoundProps` or `ErrorProps`. Add `<routesDir>` and `<generatedDir>/types` to
+ *   `NotFoundProps` or `ErrorProps`, and a page's folder its `RouteId`. Add `<routesDir>` and `<generatedDir>/types` to
  *   `rootDirs` so `import type { PageProps } from "./$types"` finds it.
  */
 export function generateRouteTypes(scanned: ScannedRoutes, options: TypegenOptions): GeneratedFile[] {
@@ -115,8 +118,25 @@ export function generateRouteTypes(scanned: ScannedRoutes, options: TypegenOptio
     } else {
       own.page = route.module;
       own.clientPage = route.clientOnly === true;
-      const search = `InferSearch<typeof import(${JSON.stringify(specifier(registryPath, route.module))})>`;
-      entries.push(`    ${JSON.stringify(route.id)}: { params: ${paramsType(route.params, route.optionalSplat === true ? route.params.at(-1) : undefined)}; search: ${search} };\n`);
+      own.pageId = route.id;
+      const module = `import(${JSON.stringify(specifier(registryPath, route.module))})`;
+      // The runtime leaves a page.client module's own meta out, so the type does too.
+      const chain = [...route.layouts, ...(route.clientOnly === true ? [] : [route.module])];
+      const meta = chain.map((path) => `typeof import(${JSON.stringify(specifier(registryPath, path))})`).join(", ");
+      const params = paramsType(route.params, route.optionalSplat === true ? route.params.at(-1) : undefined);
+      // `typeof import()` holds values only, so the contract is named as a type.
+      // Without that export TypeScript reports TS2694 and gives `any`, which
+      // InferContract turns into undefined. Asking TypeScript finds re-exports
+      // too, and a contract added later needs no new typegen.
+      entries.push(
+        `    ${JSON.stringify(route.id)}: {\n` +
+          `      params: ${params};\n` +
+          `      search: InferSearch<typeof ${module}>;\n` +
+          `      meta: InferMeta<[${meta}]>;\n` +
+          `      // @ts-ignore The page may export no RouteContract.\n` +
+          `      contract: InferContract<${module}.RouteContract>;\n` +
+          `    };\n`,
+      );
     }
     route.layouts.forEach((layout, i) => {
       folder(folderOf(layout), route.layouts.slice(0, i + 1)).layout = layout;
@@ -131,12 +151,12 @@ export function generateRouteTypes(scanned: ScannedRoutes, options: TypegenOptio
     {
       path: registryPath,
       content:
-        `${header}import type { InferSearch } from "@lunarhue/gosolid";\n\n` +
+        `${header}import type { InferContract, InferMeta, InferSearch } from "@lunarhue/gosolid";\n\n` +
         `declare module "@lunarhue/gosolid" {\n  interface RouteRegistry {\n${entries.join("")}  }\n}\n`,
     },
   ];
 
-  for (const [dir, { layouts, layout, page, clientPage, notFound, error }] of folders) {
+  for (const [dir, { layouts, layout, page, pageId, clientPage, notFound, error }] of folders) {
     const path = inGenerated(dir === "" ? `types/${typesFileName}` : `types/${dir}/${typesFileName}`);
     const lines = [header];
     if (layout !== undefined) lines.push(`import type { JSX } from "@solidjs/web";\n`);
@@ -154,6 +174,7 @@ export function generateRouteTypes(scanned: ScannedRoutes, options: TypegenOptio
     if (notFound !== undefined) imports("NotFound", notFound);
 
     lines.push(`\nexport type Params = ${paramsType(folderParams(dir))};\n`);
+    if (pageId !== undefined) lines.push(`\n/** The id of this folder's page in RouteRegistry. */\nexport type RouteId = ${JSON.stringify(pageId)};\n`);
     // Go never reads a page.client module, so its data and meta come to nothing.
     const pageType = (name: string, module: string, client = false): void => {
       lines.push(

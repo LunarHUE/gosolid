@@ -4,7 +4,7 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Request } from "@playwright/test";
 import { freePort, hydrated, startBinary, type StartedServer } from "../support.ts";
 
 const EXAMPLE = join(import.meta.dirname, "..", "..", "examples", "tailwind");
@@ -215,6 +215,32 @@ test.describe("loaders that finish at different times in a production build", ()
     // What the page read when `await revalidate()` returned.
     await expect(page.locator("#revalidate")).toHaveAttribute("data-done", last);
     expect(errors).toEqual([]);
+  });
+
+  test("revalidate() during a navigation shows the new page with data loaded after the call", async ({ page }) => {
+    await page.goto(server?.url ?? "");
+    await hydrated(page);
+    const requests: Request[] = [];
+    page.on("request", (request) => {
+      if (request.url().includes("/_data")) requests.push(request);
+    });
+    await page.evaluate(() => document.querySelector<HTMLElement>("a")?.click());
+    await expect.poll(() => requests.length).toBe(1);
+    // The second call overtakes the first, and both wait for its data.
+    await page.evaluate(() => {
+      const button = document.querySelector<HTMLElement>("#revalidate");
+      button?.click();
+      button?.click();
+    });
+    await expect(page.locator("#revalidate")).toHaveAttribute("data-done", /^layout \d+\|slow \d+\|fast \d+\|flaky up$/);
+    await expect(page.locator("#state")).toHaveText("idle");
+    expect(requests).toHaveLength(3);
+    const done = await page.locator("#revalidate").getAttribute("data-done");
+    await expect(page.locator("#log")).toHaveText(done ?? "");
+    // Every value is the last request's. The loaders count their runs, but a
+    // cancelled load may have started only some, so the counts can differ.
+    const body = (await (await requests.at(-1)?.response())?.text()) ?? "";
+    for (const value of done?.split("|") ?? []) expect(body).toContain(`"data":"${value}"`);
   });
 
   test("a shared layout keeps its data while the next page's chunk loads", async ({ page }) => {

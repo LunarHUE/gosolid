@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -149,6 +149,28 @@ describe("vite build", () => {
     ].join("\n"),
     "src/entry-client.ts": `const routes = { "/": () => import("./routes/page.ts"), "/about": () => import("./routes/about/page.ts") };\nObject.assign(globalThis, { routes });\n`,
   };
+
+  // Every file a build writes, by path, when the about page's source starts with `contract`.
+  const output = async (contract: string): Promise<Record<string, string>> => {
+    const dir = app({
+      ...files,
+      "src/routes/about/page.ts": `${contract}${files["src/routes/about/page.ts"]}`,
+      "src/contracts.ts": `export type Edit = { result: "contract-only" };\n`,
+    });
+    await build(dir, {}, { build: { sourcemap: false } });
+    const dist = join(dir, "dist");
+    const paths = readdirSync(dist, { recursive: true, encoding: "utf8" }).filter((path) => statSync(join(dist, path)).isFile());
+    const read = Object.fromEntries(paths.map((path) => [path, readFileSync(join(dist, path), "utf8")]));
+    rmSync(dir, { recursive: true, force: true });
+    return read;
+  };
+
+  it("builds the same files whether or not a page exports a RouteContract type", async () => {
+    const plain = await output("");
+    expect(Object.keys(plain)).toContain("routes.json");
+    expect(await output(`export type RouteContract = { input?: { seed: string }; result: "contract-only" };\n`)).toEqual(plain);
+    expect(await output(`import type { Edit } from "../../contracts";\nexport type { Edit as RouteContract };\n`)).toEqual(plain);
+  }, 30_000);
 
   it("writes dist/ssr.js, dist/client/ and dist/routes.json", async () => {
     const dir = app(files);
