@@ -1623,16 +1623,22 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       const { entry } = next;
       own.entry = entry;
       own.path = entry?.path;
-      const answer = async (): Promise<{ readonly resolved: ViewState; readonly stopped: DataLoadResult | undefined }> => {
+      // Keep watching for a redirect or status while the page chunk loads.
+      let late = undefined as DataLoadResult | undefined;
+      const answer = async (): Promise<{ readonly resolved: ViewState; readonly stopped: DataLoadResult | undefined } | undefined> => {
         const middleware = entry && (untrack(() => contextless(entry)) ? contextAnswered(entry, () => !overtaken()) : middlewareStopped(entry));
-        const [resolved, stopped] = await Promise.all([next.state, middleware]);
+        const chunks = Promise.resolve(next.state).catch(async (error: unknown) => {
+          // A deploy replaces the chunks of the build before.
+          if (!overtaken() && (late?.kind === "skew" || (await skewed(entry)))) return undefined;
+          throw error;
+        });
+        const [resolved, stopped] = await Promise.all([chunks, middleware]);
+        if (resolved === undefined) return undefined;
         // The not-found page's chunk, so the page it replaces doesn't show first.
         const failure = stopped === undefined ? untrack(() => failureOf(resolved, skippedOf(resolved))) : undefined;
         if (failure !== undefined && isMissing(failure)) await untrack(() => router.loadNotFound());
         return { resolved, stopped };
       };
-      // Keep watching for a redirect or status while the page chunk loads.
-      let late = undefined as DataLoadResult | undefined;
       const unwatch = entry?.watch((outcome) => {
         if (outcome.kind !== "superseded") late = outcome.kind === "done" || outcome.kind === "failed" ? undefined : outcome;
       });
@@ -1642,6 +1648,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       } finally {
         unwatch?.();
       }
+      // Without an answer the browser is loading the page in full. The next navigation lets go of the entry.
       if (overtaken() || answered === undefined) return await own.next;
       const { resolved } = answered;
       const stopped = answered.stopped ?? late;
@@ -2007,6 +2014,17 @@ async function contextAnswered(entry: DataCacheEntry, wanted: () => boolean): Pr
     else if (outcome !== undefined) return stopOf(outcome);
   }
   return undefined;
+}
+
+/**
+ * Whether the server runs another build, once a chunk of the route failed to
+ * load. The cache starts the full page load if so. Only an answer asked for
+ * after the failure tells: the old server may have sent the one in flight.
+ */
+async function skewed(entry: DataCacheEntry | undefined): Promise<boolean> {
+  if (isServer || entry === undefined) return false;
+  entry.client.createDataRead(CONTEXT_READ).retry();
+  return entry.result !== undefined && (await nextAnswer(entry, entry.result))?.kind === "skew";
 }
 
 /** Resolves when `entry` gets a value, or to how the load `result` ended if that comes first. */
