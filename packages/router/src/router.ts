@@ -955,30 +955,6 @@ function readKey(entry: Accessor<DataCacheEntry>, key: string): DataRead<unknown
   };
 }
 
-// A capability's `subscribe` for a key in the server's HTML. The page hydrates
-// with the server's value, which its nodes hold, and moves to the live read
-// once hydration settles and the live read has an answer. It never moves back.
-// The root has an id of its own: the server never makes these owners, so they
-// must not take the hydration ids of the reads after them.
-function hydrateSubscribed(sent: DataRead<unknown>, id: string, subscribe: () => DataRead<unknown> | undefined): DataRead<unknown> {
-  return createRoot(
-    () => {
-      const live = untrack(subscribe);
-      if (live === undefined) return sent;
-      const hydrated = createHydrated();
-      const taken = createMemo<boolean>((before) => before === true || (hydrated() && live.status() !== "pending"));
-      const read = (): DataRead<unknown> => (taken() ? live : sent);
-      return {
-        data: () => read().data(),
-        status: () => read().status(),
-        error: () => read().error(),
-        retry: () => untrack(read).retry(),
-      };
-    },
-    { id },
-  );
-}
-
 /** One data key with a ReadAdapter, as the view shows it now. */
 interface AdaptedCall {
   /** The same while the view shows the same call, which keeps the adapter's owner alive. */
@@ -1026,7 +1002,6 @@ interface SubscribedCall {
   readonly id: string;
   /** The key in the route's data, a layout's as `$layout[i].key`. */
   readonly key: string;
-  readonly entry: DataCacheEntry;
   readonly subscribe: () => DataRead<unknown> | undefined;
 }
 
@@ -1042,7 +1017,7 @@ function subscribedCalls({ entry, params, search, layouts, folderParams, locatio
       if (hooks?.subscribe === undefined || readAdapter(descriptor) !== undefined) return [];
       const input = resolveInput(descriptor, params, search);
       const key = name(own);
-      return [{ id: JSON.stringify([key, scope, objectId(hooks), descriptor.capability, input]), key, entry, subscribe: () => hooks.subscribe?.(input) }];
+      return [{ id: JSON.stringify([key, scope, objectId(hooks), descriptor.capability, input]), key, subscribe: () => hooks.subscribe?.(input) }];
     });
   const path = pathKey(location.pathname);
   return [
@@ -1052,16 +1027,40 @@ function subscribedCalls({ entry, params, search, layouts, folderParams, locatio
   ];
 }
 
-// Runs one `subscribe`. `call` moves on to the entry of each navigation that
-// keeps the call, for the times the loader's value shows instead.
-function subscribeRead(call: Accessor<SubscribedCall>, view: string): { readonly key: string; readonly get: () => DataRead<unknown> } {
+/** One `subscribe` in progress. */
+interface SubscribedRead {
+  readonly key: string;
+  /** What the page reads: the subscription, or `sent`, the loader's read, where that shows instead. */
+  readonly over: (sent: DataRead<unknown>) => DataRead<unknown>;
+}
+
+// Runs one `subscribe`. A key in the server's HTML hydrates with the server's
+// value, which its nodes hold, and moves to the live read once hydration
+// settles and the live read has an answer. It never moves back.
+function subscribeRead(call: Accessor<SubscribedCall>): SubscribedRead {
   const { key, subscribe } = untrack(call);
-  const sent = (): DataRead<unknown> => readKey(() => call().entry, key);
   // The memo holds what the hook throws, for the readers of the view's data.
-  const read = createMemo(() => ({
-    value: isHydrating() ? hydrateSubscribed(sent(), `gosolid:subscribe:${view}:${key}`, subscribe) : (untrack(subscribe) ?? sent()),
-  }));
-  return { key, get: () => read().value };
+  const started = createMemo(() => {
+    const live = untrack(subscribe);
+    if (live === undefined || !isHydrating()) return { live };
+    const hydrated = createHydrated();
+    return { live, taken: createMemo<boolean>((before) => before === true || (hydrated() && live.status() !== "pending")) };
+  });
+  return {
+    key,
+    over: (sent) => {
+      const { live, taken } = started();
+      if (live === undefined) return sent;
+      if (taken === undefined) return live;
+      const read = (): DataRead<unknown> => (taken() ? live : sent);
+      return {
+        data: () => read().data(),
+        status: () => read().status(),
+        error: () => read().error(),
+        retry: () => untrack(read).retry(),
+      };
+    },
+  };
 }
 
 /** A required key that failed, and the level of `[...layouts, page]` it belongs to. */
@@ -1573,7 +1572,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
               const now = state();
               return subscribedCalls(now, now.route?.data ?? now.page?.route?.data, failed()?.page?.route?.data);
             },
-            (call: Accessor<SubscribedCall>) => subscribeRead(call, name),
+            subscribeRead,
             { keyed: (call) => call.id },
           ),
         { id: `gosolid:subscribe:${name}` },
@@ -1594,7 +1593,10 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         Object.defineProperty(out, key, { enumerable: true, get: own.get });
         continue;
       }
-      const read = subscribed?.().find((live) => live.key === full)?.get() ?? readKey(() => entry, full);
+      // Made for a subscribed key too, as on the server: skipping one would
+      // shift the hydration ids of the reads after it onto each other's values.
+      const sent = readKey(() => entry, full);
+      const read = subscribed?.().find((live) => live.key === full)?.over(sent) ?? sent;
       sources.push(read);
       out[key] = read;
     }

@@ -3,7 +3,7 @@
 // subscribe.ssr.test.tsx rendered, then who subscribes and who cleans up.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createMemo, createSignal, flush, onCleanup } from "solid-js";
+import { createMemo, createSignal, flush, onCleanup, untrack } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hydrateApp } from "./client.js";
 import { routes } from "./fixtures/subscribe-app.js";
@@ -146,6 +146,37 @@ describe("subscribe on a hydrated page", () => {
     expect(element("plain")).toBe(plain);
     expect(text("live")).toBe("pushed");
     expect(text("plain")).toBe("server plain");
+    expect(log).toEqual(["subscribe a"]);
+    expect(fetchData).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  // Hydration keeps the server's text, so only the values show a key that took another one's.
+  it.each<DataStatus>(["pending", "success"])("reads each key's own streamed value beside a %s subscription", async (status) => {
+    subscribeWith(status, status === "success" ? "pushed" : undefined);
+    let values: (() => readonly unknown[]) | undefined;
+    const table = routes.map((route) => {
+      const page = route.page;
+      if (route.id !== "/late/[id]" || typeof page === "function") return route;
+      const Page = (props: Parameters<typeof page.default>[0]) => {
+        const own: { readonly data: Readonly<Record<"live" | "plain", DataRead<string>>> } = props;
+        values = () => untrack(() => [own.data.live.data(), own.data.plain.data()]);
+        return page.default(props);
+      };
+      return { ...route, page: { ...page, default: Page } };
+    });
+    window.history.replaceState(null, "", "/late/a");
+    serverPage("subscribe-late.html");
+    dispose = await hydrateApp({ routes: table });
+    await settle();
+    const live = status === "success" ? "pushed" : "server live";
+    expect(values?.()).toEqual([live, "server plain"]);
+    await go("/late/a?filter=x");
+    expect(values?.()).toEqual([live, "server plain"]);
+    push("next");
+    await settle();
+    expect(values?.()).toEqual(["next", "server plain"]);
     expect(log).toEqual(["subscribe a"]);
     expect(fetchData).not.toHaveBeenCalled();
     expect(warn).not.toHaveBeenCalled();
