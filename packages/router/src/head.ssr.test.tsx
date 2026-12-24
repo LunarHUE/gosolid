@@ -244,3 +244,109 @@ describe("a head whose data fails", () => {
     expect(html).toContain('class="loading-a"');
   });
 });
+
+// `optional()` page content that doesn't need the key, beside a head that does.
+const Guarded = (props: Props): JSX.Element => (
+  <>
+    <Loading fallback={<p class="loading-a" />}>
+      <p class="a">{props.data.a.data()?.hostname ?? "unavailable"}</p>
+    </Loading>
+    <Loading fallback={<p class="loading-b" />}>
+      <p class="b">{props.data.b.data()?.hostname ?? "unavailable"}</p>
+    </Loading>
+  </>
+);
+// oxlint-disable-next-line typescript/no-non-null-assertion
+const unguardedHead = ({ data }: Props): HeadDescriptor => ({ title: data.a.data()!.hostname });
+
+/** The errors the router logged itself. */
+const logged = (log: { readonly mock: { readonly calls: readonly (readonly unknown[])[] } }): unknown[] =>
+  log.mock.calls.filter(([message]) => String(message).startsWith("gosolid:")).map(([, error]) => error);
+
+describe("a head that throws once a loader it waited for fails", () => {
+  it.each(Object.keys(adapters))("keeps the page, logs the error and leaves the tags out, through the adapter: %s", async (name) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { shell, html, error } = await render(unguardedHead, { optional: true, layout: acme, page: Guarded, answers: { a: [40, bad] }, ...(adapters[name] === undefined ? {} : { adapter: adapters[name] }) });
+    expect(error).toBeUndefined();
+    expect(tagsOf(shell)).toEqual([]);
+    expect([textOf(html, "a"), textOf(html, "b")]).toEqual(["unavailable", "b.lab"]);
+    expect(logged(log)).toEqual([expect.any(TypeError)]);
+    log.mockRestore();
+  });
+
+  it.each([
+    ["before", 10],
+    ["after", 70],
+  ])("keeps the page when a key it doesn't read fails %s it", async (_when, ms) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { html, error } = await render(unguardedHead, { optional: true, page: Guarded, answers: { a: [40, bad], b: [ms, bad] } });
+    expect(error).toBeUndefined();
+    expect([textOf(html, "a"), textOf(html, "b")]).toEqual(["unavailable", "unavailable"]);
+    expect(logged(log)).toEqual([expect.any(TypeError)]);
+    log.mockRestore();
+  });
+
+  it("keeps the page when its data is in and another key's failure starts the render over", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { html, error } = await render(
+      ({ data }) => {
+        data.a.data();
+        data.b.data();
+        throw bad;
+      },
+      { optional: true, page: Guarded, answers: { a: [10, "a.lab"], b: [40, bad] } },
+    );
+    expect(error).toBeUndefined();
+    expect([textOf(html, "a"), textOf(html, "b")]).toEqual(["a.lab", "unavailable"]);
+    expect(logged(log)).toEqual([bad]);
+    log.mockRestore();
+  });
+
+  it("shows a required key's failure, whose head never runs again", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { shell, error } = await render(unguardedHead, { page: Guarded, answers: { a: [40, bad] } });
+    expect(error).toBeUndefined();
+    expect(shell).toContain("loader_failed");
+    expect(tagsOf(shell).filter((tag) => tag.startsWith("<title"))).toHaveLength(1);
+    expect(logged(log)).toEqual([]);
+    log.mockRestore();
+  });
+
+  it("shows a failure of a required key the head doesn't read while the shell is held", async () => {
+    const { shell, error } = await render(({ data }) => ({ title: data.a.data()?.hostname ?? "" }), { answers: { a: [60, "a.lab"], b: [10, bad] } });
+    expect(error).toBeUndefined();
+    expect(shell).toContain("loader_failed");
+    expect(shell).not.toContain("a.lab");
+  });
+
+  it("still fails the render for a head that throws without waiting, in the next request too", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    await render(unguardedHead, { optional: true, page: Guarded, answers: { a: [20, bad] } });
+    log.mockClear();
+    const { html, error } = await render(
+      () => {
+        throw bad;
+      },
+      { optional: true, page: Guarded, answers: { a: [20, bad] } },
+    );
+    expect({ html, error }).toEqual({ html: "", error: bad });
+    expect(logged(log)).toEqual([]);
+    log.mockRestore();
+  });
+
+  it("leaves an error in the page itself to the error view, and logs only the head's", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const inPage = new Error("page");
+    const page = (props: Props): JSX.Element => {
+      if (props.data.a.data() === undefined) throw inPage;
+      return <p />;
+    };
+    const answers = { a: [20, bad] } as const;
+    const seen = await render(unguardedHead, { optional: true, page, answers });
+    const bare = await render(undefined, { optional: true, page, answers });
+    expect(seen.error).toBe(bare.error);
+    expect(bodyOf(seen.html)).toBe(bodyOf(bare.html));
+    expect(logged(log)).toEqual([expect.any(TypeError)]);
+    log.mockRestore();
+  });
+});

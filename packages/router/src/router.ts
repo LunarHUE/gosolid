@@ -1001,14 +1001,20 @@ function readSearch(schema: StandardSchemaV1 | undefined, search: string): ReadS
 // good, so only a failure in `afterShell` may use it.
 const leftToClient = (): NotReadyError => new NotReadyError(Object.assign(new Promise<never>(() => {}), { $clientHole: true }));
 
-// Holds the shell while `head` waits for data. A render effect does that on the
+// The entries whose head has held the shell. A loader that fails before the
+// shell starts the render over with the same entry, so the new render's head
+// can throw on its first run because of data the last one waited for.
+const heldShell = new WeakSet<DataCacheEntry>();
+
+// Holds the shell while `head` waits for the data of `entry`. A render effect does that on the
 // server, adds nothing to the HTML, and takes the hydration id of the client's
 // effect. A read left to the client never answers, so it holds nothing. Solid
 // stops retrying when what it waits for rejects, but `head` may catch that and
-// wait for something else, so the rejection stays out of it. An error in the
-// first run fails the render. Solid drops one from a later run, so it's logged.
-function holdShell(head: () => unknown): void {
-  let waited = false;
+// wait for something else, so the rejection stays out of it. An error from a head
+// that never waited fails the render. After a wait the page goes out without the
+// head's tags, and the error is logged, since Solid drops one from a later run.
+function holdShell(head: () => unknown, entry: DataCacheEntry | undefined): void {
+  let waited = entry !== undefined && heldShell.has(entry);
   createRenderEffect(() => {
     try {
       head();
@@ -1021,6 +1027,7 @@ function holdShell(head: () => unknown): void {
       const source: unknown = error.source;
       if (typeof source === "object" && source !== null && "$clientHole" in source) return;
       waited = true;
+      if (entry !== undefined) heldShell.add(entry);
       throw new NotReadyError(Promise.resolve(source).then(noop, noop));
     }
   }, noop);
@@ -1957,7 +1964,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       // Solid runs this as it writes the shell, doesn't wait for its data, and
       // drops every tag when it throws.
       useHead(() => headTags(head() ?? undefined));
-      holdShell(head);
+      holdShell(head, current.entry);
     } else {
       createEffect(head, (next) => {
         if (next !== null) applyHead(document, next);
