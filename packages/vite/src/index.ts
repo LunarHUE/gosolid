@@ -35,6 +35,7 @@ import {
   DEV_CONSOLE_ID,
   DEV_STYLES_ID,
   devConsoleModule,
+  devOptimizeDeps,
   devStylesModule,
   goServerProxy,
   installBrowserLog,
@@ -351,6 +352,9 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
         environments: environmentsConfig(build, entries, ssrMinify(config, env.command, devBundle)),
         // Building the app, not one environment, is what makes `vite build` write ssr.js too.
         ...(entries.ssr === undefined ? {} : { builder: { buildApp } }),
+        ...(serving && routes
+          ? { optimizeDeps: devOptimizeDeps(base, resolved.routesDir, entries.client === ENTRY_CLIENT_ID ? undefined : entries.client, config.optimizeDeps?.exclude) }
+          : {}),
         // Go serves the client build at /_client/.
         ...(app && config.base === undefined && env.command === "build" && !devBundle ? { base: "/_client/" } : {}),
         // Drops Vite chatter the plugin causes and restyles Vite's lines to match the Go log; an app's own logger stays as it is.
@@ -392,6 +396,9 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
           if (this.environment.mode !== "build") clientImporters.set(file, { from, unsupported });
           else if (importOptions.kind !== "dynamic-import") return this.error(clientImportError(shortPath(file), from, unsupported));
         }
+        // The dependency scan reads files as written, so it still sees what only
+        // the root layout's Document imports. Leave the module out of the scan.
+        if (side === "server" && consumer === "client" && "scan" in importOptions && importOptions.scan === true) return `\0gosolid:server-only`;
         if (side === "server" && consumer === "client") return this.error(serverImportError(shortPath(file), from));
         return found;
       }

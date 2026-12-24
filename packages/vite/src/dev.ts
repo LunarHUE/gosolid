@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { Agent, type IncomingMessage, type ServerResponse } from "node:http";
+import { createRequire } from "node:module";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Logger, ProxyOptions, ViteDevServer } from "vite";
 import { CLIENT_TYPES_SUFFIX } from "./client-types.js";
@@ -44,6 +45,46 @@ export function goServerProxy(target: string): Record<string, ProxyOptions> {
   const vite = VITE_PATH_PREFIXES.map((prefix) => prefix.slice(1).replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
   return {
     [`^/(?!${vite})`]: { target, changeOrigin: false, xfwd: true, agent: new Agent({ keepAlive: false }), proxyTimeout: GO_PROXY_TIMEOUT },
+  };
+}
+
+// What the generated client entry, the transforms and most pages import.
+const runtimeModules = ["@lunarhue/gosolid", "@lunarhue/gosolid/client", "@lunarhue/gosolid/data", "@lunarhue/gosolid/router"];
+
+const escapeGlob = (path: string): string => path.replaceAll(/[()[\]{}!*?+@|\\]/g, "\\$&");
+
+/**
+ * The `optimizeDeps` the dev server needs to pre-bundle everything the first
+ * page imports. The client entry is a virtual module, which Vite's
+ * dependency scan doesn't follow, so without this it finds the app's imports
+ * once a browser asks for them, bundles again and reloads the page while it
+ * hydrates. `entries` has it scan the route files, and `clientEntry` when the
+ * app has its own. `include` names the runtime, which no file of the app may
+ * import. Modules the app doesn't have or excludes itself are left out, and
+ * so is a runtime linked from outside `node_modules`: Vite serves that as
+ * source, and a pre-bundled copy would go stale as it is edited.
+ */
+export function devOptimizeDeps(
+  root: string,
+  routesDir: string,
+  clientEntry: string | undefined,
+  exclude: readonly string[] = [],
+): { readonly include: string[]; readonly entries: string[] } {
+  const require = createRequire(resolve(root, "package.json"));
+  const installed = (id: string): boolean => {
+    if (exclude.some((name) => id === name || id.startsWith(`${name}/`))) return false;
+    try {
+      return require.resolve(id).split(sep).includes("node_modules");
+    } catch {
+      return false;
+    }
+  };
+  return {
+    include: runtimeModules.filter(installed),
+    entries: [
+      ...(clientEntry === undefined ? [] : [escapeGlob(toSlashes(clientEntry))]),
+      `${escapeGlob(toSlashes(routesDir))}/**/{page,page.client,layout,error,not-found}.{ts,tsx}`,
+    ],
   };
 }
 
