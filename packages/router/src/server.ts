@@ -5,7 +5,7 @@
 // root layout's `Document` puts in its own `<html>`.
 //
 // Written with createComponent instead of JSX, like router.ts.
-import { Hydration, NoHydration, renderToStream, type JSX } from "@solidjs/web";
+import { Hydration, isDev, NoHydration, renderToStream, type JSX } from "@solidjs/web";
 import { createComponent, type Component } from "solid-js";
 import { createSharedDataCache } from "./cache.js";
 import { DocumentContext, el, Head, headAssets, Scripts, type ClientAssets, type DocumentProps, type DocumentState } from "./document.js";
@@ -15,7 +15,7 @@ import { afterShell, DataLoadError, errorCode } from "./data-client.js";
 import { dataSearch, KEPT_FALLBACKS_ID, NOT_FOUND_CONTEXT_KEY, notFoundKey, routeData, type Descriptors } from "./internal.js";
 import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type TrailingSlash } from "./match.js";
 import { pathKey } from "./query.js";
-import { preloadRoute, RouterProvider, RouterView, type ClientRoute, type RouteModuleSource, type ServerRoute } from "./router.js";
+import { hideStackOverflow, preloadRoute, RouterProvider, RouterView, type ClientRoute, type RouteModuleSource, type ServerRoute } from "./router.js";
 import { applyTrailingSlash } from "./trailing-slash.js";
 
 export { BUILD_ID_META } from "./internal.js";
@@ -174,6 +174,12 @@ function moduleResolver(assets: ClientAssets, routes: readonly string[]): ((path
 // markers stay until `hydrateApp` clears them.
 const LEFT_BOUNDARY = /<template id="\w+" e><\/template>|\(e=>\{[^"]*?\}\)\("pl-\w+"\);?/g;
 
+// QuickJS throws null when it has no memory left for an Error, and
+// `__hostDone(undefined)` means success. A constant, since there may be no
+// memory for a new Error here either.
+const NULLISH_ERROR = "the render threw null or undefined; QuickJS throws null when it runs out of memory (quickjs.Limits.MemoryLimitBytes)";
+const EMPTY_RENDER = "the render ended without writing a page";
+
 /**
  * Installs `__render` on the host for Go's QuickJS runtime, and returns it.
  * Each call takes the route Go matched for each view, starts every loader
@@ -189,6 +195,8 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
   const host = options.host ?? (globalThis as unknown as ServerHost);
   const Document = options.layout?.Document ?? DefaultDocument;
   const unsafe = options.unsafeHydrateDocument === true;
+
+  const fail = (error: unknown): void => host["__hostDone"](error ?? NULLISH_ERROR);
 
   async function render(req: RenderRequest): Promise<void> {
     // Before the route modules load, since they may call href().
@@ -289,7 +297,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
         .then(() => {
           if (mine === pass) start();
         })
-        .catch((error: unknown) => host["__hostDone"](error));
+        .catch(fail);
     }
     const streamed = new Set<string>();
     let primaryKey: string | undefined;
@@ -356,6 +364,9 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
       };
       const manifest = moduleResolver(options.assets, doc.routes);
       let failure: { readonly error: unknown } | undefined;
+      // Solid reports an error once. When a boundary rethrows the one it
+      // caught, the render ends with no "failed" report, only this one.
+      let reported: { readonly error: unknown } | undefined;
       const stream = renderToStream(() =>
         createComponent(NoHydration, {
           get children() {
@@ -384,24 +395,28 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
           ...(manifest === undefined ? {} : { manifest }),
           // A render that fails before the shell ends without writing anything.
           onError: (error, { handling }) => {
-            if (mine === pass && handling === "failed") failure = { error };
-            return undefined;
+            reported = { error };
+            if (mine === pass && handling === "failed") failure = reported;
+            // Dev builds of Solid hand boundaries the error as it was thrown.
+            return handling === "fallback" && !isDev ? hideStackOverflow(error) : undefined;
           },
         },
       );
       stream.pipe({
         write: (chunk) => {
           if (mine !== pass) return;
-          if (!shellSent) {
-            shellSent = true;
-            // Without a doctype the browser renders in quirks mode. It goes out
-            // with the shell, since Go sends the status with the first byte.
-            host["__hostWrite"]("<!DOCTYPE html>");
-          }
-          host["__hostWrite"](keepFallbacks(chunk));
+          // Without a doctype the browser renders in quirks mode. It shares the
+          // shell's write: Go sends the status with the first one it accepts,
+          // and may refuse the shell for its size.
+          const doctype = shellSent ? "" : "<!DOCTYPE html>";
+          shellSent = true;
+          host["__hostWrite"](doctype + keepFallbacks(chunk));
         },
         end: () => {
-          if (mine === pass) host["__hostDone"](failure?.error);
+          if (mine !== pass) return;
+          const failed = failure ?? (shellSent ? undefined : (reported ?? { error: EMPTY_RENDER }));
+          if (failed === undefined) host["__hostDone"]();
+          else fail(failed.error);
         },
       });
     }
@@ -409,7 +424,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
   }
 
   const entry = (req: RenderRequest): void => {
-    render(req).catch((error: unknown) => host["__hostDone"](error));
+    render(req).catch(fail);
   };
   host["__render"] = entry;
   return entry;

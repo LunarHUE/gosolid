@@ -166,7 +166,7 @@ mux.Handle("/", app)
   2. `ValidatePath` on the request path; an unsafe one gets 400 (`GS901`). An unclean path (`//`, `/./`) skips the rules and gets the mux's redirect to its clean form, whose request the rules then see.
   3. The first matching `WithRedirect`, in registration order. Allowed statuses are 301, 302, 303, 307 and 308. The request query carries over unless `to` sets its own parameters (which replace the request's of the same name) or ends in a bare `?`. Each built `Location` is re-checked: a same-origin target must still pass `ValidatePath` and the `Redirect` rules, and an absolute one must keep its scheme and host, or the request gets 400 (`GS902`).
   4. The first matching `WithProxy`, in registration order. The prefix matches at segment boundaries (`/api` covers `/api` and `/api/x`, never `/apiv2`). The proxy is a stdlib `httputil.ReverseProxy` with `Rewrite`: `SetURL(target)` (target base path joined, queries combined, `Host` set to the target's), `SetXForwarded()` (client-sent `X-Forwarded-*` dropped), optional `StripPrefix`, then `ModifyRequest`. `Transport`, `ErrorHandler` (default: log and 502) and `FlushInterval` pass through. App middleware and loaders never see proxied requests.
-  5. The first matching `WithRewrite`, once. The App serves a shallow copy of the request whose URL holds the new path (re-checked with `ValidatePath`) and query, so static files and SSR see the rewritten path while the browser keeps its URL. The client router matches `location.pathname`, so a page rendered under a rewrite hydrates as the browser path's route.
+  5. The first matching `WithRewrite`, once. The App serves a shallow copy of the request whose URL holds the new path (re-checked with `ValidatePath`) and query, so static files and SSR see the rewritten path while the browser keeps its URL. The client router matches `location.pathname`, so a page rendered under a rewrite hydrates as the browser path's route, with that URL's params and query, and asks `/_data` for that path when the cache key differs. A page rewrite is therefore safe only when both URLs match one route and its page, layouts, loaders and middleware give the same result for both. On hydration `<Link>` replaces the server's `href`, `aria-current`, `data-active` and active classes where the browser's URL gives others.
   6. `/_client/`, `/_data`, root static files and SSR, as without rules.
 
   Redirect and rewrite rules match `/_data` and `/_client/...` only when their pattern starts with that path, and a proxy only when its prefix is that path, so a catch-all rule never takes the App's data stream or assets. Invalid rules fail `New` with `GS823` (redirect), `GS824` (rewrite) or `GS825` (proxy).
@@ -325,7 +325,7 @@ gosolid({
     pkg: "./cmd/api",               // Go package to build, relative to dir (default ".")
     addr: "127.0.0.1:8080",         // where Go listens and Vite proxies (default "127.0.0.1:8080")
     args: ["--addr", "127.0.0.1:8080"],
-    tags: ["sqlite"],               // extra build tags; gosolid_dev is always added and GOFLAGS -tags are preserved
+    tags: ["sqlite"],               // extra build tags for the server and gosolid gen; the server also gets gosolid_dev, and GOFLAGS -tags are preserved
     watch: ["templates/**/*.tmpl"], // extra files that trigger a Go rebuild
     gen: true,                      // run gosolid gen before each build ({ pkg, out }, shell command string, or false)
     external: undefined,            // URL of a Go server you manage yourself (GOSOLID_GO_SERVER overrides)
@@ -334,12 +334,12 @@ gosolid({
 ```
 
 Once Vite is listening, the plugin:
-- runs `gosolid gen` (from `PATH`, or via `go run github.com/lunarhue/gosolid/go/cmd/gosolid gen`) into `.gosolid/capabilities.gen.d.ts`;
-- builds the Go package with `-tags=gosolid_dev,<go.tags>` to `<dir>/.gosolid/tmp/server` and starts it with `GOSOLID_DEV=http://127.0.0.1:<port>` and `GOSOLID_LOG_FORMAT=json`;
+- runs `gosolid gen` (from `PATH`, or via `go run github.com/lunarhue/gosolid/go/cmd/gosolid gen`) into `.gosolid/capabilities.gen.d.ts`, adding `go.tags` to the `-tags` in `GOFLAGS`, which it reads once with `go env` so flags saved by `go env -w` count;
+- builds the Go package with `-tags=gosolid_dev,<GOFLAGS tags>,<go.tags>` to `<dir>/.gosolid/tmp/server` and starts it with `GOSOLID_DEV=http://127.0.0.1:<port>` and `GOSOLID_LOG_FORMAT=json`;
 - watches the `.go` files (excluding `*_test.go`) of the local packages `go list -deps` reports for `pkg` and `gen.pkg`, each package folder non-recursively, plus their `//go:embed` files, `go.mod`, `go.sum`, `go.work` and `go.watch` (skipping `.gitignore`d folders and never following symlinks), refreshing that list after every rebuild, re-running codegen and cleanly restarting the Go process on changes (keeping the old server alive if a build fails);
 - stops the Go server when Vite exits or receives `SIGINT`/`SIGTERM`;
 - records the running server in `<dir>/.gosolid/tmp/server.pid` (`{"pid":123,"binary":"/abs/<dir>/.gosolid/tmp/server"}`, Unix only) and, before its first build, stops a server an earlier run left there, after checking the PID still runs that binary (`/proc/<pid>/exe` on Linux, `ps` elsewhere). `gosolid stop [--dir] [--timeout]` does the same from the command line;
-- proxies all non-Vite paths to `addr` (or `external`).
+- proxies all non-Vite paths to `addr` (or `external`), answering 502 when Go sends no headers for 30 seconds, leaving a started response open however long it is quiet, and cutting the client off when Go cuts a response off.
 
 Production builds do not use the `go` option: `gosolid gen && vite build && go build` produces the single deployable binary.
 
