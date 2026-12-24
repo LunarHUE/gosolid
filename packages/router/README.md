@@ -203,7 +203,7 @@ export default function AuthedLayout(props: LayoutProps) {
 }
 ```
 
-The cache keeps one `/_data` load per pathname. When the page moves to the path the peek shows, it renders from the peek's data without a request. An entry nobody shows stays fresh for `ttl` (10 seconds by default), which is what preloading fills. With `hot={import.meta.hot}`, a Go server restart in dev reloads the data on screen.
+The cache keeps one `/_data` load per pathname. When the page moves to the path the peek shows, it renders from the peek's data without a request. An entry nobody shows stays fresh for `ttl` (10 seconds by default), which is what preloading fills. A page behind a `status` counts as not shown, though the layouts still on screen keep their data. With `hot={import.meta.hot}`, a Go server restart in dev reloads the data on screen.
 
 ### Views in a query param
 
