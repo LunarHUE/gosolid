@@ -99,8 +99,8 @@ func FuzzParseRouteManifest(f *testing.F) {
 		if err != nil {
 			return
 		}
-		for i := range m.Routes {
-			_, _, _ = mx.MatchQuery(m.Routes[i].Path, url.Values{"q": {"1"}})
+		for _, r := range m.Routes {
+			_, _, _ = mx.MatchQuery(r.Path, url.Values{"q": {"1"}})
 		}
 		_, _, _ = mx.Match("/")
 		_, _ = mx.NotFound()

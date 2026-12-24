@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"slices"
 	"testing"
 	"testing/fstest"
@@ -102,21 +103,66 @@ func TestLayoutMiddlewareOrder(t *testing.T) {
 	newOrderApp(t, gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(orderRoutes)}})).check(t)
 }
 
-// A caller may change Meta between parsing and matching.
-func TestMetaOrderAfterMetaChanges(t *testing.T) {
-	m, err := gosolid.ParseRouteManifest([]byte(orderRoutes))
+// The 0.3.0 plugin wrote one level's keys in source order, with the levels
+// themselves already outermost first. The App follows the file as it is.
+func TestOldManifestMetaOrder(t *testing.T) {
+	const old = `{"version":1,"routes":[
+  {"id":"flat","path":"/flat","params":[],"module":"p","layouts":[],"meta":{"tenant":1,"auth":1},"data":{}},
+  {"id":"nested","path":"/nested","params":[],"module":"p","layouts":["l1","l2"],
+   "meta":{"tenant":1,"auth":1,"role":1,"audit":1},"data":{}}
+]}`
+	app := mustNew(t, gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(old)}}))
+	for path, want := range map[string][]string{
+		"/flat":   {"auth", "tenant"},
+		"/nested": {"tenant", "auth", "role", "audit"},
+	} {
+		m, ok := app.Match(path)
+		if !ok || !slices.Equal(m.MetaOrder, want) {
+			t.Errorf("%s: MetaOrder = %v %v, want %v", path, m.MetaOrder, ok, want)
+		}
+	}
+}
+
+// A manifest a caller parses or builds has no key order, so NewMatcher runs
+// Meta alphabetically, changes made after parsing included.
+func TestManualManifestMetaOrder(t *testing.T) {
+	parsed, err := gosolid.ParseRouteManifest([]byte(orderRoutes))
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, _ := m.Route("nested")
+	r, _ := parsed.Route("nested")
 	delete(r.Meta, "mid")
 	r.Meta["omega"] = json.RawMessage(`""`)
-	r.Meta["added"] = json.RawMessage(`""`)
-	rm, ok, err := mustMatcher(t, *m).Match("/nested")
-	if err != nil || !ok {
-		t.Fatalf("Match = %v %v", ok, err)
+
+	built := route("nested", "/nested")
+	built.Layouts = []string{"l1", "l2", "l3"}
+	built.Meta = map[string]json.RawMessage{"zeta": nil, "omega": nil, "beta": nil, "alpha": nil}
+
+	for name, m := range map[string]gosolid.RouteManifest{"parsed": *parsed, "built": manifest(built)} {
+		rm, ok, err := mustMatcher(t, m).Match("/nested")
+		if err != nil || !ok {
+			t.Fatalf("%s: Match = %v %v", name, ok, err)
+		}
+		if want := []string{"alpha", "beta", "omega", "zeta"}; !slices.Equal(rm.MetaOrder, want) {
+			t.Errorf("%s: MetaOrder = %v, want %v", name, rm.MetaOrder, want)
+		}
 	}
-	if want := []string{"zeta", "beta", "alpha", "added", "omega"}; !slices.Equal(rm.MetaOrder, want) {
-		t.Errorf("MetaOrder = %v, want %v", rm.MetaOrder, want)
+}
+
+// ParseRouteManifest returns only what the exported fields hold. The unkeyed
+// literal stops compiling if RouteEntry gains a field.
+func TestParseRouteManifestEquality(t *testing.T) {
+	got, err := gosolid.ParseRouteManifest([]byte(`{"version":1,"routes":[
+  {"id":"a","path":"/a","params":[],"module":"p","layouts":["l"],"meta":{"zeta":1,"alpha":2},"data":{}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &gosolid.RouteManifest{Version: 1, Routes: []gosolid.RouteEntry{{
+		"a", "/a", []string{}, false, "p", []string{"l"},
+		map[string]json.RawMessage{"alpha": json.RawMessage(`2`), "zeta": json.RawMessage(`1`)},
+		map[string]gosolid.DataDescriptor{},
+	}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ParseRouteManifest = %+v, want %+v", got, want)
 	}
 }

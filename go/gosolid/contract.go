@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -45,90 +44,15 @@ type RouteEntry struct {
 	Module string `json:"module"`
 	// Layouts lists the layout files wrapping the page, outermost first.
 	Layouts []string `json:"layouts"`
-	// Meta maps a middleware name to the rule the route gives it, with the
-	// rules of its layouts merged in. In routes.json its keys stand in the
-	// order their middlewares run. [ParseRouteManifest] remembers that order
-	// for [NewMatcher]; a manifest built or decoded any other way runs them
-	// alphabetically.
+	// Meta maps a middleware name to the rule the route gives it, its
+	// layouts' rules included. The map doesn't keep the order routes.json
+	// lists the keys in, which is the order their middlewares run in.
 	Meta map[string]json.RawMessage `json:"meta"`
 	// Data maps a key to the capability that loads it. A key of the form
 	// "$layout[i].name" belongs to the layout Layouts[i], which gets it as
 	// its own data prop "name"; see [LayoutDataKey]. Other keys starting
 	// with "$" are reserved.
 	Data map[string]DataDescriptor `json:"data"`
-
-	// metaKeys lists the keys of Meta as routes.json orders them. It is nil
-	// unless ParseRouteManifest set it, and Meta may have changed since.
-	metaKeys []string
-}
-
-// objectKeys decodes a JSON object into its keys, in the order they first
-// appear.
-type objectKeys []string
-
-func (k *objectKeys) UnmarshalJSON(b []byte) error {
-	dec := json.NewDecoder(bytes.NewReader(b))
-	tok, err := dec.Token()
-	if err != nil {
-		return err
-	}
-	if tok != json.Delim('{') {
-		return nil
-	}
-	for dec.More() {
-		tok, err := dec.Token()
-		if err != nil {
-			return err
-		}
-		if name, ok := tok.(string); ok && !slices.Contains(*k, name) {
-			*k = append(*k, name)
-		}
-		var value json.RawMessage
-		if err := dec.Decode(&value); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// readMetaKeys sets each route's metaKeys from b, the JSON m was decoded
-// from.
-func (m *RouteManifest) readMetaKeys(b []byte) error {
-	var order struct {
-		Routes []struct {
-			Meta objectKeys `json:"meta"`
-		} `json:"routes"`
-	}
-	if err := json.Unmarshal(b, &order); err != nil {
-		return err
-	}
-	for i := range min(len(m.Routes), len(order.Routes)) {
-		m.Routes[i].metaKeys = order.Routes[i].Meta
-	}
-	return nil
-}
-
-// metaOrder returns the keys of r.Meta in the order their middlewares run.
-// A route without layouts has one level, so its keys run alphabetically.
-// Otherwise the order in routes.json is the only record of which level each
-// key came from. Keys that order doesn't name go last, alphabetically.
-func (r *RouteEntry) metaOrder() []string {
-	names := slices.Sorted(maps.Keys(r.Meta))
-	if len(r.Layouts) == 0 || len(r.metaKeys) == 0 {
-		return names
-	}
-	out := make([]string, 0, len(names))
-	for _, name := range r.metaKeys {
-		if _, ok := r.Meta[name]; ok {
-			out = append(out, name)
-		}
-	}
-	for _, name := range names {
-		if !slices.Contains(r.metaKeys, name) {
-			out = append(out, name)
-		}
-	}
-	return out
 }
 
 // DataDescriptor is one entry of a route's data export. In Input, an object
@@ -146,15 +70,18 @@ type DataDescriptor struct {
 
 // ParseRouteManifest decodes and checks routes.json. Unknown fields are
 // rejected so the Go and TypeScript sides can't drift apart silently.
+//
+// The result doesn't record the order of each route's meta keys, so a
+// [Matcher] built from it runs them alphabetically, and encoding it again
+// writes them alphabetically. To get the App's middleware order, give
+// [WithDist] the routes.json bytes the Vite plugin wrote, unchanged, and
+// match with [App.Match].
 func ParseRouteManifest(b []byte) (*RouteManifest, error) {
 	var m RouteManifest
 	if err := decodeStrict(b, &m); err != nil {
 		return nil, fmt.Errorf("routes.json: %w", err)
 	}
 	if err := m.Validate(); err != nil {
-		return nil, fmt.Errorf("routes.json: %w", err)
-	}
-	if err := m.readMetaKeys(b); err != nil {
 		return nil, fmt.Errorf("routes.json: %w", err)
 	}
 	return &m, nil

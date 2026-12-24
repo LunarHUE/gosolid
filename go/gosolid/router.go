@@ -37,8 +37,11 @@ type RouteMatch struct {
 	// MetaOrder lists the keys of Meta in the order their middlewares run:
 	// keys from outer layouts first, alphabetical within one level. A key
 	// keeps the position where it first appeared even when a later level
-	// overrides its rule. For a route with layouts it follows the order of
-	// the meta keys in routes.json, which the Vite plugin writes this way.
+	// overrides its rule.
+	//
+	// The App reads the levels of a route with layouts from the order of
+	// the meta keys in its routes.json. A [Matcher] from [NewMatcher] knows
+	// only the levels [LayoutMeta] gives it, and takes Route.Meta as one.
 	MetaOrder []string
 	// Data lists the route's data descriptors, its layouts' included, sorted
 	// by key, with every {"$param": name} in their inputs replaced by the
@@ -86,6 +89,7 @@ type MatcherOption func(*matcherConfig)
 
 type matcherConfig struct {
 	layoutMeta map[string]map[string]json.RawMessage
+	metaKeys   [][]string // by route index; see withMetaKeys
 }
 
 // LayoutMeta gives the layout file layout (as written in a route's Layouts)
@@ -123,9 +127,12 @@ func NewMatcher(m RouteManifest, opts ...MatcherOption) (*Matcher, error) {
 	}
 
 	mx := &Matcher{mux: http.NewServeMux()}
-	for i := range m.Routes {
-		entry := m.Routes[i]
-		cr, err := compileRoute(entry, cfg.layoutMeta)
+	for i, entry := range m.Routes {
+		var fileKeys []string
+		if i < len(cfg.metaKeys) {
+			fileKeys = cfg.metaKeys[i]
+		}
+		cr, err := compileRoute(entry, cfg.layoutMeta, fileKeys)
 		if err != nil {
 			return nil, err
 		}
@@ -157,7 +164,7 @@ func NewMatcher(m RouteManifest, opts ...MatcherOption) (*Matcher, error) {
 	return mx, nil
 }
 
-func compileRoute(entry RouteEntry, layoutMeta map[string]map[string]json.RawMessage) (compiledRoute, error) {
+func compileRoute(entry RouteEntry, layoutMeta map[string]map[string]json.RawMessage, fileKeys []string) (compiledRoute, error) {
 	cr := compiledRoute{entry: entry, meta: map[string]json.RawMessage{}}
 	addLevel := func(level map[string]json.RawMessage, order []string) {
 		for _, name := range order {
@@ -170,7 +177,7 @@ func compileRoute(entry RouteEntry, layoutMeta map[string]map[string]json.RawMes
 	for _, l := range entry.Layouts {
 		addLevel(layoutMeta[l], slices.Sorted(maps.Keys(layoutMeta[l])))
 	}
-	addLevel(entry.Meta, entry.metaOrder())
+	addLevel(entry.Meta, metaOrder(&entry, fileKeys))
 	for _, key := range slices.Sorted(maps.Keys(entry.Data)) {
 		d := entry.Data[key]
 		t := dataTemplate{key: key, capability: d.Capability, optional: d.Optional}
