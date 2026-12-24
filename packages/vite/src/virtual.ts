@@ -43,6 +43,7 @@ export interface ClientAssets {
   readonly css: readonly string[];
   readonly modulepreload: readonly string[];
   readonly routes: { readonly [id: string]: RouteAssets };
+  readonly modules?: { readonly [path: string]: RouteAssets };
 }
 
 /** One chunk of a Vite manifest, as far as the plugin reads it. */
@@ -51,6 +52,7 @@ export interface ManifestChunk {
   readonly src?: string;
   readonly isEntry?: boolean;
   readonly imports?: readonly string[];
+  readonly dynamicImports?: readonly string[];
   readonly css?: readonly string[];
 }
 
@@ -295,7 +297,9 @@ function collect(manifest: ViteManifest, key: string, seen: Set<string>, js: str
  * The assets of a production build, from its Vite manifest: the entry, its
  * stylesheets and the chunks it imports, and for each route the chunks and
  * stylesheets of its layouts, error modules and page that the entry doesn't
- * already load. Every URL starts with `base`.
+ * already load. `modules` has the same for each dynamically imported module,
+ * by the manifest key Solid's compiler gives `lazy()`, always with the
+ * module's own chunk first. Every URL starts with `base`.
  */
 export function buildAssets(manifest: ViteManifest, base: string, scanned: ScannedRoutes | undefined): ClientAssets {
   const entryKey = Object.keys(manifest).find((key) => manifest[key]?.isEntry === true);
@@ -314,7 +318,19 @@ export function buildAssets(manifest: ViteManifest, base: string, scanned: Scann
     for (const module of [...route.layouts, ...route.errors, route.module]) collect(manifest, module, seen, routeJs, routeCss);
     routes[route.id] = { css: routeCss.map(url), modulepreload: routeJs.map(url) };
   }
-  return { entry: url(entry.file), scripts: [], css: css.map(url), modulepreload: js.map(url), routes };
+  const modules: Record<string, RouteAssets> = {};
+  // Not by isDynamicEntry: the Solid plugin emits each dynamic import as a
+  // chunk, and Rolldown then writes a manifest without that flag.
+  for (const key of new Set(Object.values(manifest).flatMap((chunk) => chunk.dynamicImports ?? []))) {
+    const seen = new Set(shared);
+    // The entry may import the module too. Its chunk is still what `lazy()` loads.
+    seen.delete(key);
+    const moduleJs: string[] = [];
+    const moduleCss: string[] = [];
+    collect(manifest, key, seen, moduleJs, moduleCss);
+    modules[key] = { css: moduleCss.filter((file) => !css.includes(file)).map(url), modulepreload: moduleJs.map(url) };
+  }
+  return { entry: url(entry.file), scripts: [], css: css.map(url), modulepreload: js.map(url), routes, modules };
 }
 
 /** Reads a client build's manifest, or explains what to do when there is none. */

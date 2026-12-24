@@ -129,6 +129,26 @@ describe("assets", () => {
     });
   });
 
+  it("lists each dynamic import's files beyond the entry's, its own chunk first", () => {
+    const { modules } = buildAssets(
+      {
+        "src/entry-client.tsx": { file: "entry.js", isEntry: true, imports: ["_web.js", "src/Both.tsx"], dynamicImports: ["src/page.tsx"], css: ["entry.css"] },
+        "src/page.tsx": { file: "page.js", dynamicImports: ["src/Panel.tsx", "src/Both.tsx"] },
+        "_web.js": { file: "web.js" },
+        "_shared.js": { file: "shared.js", css: ["shared.css"] },
+        "src/Panel.tsx": { file: "panel.js", imports: ["_web.js", "_shared.js"], css: ["panel.css", "entry.css"] },
+        "src/Both.tsx": { file: "both.js", imports: ["_web.js"], css: ["both.css"] },
+      },
+      "/_client/",
+      undefined,
+    );
+    expect(modules).toEqual({
+      "src/page.tsx": { css: [], modulepreload: ["/_client/page.js"] },
+      "src/Panel.tsx": { css: ["/_client/panel.css", "/_client/shared.css"], modulepreload: ["/_client/panel.js", "/_client/shared.js"] },
+      "src/Both.tsx": { css: [], modulepreload: ["/_client/both.js"] },
+    });
+  });
+
   it("fails without an entry chunk", () => {
     expect(() => buildAssets({}, "/", scanned)).toThrow("has no entry chunk");
   });
