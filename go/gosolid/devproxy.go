@@ -296,11 +296,7 @@ func (d *devServer) sync(ctx context.Context) error {
 	case http.StatusNotModified:
 	case http.StatusOK:
 		if !bytes.Equal(body, d.routes) {
-			m, err := ParseRouteManifest(body)
-			if err != nil {
-				return err
-			}
-			mx, err := NewMatcher(*m)
+			mx, err := parseMatcher(body)
 			if err != nil {
 				return err
 			}

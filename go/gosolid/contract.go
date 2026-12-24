@@ -44,7 +44,9 @@ type RouteEntry struct {
 	Module string `json:"module"`
 	// Layouts lists the layout files wrapping the page, outermost first.
 	Layouts []string `json:"layouts"`
-	// Meta maps a middleware name to the rule the route gives it.
+	// Meta maps a middleware name to the rule the route gives it, its
+	// layouts' rules included. The map doesn't keep the order routes.json
+	// lists the keys in, which is the order their middlewares run in.
 	Meta map[string]json.RawMessage `json:"meta"`
 	// Data maps a key to the capability that loads it. A key of the form
 	// "$layout[i].name" belongs to the layout Layouts[i], which gets it as
@@ -68,6 +70,12 @@ type DataDescriptor struct {
 
 // ParseRouteManifest decodes and checks routes.json. Unknown fields are
 // rejected so the Go and TypeScript sides can't drift apart silently.
+//
+// The result doesn't record the order of each route's meta keys, so a
+// [Matcher] built from it runs them alphabetically, and encoding it again
+// writes them alphabetically. To get the App's middleware order, give
+// [WithDist] the routes.json bytes the Vite plugin wrote, unchanged, and
+// match with [App.Match].
 func ParseRouteManifest(b []byte) (*RouteManifest, error) {
 	var m RouteManifest
 	if err := decodeStrict(b, &m); err != nil {

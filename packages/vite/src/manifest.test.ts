@@ -123,6 +123,27 @@ describe("buildRouteManifest", () => {
     });
   });
 
+  it("orders meta keys from the outer layout in, alphabetical within one level", () => {
+    const scanned = routesFromFiles(["layout.tsx", "(authed)/layout.tsx", "(authed)/admin/page.tsx"], "src/routes");
+    const manifest = buildRouteManifest(
+      scanned,
+      modules({
+        "src/routes/layout.tsx": { meta: { zeta: 1, site: 1 } },
+        "src/routes/(authed)/layout.tsx": { meta: { role: 1, mid: 1, Upper: 1 } },
+        "src/routes/(authed)/admin/page.tsx": { meta: { zeta: 2, alpha: 1 } },
+      }),
+    );
+    const parsed = v.parse(manifestSchema, JSON.parse(serializeRouteManifest(manifest)));
+    expect(Object.entries(parsed.routes[0]?.meta ?? {})).toEqual([
+      ["site", 1],
+      ["zeta", 2],
+      ["Upper", 1],
+      ["mid", 1],
+      ["role", 1],
+      ["alpha", 1],
+    ]);
+  });
+
   it("gives each layout's data keys of its own, $layout[i].key", () => {
     const scanned = routesFromFiles(["layout.tsx", "[org]/layout.tsx", "[org]/page.tsx"], "src/routes");
     const manifest = buildRouteManifest(
