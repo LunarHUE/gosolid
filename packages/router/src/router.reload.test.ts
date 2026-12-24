@@ -169,7 +169,7 @@ async function settle(): Promise<void> {
 let cleanup: (() => void) | undefined;
 
 /** Mounts `/a` with every key loaded, `flaky` as given. */
-async function mount(flaky: "ok" | "down" = "ok") {
+async function mount(flaky: "ok" | "down" = "ok", now: () => number = Date.now) {
   const server = fakeServer();
   const history = createMemoryHistory(["/a"]);
   const container = document.createElement("div");
@@ -177,7 +177,7 @@ async function mount(flaky: "ok" | "down" = "ok") {
     () =>
       createComponent(RouterProvider, {
         routes,
-        cache: createSharedDataCache({ fetch: server.fetch }),
+        cache: createSharedDataCache({ fetch: server.fetch, now }),
         history,
         get children() {
           return [createComponent(Probe, {}), createComponent(RouterView, {})];
@@ -492,6 +492,24 @@ describe("overlapping revalidate() calls", () => {
     expect(text()).toBe("ada 4 | title 4 | flaky 4");
   });
 
+  it("leave no hold on the page, which goes stale once the view left it", async () => {
+    let time = 0;
+    const { server, history } = await mount("ok", () => time);
+    const calls = [captured.router?.revalidate(), captured.router?.revalidate()];
+    await history.push("/a#top");
+    calls.push(captured.router?.revalidate());
+    answer(server.last(), "2");
+    for (const call of calls) await call;
+    await history.push("/b");
+    answer(server.last(), "b");
+    await settle();
+    time = 9_999;
+    expect(captured.router?.cache.has("/a")).toBe(true);
+    time = 10_000;
+    expect(captured.router?.cache.has("/a")).toBe(false);
+    expect(captured.router?.cache.has("/b")).toBe(true);
+  });
+
   it("resolve when the view moves on", async () => {
     const { server, history } = await mount();
     const calls = [captured.router?.revalidate(), captured.router?.revalidate()];
@@ -547,6 +565,31 @@ describe("revalidate() of a view the middleware stopped", () => {
     // The layout stayed mounted throughout.
     expect(container.querySelector("h1")).toBe(heading);
     container.remove();
+  });
+
+  it("lets the page behind the status go stale, and keeps its layout", async () => {
+    let time = 0;
+    const { server, history, text } = await mount("ok", () => time);
+    await history.push("/b");
+    server.last().status(403);
+    await settle();
+    time = 5_000;
+    const done = captured.router?.revalidate("/b");
+    server.last().status(403);
+    await done;
+    await settle();
+    expect(captured.router?.cache.has("/a")).toBe(true);
+    time = 10_000;
+    expect(captured.router?.cache.has("/a")).toBe(false);
+    expect(text()).toBe("ada 1 | - | The server answered 403.");
+
+    history.go(-1);
+    await settle();
+    expect(server.last().path).toBe("/a");
+    expect(server.requests).toHaveLength(4);
+    answer(server.last(), "2");
+    await settle();
+    expect(text()).toBe("ada 2 | title 2 | flaky 2");
   });
 
   it("recovers a page an earlier revalidation stopped", async () => {
