@@ -171,12 +171,12 @@ jobs:
         uses: ./.github/actions/playwright
         with:
           browser: chromium
-      # The spec starts its own server. A base URL keeps Playwright from
+      # Each spec starts its own server. A base URL keeps Playwright from
       # starting examples/basic, which isn't built here.
       - if: steps.setup.outputs.docs-only != 'true'
         env:
           E2E_BASE_URL: http://127.0.0.1:8787
-        run: bun run --cwd e2e test late-loaders
+        run: bun run --cwd e2e test late-loaders location-state
 
   e2e:
     runs-on: ubuntu-latest

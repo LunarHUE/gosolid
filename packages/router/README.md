@@ -470,7 +470,7 @@ async function rename(name: string) {
 }
 ```
 
-The browser never sends the `#hash` or an entry's history state to the server. On a cold load or a reload, `location().hash` is `""` and `location().state` is `undefined` while the page hydrates, as in the server's HTML, and both take the browser's values right after. A component that reads one of them once as it is created gets the server's value, so read them in JSX, a memo, an effect or an event handler.
+The browser never sends the `#hash` or an entry's history state to the server. On a cold load or a reload, `location().hash` is `""` and `location().state` is `undefined` while the page hydrates, as in the server's HTML, and both take the browser's values right after. A one-time read during component setup or in `onSettled` can still see the empty values. `onSettled` does not run again when the browser values arrive. To react to the change, read `location()` in JSX, a memo, or the first (tracked) function of `createEffect`. An effect that tracks the location can run twice on a load with a hash or saved state.
 
 The new page shows as soon as its first loader answers, and `navigation.state()` stays `"loading"` until the last one has.
 
