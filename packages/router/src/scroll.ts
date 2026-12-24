@@ -361,8 +361,10 @@ export function createScrollManager(options: ScrollManagerOptions = {}): ScrollM
     let settledAt: number | undefined;
     let frames = 0;
     const retry = (): void => {
-      if (scrolledAway(own.last) || Date.now() > deadline) return own.stop();
+      if (scrolledAway(own.last)) return own.stop();
+      // Frames can pause in a hidden tab while the page finishes loading.
       attempt();
+      if (Date.now() > deadline) return own.stop();
       frames = own.reached ? frames + 1 : 0;
       if (loading()) {
         settledAt = undefined;
@@ -404,6 +406,8 @@ export function createScrollManager(options: ScrollManagerOptions = {}): ScrollM
     if (action === "pop") {
       const saved = positions.get(location.idx) ?? (kept && keptPosition(kept));
       if (saved !== undefined) return aim(saved);
+      // Another manager on this history may have restored an earlier page load.
+      if (options.target === undefined && attached !== undefined && kept === undefined && keptHistories.has(attached)) return;
     }
     if (location.hash.length <= 1) return target().set(TOP);
     const id = decodeHash(location.hash);

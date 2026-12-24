@@ -253,6 +253,19 @@ describe("createScrollManager while a view loads", () => {
     vi.useRealTimers();
   });
 
+  it("tries once when a background tab resumes after the deadline", async () => {
+    const { page, history } = loadingPage();
+    page.at = { x: 0, y: 1500 };
+    await history.push("/short");
+    Object.assign(page, { max: 100, loading: true });
+    history.go(-1);
+    vi.setSystemTime(Date.now() + 60_000);
+    Object.assign(page, { max: 2000, loading: false });
+    vi.advanceTimersByTime(20);
+    expect(page.at.y).toBe(1500);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("waits for a view that takes longer than a second", async () => {
     const { page, history } = loadingPage();
     page.at = { x: 0, y: 1500 };
@@ -453,6 +466,25 @@ describe("createScrollManager across page loads", () => {
     ]);
     for (const detach of managers) detach();
     history.dispose();
+  });
+
+  it("lets the first manager restore Back across page loads", () => {
+    leaveAt(600);
+    vi.stubGlobal("navigation", { currentEntry: { key: "two" } });
+    window.history.replaceState({ __idx: 1 }, "", "/article");
+    const history = createBrowserHistory();
+    const first = createScrollManager().attach(history);
+    const second = createScrollManager().attach(history);
+    try {
+      vi.stubGlobal("navigation", { currentEntry: { key: "one" } });
+      window.history.replaceState({ __idx: 0 }, "", "/");
+      window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
+      expect(window.scrollY).toBe(600);
+    } finally {
+      second();
+      first();
+      history.dispose();
+    }
   });
 
   it("evicts the entries saved longest ago", () => {
