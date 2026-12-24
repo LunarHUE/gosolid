@@ -211,6 +211,37 @@ export function isDevBundle(plugins: readonly PluginOption[] | undefined): boole
   return (plugins ?? []).some(found);
 }
 
+// The name @solidjs/vite-plugin gives the plugin that compiles JSX.
+const solidPluginName = "solid";
+const isSolidPlugin = (plugin: object): plugin is Plugin => "name" in plugin && plugin.name === solidPluginName;
+
+/**
+ * Makes Solid's plugin compile the dev ssr.js the way it compiles the dev
+ * server's browser modules. It picks its dev mode from the Vite command,
+ * and ssr.js is built with the "build" one, so it would inline `<Show>` in
+ * ssr.js and keep the component in the browser. The hydration keys then
+ * differ and what is inside never hydrates. This hands its `config` hook the
+ * "serve" command for one call, so an explicit `solid({ dev })` still wins.
+ */
+async function solidInDevMode(plugins: readonly PluginOption[] | undefined): Promise<void> {
+  for (const option of plugins ?? []) {
+    const plugin = await option;
+    if (Array.isArray(plugin)) {
+      await solidInDevMode(plugin);
+      continue;
+    }
+    if (!plugin || !isSolidPlugin(plugin) || plugin.config === undefined) continue;
+    const hook = plugin.config;
+    const handler = typeof hook === "function" ? hook : hook.handler;
+    const once: typeof handler = function (config, env) {
+      // An inline plugin belongs to the dev server too, so leave it as it was.
+      plugin.config = hook;
+      return handler.call(this, config, { ...env, command: "serve" });
+    };
+    plugin.config = typeof hook === "function" ? once : { ...hook, handler: once };
+  }
+}
+
 /** The inline config the app was started with, marked internal, with `overrides` on top. */
 function internalConfig(config: ResolvedConfig, overrides: InlineConfig): InlineConfig {
   const inline = config.inlineConfig;
@@ -292,7 +323,13 @@ const scopeKey = (routes: readonly string[] | undefined): string => (routes === 
 export function createSsrBundler(config: ResolvedConfig): SsrBundler {
   let builder: Promise<ViteBuilder> | undefined;
   const scope: DevBundleScope = { routes: undefined };
-  const marker: Plugin<DevBundleScope> = { name: devBundleName, api: scope };
+  const marker: Plugin<DevBundleScope> = {
+    name: devBundleName,
+    api: scope,
+    enforce: "pre",
+    // Before Solid's own config hook, wherever the app lists its plugin.
+    config: { order: "pre", handler: (user) => solidInDevMode(user.plugins) },
+  };
   const maps = new Map<string, RawSourceMap>();
   let lastMap: RawSourceMap | undefined;
 

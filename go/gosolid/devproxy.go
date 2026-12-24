@@ -17,10 +17,18 @@ import (
 	"time"
 )
 
-// devProxyPrefixes are the paths Vite serves to the browser in dev.
+// devProxyPrefixes are the paths Vite always serves to the browser in dev.
+// The app's modules in other folders are found by devServer.servesModule.
 var devProxyPrefixes = []string{"/@vite/", "/@fs/", "/@id/", "/src/", "/node_modules/", ClientPrefix}
 
 const (
+	// devServesPath answers 204 when Vite serves the file at the url query
+	// parameter as a module, and anything else when the path is the App's.
+	devServesPath = DevInternalPrefix + "serves"
+	// Vite answers devServesPath from memory. The limit only matters when
+	// it is down or stuck, and the App then handles the request itself.
+	devServesTimeout = 5 * time.Second
+
 	// A cold ssr.js build on a large app can take several seconds.
 	devFetchTimeout = 30 * time.Second
 	devMaxBody      = 64 << 20
@@ -31,8 +39,8 @@ const (
 // WithDevProxy(os.Getenv("GOSOLID_DEV")) works in production too.
 //
 // In dev mode the App forwards Vite's client paths (/@vite/, /@fs/, /@id/,
-// /src/, /node_modules/, /_client/) and Vite's HMR WebSocket to the dev
-// server. Before each page render or /_data request it refetches the
+// /src/, /node_modules/, /_client/), any other file of the app that the
+// browser imports, and Vite's HMR WebSocket to the dev server. Before each page render or /_data request it refetches the
 // route manifest from /__gosolid/routes.json, so route and SSR edits apply
 // without restarting Go. With [WithRuntimeFactory], a page render then
 // uses a Runtime built from /__gosolid/ssr.js?route=<id> for just the
@@ -128,18 +136,38 @@ func isLoopbackHost(host string) bool {
 }
 
 // proxies reports whether r belongs to the Vite dev server: one of Vite's
-// client paths, or Vite's HMR WebSocket.
-func (*devServer) proxies(r *http.Request) bool {
+// client paths, a module of the app outside them, or Vite's HMR WebSocket.
+func (d *devServer) proxies(r *http.Request) bool {
 	for _, p := range devProxyPrefixes {
 		if strings.HasPrefix(r.URL.Path, p) {
 			return true
 		}
 	}
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
-		return false
+		return d.servesModule(r)
 	}
 	proto := r.Header.Get("Sec-WebSocket-Protocol")
 	return strings.Contains(proto, "vite-hmr") || strings.Contains(proto, "vite-ping")
+}
+
+// servesModule asks Vite whether r is for a file of the app that it serves as
+// a module, such as /lib/helper.ts or /routes/page.tsx. Only Vite knows which
+// files the app imports. To keep pages, /_data and most API calls from
+// waiting on an answer, it asks only about paths that end in a file name with
+// an extension and aren't opened as a page.
+func (d *devServer) servesModule(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	name := r.URL.Path[strings.LastIndexByte(r.URL.Path, '/')+1:]
+	if !strings.Contains(name, ".") ||
+		r.Header.Get("Sec-Fetch-Dest") == "document" || r.Header.Get("Sec-Fetch-Mode") == "navigate" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), devServesTimeout)
+	defer cancel()
+	_, status, _, err := d.get(ctx, devServesPath+"?url="+url.QueryEscape(r.URL.RequestURI()), "")
+	return err == nil && status == http.StatusNoContent
 }
 
 // NotifyDevServerReady posts to the dev server's /__gosolid/server-ready so

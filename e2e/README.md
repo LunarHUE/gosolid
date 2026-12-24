@@ -24,6 +24,7 @@ bun run e2e                        # builds both examples, then runs the suite
 | `trailing-slash.spec.ts` | Starts servers with each `TRAILING_SLASH` policy: cold loads, server-rendered links, hydration, navigation, Back and Forward agree on the slash. |
 | `view-context.spec.ts` | Builds a small app with a drawer in `?p=`, and checks that the drawer gets its own tenant and data on a cold load, whether its path is raw or escaped, and that a view Go doesn't know of never gets the page's tenant. |
 | `tailwind.spec.ts` | Starts examples/tailwind itself, on free ports. In production the page links the hashed stylesheet, served immutable, and is styled with scripts blocked; styles hold across SPA navigations and the 404 page. An unknown project answers 404 with `not-found.tsx`, hydrates without a `/_data` request, and shows the same page on an SPA navigation. Under the Vite dev server the server-rendered `<head>` links `/src/app.css?direct` and the page paints styled before any script runs. |
+| `dev-server.spec.ts` | Writes small apps to `.apps/` and starts `vite` on each with a cold dependency cache, in front of the examples/tailwind dev binary. `<Show>` hydrates; the first visit loads the page once; modules and stylesheets outside `src/` load from Vite's port and Go's. |
 
 On NixOS, run Playwright from the FHS shell so the downloaded browsers find their libraries:
 

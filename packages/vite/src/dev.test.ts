@@ -1,10 +1,10 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { Agent, createServer as createHttpServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { runInNewContext } from "node:vm";
-import { createBuilder, createServer, isRunnableDevEnvironment, type Logger, type Plugin, type ViteDevServer } from "vite";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { createBuilder, createServer, isRunnableDevEnvironment, resolveConfig, type InlineConfig, type Logger, type Plugin, type ViteDevServer } from "vite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CLIENT_LOG_EVENT,
   codegenWatch,
@@ -15,6 +15,7 @@ import {
   devStylesModule,
   globToRegExp,
   GO_PROXY_TIMEOUT,
+  devOptimizeDeps,
   goServerProxy,
   installDevEndpoints,
   keepsRevision,
@@ -511,6 +512,46 @@ describe("dev endpoints", () => {
     expect(seen).toEqual([]);
   });
 
+  it("serves the modules the app imports from any folder, and leaves the rest to Go", async () => {
+    const go: Server = createHttpServer((_req, res) => res.end("Go stub"));
+    await new Promise<void>((done) => go.listen(0, "127.0.0.1", done));
+    cleanup.push(() => new Promise<void>((done) => go.close(() => done())));
+    const address = go.address();
+    if (address === null || typeof address === "string") throw new Error("the Go stub has no port");
+    const app = await start(
+      {
+        "routes/page.ts": `import items from "../data/items.json";\nimport { helper } from "../lib/helper.ts";\nexport default () => [items, helper];\n`,
+        "data/items.json": `["item"]\n`,
+        "data/private.json": `["private"]\n`,
+        "lib/helper.ts": `export const helper = 1;\n`,
+        "styles/app.css": "body { color: red; }\n",
+        "web/entry.ts": `import "virtual:gosolid/routes";\n`,
+      },
+      { routesDir: "routes", clientEntry: "web/entry.ts", go: { external: `127.0.0.1:${address.port}`, gen: false } },
+    );
+    const text = async (path: string, headers: Record<string, string> = {}): Promise<string> => (await fetch(app.url(path), { headers })).text();
+    const asksVite = async (path: string): Promise<number> => (await fetch(app.url(`/__gosolid/serves?url=${encodeURIComponent(path)}`))).status;
+
+    // The page loads the entry and its stylesheets before anything imports them.
+    expect(await text("/web/entry.ts")).toContain("virtual:gosolid/routes");
+    expect(await text("/styles/app.css?direct")).toContain("color: red");
+    // Then each module names the next.
+    await text("/@id/__x00__virtual:gosolid/routes");
+    expect(await text("/routes/page.ts")).toContain("/lib/helper.ts");
+    expect(await text("/lib/helper.ts")).toContain("helper = 1");
+    expect(await text("/data/items.json?import")).toContain("export default");
+    expect(await asksVite("/lib/helper.ts")).toBe(204);
+
+    const opened = { "sec-fetch-dest": "document" };
+    expect(await text("/lib/helper.ts", opened)).toBe("Go stub");
+    for (const path of ["/data/private.json", "/data/report", "/data", "/lib/gone.ts?import", "/%2e%2e/%2e%2e/etc/hosts?import", "/%00.ts?import", "/%"]) {
+      expect(await text(path)).toBe("Go stub");
+      expect(await asksVite(path)).toBe(404);
+    }
+    const posted = await fetch(app.url("/lib/helper.ts"), { method: "POST" });
+    expect(await posted.text()).toBe("Go stub");
+  });
+
   it("matches the Go dev proxy's split of paths", () => {
     const [pattern] = Object.keys(goServerProxy("http://go"));
     const go = new RegExp(pattern ?? "");
@@ -525,6 +566,76 @@ describe("dev endpoints", () => {
     expect(options?.agent).toBeInstanceOf(Agent);
     expect(options?.agent).toMatchObject({ keepAlive: false });
     expect(options?.proxyTimeout).toBe(GO_PROXY_TIMEOUT);
+  });
+});
+
+describe("devOptimizeDeps", () => {
+  const runtime = ["@lunarhue/gosolid", "@lunarhue/gosolid/client", "@lunarhue/gosolid/data", "@lunarhue/gosolid/router"];
+  let dir = "";
+  beforeEach(() => {
+    // The real path, since a package counts as installed by where it really is.
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "gosolid-deps-")));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const install = (at: string): void => {
+    const exports = Object.fromEntries([".", "./client", "./data", "./router"].map((path) => [path, "./index.js"]));
+    write(dir, `${at}/package.json`, JSON.stringify({ name: "@lunarhue/gosolid", type: "module", exports }));
+    write(dir, `${at}/index.js`, "export {};\n");
+  };
+
+  it("includes the installed runtime and scans the routes", () => {
+    install("node_modules/@lunarhue/gosolid");
+    expect(devOptimizeDeps(dir, "src/routes", undefined)).toEqual({
+      include: runtime,
+      entries: ["src/routes/**/{page,page.client,layout,error,not-found}.{ts,tsx}"],
+    });
+    expect(devOptimizeDeps(dir, "(app)/routes", "web/entry.tsx").entries).toEqual([
+      "web/entry.tsx",
+      "\\(app\\)/routes/**/{page,page.client,layout,error,not-found}.{ts,tsx}",
+    ]);
+  });
+
+  it("leaves out a runtime that is missing or linked from source", () => {
+    expect(devOptimizeDeps(dir, "src/routes", undefined).include).toEqual([]);
+    install("packages/router");
+    mkdirSync(join(dir, "node_modules/@lunarhue"), { recursive: true });
+    symlinkSync(join(dir, "packages/router"), join(dir, "node_modules/@lunarhue/gosolid"), "dir");
+    expect(devOptimizeDeps(dir, "src/routes", undefined).include).toEqual([]);
+  });
+
+  it("leaves out what the app excludes", () => {
+    install("node_modules/@lunarhue/gosolid");
+    expect(devOptimizeDeps(dir, "src/routes", undefined, ["@lunarhue/gosolid/data"]).include).toEqual(runtime.filter((id) => !id.endsWith("/data")));
+    expect(devOptimizeDeps(dir, "src/routes", undefined, ["@lunarhue/gosolid"]).include).toEqual([]);
+  });
+
+  it("respects exclusions from both the app and its client environment", async () => {
+    install("node_modules/@lunarhue/gosolid");
+    write(dir, "src/routes/page.ts", page("admin"));
+    const config = await resolveConfig(
+      {
+        root: dir,
+        configFile: false,
+        logLevel: "silent",
+        plugins: [gosolid()],
+        optimizeDeps: { exclude: ["@lunarhue/gosolid/data"] },
+        environments: { client: { optimizeDeps: { exclude: ["@lunarhue/gosolid/router"] } } },
+      },
+      "serve",
+    );
+    expect(config.environments.client?.optimizeDeps.include).toEqual(["@lunarhue/gosolid", "@lunarhue/gosolid/client"]);
+  });
+
+  it("adds to the app's own optimizeDeps in dev and leaves builds alone", async () => {
+    install("node_modules/@lunarhue/gosolid");
+    write(dir, "src/routes/page.ts", page("admin"));
+    const inline = (): InlineConfig => ({ root: dir, configFile: false, logLevel: "silent", plugins: [gosolid()], optimizeDeps: { include: ["mine"], entries: "src/extra.ts" } });
+    const serve = (await resolveConfig(inline(), "serve")).environments.client?.optimizeDeps;
+    expect(serve?.include).toEqual(["mine", ...runtime]);
+    expect(serve?.entries).toEqual(["src/extra.ts", "src/routes/**/{page,page.client,layout,error,not-found}.{ts,tsx}"]);
+    const build = (await resolveConfig(inline(), "build")).environments.client?.optimizeDeps;
+    expect(build?.include).toEqual(["mine"]);
+    expect(build?.entries).toBe("src/extra.ts");
   });
 });
 

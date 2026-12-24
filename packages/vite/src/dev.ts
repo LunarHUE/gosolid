@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { Agent, type IncomingMessage, type ServerResponse } from "node:http";
+import { createRequire } from "node:module";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import type { Logger, ProxyOptions, ViteDevServer } from "vite";
+import { normalizePath, type Logger, type ProxyOptions, type ViteDevServer } from "vite";
 import { CLIENT_TYPES_SUFFIX } from "./client-types.js";
 import { formatBrowserLog, type ResolvedLogOptions } from "./logger.js";
 import { serializeRouteManifest, type RouteManifest } from "./manifest.js";
@@ -19,31 +20,114 @@ export const SERVER_RESTARTED_EVENT = "gosolid:server-restarted";
 export const SOURCE_CHANGED_EVENT = "gosolid:source-changed";
 
 /**
- * The paths the Vite dev server answers itself. When Go is in front, its dev
- * proxy forwards these same paths to Vite (`devProxyPrefixes` in
- * go/gosolid/devproxy.go), plus `/__gosolid/`, so keep the two lists in step.
+ * The paths the Vite dev server always answers itself. When Go is in front,
+ * its dev proxy forwards these same paths to Vite (`devProxyPrefixes` in
+ * go/gosolid/devproxy.go), except `/__gosolid/`, so keep the two lists in
+ * step. The app's modules in other folders are found by `servesModule`.
  */
 export const VITE_PATH_PREFIXES: readonly string[] = ["/@vite/", "/@fs/", "/@id/", "/src/", "/node_modules/", "/_client/", "/__gosolid/"];
 
 /** How long the proxy waits for the Go server to answer, in milliseconds, before it answers 504. */
 export const GO_PROXY_TIMEOUT = 30_000;
 
+/** A request as `servesModule` and the proxy's `bypass` read it. */
+export type ModuleRequest = Pick<IncomingMessage, "method" | "url" | "headers">;
+
+// Query keys Vite adds to the URLs it writes for a file it serves.
+const viteQueries = ["import", "direct", "worker_file"];
+
+/**
+ * Whether `req` asks for a file of the app that Vite serves as a module, such
+ * as `/lib/helper.ts` or `/routes/page.tsx`. Vite's URLs for such files start
+ * with whatever folder they are in, so no list of prefixes covers them, and a
+ * Go route may share the folder's name. So this asks for more than a file at
+ * that path: the client or the server has to import it, or the URL has to
+ * carry a query Vite wrote. `entries` lists files the page loads that nothing
+ * imports. Opening the URL as a page is always Go's.
+ */
+export function servesModule(server: ViteDevServer, req: ModuleRequest, entries: readonly string[] = []): boolean {
+  if (req.method !== "GET" && req.method !== "HEAD") return false;
+  if (req.headers["sec-fetch-dest"] === "document" || req.headers["sec-fetch-mode"] === "navigate") return false;
+  const [path = "", query = ""] = (req.url ?? "").split("?", 2);
+  let file: string;
+  try {
+    file = normalizePath(resolve(server.config.root, `.${decodeURIComponent(path)}`));
+    if (!inside(server.config.root, file) || !statSync(file).isFile()) return false;
+  } catch {
+    // Not a path, or no such file.
+    return false;
+  }
+  if (entries.includes(file)) return true;
+  const keys = new URLSearchParams(query);
+  if (viteQueries.some((key) => keys.has(key))) return true;
+  return Object.values(server.environments).some((environment) => (environment.moduleGraph.getModulesByFile(file)?.size ?? 0) > 0);
+}
+
 /**
  * A `server.proxy` table that sends every path outside
  * {@link VITE_PATH_PREFIXES} to the Go server at `target`, so the app is
- * opened on Vite's port. The two path sets don't overlap, so a request can't
- * bounce between the servers. The Host header is kept, so Go sees the
- * address the browser used.
+ * opened on Vite's port, unless `serves` says Vite has the file. Go asks the
+ * same question of `/__gosolid/serves` before it forwards such a path, so a
+ * request can't bounce between the servers. The Host header is kept, so Go
+ * sees the address the browser used.
  *
  * Each request gets a new connection. The Go server restarts on every
  * change, and a kept-alive socket to the old process can look open until
  * the next write fails, more so through a forwarded port such as VS Code's
  * over SSH, so reusing one turns a restart into a failed request.
  */
-export function goServerProxy(target: string): Record<string, ProxyOptions> {
+export function goServerProxy(target: string, serves: (req: ModuleRequest) => boolean = () => false): Record<string, ProxyOptions> {
   const vite = VITE_PATH_PREFIXES.map((prefix) => prefix.slice(1).replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
   return {
-    [`^/(?!${vite})`]: { target, changeOrigin: false, xfwd: true, agent: new Agent({ keepAlive: false }), proxyTimeout: GO_PROXY_TIMEOUT },
+    [`^/(?!${vite})`]: {
+      target,
+      changeOrigin: false,
+      xfwd: true,
+      agent: new Agent({ keepAlive: false }),
+      proxyTimeout: GO_PROXY_TIMEOUT,
+      // Returning the URL hands the request back to Vite.
+      bypass: (req) => (serves(req) ? req.url : undefined),
+    },
+  };
+}
+
+// What the generated client entry, the transforms and most pages import.
+const runtimeModules = ["@lunarhue/gosolid", "@lunarhue/gosolid/client", "@lunarhue/gosolid/data", "@lunarhue/gosolid/router"];
+
+const escapeGlob = (path: string): string => path.replaceAll(/[()[\]{}!*?+@|\\]/g, "\\$&");
+
+/**
+ * The `optimizeDeps` the dev server needs to pre-bundle everything the first
+ * page imports. The client entry is a virtual module, which Vite's
+ * dependency scan doesn't follow, so without this it finds the app's imports
+ * once a browser asks for them, bundles again and reloads the page while it
+ * hydrates. `entries` has it scan the route files, and `clientEntry` when the
+ * app has its own. `include` names the runtime, which no file of the app may
+ * import. Modules the app doesn't have or excludes itself are left out, and
+ * so is a runtime linked from outside `node_modules`: Vite serves that as
+ * source, and a pre-bundled copy would go stale as it is edited.
+ */
+export function devOptimizeDeps(
+  root: string,
+  routesDir: string,
+  clientEntry: string | undefined,
+  exclude: readonly string[] = [],
+): { readonly include: string[]; readonly entries: string[] } {
+  const require = createRequire(resolve(root, "package.json"));
+  const installed = (id: string): boolean => {
+    if (exclude.some((name) => id === name || id.startsWith(`${name}/`))) return false;
+    try {
+      return require.resolve(id).split(sep).includes("node_modules");
+    } catch {
+      return false;
+    }
+  };
+  return {
+    include: runtimeModules.filter(installed),
+    entries: [
+      ...(clientEntry === undefined ? [] : [escapeGlob(toSlashes(clientEntry))]),
+      `${escapeGlob(toSlashes(routesDir))}/**/{page,page.client,layout,error,not-found}.{ts,tsx}`,
+    ],
   };
 }
 
@@ -68,6 +152,8 @@ export interface DevEndpointsOptions {
   readonly prebuild?: boolean;
   /** Whether an ssr.js the dev server built holds the text of the stylesheet `file`, an absolute path. */
   readonly inlined?: (file: string) => boolean;
+  /** Whether Vite, not Go, answers a request for a file of the app. */
+  readonly serves?: (req: ModuleRequest) => boolean;
   /** Rewrites `ssr.js:L:C` frames in `stack` using the in-memory dev source map. */
   readonly symbolicate?: (stack: string, routes?: readonly string[]) => string;
 }
@@ -167,6 +253,8 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
  *   each set of routes built once per revision.
  * - `POST /__gosolid/server-ready`: sends browsers the
  *   `gosolid:server-restarted` HMR event and answers 204.
+ * - `GET /__gosolid/serves?url=<path and query>`: 204 when Vite serves the
+ *   file at that URL as a module, 404 when the path is Go's.
  *
  * Each change to a watched file outside `ignore` starts a new revision and
  * sends browsers the `gosolid:source-changed` HMR event, unless
@@ -263,6 +351,14 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
         const ids = requestedRoutes(req.url ?? "");
         const key = ids === undefined ? "ssr" : `ssr:${JSON.stringify(ids)}`;
         await serve(req, res, key, "text/javascript; charset=utf-8", () => options.bundle(ids));
+        return true;
+      }
+      case "/__gosolid/serves": {
+        if (!read) break;
+        const url = new URLSearchParams((req.url ?? "").split("?")[1] ?? "").get("url") ?? "";
+        res.statusCode = options.serves?.({ method: "GET", url, headers: {} }) === true ? 204 : 404;
+        res.setHeader("Cache-Control", "no-cache");
+        res.end();
         return true;
       }
       case "/__gosolid/server-ready":
