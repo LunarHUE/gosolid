@@ -41,6 +41,7 @@ declare module "../index.js" {
     readonly "/machines/[id]": {
       readonly params: { readonly id: string };
       readonly search: { readonly tab: "overview" | "logs" };
+      readonly meta: { readonly peek: { readonly surface: "peek" } };
       readonly contract: { input?: { draft: string }; result: Machine };
     };
     readonly "/docs/[...path]": { readonly params: { readonly path: string }; readonly search: { readonly [key: string]: never } };

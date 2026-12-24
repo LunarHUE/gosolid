@@ -82,7 +82,8 @@ interface Folder {
  * the output without touching disk:
  *
  * - `<generatedDir>/routes.gen.d.ts` adds every page route to `RouteRegistry`
- *   by id, with its params, search and the `RouteContract` type it exports.
+ *   by id, with its params, search, effective meta and the `RouteContract`
+ *   type it exports.
  * - `<generatedDir>/context.gen.d.ts` holds the `InferContext` helper.
  * - `<generatedDir>/types/<folder>/$types.d.ts` gives each folder with a page,
  *   layout, not-found or error file its `PageProps`, `LayoutProps`,
@@ -119,6 +120,9 @@ export function generateRouteTypes(scanned: ScannedRoutes, options: TypegenOptio
       own.clientPage = route.clientOnly === true;
       own.pageId = route.id;
       const module = `import(${JSON.stringify(specifier(registryPath, route.module))})`;
+      // The runtime leaves a page.client module's own meta out, so the type does too.
+      const chain = [...route.layouts, ...(route.clientOnly === true ? [] : [route.module])];
+      const meta = chain.map((path) => `typeof import(${JSON.stringify(specifier(registryPath, path))})`).join(", ");
       const params = paramsType(route.params, route.optionalSplat === true ? route.params.at(-1) : undefined);
       // `typeof import()` holds values only, so the contract is named as a type.
       // Without that export TypeScript reports TS2694 and gives `any`, which
@@ -128,6 +132,7 @@ export function generateRouteTypes(scanned: ScannedRoutes, options: TypegenOptio
         `    ${JSON.stringify(route.id)}: {\n` +
           `      params: ${params};\n` +
           `      search: InferSearch<typeof ${module}>;\n` +
+          `      meta: InferMeta<[${meta}]>;\n` +
           `      // @ts-ignore The page may export no RouteContract.\n` +
           `      contract: InferContract<${module}.RouteContract>;\n` +
           `    };\n`,
@@ -146,7 +151,7 @@ export function generateRouteTypes(scanned: ScannedRoutes, options: TypegenOptio
     {
       path: registryPath,
       content:
-        `${header}import type { InferContract, InferSearch } from "@lunarhue/gosolid";\n\n` +
+        `${header}import type { InferContract, InferMeta, InferSearch } from "@lunarhue/gosolid";\n\n` +
         `declare module "@lunarhue/gosolid" {\n  interface RouteRegistry {\n${entries.join("")}  }\n}\n`,
     },
   ];

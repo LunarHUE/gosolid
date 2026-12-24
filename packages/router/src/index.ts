@@ -5,6 +5,7 @@ export {
   type HrefOptions,
   type RouteContract,
   type RouteId,
+  type RouteMeta,
   type RouteParams,
   type RouteSearch,
   type SearchValue,
@@ -46,9 +47,9 @@ import { READ_ADAPTER } from "./internal.js";
 export interface AppMeta {}
 
 /**
- * Every route by id, with its `params`, `search` and `contract`. The Vite
- * plugin generates it. Read an entry through `RouteParams`, `RouteSearch` and
- * `RouteContract`.
+ * Every route by id, with its `params`, `search`, effective `meta` and
+ * `contract`. The Vite plugin generates it. Read an entry through
+ * `RouteParams`, `RouteSearch`, `RouteMeta` and `RouteContract`.
  */
 // oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type
 export interface RouteRegistry {}
@@ -556,10 +557,47 @@ export declare namespace StandardSchemaV1 {
 }
 
 // ---------------------------------------------------------------------------
-// Middleware context.
+// Effective route meta.
 // ---------------------------------------------------------------------------
 
 type MetaOf<Module> = RouteOf<Module> extends { readonly meta?: infer Meta } ? NonNullable<Meta> : {};
+
+type RequiredKeys<T> = { [Key in keyof T]-?: {} extends Pick<T, Key> ? never : Key }[keyof T];
+
+type Flatten<T> = { [Key in keyof T]: T[Key] };
+
+/**
+ * `Inner` over `Outer`, one key deep, as Object.assign merges them. A key
+ * `Inner` may leave out can still hold the outer value, so it gets both.
+ * Mapping over `keyof Outer` and `keyof Inner` keeps their `?` and `readonly`.
+ * Each member of a union merges on its own.
+ */
+type MergeMeta<Outer, Inner> = Outer extends unknown
+  ? Inner extends unknown
+    ? Flatten<
+        {
+          [Key in keyof Outer as Key extends RequiredKeys<Inner> ? never : Key]: Outer[Key] | (Key extends keyof Inner ? Required<Inner>[Key] : never);
+        } & {
+          [Key in keyof Inner as Key extends RequiredKeys<Inner> ? Key : Key extends keyof Outer ? never : Key]: Inner[Key];
+        }
+      >
+    : never
+  : never;
+
+/**
+ * The meta a chain of route modules gives, outermost first, merged the way
+ * routes.json and `useRouteMeta()` merge it: an inner module replaces a whole
+ * key, and a key it leaves out keeps the outer value. A key no module names isn't
+ * there. `InferMeta<[typeof Page]>` is what the page itself declares, without
+ * its layouts.
+ */
+export type InferMeta<Chain extends readonly unknown[], Merged = {}> = Chain extends readonly [infer Head, ...infer Rest]
+  ? InferMeta<Rest, MergeMeta<Merged, MetaOf<Head>>>
+  : Merged;
+
+// ---------------------------------------------------------------------------
+// Middleware context.
+// ---------------------------------------------------------------------------
 
 /** The middlewares that send the client a context, leaving out Go's `NoClient` ones. */
 type ClientMiddleware = {

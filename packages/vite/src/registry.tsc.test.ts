@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { buildRouteManifest, type JsonValue } from "./manifest.js";
 import { scanRoutes } from "./routes.js";
 import { writeRouteTypes } from "./typegen.js";
 
@@ -221,5 +222,150 @@ describe("RouteContract", () => {
     const root = createApp({ "src/routes/page.tsx": plainPage });
     rmSync(join(root, "src/routes/page.tsx"));
     expect(tsc(root)).toContain("src/routes/page");
+  }, 60_000);
+});
+
+const presentationTypes = `
+declare module "@lunarhue/gosolid" {
+  interface ServerMiddleware { auth: { rule: { session: "required" | "optional" }; context: { viewer: { email: string } } } }
+  interface AppMeta {
+    presentation?: "drawer" | "dialog" | false;
+    frame?: { title: string; sizes?: readonly number[]; note?: null };
+    level?: number;
+  }
+}
+export {};
+`;
+
+// Every module's own meta, by file under src/routes. undefined exports no `route`.
+const metas: Readonly<Record<string, Readonly<Record<string, JsonValue>> | undefined>> = {
+  "layout.tsx": { level: 1, frame: { title: "App", sizes: [1, 2] } },
+  "page.tsx": undefined,
+  "settings/layout.tsx": { presentation: "drawer", auth: { session: "optional" } },
+  "settings/page.tsx": undefined,
+  "settings/profile/page.tsx": { presentation: "dialog", frame: { title: "Profile" } },
+  "settings/billing/page.tsx": { presentation: false, level: 0 },
+  "settings/(security)/layout.tsx": {},
+  "settings/(security)/tokens/[id]/layout.tsx": { auth: { session: "required" }, frame: { title: "Token", note: null } },
+  "settings/(security)/tokens/[id]/page.tsx": { level: 3 },
+  // Go and the router never see this page's meta.
+  "settings/terminal/page.client.tsx": { presentation: "dialog" },
+  "plain/[...path]/page.tsx": undefined,
+};
+
+const metaModule = (file: string): string => {
+  const meta = metas[file];
+  const route = meta === undefined ? "" : `import { defineRoute } from "@lunarhue/gosolid";\nexport const route = defineRoute({ meta: ${JSON.stringify(meta)} });\n`;
+  return route + (file.endsWith("layout.tsx") ? `export default function Layout() { return <main />; }\n` : plainPage);
+};
+
+/** A JSON value as the readonly literal type `defineRoute` infers for it. */
+const literalType = (value: JsonValue): string => {
+  if (Array.isArray(value)) return `readonly [${value.map(literalType).join(", ")}]`;
+  if (typeof value !== "object" || value === null) return JSON.stringify(value);
+  return `{ ${Object.entries(value).map(([key, item]) => `readonly ${JSON.stringify(key)}: ${literalType(item)}`).join("; ")} }`;
+};
+
+const metaApp: Files = {
+  "src/equal.ts": equal,
+  "src/registries.ts": presentationTypes,
+  ...Object.fromEntries(Object.keys(metas).map((file) => [`src/routes/${file}`, metaModule(file)])),
+  // A page may use the app's typed navigation on its own route, and lazily.
+  "src/routes/settings/page.tsx": `
+import { useNavigate } from "@lunarhue/gosolid/router";
+import { opener } from "../../present";
+export const lazy = () => import("./profile/page");
+export default function Settings() {
+  const open = opener(useNavigate());
+  return <button onClick={() => void open("/settings", "drawer")} />;
+}
+`,
+  "src/present.tsx": `
+import type { HrefArgs, RouteId, RouteMeta } from "@lunarhue/gosolid";
+import { Link, type LinkProps, type Navigate } from "@lunarhue/gosolid/router";
+/** Routes whose effective meta opts in. */
+export type Presentable = { [R in RouteId]: RouteMeta<R> extends { readonly presentation: "drawer" | "dialog" } ? R : never }[RouteId];
+type PresentationOf<R extends RouteId> = RouteMeta<R> extends { readonly presentation: infer P } ? P : never;
+export const opener = (navigate: Navigate) =>
+  <const R extends Presentable>(route: R, as: PresentationOf<R>, ...args: HrefArgs<R>): Promise<unknown> => {
+    void [navigate, route, as, args];
+    return Promise.resolve();
+  };
+export function PresentLink<const R extends Presentable>(props: LinkProps<R> & { readonly as: PresentationOf<R> }) {
+  return <Link {...(props as LinkProps<R>)} />;
+}
+`,
+  "src/checks.tsx": `
+import { defineRoute, type InferMeta, type RouteDefinition, type RouteMeta, type RouteParams, type RouteRegistry } from "@lunarhue/gosolid";
+import type { Navigate } from "@lunarhue/gosolid/router";
+import { check, type Equal } from "./equal";
+import { opener, PresentLink, type Presentable } from "./present";
+import type * as Billing from "./routes/settings/billing/page";
+import type * as Settings from "./routes/settings/page";
+
+check<Equal<Presentable, "/settings" | "/settings/profile" | "/settings/tokens/[id]" | "/settings/terminal">>();
+check<Equal<RouteRegistry["/settings/billing"]["meta"], RouteMeta<"/settings/billing">>>();
+check<Equal<RouteParams<"/settings/tokens/[id]">, { id: string }>>();
+// The page's own declaration, apart from what it inherits.
+check<Equal<InferMeta<[typeof Billing]>, { readonly presentation: false; readonly level: 0 }>>();
+check<Equal<keyof InferMeta<[typeof Settings]>, never>>();
+// @ts-expect-error no module on this route sets presentation
+export type Absent = RouteMeta<"/">["presentation"];
+// @ts-expect-error a literal, not the declared union
+check<Equal<RouteMeta<"/settings">["presentation"], "drawer" | "dialog" | false>>();
+// @ts-expect-error no such route
+export type Nope = RouteMeta<"/nope">;
+
+// A key an inner module may leave out can still have the outer value.
+declare const some: boolean;
+declare const loose: RouteDefinition<{ readonly level?: 2; readonly presentation?: "dialog" }>;
+const outer = { route: defineRoute({ meta: { level: 1 } }) };
+type Loose = InferMeta<[typeof outer, { route: typeof loose }]>;
+check<Equal<Loose, { readonly level: 1 | 2; readonly presentation?: "dialog" }>>();
+const either = { route: defineRoute({ meta: some ? { presentation: "drawer" } : { presentation: false } }) };
+check<Equal<InferMeta<[typeof outer, typeof either]>["presentation"], "drawer" | false>>();
+check<Equal<InferMeta<[typeof outer, typeof either]>["level"], 1>>();
+
+declare const navigate: Navigate;
+const open = opener(navigate);
+void open("/settings", "drawer");
+void open("/settings/profile", "dialog");
+void open("/settings/tokens/[id]", "drawer", { params: { id: "t1" }, hash: "top" });
+// @ts-expect-error the profile page replaced the layout's drawer
+void open("/settings/profile", "drawer");
+// @ts-expect-error billing opted out
+void open("/settings/billing", "drawer");
+// @ts-expect-error nothing opted the home page in
+void open("/", "drawer");
+// @ts-expect-error the id is still required
+void open("/settings/tokens/[id]", "drawer");
+export const links = () => [
+  <PresentLink to="/settings/profile" as="dialog">Profile</PresentLink>,
+  <PresentLink to="/settings/tokens/[id]" params={{ id: "t1" }} as="drawer">Token</PresentLink>,
+  // @ts-expect-error the id is still required
+  <PresentLink to="/settings/tokens/[id]" as="drawer">Token</PresentLink>,
+  // @ts-expect-error not this page's presentation
+  <PresentLink to="/settings/profile" as="drawer">Profile</PresentLink>,
+];
+`,
+};
+
+describe("RouteMeta", () => {
+  it("has the meta routes.json has, as literals, and types an app's own navigation", () => {
+    const root = createApp(metaApp);
+    const manifest = buildRouteManifest(scanRoutes("src/routes", { root }), (module) => {
+      const meta = metas[module.slice("src/routes/".length)];
+      return meta === undefined ? {} : { route: { meta } };
+    });
+    expect(manifest.routes).toHaveLength(7);
+    expect(manifest.routes.find((route) => route.id === "/settings/tokens/[id]")?.meta).toEqual({
+      level: 3,
+      frame: { title: "Token", note: null },
+      presentation: "drawer",
+      auth: { session: "required" },
+    });
+    const lines = manifest.routes.map(({ id, meta }) => `check<Equal<RouteMeta<${JSON.stringify(id)}>, ${literalType(meta)}>>();\n`);
+    write(root, { "src/runtime.ts": `import type { RouteMeta } from "@lunarhue/gosolid";\nimport { check, type Equal } from "./equal";\n${lines.join("")}` });
+    expect(tsc(root)).toBe("");
   }, 60_000);
 });

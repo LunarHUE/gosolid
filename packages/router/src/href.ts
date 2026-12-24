@@ -18,6 +18,14 @@ export type RouteParams<Route extends RouteId> = RouteRegistry[Route] extends { 
 export type RouteSearch<Route extends RouteId> = RouteRegistry[Route] extends { readonly search: infer Search } ? Search : {};
 
 /**
+ * The route's effective `route.meta`: its layouts' and its own merged, with
+ * literal values kept. A page's key replaces its layouts', so
+ * `presentation: false` opts out of a layout's `"drawer"`. A key nobody sets
+ * isn't there. The page of a `page.client.tsx` route adds nothing, as at run time.
+ */
+export type RouteMeta<Route extends RouteId> = RouteRegistry[Route] extends { readonly meta: infer Meta } ? Meta : {};
+
+/**
  * The `RouteContract` type a page exports, as the page wrote it, or undefined
  * when it exports none. The router never reads it. Its fields are the app's own,
  * such as the input an edit form takes and the result it gives back. Test for a

@@ -251,7 +251,13 @@ const consumers: readonly Consumer[] = [
 // `gosolid-vite types` writes its declarations, then tsc checks the app and those declarations.
 const clientComponentApp: Readonly<Record<string, string>> = {
   "src/checks.ts": `
-import type { RouteContract } from "@lunarhue/gosolid";
+import type { RouteContract, RouteMeta } from "@lunarhue/gosolid";
+declare module "@lunarhue/gosolid" {
+  interface AppMeta { surface?: "peek" | "page" | false }
+}
+export const surface: RouteMeta<"/pick/[kind]"> = { surface: "peek" };
+// @ts-expect-error the page set another surface
+export const wrong: RouteMeta<"/pick/[kind]"> = { surface: "page" };
 export const picked: RouteContract<"/pick/[kind]"> = { result: "a" };
 // @ts-expect-error the result is a string
 export const bad: RouteContract<"/pick/[kind]"> = { result: 1 };
@@ -260,7 +266,9 @@ export const none: RouteContract<"/"> = undefined;
 export const phantom: RouteContract<"/"> = { result: "a" };
 `,
   "src/routes/pick/[kind]/page.tsx": `
+import { defineRoute } from "@lunarhue/gosolid";
 import type { RouteId } from "./$types";
+export const route = defineRoute({ meta: { surface: "peek" } });
 export type RouteContract = { result: string };
 export const id: RouteId = "/pick/[kind]";
 export default function Pick() { return <p />; }
