@@ -2,8 +2,6 @@
 "@lunarhue/gosolid": patch
 ---
 
-Three kinds of failed server render now answer 500 and log the cause instead of sending a 200.
+The server now returns 500 and logs the cause when an uncaught null or undefined rejection ends the render, when the initial shell exceeds `MaxOutputBytes`, or when a stack overflow escapes to the route error boundary before streaming starts.
 
-- A render that throws `null` or `undefined` sent an empty page. QuickJS throws `null` when it runs out of memory.
-- A shell over `MaxOutputBytes` sent only `<!DOCTYPE html>`.
-- A stack overflow under `error.tsx` rendered `error.tsx` in production builds. Your own `<Errored>` still handles one inside it.
+An error handled by `error.tsx`, including a null rejection from QuickJS running out of memory, can still return 200 without a log. A stack overflow after a loader read inside `<Loading>` can leave that fragment empty until hydration. Once the shell goes out, the response status cannot change.
