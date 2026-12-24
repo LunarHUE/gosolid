@@ -53,6 +53,7 @@ import {
   dataSearch,
   layoutData,
   layoutKey,
+  layoutParams,
   notFoundKey,
   readAdapter,
   resolveInput,
@@ -153,7 +154,11 @@ export interface ClientRoute {
   /**
    * The file of each of `layouts`, relative to the app root, as routes.json
    * lists it, such as `src/routes/(auth)/layout.tsx`. The Vite plugin sets
-   * it, and `useRouteMatches()` gives it as each layout's id.
+   * it, and `useRouteMatches()` gives it as each layout's id. Its `[name]`
+   * folders are the params the layout belongs to: when one changes, the
+   * layout's data loads again. Without it the router guesses them from the
+   * paths of the routes with the layout, and leaves out a param that ends
+   * all of those paths, so set it for a layout in such a folder.
    */
   readonly layoutIds?: readonly string[];
   /**
@@ -265,7 +270,7 @@ export interface ViewHandle {
   readonly history: RouterHistory;
   /** The entry the view shows. Reactive. */
   readonly location: Accessor<HistoryLocation>;
-  /** The params its route matched. Reactive. */
+  /** The params its route matched. While a status shows, those of the route before if any of its layouts stay, as `context` is. Reactive. */
   readonly params: Accessor<{ readonly [name: string]: string }>;
   /** Where it is moving while route chunks, data or middleware are in flight, else undefined. Reactive. */
   readonly pending: Accessor<HistoryLocation | undefined>;
@@ -466,11 +471,13 @@ interface DataPlan {
 }
 
 // `modules` are the route's layouts and page, as `router.load` gives them.
+// `own` are the params of each layout, as `router.layoutParams` gives them.
 // Until every one is in, the route's data is unknown, so the whole query goes
 // with the path and no layout level is skipped.
 function plan(
   route: ClientRoute,
   modules: readonly (RouteModule | Promise<RouteModule>)[],
+  own: readonly string[],
   params: { readonly [name: string]: string },
   pathname: string,
   search: string,
@@ -478,7 +485,7 @@ function plan(
   if (!modules.every(isModule)) return { path: pathname + search };
   const layouts = modules.slice(0, -1).map((module) => module.route?.data);
   const data = routeData(route.data ?? modules.at(-1)?.route?.data, layouts);
-  return { path: pathname + dataSearch(data, search), layouts: layoutData(layouts, params, search) };
+  return { path: pathname + dataSearch(data, search), layouts: layoutData(layouts, own, params, search) };
 }
 
 // Hands each value of `entry` for a key whose capability has a hydrate hook
@@ -570,6 +577,7 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
       const route = matched.id === NOT_FOUND_ROUTE_ID ? undefined : routes.find((r) => r.id === matched.id);
       return route === undefined ? undefined : { route, params: { ...matched.params } };
     },
+    layoutParams: (route, params) => layoutParams(route, routes, params),
     notFound,
     loadNotFound: () => {
       if (notFound === undefined || notFoundFailed) return undefined;
@@ -600,7 +608,7 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
       const found = router.match(pathname);
       if (found === undefined) return;
       const loading = [...(found.route.layouts ?? []), found.route.page].map(load);
-      const planned = plan(found.route, loading, found.params, pathname, search);
+      const planned = plan(found.route, loading, router.layoutParams(found.route, found.params), found.params, pathname, search);
       const entry = mode === "all" ? cache.prefetch(planned.path, planned) : undefined;
       const loaded = await Promise.all(loading.map(async (module) => module));
       if (entry === undefined) return;
@@ -665,6 +673,8 @@ interface InternalView extends ViewHandle {
 }
 
 interface InternalRouter extends Router {
+  /** The params in each layout's own folder, as text to compare. */
+  layoutParams(route: ClientRoute, params: { readonly [name: string]: string }): readonly string[];
   /** The route `not-found.tsx` makes, if any. */
   readonly notFound: ClientRoute | undefined;
   /** `notFound`'s page module, or its import while that runs. Undefined without one, or when the import failed. Reactive. */
@@ -726,15 +736,19 @@ interface ViewState {
   readonly location: HistoryLocation;
   /** `stopped`: the middleware answered the path with `httpStatus`. `closed`: the history points nowhere. */
   readonly status: "loading" | "ready" | "not-found" | "stopped" | "closed";
+  /** The params and query `entry` was loaded with: when `stopped`, those of the route before. */
   readonly params: { readonly [name: string]: string };
+  readonly search: string;
+  /** When `stopped`, the params of `location`. */
+  readonly stoppedParams?: { readonly [name: string]: string };
   readonly layouts: readonly RouteModule[];
   /** Whether `layouts[0]` is the root layout, which a view inside another view leaves out. */
-  readonly root?: boolean;
+  readonly root?: boolean | undefined;
   /** The error module whose boundary wraps each level of `[...layouts, page]`. */
   readonly boundaries?: readonly (RouteModule | undefined)[];
-  readonly page?: RouteModule;
+  readonly page?: RouteModule | undefined;
   readonly route?: ClientRoute;
-  readonly entry?: DataCacheEntry;
+  readonly entry?: DataCacheEntry | undefined;
   readonly httpStatus?: number;
   /** The layouts and page with their meta. Empty while loading or not found. */
   readonly matches: readonly RouteMatchEntry[];
@@ -758,6 +772,7 @@ const bare = (location: HistoryLocation, status: "loading" | "not-found" | "clos
   location,
   status,
   params: {},
+  search: "",
   layouts: [],
   matches: [],
   meta: NO_META,
@@ -903,12 +918,12 @@ function adapterId(adapter: AnyReadAdapter): number {
   return id;
 }
 
-function adaptedCalls({ entry, params, location }: ViewState, data: Descriptors): AdaptedCall[] {
+function adaptedCalls({ entry, params, search }: ViewState, data: Descriptors): AdaptedCall[] {
   if (entry === undefined) return [];
   return Object.entries(data).flatMap(([key, descriptor]) => {
     const adapter = readAdapter(descriptor);
     if (adapter === undefined) return [];
-    const input = resolveInput(descriptor, params, location.search);
+    const input = resolveInput(descriptor, params, search);
     return [{ id: JSON.stringify([key, adapterId(adapter), descriptor.capability, input]), key, entry, adapter, input }];
   });
 }
@@ -1076,7 +1091,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     routeData(state.route?.data ?? state.page?.route?.data, state.layouts.map((layout) => layout.route?.data));
 
   const hydrateFrom = (state: ViewState): (() => void) | undefined =>
-    state.entry === undefined ? undefined : hydrateEntry(state.entry, descriptors(state), state.params, state.location.search);
+    state.entry === undefined ? undefined : hydrateEntry(state.entry, descriptors(state), state.params, state.search);
 
   // Server: sends the client every value of the route's data, once all of
   // them are in, so the client renders from them without asking `/_data`.
@@ -1138,7 +1153,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   // view always leaves out the root layout.
   function skippedOf({ layouts, root }: ViewState): number {
     const own = props.skipLayout === true ? layouts.length : props.skipLayout === false ? 0 : Math.min(props.skipLayout ?? 0, layouts.length);
-    return nested && root === true ? Math.max(own, 1) : own;
+    return nested && root === true ? Math.min(Math.max(own, 1), layouts.length) : own;
   }
 
   // A load of `entry` the middleware stopped: follows the redirect, or shows
@@ -1177,7 +1192,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     // The not-found route loads its layouts' data too: Go streams it for any path.
     if (found !== undefined || target === router.notFound) {
       const params = found?.params ?? {};
-      const { path, layouts: levels } = plan(target, [...loaded.slice(0, layouts.length), ...loaded.slice(-1)], params, location.pathname, location.search);
+      const { path, layouts: levels } = plan(target, [...loaded.slice(0, layouts.length), ...loaded.slice(-1)], router.layoutParams(target, params), params, location.pathname, location.search);
       if (!isServer) {
         // A path the server rendered comes with its data.
         const taken = takeHydrationValue<Handoff>(dataKey(path));
@@ -1197,13 +1212,14 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         location,
         status: "ready",
         params: found?.params ?? {},
+        search: location.search,
         layouts: layoutModules,
-        ...(target.rootLayout === true && layoutModules.length > 0 ? { root: true } : {}),
+        root: target.rootLayout,
         ...chainOf(target, layoutModules, page),
         boundaries: boundariesOf(layouts.length, modules.slice(layouts.length, layouts.length + errors.length), target.errorLevels),
         route: target,
-        ...(entry === undefined ? {} : { entry }),
-        ...(page === undefined ? {} : { page }),
+        entry,
+        page,
       };
     };
     const ready = (): { readonly state: ViewState | Promise<ViewState>; readonly entry?: DataCacheEntry } =>
@@ -1214,27 +1230,31 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   }
 
   // What the view shows when the middleware stops `resolved` with `status`:
-  // the status inside the layouts both routes share, which got their
-  // context from the route before, so they render as they did, in the same
-  // error boundaries.
+  // the status inside the layouts both routes share, in the same error
+  // boundaries. Those layouts keep the data, context, params and query of the
+  // route before, so they render as they did. A layout whose folder's params
+  // change isn't shared. Only `layoutIds` tell: a guess doesn't unmount one.
   function stoppedState(resolved: ViewState, status: number): ViewState {
-    const layouts: RouteModule[] = [];
-    for (const [i, layout] of resolved.layouts.entries()) {
-      if (current.layouts[i] !== layout) break;
-      layouts.push(layout);
-    }
+    const { route, stoppedParams = resolved.params } = resolved;
+    const own = (params: ViewState["params"]): readonly string[] => (route?.layoutIds === undefined ? [] : router.layoutParams(route, params));
+    const before = own(current.params);
+    const after = own(stoppedParams);
+    const changed = resolved.layouts.findIndex((layout, i) => current.layouts[i] !== layout || before[i] !== after[i]);
+    const layouts = resolved.layouts.slice(0, changed < 0 ? undefined : changed);
     const matches = resolved.matches.slice(0, layouts.length);
     return {
       location: resolved.location,
       status: "stopped",
       httpStatus: status,
-      params: resolved.params,
+      params: layouts.length > 0 ? current.params : stoppedParams,
+      search: current.search,
+      stoppedParams,
       layouts,
-      ...(resolved.root === true && layouts.length > 0 ? { root: true } : {}),
+      root: resolved.root,
       matches,
       meta: mergeMeta(matches),
       boundaries: current.boundaries?.slice(0, layouts.length) ?? [],
-      ...(current.entry === undefined ? {} : { entry: current.entry }),
+      entry: current.entry,
     };
   }
 
@@ -1383,7 +1403,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       // The server renders the loader's value: `subscribe` is the client's.
       const hooks = isServer ? undefined : getClientCapability(descriptor.capability);
       const subscribe =
-        hooks?.subscribe === undefined ? undefined : () => hooks.subscribe?.(resolveInput(descriptor, now.params, now.location.search));
+        hooks?.subscribe === undefined ? undefined : () => hooks.subscribe?.(resolveInput(descriptor, now.params, now.search));
       const read =
         subscribe !== undefined && isHydrating()
           ? hydrateSubscribed(readKey(() => entry, full), `gosolid:subscribe:${name}:${full}`, subscribe)
@@ -1485,12 +1505,20 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   };
   const StatusLeaf = (): JSX.Element => {
     const own = untrack(() => props.status);
-    if (own !== undefined) return createComponent(own, statusProps);
-    return renderDynamic({
-      component: "p",
-      role: "alert",
+    if (own === undefined) {
+      return renderDynamic({
+        component: "p",
+        role: "alert",
+        get children() {
+          return `The server answered ${statusProps.status}.`;
+        },
+      });
+    }
+    // The status is about the new path, so its `useParams()` reads that one's.
+    return createComponent(ViewContext, {
+      value: { ...view, params: () => state().stoppedParams ?? state().params },
       get children() {
-        return `The server answered ${statusProps.status}.`;
+        return createComponent(own, statusProps);
       },
     });
   };
@@ -1811,7 +1839,11 @@ export function useViewStatus(): Accessor<number | undefined> {
   return () => view().status();
 }
 
-/** The params the route of the nearest `<RouterView>`, else `page`, matched. Reactive. */
+/**
+ * The params the route of the nearest `<RouterView>`, else `page`, matched.
+ * While a status shows, layouts that stay keep the params of the route
+ * before, and the view's `status` component gets the new path's. Reactive.
+ */
 export function useParams<T = { readonly [name: string]: string }>(): Accessor<T> {
   const view = useTargetView();
   // The caller names the route's params; the view holds them as strings.

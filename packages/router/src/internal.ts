@@ -103,21 +103,53 @@ export function dataSearch(data: Descriptors, search: string): string {
 
 /** What the shared cache knows of one layout's data: an id for the values it loads, and its keys. */
 export interface LayoutData {
-  /** The same for two layouts whose keys call the same capabilities with the same inputs. */
+  /** The same for two layouts with the same own params whose keys call the same capabilities with the same inputs. */
   readonly id: string;
   readonly keys: readonly string[];
 }
 
-/** The layout data of each level, or undefined for a layout without data. */
+/** The parts of a ClientRoute that say which params belong to a layout. */
+interface LayoutRoute {
+  readonly path: string;
+  readonly layouts?: readonly unknown[];
+  readonly layoutIds?: readonly string[];
+  readonly rootLayout?: boolean | undefined;
+}
+
+/**
+ * The matched params in the folder of each of `route`'s layouts, as text to
+ * compare: `/orgs/[org]/layout.tsx` has `org`, and not the `id` of a page
+ * below it. Without `layoutIds` this is a guess: the params that all of
+ * `routes` with the layout have, and that one of them has a segment after,
+ * since a param at the end of every path is most likely the page's.
+ */
+export function layoutParams(route: LayoutRoute, routes: readonly LayoutRoute[], params: { readonly [name: string]: string }): string[] {
+  return (route.layouts ?? []).map((layout, level) => {
+    const file = route.layoutIds?.[level] ?? (level === 0 && route.rootLayout === true ? "" : undefined);
+    const paths = routes.filter((other) => other.layouts?.includes(layout)).map((other) => other.path);
+    const own = ([name]: readonly [string, string]): boolean =>
+      file === undefined
+        ? paths.every((path) => path.includes(`{${name}}`)) && paths.some((path) => path.includes(`{${name}}/`))
+        : file.includes(`[${name}]`) || file.includes(`...${name}]`);
+    return JSON.stringify(Object.entries(params).filter(own));
+  });
+}
+
+/**
+ * The layout data of each level, or undefined for a layout without data.
+ * `own` is each level's `layoutParams`. They count even when no input reads
+ * them, since a loader can read what the middleware made of them.
+ */
 export function layoutData(
   layouts: readonly (Descriptors | undefined)[],
+  own: readonly string[],
   params: { readonly [name: string]: string },
   search: string,
 ): (LayoutData | undefined)[] {
-  return layouts.map((data) => {
+  return layouts.map((data, level) => {
     const entries = Object.entries(data ?? {});
     if (entries.length === 0) return undefined;
-    const id = JSON.stringify(entries.map(([key, descriptor]) => [key, descriptor.capability, resolveInput(descriptor, params, search)]));
+    const id = JSON.stringify([own[level], entries.map(([key, descriptor]) => [key, descriptor.capability, resolveInput(descriptor, params, search)])]);
     return { id, keys: entries.map(([key]) => key) };
   });
 }

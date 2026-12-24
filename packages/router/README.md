@@ -25,7 +25,7 @@ A page or layout declares everything Go and the router read about it in one `rou
 
 `param("id")` stands for the matched route param. `query("page")` stands for the `page` query param of the URL, its first value or `""`, so `cap("machine.list", { page: query("page") })` loads `/machines?page=2` with `{ page: "2" }`. Either fits any string field of the input, including optional fields and values nested in objects or arrays. A route whose data reads `query()` params loads again when one of them changes. Any other query param, such as a client-side filter, never reaches `/_data`.
 
-A `layout.tsx` can have `data` too. The layout gets reads of its own keys as `props.data`, apart from the page's, and Go loads them side by side with the page's on a cold load and on `/_data`. Moving between routes under the same layout keeps its data: the router seeds the new route with the values it has and asks `/_data` to skip that layout. A change to the layout's params or `query()` inputs loads it again, and so do `useRevalidator()` and a Go restart in dev.
+A `layout.tsx` can have `data` too. The layout gets reads of its own keys as `props.data`, apart from the page's, and Go loads them side by side with the page's on a cold load and on `/_data`. Moving between routes under the same layout keeps its data: the router seeds the new route with the values it has and asks `/_data` to skip that layout. A change to a param in the layout's own folder, such as `[org]` for `orgs/[org]/layout.tsx`, or to one of its `param()` or `query()` inputs loads it again, and so do `useRevalidator()` and a Go restart in dev. The folder's params count even when no input names them, so a loader can read what the middleware made of them. A layout above that folder is reused: if the loader of `orgs/layout.tsx` depends on `[org]` through the middleware, give it `param("org")` as an input, or it keeps the first org's data. A change to anything else the middleware reads, such as the session, needs `useRevalidator()`.
 
 ```tsx
 // src/routes/(authed)/orgs/[org]/layout.tsx
@@ -184,7 +184,7 @@ A read inside `<Loading>` can fail after Go has sent the status and the shell. T
 
 ### When middleware stops a navigation
 
-When middleware turns a navigation away with a status, such as 403, the view moves to the new URL and renders its `status` component in place of the page, inside the layouts the two routes share, and the title becomes the status code, such as `403`. `useViewStatus()` reads the status, and the next navigation clears it. The provider's `onStatus` still hears it.
+When middleware turns a navigation away with a status, such as 403, the view moves to the new URL and renders its `status` component in place of the page, inside the layouts the two routes share, and the title becomes the status code, such as `403`. `useViewStatus()` reads the status, and the next navigation clears it. The provider's `onStatus` still hears it. The shared layouts keep the data, context and params of the route before, `useParams()` included, so they don't mix two tenants. The `status` component's `useParams()` reads the new path's. A layout isn't shared when a param in its own folder changes: from `/orgs/a/x` to a stopped `/orgs/b/x`, `orgs/[org]/layout.tsx` leaves the screen and the status shows in the layout above it.
 
 ```tsx
 <RouterView status={(props) => <p role="alert">The server answered {props.status}.</p>} />
