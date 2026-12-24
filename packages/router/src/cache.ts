@@ -86,6 +86,12 @@ export interface AcquireOptions {
    */
   readonly layouts?: readonly (LayoutData | undefined)[] | undefined;
   /**
+   * Whether `layouts` leaves out the data of a layout whose module is still
+   * loading. The levels it has are seeded and skipped as usual, but the entry
+   * takes its layouts from a later call that has them all.
+   */
+  readonly layoutsPending?: boolean | undefined;
+  /**
    * When `path` was invalidated while held, start the new entry's reads with
    * the values of the old one. Each stays until the load answers its key.
    */
@@ -113,7 +119,7 @@ export interface SharedDataCache {
    * acquires the entry, a redirect, status or version skew calls no handler
    * and drops it.
    */
-  prefetch(path: string, options?: Pick<AcquireOptions, "layouts">): DataCacheEntry;
+  prefetch(path: string, options?: Pick<AcquireOptions, "layouts" | "layoutsPending">): DataCacheEntry;
   /** Fills `path` with values the server already rendered, and the codes of the keys that failed there. No request is made. */
   seed(path: string, values: { readonly [key: string]: JsonValue }, errors?: { readonly [key: string]: DataErrorCode }): void;
   /**
@@ -408,11 +414,12 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     if (entries.get(entry.path) === entry) entries.delete(entry.path);
   }
 
-  function get(path: string, { load: shouldLoad = true, layouts: levels, keepValues = false }: AcquireOptions): Entry {
+  function get(path: string, { load: shouldLoad = true, layouts: levels, layoutsPending = false, keepValues = false }: AcquireOptions): Entry {
+    const all = layoutsPending ? undefined : levels;
     const found = entries.get(pathKey(path));
     const old = keepValues ? found?.client : undefined;
     if (found !== undefined && fresh(found)) {
-      adopt(found, levels);
+      adopt(found, all);
       pullAll(found);
       return found;
     }
@@ -434,7 +441,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       }
       skip.push(level);
     });
-    adopt(entry, levels);
+    adopt(entry, all);
     if (shouldLoad) load(entry, { skip });
     return entry;
   }
@@ -479,7 +486,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
         if (!entry.reusable && !held(entry)) drop(entry);
       };
     },
-    prefetch: (path, prefetchOptions) => get(path, { layouts: prefetchOptions?.layouts }),
+    prefetch: (path, prefetchOptions) => get(path, { layouts: prefetchOptions?.layouts, layoutsPending: prefetchOptions?.layoutsPending }),
     seed(path, values, errors = {}) {
       const entry = entries.get(pathKey(path)) ?? create(path);
       entry.reusable = true;
