@@ -40,3 +40,4 @@ e2e/test-results
 .typegen-tsc-*
 .build-boundaries-*
 .e2e-boundary-*
+.e2e-hydrated-*

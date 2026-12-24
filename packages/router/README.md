@@ -311,6 +311,8 @@ defineClientCapability("graphql", {
 });
 ```
 
+`subscribe` never runs during server rendering, so it can use browser APIs such as `window`. The server's HTML has the loader's value. On a cold load the page hydrates with that value, then moves to the read `subscribe` returned as soon as its `status()` is no longer `pending`.
+
 ### Read adapters
 
 A key in `route.data` reads as a `DataRead` of its capability's output. When one capability runs many documents, that output is `unknown`. Pass `cap()` a third argument, a read adapter, to choose what the page gets instead:

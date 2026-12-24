@@ -16,9 +16,11 @@ import {
   createContext,
   createEffect,
   createMemo,
+  createRoot,
   createSignal,
   Errored,
   isHydratable,
+  isHydrating,
   mapArray,
   merge,
   omit,
@@ -31,6 +33,7 @@ import {
 } from "solid-js";
 import { createSharedDataCache, type DataCacheEntry, type SharedDataCache } from "./cache.js";
 import { getClientCapability } from "./capabilities.js";
+import { createHydrated } from "./client-only.js";
 import type { BeforeLeaveListener, BeforeLeaveOptions, HistoryLocation, RouterHistory } from "./history.js";
 import { DataLoadError, errorCode, type DataLoadResult } from "./data-client.js";
 import { applyHead, headTags, mergeHeads } from "./head.js";
@@ -862,6 +865,30 @@ function readKey(entry: Accessor<DataCacheEntry>, key: string): DataRead<unknown
   };
 }
 
+// A capability's `subscribe` for a key in the server's HTML. The page hydrates
+// with the server's value, which its nodes hold, and moves to the live read
+// once hydration settles and the live read has an answer. It never moves back.
+// The root has an id of its own: the server never makes these owners, so they
+// must not take the hydration ids of the reads after them.
+function hydrateSubscribed(sent: DataRead<unknown>, id: string, subscribe: () => DataRead<unknown> | undefined): DataRead<unknown> {
+  return createRoot(
+    () => {
+      const live = untrack(subscribe);
+      if (live === undefined) return sent;
+      const hydrated = createHydrated();
+      const taken = createMemo<boolean>((before) => before === true || (hydrated() && live.status() !== "pending"));
+      const read = (): DataRead<unknown> => (taken() ? live : sent);
+      return {
+        data: () => read().data(),
+        status: () => read().status(),
+        error: () => read().error(),
+        retry: () => untrack(read).retry(),
+      };
+    },
+    { id },
+  );
+}
+
 /** One data key with a ReadAdapter, as the view shows it now. */
 interface AdaptedCall {
   /** The same while the view shows the same call, which keeps the adapter's owner alive. */
@@ -1373,10 +1400,14 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         Object.defineProperty(out, key, { enumerable: true, get: own.get });
         continue;
       }
-      const hooks = getClientCapability(descriptor.capability);
-      const subscribed =
-        hooks?.subscribe === undefined ? undefined : untrack(() => hooks.subscribe?.(resolveInput(descriptor, now.params, now.search)));
-      const read = subscribed ?? readKey(() => entry, full);
+      // The server renders the loader's value: `subscribe` is the client's.
+      const hooks = isServer ? undefined : getClientCapability(descriptor.capability);
+      const subscribe =
+        hooks?.subscribe === undefined ? undefined : () => hooks.subscribe?.(resolveInput(descriptor, now.params, now.search));
+      const read =
+        subscribe !== undefined && isHydrating()
+          ? hydrateSubscribed(readKey(() => entry, full), `gosolid:subscribe:${name}:${full}`, subscribe)
+          : ((subscribe === undefined ? undefined : untrack(subscribe)) ?? readKey(() => entry, full));
       sources.push(read);
       out[key] = read;
     }
