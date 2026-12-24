@@ -32,7 +32,7 @@ import {
 import { isClientComponent, rewriteClientImports, type ClientImporter, type UnsupportedClientImport } from "./client-imports.js";
 import { writeClientTypes } from "./client-types.js";
 import { documentFiles, type DocumentFiles } from "./document-files.js";
-import { documentResolver } from "./document-resolver.js";
+import { rememberBuilder, withServerResolve, type Resolve } from "./document-resolver.js";
 import {
   DEV_CONSOLE_ID,
   DEV_STYLES_ID,
@@ -252,10 +252,12 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
   let serves: ((req: ModuleRequest) => boolean) | undefined;
   // What the root layout's Document needs from the browser build, found in its buildStart.
   let documentImports: DocumentFiles["imports"] = new Map();
+  const documentIds = new Set<string>();
   const keptModules = new Set<string>();
-  // The module whose imports that search is resolving. It only looks for files,
-  // so a server-only module there is no mistake, even when an alias or another
-  // plugin resolves the import through this one again.
+  // The module whose imports that search is resolving with the browser's
+  // plugins. It only looks for files, so a server-only module there is no
+  // mistake, even when an alias or another plugin resolves the import through
+  // this one again.
   let searching: string | undefined;
   const goEnabled = (): boolean => options.go !== undefined || Boolean(process.env.GOSOLID_GO_SERVER);
   const scan = (): ScannedRoutes | undefined =>
@@ -390,10 +392,20 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
     configResolved(config) {
       root = config.root;
     },
+    // Before the other plugins' hooks, since one may build an environment.
+    buildApp: {
+      order: "pre",
+      async handler(builder) {
+        rememberBuilder(builder);
+      },
+    },
     async resolveId(id, importer, importOptions) {
       if (id === DEV_CONSOLE_ID) return devConsole === false ? undefined : devConsoleId;
       if (id === DEV_STYLES_ID) return serving ? devStylesId : undefined;
       if (VIRTUAL_IDS.includes(id)) return `\0${id}`;
+      // The files stripDocument() imports are the server's. Resolved again
+      // here, the `browser` map of their package could replace them.
+      if (documentIds.has(id) && importer !== undefined && importer === rootLayout()) return id;
       // A *.client module never reaches the server bundle, and a server-only
       // module never reaches the browser, in dev and in builds alike.
       const consumer = this.environment.config.consumer;
@@ -547,20 +559,29 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
       const layout = rootLayout();
       // Before any module loads, since a page may load the same CSS module first.
       if (mode === "build" && config.consumer === "client" && entries.ssr !== undefined && layout !== undefined && options.unsafeHydrateDocument !== true) {
-        const resolveImport = documentResolver(this.environment, (specifier, importer) => this.resolve(specifier, importer, { skipSelf: true }));
-        const found = await documentFiles(readFileSync(layout, "utf8"), layout, {
-          resolve: async (specifier, importer) => {
-            searching = importer;
-            try {
-              return await resolveImport(specifier, importer);
-            } finally {
-              searching = undefined;
-            }
-          },
-          read: (file) => (existsSync(file) ? readFileSync(file, "utf8") : undefined),
-          isAsset: config.assetsInclude,
-        });
+        // For a plugin that can't resolve in the server build before that build starts.
+        const resolveHere: Resolve = async (specifier, importer) => {
+          searching = importer;
+          try {
+            return await this.resolve(specifier, importer, { skipSelf: true });
+          } finally {
+            searching = undefined;
+          }
+        };
+        const found = await withServerResolve(this.environment, (resolveThere) =>
+          documentFiles(readFileSync(layout, "utf8"), layout, {
+            resolve: async (specifier, importer) => {
+              // Whichever build really imports a module reports what is wrong with it.
+              const target = (await resolveThere(specifier, importer).catch(() => null)) ?? (await resolveHere(specifier, importer).catch(() => null));
+              return target === null || target.external !== false ? undefined : { id: target.id, sideEffects: target.moduleSideEffects !== false };
+            },
+            read: (file) => (existsSync(file) ? readFileSync(file, "utf8") : undefined),
+            isAsset: config.assetsInclude,
+          }),
+        );
         documentImports = found.imports;
+        documentIds.clear();
+        for (const ids of found.imports.values()) for (const id of ids) documentIds.add(id);
         keptModules.clear();
         for (const id of found.unread) keptModules.add(id);
       }

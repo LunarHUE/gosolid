@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
-import { createBuilder, defaultClientConditions, type InlineConfig, type Rolldown } from "vite";
+import { createBuilder, defaultClientConditions, type InlineConfig, type Plugin, type Rolldown, type ViteBuilder } from "vite";
 import { afterEach, describe, expect, it } from "vitest";
 import { gosolid, type GoSolidPluginOptions } from "./index.js";
 import type { ClientAssets } from "./virtual.js";
@@ -23,6 +23,22 @@ const icon = (name: string): string => `<svg xmlns="http://www.w3.org/2000/svg">
 
 // A root layout whose Document returns what `name` from `source` does.
 const documentWith = (name: string, source: string): string => `import { ${name} } from "${source}";\n${layout}export const Document = () => ${name}();\n`;
+
+// A module whose `shell` gives the icon in `svg`.
+const shellWith = (svg: string, secret: string): string => `import icon from "${svg}?url";\nexport const shell = () => ({ icon, secret: "${secret}" });\n`;
+
+const isBrowser = (context: Rolldown.PluginContext): boolean => context.environment.name === "client";
+
+// A plugin that knows what `id` names only after its buildStart, which runs before the search for Document's files.
+const latePath = (id: string, file: string): Plugin => {
+  const known = new Map<string, string>();
+  return {
+    name: "test:late-path",
+    enforce: "pre",
+    buildStart: { order: "pre", handler: () => void known.set(id, file) },
+    resolveId: (source) => known.get(source),
+  };
+};
 
 // The colors `css` sets, in order.
 const colors = (css: string): string[] => [...css.matchAll(/[^-]color:\s*([^;}\s]+)/g)].map((match) => match[1] ?? "");
@@ -59,7 +75,7 @@ describe("production CSS and assets", { timeout: 60_000 }, () => {
 
   const srcAlias = (): InlineConfig => ({ resolve: { alias: { "@": join(root, "src") } } });
 
-  const build = async (files: Record<string, string>, settings: InlineConfig | (() => InlineConfig) = {}, options: GoSolidPluginOptions = {}): Promise<Built> => {
+  const build = async (files: Record<string, string>, settings: InlineConfig | (() => InlineConfig) = {}, options: GoSolidPluginOptions = {}, run = (builder: ViteBuilder): Promise<unknown> => builder.buildApp()): Promise<Built> => {
     root = mkdtempSync(join(packageDir, ".build-css-"));
     for (const [file, content] of Object.entries({ "src/layout.css": ".btn { color: blue }", "src/routes/layout.ts": layout, "src/entry-server.ts": entryServer, ...files })) {
       mkdirSync(dirname(join(root, file)), { recursive: true });
@@ -78,7 +94,7 @@ describe("production CSS and assets", { timeout: 60_000 }, () => {
       ...config,
       plugins: [gosolid({ ssrEntry: "src/entry-server.ts", ...options }), config.plugins],
     });
-    await builder.buildApp();
+    await run(builder);
     const client = join(root, "dist/client");
     const context: { assets?: ClientAssets; documentOf?: () => string | undefined } = {};
     runInNewContext(readFileSync(join(root, "dist/ssr.js"), "utf8"), context);
@@ -345,6 +361,172 @@ describe("production CSS and assets", { timeout: 60_000 }, () => {
       expect(app.get(app.document["icon"])).toContain("ICON");
       expect(app.js).not.toContain("SECRET");
       expect(app.files.filter((file) => file.endsWith(".svg"))).toHaveLength(1);
+    });
+
+    it.each([
+      ["a file", "../shell.ts"],
+      ["a package", "shell"],
+    ])("emits the server's assets when a plugin stubs %s for the browser", async (_what, source) => {
+      const stub: Plugin = {
+        name: "test:stub",
+        enforce: "pre",
+        resolveId(id) {
+          return id === source && isBrowser(this) ? "\0stub" : undefined;
+        },
+        load: (id) => (id === "\0stub" ? "export const shell = () => null;" : undefined),
+      };
+      const app = await build(
+        { ...packageWith("./worker.js"), "src/shell.ts": shellWith("./icon.svg", "SECRET"), "src/routes/layout.ts": documentWith("shell", source) },
+        { plugins: [stub] },
+      );
+      expect(app.document["secret"]).toBe("SECRET");
+      expect(app.get(app.document["icon"])).toContain("ICON");
+      expect(app.js).not.toContain("SECRET");
+    });
+
+    it.each([
+      ["the browser", "client", "ICON"],
+      ["the server", "ssr", "OTHER"],
+    ])("emits the server's assets when a plugin replaces a file for %s only", async (_where, name, expected) => {
+      const swap: Plugin = {
+        name: "test:swap",
+        enforce: "pre",
+        resolveId(id) {
+          return id === "../shell.ts" && this.environment.name === name ? join(root, "src/other.ts") : undefined;
+        },
+      };
+      const app = await build(
+        {
+          ...files,
+          "src/shell.ts": shellWith("./icon.svg", "FIRST"),
+          "src/other.ts": shellWith("./other.svg", "SECOND"),
+          "src/other.svg": icon("OTHER"),
+          "src/routes/layout.ts": documentWith("shell", "../shell.ts"),
+        },
+        { plugins: [swap] },
+      );
+      expect(app.get(app.document["icon"])).toContain(expected);
+      expect(app.files.filter((file) => file.endsWith(".svg"))).toHaveLength(1);
+    });
+
+    it("emits the server's assets when a plugin reads build.ssr", async () => {
+      // From a config file, so that each environment gets a plugin of its own.
+      const configFile = `export default () => { let server = false; return { plugins: [{
+  name: "test:build-ssr",
+  enforce: "pre",
+  configResolved(config) { server = Boolean(config.build.ssr); },
+  resolveId: (id) => (id === "~shell" ? new URL(server ? "src/shell.ts" : "src/other.ts", import.meta.url).pathname : undefined),
+}] }; };
+`;
+      const app = await build(
+        {
+          ...files,
+          "vite.config.mjs": configFile,
+          "src/shell.ts": shellWith("./icon.svg", "SECRET"),
+          "src/other.ts": `export const shell = () => null;\n`,
+          "src/routes/layout.ts": documentWith("shell", "~shell"),
+        },
+        () => ({ configFile: join(root, "vite.config.mjs") }),
+      );
+      expect(app.get(app.document["icon"])).toContain("ICON");
+      expect(app.js).not.toContain("SECRET");
+    });
+
+    it("emits the server's assets when a plugin forwards its own name to a package", async () => {
+      const forward: Plugin = {
+        name: "test:forward",
+        enforce: "pre",
+        resolveId(id, importer) {
+          return id === "~shell" ? this.resolve("shell", importer, { skipSelf: true }) : undefined;
+        },
+      };
+      const app = await build(
+        { ...packageWith({ ".": { worker: "./worker.js", browser: "./browser.js" } }), "src/routes/layout.ts": documentWith("shell", "~shell") },
+        { plugins: [forward] },
+      );
+      expect(app.get(app.document["icon"])).toContain("ICON");
+      expect(app.files.some((file) => file.startsWith("browser"))).toBe(false);
+    });
+
+    it("emits the assets of the file a plugin picks although it is the browser's default", async () => {
+      const app = await build(
+        { ...packageWith({ ".": { worker: "./worker.js", browser: "./browser.js" } }), "src/routes/layout.ts": documentWith("shell", "shell") },
+        () => ({ plugins: [{ name: "test:pick", enforce: "pre", resolveId: (id: string) => (id === "shell" ? join(root, "node_modules/shell/browser.js") : undefined) }] }),
+      );
+      expect(app.get(app.document["icon"])).toContain("BROWSER");
+    });
+
+    it("runs no hook but resolveId of the server's plugins, and each build's other hooks once", async () => {
+      const calls: string[] = [];
+      const note = (hook: string) =>
+        function (this: { readonly environment: { readonly name: string } }): undefined {
+          calls.push(`${this.environment.name} ${hook}`);
+          return undefined;
+        };
+      const app = await build(
+        { ...files, "src/shell.ts": shellWith("./icon.svg", "SECRET"), "src/routes/layout.ts": documentWith("shell", "../shell.ts") },
+        { plugins: [{ name: "test:calls", options: note("options"), buildStart: note("buildStart"), buildEnd: note("buildEnd"), generateBundle: note("generateBundle"), closeBundle: note("closeBundle") }] },
+      );
+      expect(app.get(app.document["icon"])).toContain("ICON");
+      // Before the server that makes routes.json starts, in the ssr build's writeBundle.
+      expect(calls.slice(0, 9)).toEqual([
+        ...["options", "buildStart", "buildEnd", "generateBundle", "closeBundle"].map((hook) => `client ${hook}`),
+        ...["options", "buildStart", "buildEnd", "generateBundle"].map((hook) => `ssr ${hook}`),
+      ]);
+    });
+
+    it("finds what a plugin resolves only once its build has started", async () => {
+      // Each environment has a copy of its own.
+      const copies = new Map<string, Plugin>();
+      const perEnvironment: Plugin = {
+        name: "test:copies",
+        enforce: "pre",
+        applyToEnvironment({ name }) {
+          const copy = copies.get(name) ?? latePath("~shell", join(root, "src/shell.server.ts"));
+          copies.set(name, copy);
+          return copy;
+        },
+      };
+      const app = await build(
+        { ...files, "src/shell.server.ts": shellWith("./icon.svg", "SECRET"), "src/routes/layout.ts": documentWith("shell", "~shell") },
+        { plugins: [perEnvironment] },
+      );
+      expect(app.get(app.document["icon"])).toContain("ICON");
+      expect(app.js).not.toContain("SECRET");
+    });
+
+    it("emits the server's icon and stylesheet of a package whose browser map swaps them", async () => {
+      const browser = { "./icon.svg": "./browser.svg", "./theme.css": "./other.css" };
+      const app = await build({ ...mapped(browser), "node_modules/shell/other.css": "html { color: pink }", "src/routes/layout.ts": documentWith("shell", "shell") });
+      expect(app.get(app.document["icon"])).toContain("ICON");
+      expect(app.files.some((file) => file.startsWith("browser"))).toBe(false);
+      expect(colors(app.cascade("/"))).toEqual(["teal", "#00f"]);
+    });
+
+    it.each([
+      ["leaves out", false, ["#00f"]],
+      ["links", true, ["orange", "#00f"]],
+    ])("%s the CSS of a package with sideEffects: %s above dist/package.json", async (_what, sideEffects, expected) => {
+      const app = await build({
+        ...files,
+        "node_modules/side/package.json": JSON.stringify({ name: "side", sideEffects, exports: { worker: "./dist/worker.js", browser: "./dist/browser.js" } }),
+        "node_modules/side/dist/package.json": `{ "type": "module" }`,
+        "node_modules/side/dist/worker.js": `import "./side.css";\nglobalThis.side = 1;\n`,
+        "node_modules/side/dist/browser.js": "globalThis.side = 2;\n",
+        "node_modules/side/dist/side.css": "p { color: orange }",
+        "src/shell.ts": `import "side";\n${shellWith("./icon.svg", "SECRET")}`,
+        "src/routes/layout.ts": documentWith("shell", "../shell.ts"),
+      });
+      expect(app.get(app.document["icon"])).toContain("ICON");
+      expect(colors(app.cascade("/"))).toEqual(expected);
+    });
+
+    it("emits them when a script builds the environments itself", async () => {
+      const source = { ...files, "src/shell.ts": shellWith("./icon.svg", "SECRET"), "src/routes/layout.ts": documentWith("shell", "../shell.ts") };
+      const app = await build(source, {}, {}, async (builder) => {
+        for (const environment of Object.values(builder.environments)) await builder.build(environment);
+      });
+      expect(app.get(app.document["icon"])).toContain("ICON");
     });
 
     it("still refuses a package only the server can import in a page", async () => {

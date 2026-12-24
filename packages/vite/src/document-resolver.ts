@@ -1,51 +1,72 @@
-// Resolves the imports Document reaches the way the server bundle does, from
-// inside the browser build, where plugins run for the browser.
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
-import { BuildEnvironment, createFilter, createIdResolver, type Rolldown } from "vite";
-import type { DocumentGraph } from "./document-files.js";
+// Resolves the imports Document reaches exactly as the server bundle will,
+// while the browser build, which comes first, is starting.
+import { BuildEnvironment, createBuilder, createLogger, type Plugin, type ResolvedConfig, type Rolldown, type ViteBuilder } from "vite";
 
-/** Resolves an import with the browser build's plugins. */
-type PluginResolve = (specifier: string, importer: string) => Promise<Pick<Rolldown.ResolvedId, "id" | "external" | "moduleSideEffects"> | null>;
+/** Resolves an import with every plugin of a build. */
+export type Resolve = (specifier: string, importer: string) => Promise<Rolldown.ResolvedId | null>;
 
-/** Whether the package `file` is in says its modules have side effects, read as Vite reads it. */
-export function hasSideEffects(file: string): boolean {
-  for (let dir = dirname(file); ; dir = dirname(dir)) {
-    const manifest = join(dir, "package.json");
-    if (existsSync(manifest)) {
-      const data: unknown = JSON.parse(readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
-      const listed = typeof data === "object" && data !== null && "sideEffects" in data ? data.sideEffects : undefined;
-      if (!Array.isArray(listed)) return listed !== false;
-      const patterns = listed.filter((entry) => typeof entry === "string").map((entry) => (entry.includes("/") ? entry : `**/${entry}`));
-      // A filter without patterns matches everything.
-      return patterns.length > 0 && createFilter(patterns, null, { resolve: dir })(file);
-    }
-    if (dirname(dir) === dir) return true;
-  }
+// Named by itself, since the plugin that calls this is one of the server's too.
+const SELF = "lunarhue:gosolid";
+const ENTRY = "\0gosolid:document-resolver";
+
+// The builder of each browser environment. Module state, since Vite gives
+// every environment its own copy of the plugins.
+const builders = new WeakMap<object, ViteBuilder>();
+
+/** Notes the builder, so `withServerResolve` finds the server environment beside the browser's. */
+export function rememberBuilder(builder: ViteBuilder): void {
+  const { client } = builder.environments;
+  if (client !== undefined) builders.set(client, builder);
+}
+
+// What resolves imports in a plugin, and nothing that loads, writes or logs.
+// Vite's own resolver and aliases are native plugins without hooks to pick.
+function resolverOf(plugin: Plugin): Plugin | undefined {
+  if (plugin.name === SELF) return undefined;
+  if (plugin.name.startsWith("builtin:")) return plugin.name === "builtin:vite-resolve" || plugin.name === "builtin:vite-alias" ? plugin : undefined;
+  return plugin.resolveId === undefined ? undefined : { name: plugin.name, resolveId: plugin.resolveId };
 }
 
 /**
- * A resolver for `documentFiles`. Vite's own resolver answers with the server
- * bundle's conditions, but it knows none of the app's plugins. So where
- * `resolve`, which does, finds something other than Vite alone finds for the
- * browser, a plugin chose that file and it counts for the server too.
+ * Calls `use` with a function that resolves imports in the server
+ * environment: its plugins, which see `this.environment` as the server's, its
+ * conditions and its aliases.
  *
- * The server's file is never resolved for the browser again: the `browser` map
- * of its package would replace it.
+ * Only a bundler can run those plugins, since some are native. So this
+ * bundles one empty module with their `resolveId` hooks alone. It loads no app
+ * file and writes nothing. The plugins' other hooks, `buildStart` among them,
+ * wait for the real server build.
  */
-export function documentResolver(browser: Rolldown.PluginContext["environment"], resolve: PluginResolve): DocumentGraph["resolve"] {
-  const config = browser.getTopLevelConfig();
-  const server = new BuildEnvironment("ssr", config);
-  const viteResolve = createIdResolver(config);
-  // Whichever build really imports a module reports what is wrong with it.
-  const resolveFor = (environment: typeof browser, specifier: string, importer: string): Promise<string | undefined> =>
-    viteResolve(environment, specifier, importer).catch(() => undefined);
-  return async (specifier, importer) => {
-    const id = await resolveFor(server, specifier, importer);
-    const found = await resolve(specifier, importer).catch(() => null);
-    if (found !== null && (id === undefined || found.id === id || found.id !== (await resolveFor(browser, specifier, importer)))) {
-      return found.external === false ? { id: found.id, sideEffects: found.moduleSideEffects !== false } : undefined;
-    }
-    return id !== undefined && isAbsolute(id) ? { id, sideEffects: hasSideEffects(id.split("?")[0] ?? id) } : undefined;
+export async function withServerResolve<T>(client: { readonly getTopLevelConfig: () => ResolvedConfig }, use: (resolve: Resolve) => Promise<T>): Promise<T> {
+  const builder = builders.get(client);
+  // A script may build the browser environment without building the app.
+  const config = (builder?.environments["ssr"] ?? client).getTopLevelConfig();
+  const server = config.environments["ssr"];
+  if (server === undefined) throw new Error("gosolid: the build has no ssr environment.");
+  let done: { readonly value: T } | undefined;
+  const search: Plugin = {
+    name: "lunarhue:gosolid-document-resolver",
+    resolveId: { order: "pre", handler: (id) => (id === ENTRY ? id : undefined) },
+    load: { order: "pre", handler: () => ({ code: "", moduleType: "js" }) },
+    async buildStart() {
+      done = { value: await use((specifier, importer) => this.resolve(specifier, importer, { skipSelf: true })) };
+    },
   };
+  const environment = new BuildEnvironment("ssr", {
+    ...config,
+    // The real build reports whatever is worth reporting.
+    logger: createLogger("silent"),
+    environments: {
+      ...config.environments,
+      ssr: {
+        ...server,
+        plugins: [search, ...server.plugins.flatMap((plugin) => resolverOf(plugin) ?? [])],
+        build: { ...server.build, write: false, watch: null, lib: false, rolldownOptions: { ...server.build.rolldownOptions, input: ENTRY, output: {}, plugins: [] } },
+      },
+    },
+  });
+  await environment.init();
+  await (builder ?? (await createBuilder({ configFile: false, logLevel: "silent" }))).build(environment);
+  if (done === undefined) throw new Error("gosolid: the search for Document's files didn't run.");
+  return done.value;
 }
