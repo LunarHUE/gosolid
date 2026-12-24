@@ -6,7 +6,8 @@
 import { hydrate, takeHydrationValue } from "@solidjs/web";
 import { createComponent } from "solid-js";
 import { createSharedDataCache } from "./cache.js";
-import { createBrowserHistory } from "./history.js";
+import { DataLoadError, hardNavigate } from "./data-client.js";
+import { createBrowserHistory, hrefOf, type RouterHistory } from "./history.js";
 import type { HeadDescriptor } from "./index.js";
 import { BUILD_ID_META, KEPT_FALLBACKS_ID, routeKey } from "./internal.js";
 import { matchRoutes, notFoundRoute } from "./match.js";
@@ -87,6 +88,33 @@ function clearKeptFallbacks(): void {
   }
 }
 
+const SKEW_KEY = "gosolid:skew";
+
+/**
+ * Loads the page in full when the server runs another build, unless it was
+ * just loaded for that and still came from the old one, as behind a cache with
+ * stale HTML. Loading it again would repeat for good, so the data load fails
+ * instead, until the user goes elsewhere.
+ */
+function createSkewHandler(history: RouterHistory): (target: string) => void {
+  let tried: string | null = null;
+  // Storage throws where the browser blocks it. Then nothing stops a repeat.
+  try {
+    tried = sessionStorage.getItem(SKEW_KEY);
+    sessionStorage.removeItem(SKEW_KEY);
+  } catch {}
+  history.listen(({ location }) => {
+    if (hrefOf(location) !== tried) tried = null;
+  });
+  return (target) => {
+    if (target === tried) throw new DataLoadError("network_error", "still another build after a full page load");
+    try {
+      sessionStorage.setItem(SKEW_KEY, target);
+    } catch {}
+    hardNavigate(target);
+  };
+}
+
 /**
  * Hydrates the app the server rendered: a `<RouterView>` inside
  * `<RouterProvider>`, with the root layout as the page view's first layout,
@@ -100,10 +128,10 @@ export async function hydrateApp(options: HydrateAppOptions): Promise<() => void
   const root = options.unsafeHydrateDocument === true ? document : (options.root ?? document.getElementById("app"));
   if (root === null) throw new Error("gosolid[GS506]: no #app to hydrate");
   const buildId = document.querySelector<HTMLMetaElement>(`meta[name="${BUILD_ID_META}"]`)?.content;
-  const cache = createSharedDataCache(buildId === undefined ? {} : { buildId });
   // Before the route modules load, since they may call href().
   applyTrailingSlash(options.routes);
   const history = createBrowserHistory();
+  const cache = createSharedDataCache({ ...(buildId === undefined ? {} : { buildId }), onVersionSkew: createSkewHandler(history) });
   createScrollManager().attach(history);
   const routes = await loadRendered(options.routes, history.location().pathname);
   // In the same task as the hydration, so the page never shows without them.
