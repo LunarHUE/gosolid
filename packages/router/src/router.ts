@@ -1352,7 +1352,6 @@ export function RouterView(props: RouterViewProps): JSX.Element {
 
   // The newest navigation, which the next one ends.
   let attempt: Attempt | undefined;
-  let navigating = false;
 
   function abandon(ending: Attempt): void {
     const { entry } = ending;
@@ -1366,7 +1365,6 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   // page, such as another revalidation, resolves with that one.
   function navigate(location: HistoryLocation, started?: ReturnType<typeof resolve>, quiet = false): Promise<void> {
     navId += 1;
-    navigating = true;
     const before = attempt;
     let end = noop;
     const ended = new Promise<void>((done) => (end = done));
@@ -1423,7 +1421,6 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       throw error;
     } finally {
       if (!overtaken()) {
-        navigating = false;
         setPending(undefined);
       }
     }
@@ -1460,7 +1457,8 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     parseSearch: (search) => parseSearch(state().page?.route?.search, search),
     matches: () => state().matches,
     meta: () => state().meta,
-    reload: async () => (navigating || (current.status !== "closed" && current.status !== "not-found") ? navigate(history.location(), undefined, true) : undefined),
+    // A handled redirect can leave the previous state closed while the drawer is open.
+    reload: async () => (closed() ? undefined : navigate(history.location(), undefined, true)),
     held: () => [current.entry, attempt?.entry].filter((entry) => entry !== undefined).map((entry) => entry.path),
   };
   const unregister = router.register(view);

@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { DataRead } from "./index.js";
 import {
   createMemoryHistory,
+  createQueryViewHistory,
   createSharedDataCache,
   RouterProvider,
   RouterView,
@@ -33,6 +34,7 @@ interface Request {
   done(): void;
   /** The middleware stops it. */
   status(status: number): void;
+  redirect(): void;
   /** Breaks the response off. */
   cut(): void;
 }
@@ -70,6 +72,10 @@ function fakeServer() {
       },
       status: (status) => {
         send({ type: "status", status });
+        cut();
+      },
+      redirect: () => {
+        send({ type: "redirect", location: "/login" });
         cut();
       },
       cut,
@@ -282,6 +288,38 @@ describe("useNavigation()", () => {
 });
 
 describe("revalidate()", () => {
+  it.each([undefined, "/b"])("retries an opened drawer after sign-in (scope: %s)", async (scope) => {
+    const server = fakeServer();
+    const history = createMemoryHistory(["/a"]);
+    const drawer = createQueryViewHistory(history, "p");
+    const container = document.createElement("div");
+    const redirects: string[] = [];
+    cleanup = render(() => createComponent(RouterProvider, {
+      routes,
+      history,
+      cache: createSharedDataCache({ fetch: server.fetch }),
+      onRedirect: (location) => { redirects.push(location); },
+      get children() {
+        captured.router = useRouter();
+        return createComponent(RouterView, { name: "drawer", history: drawer });
+      },
+    }), container);
+    await captured.router?.revalidate(scope);
+    expect(server.requests).toHaveLength(0);
+    await drawer.push("/b");
+    await settle();
+    server.last().redirect();
+    await settle();
+    expect(redirects).toEqual(["/login"]);
+    const done = captured.router?.revalidate(scope);
+    await settle();
+    expect(server.requests.map((request) => request.path)).toEqual(["/b", "/b"]);
+    answer(server.last(), "2");
+    await done;
+    await settle();
+    expect(container.querySelector("h2")?.textContent).toBe("title 2");
+  });
+
   it("keeps slower keys' values and resolves with the last loader", async () => {
     const { server, text } = await mount();
     let resolved = false;
