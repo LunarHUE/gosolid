@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createSharedDataCache, type AcquireOptions, type SharedDataCache } from "./cache.js";
+import { adoptLayouts, createSharedDataCache, type AcquireOptions, type SharedDataCache } from "./cache.js";
 
 function respond(data: readonly object[] = []): Response {
   const lines = [{ type: "match", buildId: "b1", route: "/", params: {} }, ...data, { type: "done" }];
@@ -264,6 +264,68 @@ describe("createSharedDataCache", () => {
       expect(a.client.createDataRead(key).data()).toBe("A");
       await visit("/b/two", [good("B")], [{ id: "org b", keys: ["b"] }]);
       expect(skipped(app.fetch.mock.lastCall?.[0])).toBeNull();
+    });
+
+    it.each([
+      ["a retry", (app: ReturnType<typeof setup>, visit: ReturnType<typeof visiting>) => async () => {
+        const two = await visit("/two", []);
+        app.fetch.mockImplementationOnce(() => Promise.resolve(respond([good("b2")])));
+        two.client.createDataRead(key).retry();
+      }],
+      ["a route that loaded it before its layouts were known", (_app: unknown, visit: ReturnType<typeof visiting>) => async () => {
+        const two = await visit("/two", [good("b2")], undefined);
+        adoptLayouts(two, layouts);
+      }],
+    ])("hands a cached sibling the newer value of %s, without a request", async (_, newer) => {
+      const app = setup();
+      const visit = visiting(app);
+      const one = await visit("/one", [good("b1")]);
+      app.cache.release(one);
+      await newer(app, visit)();
+      await settle();
+      const calls = app.fetch.mock.calls.length;
+      expect(app.cache.acquire("/one", { layouts })).toBe(one);
+      await settle();
+      expect(one.client.createDataRead(key).data()).toBe("b2");
+      expect(one.values.get(key)).toBe("b2");
+      expect(app.fetch).toHaveBeenCalledTimes(calls);
+    });
+
+    it("ignores an older load that lands last, whether it brings a value or a failure", async () => {
+      for (const late of [good("b1"), bad()]) {
+        const app = setup();
+        const visit = visiting(app);
+        const slow = deferred<Response>();
+        app.fetch.mockImplementationOnce(() => slow.promise);
+        const one = app.cache.prefetch("/one", { layouts });
+        await visit("/two", [good("b2")]);
+        slow.resolve(respond([late]));
+        await settle();
+        expect(app.cache.acquire("/one", { layouts })).toBe(one);
+        expect(one.client.createDataRead(key).data()).toBe("b2");
+        await visit("/three", []);
+        expect(skipped(app.fetch.mock.lastCall?.[0])).toBe("0");
+      }
+    });
+
+    it("gives a preload still waiting on its middleware no value that looks like its own", async () => {
+      const app = setup();
+      const visit = visiting(app);
+      app.fetch.mockImplementationOnce(() => new Promise(() => {}));
+      app.cache.prefetch("/one", { layouts });
+      await visit("/two", [good("b2")]);
+      expect(app.cache.acquire("/one", { layouts }).values.size).toBe(0);
+    });
+
+    it("never hands one org's cached route another's newer value", async () => {
+      const app = setup();
+      const visit = visiting(app);
+      const a = await visit("/a/one", [good("A")], [{ id: "org a", keys: ["b"] }]);
+      app.cache.release(a);
+      await visit("/b/one", [good("B")], [{ id: "org b", keys: ["b"] }]);
+      app.cache.acquire("/a/one", { layouts: [{ id: "org a", keys: ["b"] }] });
+      await settle();
+      expect(a.client.createDataRead(key).data()).toBe("A");
     });
   });
 });

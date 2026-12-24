@@ -15,7 +15,8 @@
 // entry shows them, and for `ttl` after; a revalidation or a refresh drops
 // them. Loads are numbered, so the answer of the newest one counts, whichever
 // order they land in. A failure counts too: it takes the value before it out,
-// and the next route under the layout asks again.
+// and the next route under the layout asks again. A cached entry takes over
+// the newer values when a view comes back to it.
 //
 // Every load of an entry goes through the cache, a DataRead's retry too, so
 // the views that show it learn how each one ended through `watch`.
@@ -156,6 +157,16 @@ function subscribe<T>(set: Set<T>, fn: T): () => void {
   return () => set.delete(fn);
 }
 
+const adopters = new WeakMap<DataCacheEntry, (levels: readonly (LayoutData | undefined)[] | undefined) => void>();
+
+/**
+ * Tells the cache `entry` came from the layouts of its route, when they were
+ * still loading as it was acquired. Its layout data is shared from then on.
+ */
+export function adoptLayouts(entry: DataCacheEntry, levels: readonly (LayoutData | undefined)[] | undefined): void {
+  adopters.get(entry)?.(levels);
+}
+
 /** Creates the cache to pass to `<RouterProvider cache={...}>`. */
 export function createSharedDataCache(options: SharedDataCacheOptions = {}): SharedDataCache {
   const { ttl = 10_000, now = Date.now, onRedirect, onStatus, onVersionSkew = hardNavigate, ...clientOptions } = options;
@@ -171,15 +182,26 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     invalidated = lastLoad;
   }
 
+  /** The layout id and the layout's own key behind `key`, one of the entry's, or undefined for a page's. */
+  function layoutPart(entry: Entry, key: string): { readonly id: string; readonly name: string } | undefined {
+    const match = /^\$layout\[(\d+)\]\.(.+)$/s.exec(key);
+    const id = match === null ? undefined : entry.layouts?.[Number(match[1])]?.id;
+    return match?.[2] === undefined || id === undefined ? undefined : { id, name: match[2] };
+  }
+
+  function shared(entry: Entry, key: string): LayoutAnswer | undefined {
+    const part = layoutPart(entry, key);
+    return part && layouts.get(part.id)?.get(part.name);
+  }
+
   // Keeps an answer for one of the entry's layout keys for the routes after it.
   function keep(entry: Entry, key: string, from: number, value: JsonValue | undefined): void {
-    const match = /^\$layout\[(\d+)\]\.(.+)$/s.exec(key);
-    const layout = match === null ? undefined : entry.layouts?.[Number(match[1])];
-    if (match?.[2] === undefined || layout === undefined || from <= invalidated) return;
-    let answers = layouts.get(layout.id);
-    if (answers === undefined) layouts.set(layout.id, (answers = new Map()));
-    const before = answers.get(match[2]);
-    if (before === undefined || before.load <= from) answers.set(match[2], { value, load: from, expiresAt: now() + ttl });
+    const part = layoutPart(entry, key);
+    if (part === undefined || from <= invalidated) return;
+    let answers = layouts.get(part.id);
+    if (answers === undefined) layouts.set(part.id, (answers = new Map()));
+    const before = answers.get(part.name);
+    if (before === undefined || before.load <= from) answers.set(part.name, { value, load: from, expiresAt: now() + ttl });
   }
 
   function deliver(entry: Entry, key: string, value: JsonValue, from = entry.load): void {
@@ -187,6 +209,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     entry.failed.delete(key);
     entry.loads.set(key, from);
     keep(entry, key, from, value);
+    if (pull(entry, key, shared(entry, key))) return;
     for (const listener of entry.listeners) listener(key, value);
   }
 
@@ -194,6 +217,27 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     entry.failed.add(key);
     entry.loads.set(key, from);
     keep(entry, key, from, undefined);
+    pull(entry, key, shared(entry, key));
+  }
+
+  // Moves one layout key of the entry on to `answer`, the shared one, if a
+  // newer load brought it. Returns whether it did.
+  function pull(entry: Entry, key: string, answer: LayoutAnswer | undefined): boolean {
+    if (isServer || answer?.value === undefined || answer.load <= (entry.loads.get(key) ?? entry.load)) return false;
+    entry.client.seed(key, answer.value);
+    entry.failed.delete(key);
+    entry.loads.set(key, answer.load);
+    // `values` are what this path's own load got past the middleware with, so
+    // one still waiting on it gets no value from another path.
+    if (entry.values.has(key)) {
+      entry.values.set(key, answer.value);
+      for (const listener of entry.listeners) listener(key, answer.value);
+    }
+    return true;
+  }
+
+  function pullAll(entry: Entry): void {
+    for (const { key, answer } of layoutAnswers(entry)) pull(entry, key, answer);
   }
 
   /** Every layout key of `entry`, with the shared answer for it. */
@@ -280,6 +324,12 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       watch: (fn) => subscribe(entry.watchers, fn),
     };
     entries.set(path, entry);
+    adopters.set(entry, (levels) => {
+      // One dropped since has nothing to share.
+      if (own(entry) === undefined) return;
+      adopt(entry, levels);
+      pullAll(entry);
+    });
     return entry;
   }
 
@@ -328,6 +378,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     const found = entries.get(pathKey(path));
     if (fresh(found)) {
       adopt(found, levels);
+      pullAll(found);
       return found;
     }
     if (found !== undefined) drop(found);

@@ -171,7 +171,8 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
   function slot(key: string, initial: SlotState = unsettled): Slot {
     let found = slots.get(key);
     if (found === undefined) {
-      const [get, set] = createSignal<SlotState>(initial);
+      // A view that mounts onto cached data can seed it with newer data, from inside its component.
+      const [get, set] = createSignal<SlotState>(initial, { ownedWrite: true });
       found = { get, set, state: initial };
       slots.set(key, found);
     }
