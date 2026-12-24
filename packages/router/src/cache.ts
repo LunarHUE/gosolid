@@ -24,6 +24,7 @@ import { isServer } from "@solidjs/web";
 import { createDataClient, DataLoadError, errorCode, hardNavigate, type DataClient, type DataClientOptions, type DataLoadResult } from "./data-client.js";
 import type { DataErrorCode, DataRead, JsonValue, MiddlewareContextValue } from "./index.js";
 import { layoutKey, type LayoutData } from "./internal.js";
+import { pathKey } from "./query.js";
 
 /** One pathname's data. */
 export interface DataCacheEntry {
@@ -77,7 +78,10 @@ export interface AcquireOptions {
   readonly layouts?: readonly (LayoutData | undefined)[] | undefined;
 }
 
-/** Data shared by the views of one router. */
+/**
+ * Data shared by the views of one router. A path may come raw or percent-encoded:
+ * `/orgs/café` and `/orgs/caf%C3%A9` are one entry, whose `path` is the encoded form.
+ */
 export interface SharedDataCache {
   /** The entry for `path`, loading it unless a fresh one is cached. Hold it until `release`. */
   acquire(path: string, options?: AcquireOptions): DataCacheEntry;
@@ -173,7 +177,8 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     for (const [key, value] of entry.values) keep(entry, key, value);
   }
 
-  function create(path: string): Entry {
+  function create(given: string): Entry {
+    const path = pathKey(given);
     const client = createDataClient({
       ...clientOptions,
       onData: (key, value) => deliver(entry, key, value),
@@ -232,7 +237,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
   }
 
   function get(path: string, shouldLoad: boolean, levels: readonly (LayoutData | undefined)[] | undefined): Entry {
-    const found = entries.get(path);
+    const found = entries.get(pathKey(path));
     if (fresh(found)) {
       adopt(found, levels);
       return found;
@@ -281,7 +286,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     },
     prefetch: (path, prefetchOptions) => get(path, true, prefetchOptions?.layouts),
     seed(path, values, errors = {}) {
-      const entry = entries.get(path) ?? create(path);
+      const entry = entries.get(pathKey(path)) ?? create(path);
       entry.reusable = true;
       entry.expiresAt = now() + ttl;
       for (const [key, value] of Object.entries(values)) {
@@ -297,7 +302,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       }
     },
     stream(path, values) {
-      const entry = entries.get(path) ?? create(path);
+      const entry = entries.get(pathKey(path)) ?? create(path);
       entry.reusable = true;
       entry.expiresAt = now() + ttl;
       for (const [key, value] of Object.entries(values)) {
@@ -316,7 +321,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
         entry.streaming.set(key, settled);
       }
     },
-    has: (path) => fresh(entries.get(path)),
+    has: (path) => fresh(entries.get(pathKey(path))),
     refresh() {
       layouts.clear();
       for (const entry of entries.values()) {
@@ -328,7 +333,8 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
         }
       }
     },
-    invalidate(path) {
+    invalidate(given) {
+      const path = given === undefined ? undefined : pathKey(given);
       layouts.clear();
       for (const entry of entries.values()) {
         if (path !== undefined && entry.path !== path && !entry.path.startsWith(`${path}?`)) continue;

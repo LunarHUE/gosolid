@@ -14,6 +14,7 @@ import type { HeadDescriptor, JsonValue } from "./index.js";
 import { errorCode } from "./data-client.js";
 import { dataSearch, notFoundKey, routeData, type Descriptors } from "./internal.js";
 import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type TrailingSlash } from "./match.js";
+import { pathKey } from "./query.js";
 import { preloadRoute, RouterProvider, RouterView, type ClientRoute, type RouteModuleSource, type ServerRoute } from "./router.js";
 import { applyTrailingSlash } from "./trailing-slash.js";
 
@@ -124,7 +125,8 @@ function DefaultDocument(props: DocumentProps): JSX.Element {
 }
 
 const unique = (items: readonly string[]): string[] => [...new Set(items)];
-const pathOf = (path: string): string => path.replace(/[?#].*$/s, "");
+// The pathname, spelled as the router looks it up.
+const pathOf = (path: string): string => pathKey(path.replace(/[?#].*$/s, ""));
 const searchOf = (url: string): string => /^[^?#]*(\?[^#]*)?/s.exec(url)?.[1] ?? "";
 const dataOf = (source: RouteModuleSource | undefined): Descriptors | undefined => (typeof source === "object" ? source.route?.data : undefined);
 
@@ -236,16 +238,13 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
       const matched = req.routes?.[index];
       if (matched !== undefined) serverRoutes.set(pathOf(view.path), matched);
     }
-    // The page's context is the provider's own. A view beside it must not fall
-    // back to that one, so a view Go has no context for gets an empty one.
-    const serverContexts = new Map<string, { readonly [name: string]: unknown }>();
-    if (req.contexts) {
-      const page = pathOf(views[0]?.path ?? "");
-      for (const [index, view] of views.entries()) {
-        const path = pathOf(view.path);
-        // Go runs middleware on the path's route and params, not on the view's own search, so views on one path share a context.
-        if (path !== page && !serverContexts.has(path)) serverContexts.set(path, req.contexts[index] ?? {});
-      }
+    // Go runs middleware on the path's route and params, not on the view's own
+    // search, so views on one path share a context. A view Go has none for gets
+    // an empty one, not the page's.
+    const serverContexts = req.contexts ? new Map<string, { readonly [name: string]: unknown }>() : undefined;
+    for (const [index, view] of views.entries()) {
+      const path = pathOf(view.path);
+      if (serverContexts?.has(path) === false) serverContexts.set(path, req.contexts?.[index] ?? {});
     }
     const primary = targets[0]?.id;
     const app = (): JSX.Element =>

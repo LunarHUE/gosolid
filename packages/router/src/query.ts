@@ -64,6 +64,31 @@ function splitPath(path: string): PathParts {
   };
 }
 
+// Escapes one path segment, decoded once. One that isn't valid UTF-8 stays as
+// it is, and so does an escaped dot segment, which would turn into a real one.
+function segmentKey(segment: string): string {
+  try {
+    const text = decodeURIComponent(segment);
+    if (text === "." || text === "..") return segment;
+    // Go's EscapedPath, URL and href() all leave these alone.
+    return encodeURIComponent(text).replace(/%(?:24|26|2B|2C|3A|3B|3D|40)/g, decodeURIComponent);
+  } catch {
+    return segment;
+  }
+}
+
+/**
+ * The one spelling of `path`'s pathname that views, contexts and data are
+ * looked up by, with any query kept: `/orgs/café` and `/orgs/caf%C3%A9` are
+ * one path. Go names views by the escaped form, and a query view's location
+ * may hold either. An escaped slash stays escaped, so `/a%2Fb` isn't `/a/b`.
+ */
+export function pathKey(path: string): string {
+  const at = path.indexOf("?");
+  const pathname = at === -1 ? path : path.slice(0, at);
+  return pathname.split("/").map(segmentKey).join("/") + path.slice(pathname.length);
+}
+
 // Drops `.` segments and lets `..` remove the one before it.
 function normalize(pathname: string): string {
   const out: string[] = [];

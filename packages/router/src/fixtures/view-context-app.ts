@@ -5,6 +5,7 @@
 // same code and allocate the same hydration ids.
 import { Dynamic, type JSX } from "@solidjs/web";
 import { createComponent, merge, type Component } from "solid-js";
+import type { DataRead } from "../index.js";
 import { createMemoryHistory, createQueryViewHistory, RouterView, useRouter, useView, type ClientRoute, type RouteModule, type ViewHandle } from "../router.js";
 
 // Dynamic's props are generic over the tag.
@@ -65,6 +66,22 @@ function Plain(props: { readonly context: object }): JSX.Element {
   });
 }
 
+interface ItemProps {
+  readonly params: { readonly [name: string]: string };
+  readonly context: { readonly tenant?: { readonly name: string } };
+  readonly data: { readonly item: DataRead<{ readonly name: string }> };
+}
+
+// Shows its param, tenant and data, or a dash for the last two.
+function Item(props: ItemProps): JSX.Element {
+  record();
+  return tag("p", {
+    get children() {
+      return `${props.params["id"]}|${props.context.tenant?.name ?? "-"}|${props.data.item.data()?.name ?? "-"}`;
+    },
+  });
+}
+
 const route = (id: string, path: string, page: RouteModule): ClientRoute => ({
   id,
   path,
@@ -78,5 +95,6 @@ export const routes: readonly ClientRoute[] = [
   route("/", "/{$}", { default: Plain }),
   route("/plain", "/plain", { default: Plain }),
   route("/teams/[id]", "/teams/{id}", { default: Tenant }),
+  route("/items/[id]", "/items/{id}", { default: Item, route: { data: { item: { capability: "item.get", input: { id: { $param: "id" } } } } } }),
   route("/orgs/[id]", "/orgs/{id}", { default: Tenant }),
 ];

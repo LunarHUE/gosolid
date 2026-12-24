@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatQuery, parseQuery, resolvePath } from "./query.js";
+import { formatQuery, parseQuery, pathKey, resolvePath } from "./query.js";
 
 describe("parseQuery", () => {
   it("decodes the way URLSearchParams does", () => {
@@ -37,5 +37,30 @@ describe("resolvePath", () => {
   it.each(cases)("resolves %s against %s like URL", (to, from) => {
     const url = new URL(to, `http://h${from}`);
     expect(resolvePath(to, from)).toEqual({ pathname: url.pathname, search: url.search, hash: url.hash });
+  });
+});
+
+describe("pathKey", () => {
+  it.each([
+    ["/orgs/café", "/orgs/caf%C3%A9"],
+    ["/orgs/caf%c3%a9", "/orgs/caf%C3%A9"],
+    ["/orgs/%63afé", "/orgs/caf%C3%A9"],
+    ["/orgs/my org", "/orgs/my%20org"],
+    ["/orgs/my%2Borg", "/orgs/my+org"],
+    ["/orgs/a:b@c;d=e&f,g$h", "/orgs/a:b@c;d=e&f,g$h"],
+    ["/docs/", "/docs/"],
+    ["/", "/"],
+    ["/orgs/café?q=é", "/orgs/caf%C3%A9?q=é"],
+  ])("spells %s as %s", (path, key) => {
+    expect(pathKey(path)).toBe(key);
+  });
+
+  // Each means something else decoded once more, or isn't valid UTF-8.
+  it.each(["/a%2Fb", "/a%3Fb", "/a%23b", "/caf%25C3%25A9", "/my%2520org", "/%2e%2E/a", "/%2E", "/%FF", "/100%"])("keeps %s", (path) => {
+    expect(pathKey(path)).toBe(path);
+  });
+
+  it("changes nothing the second time", () => {
+    for (const path of ["/a%2fb", "/é%2525 x", "/%2Bé+", "/%"]) expect(pathKey(pathKey(path))).toBe(pathKey(path));
   });
 });

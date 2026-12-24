@@ -15,8 +15,8 @@ async function settle(): Promise<void> {
   }
 }
 
-function serverPage(edit: (html: string) => string = (html) => html): void {
-  const html = edit(readFileSync(join(import.meta.dirname, "fixtures/view-context.html"), "utf8"));
+function serverPage(edit: (html: string) => string = (html) => html, file = "view-context.html"): void {
+  const html = edit(readFileSync(join(import.meta.dirname, "fixtures", file), "utf8"));
   const parsed = new DOMParser().parseFromString(html, "text/html");
   document.body.replaceChildren(...parsed.body.children);
   for (const script of [...parsed.querySelectorAll("script:not([src])"), ...document.querySelectorAll("script:not([src])")]) {
@@ -105,6 +105,38 @@ describe("hydrateApp with a context per view", () => {
     const dispose = await hydrateApp({ routes });
     await settle();
     expect(contexts()).toEqual([a, a, a]);
+    dispose();
+  });
+
+  // The page's history hands the drawer the raw path in the first two.
+  it.each(["caf%C3%A9", "café", "caf%25C3%25A9"])("adopts the server's context and data for ?p=/items/%s", async (value) => {
+    window.history.replaceState(null, "", `/teams/a?p=/items/${value}`);
+    serverPage(undefined, "view-context-escaped.html");
+    const dispose = await hydrateApp({ routes });
+    await settle();
+    expect(shown()).toEqual(["a A", "café|B|loaded", "plain "]);
+    expect(contexts()).toEqual([a, b, {}]);
+    expect(fetched).not.toHaveBeenCalled();
+    // The other spelling is the same entry.
+    await visit("/teams/a?p=/items/caf%25C3%25A9&again");
+    expect(contexts()).toEqual([a, b, {}]);
+    expect(fetched).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it("never gives a view Go didn't know of the page's context", async () => {
+    window.history.replaceState(null, "", "/teams/a?p=/items/x");
+    serverPage(undefined, "view-context-unlisted.html");
+    let answer: (() => void) | undefined;
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    vi.stubGlobal("fetch", (url: string) => answered.then(() => fetched(url)));
+    const dispose = await hydrateApp({ routes });
+    await settle();
+    expect(contexts()).toEqual([a, {}, {}]);
+    answer?.();
+    await settle();
+    expect(contexts()).toEqual([a, { tenant: { name: "C" } }, {}]);
+    expect(fetched).toHaveBeenCalledTimes(1);
     dispose();
   });
 });
