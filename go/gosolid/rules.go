@@ -388,8 +388,8 @@ func newRedirect(from, to string, status int) (redirectRule, error) {
 // to, without telling the browser. from and to use the syntax of
 // [WithRedirect], except that to must be a path on this App:
 //
-//	gosolid.WithRewrite("/pricing", "/plans/pro")
-//	gosolid.WithRewrite("/u/{handle}", "/users/{handle}")
+//	gosolid.WithRewrite("/robots.txt", "/robots-prod.txt")
+//	gosolid.WithRewrite("/downloads/{file...}", "/files/{file...}")
 //
 // The App runs the rest of the request, static files and page renders
 // included, on a shallow copy of the request whose URL holds the new path
@@ -401,11 +401,22 @@ func newRedirect(from, to string, status int) (redirectRule, error) {
 // rewritten path never matches another rewrite. Like redirects, a rewrite
 // matches /_data or a /_client/ path only when from starts with it.
 //
-// The client router matches the browser's URL, not the rewritten one. A
-// page rendered under a rewrite hydrates as whatever route the browser
-// path matches, and client navigations to that path don't see the
-// rewrite. Rewrites suit static files, pages a full reload serves, and
-// paths that both URLs resolve to the same route for.
+// A rewrite is safe for any static file. A page also hydrates, and there
+// the client router reads the browser's URL, not the rewritten one: it takes
+// the route, params and query from there, asks /_data for that path when
+// the server's data is for another, and never sees the rewrite on a client
+// navigation. So rewrite a page only when both URLs match the same route,
+// and the page, its layouts and their loaders and middleware give the same
+// result for both:
+//
+//	gosolid.WithRewrite("/robots.txt", "/robots-prod.txt")      // a static file
+//	gosolid.WithRewrite("/machines", "/machines?utm_source=qr") // nothing reads utm_source
+//
+// With /books/[id] and a loader that reads id, a rewrite from
+// /books/featured to /books/tide-atlas answers 200 with the book. Then the
+// browser loads the book "featured" and shows not-found.tsx. Use
+// [WithRedirect] there, or let the loader resolve "featured" itself. A page
+// at a path no route matches needs a route of its own.
 //
 // [New] fails when from or to is invalid.
 func WithRewrite(from, to string) Option {
