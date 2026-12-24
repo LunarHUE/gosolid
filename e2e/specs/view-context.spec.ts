@@ -110,9 +110,9 @@ export default (props) => props.children;
   "src/routes/orgs/[id]/page.tsx": tenantPage("item.get"),
 };
 
-/** The text of the server's HTML for the element `id`, without tags or comments. */
-const textOf = (html: string, id: string): string =>
-  (new RegExp(`<aside[^>]*id="${id}"[^>]*>(.*?)</aside>`, "s").exec(html)?.[1] ?? "").replaceAll(/<!--.*?-->|<[^>]*>/gs, "");
+/** Parse the original response separately so hydration cannot change the assertion. */
+const serverText = (page: Page, html: string, id: string): Promise<string | null> =>
+  page.evaluate((input) => new DOMParser().parseFromString(input.html, "text/html").getElementById(input.id)?.textContent ?? null, { html, id });
 
 test.describe("the context and data of a drawer in a production build", () => {
   // One worker, so the app builds once.
@@ -178,7 +178,7 @@ test.describe("the context and data of a drawer in a production build", () => {
         ["/", "home"],
       ] as const) {
         const { html, errors, data } = await open(page, `${path}?p=/orgs/${value}`);
-        expect(textOf(html, "drawer")).toBe(want);
+        expect(await serverText(page, html, "drawer")).toBe(want);
         await expect(page.locator("#drawer p")).toHaveText(want);
         await expect(page.locator("main p")).toHaveText(main);
         expect(data).toEqual([]);
@@ -205,7 +205,7 @@ test.describe("the context and data of a drawer in a production build", () => {
   test("a view Go doesn't know of never shows the page's tenant", async ({ page }) => {
     // The page's route, whose module the server has loaded, so the view renders there too.
     const { html, errors, data } = await open(page, "/teams/a?u=/teams/b");
-    expect(textOf(html, "unlisted")).toBe("b|no tenant");
+    expect(await serverText(page, html, "unlisted")).toBe("b|no tenant");
     // The browser asks Go for what the server's HTML lacked.
     await expect(page.locator("#unlisted p")).toHaveText("b|team b");
     expect(data).toEqual(["/teams/b"]);
