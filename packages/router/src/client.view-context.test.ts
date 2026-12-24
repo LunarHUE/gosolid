@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hydrateApp } from "./client.js";
-import { handles, routes } from "./fixtures/view-context-app.js";
+import { handles, late, routes } from "./fixtures/view-context-app.js";
 
 async function settle(): Promise<void> {
   for (let i = 0; i < 10; i += 1) {
@@ -123,20 +123,179 @@ describe("hydrateApp with a context per view", () => {
     expect(fetched).not.toHaveBeenCalled();
     dispose();
   });
+});
 
-  it("never gives a view Go didn't know of the page's context", async () => {
-    window.history.replaceState(null, "", "/teams/a?p=/items/x");
-    serverPage(undefined, "view-context-unlisted.html");
-    let answer: (() => void) | undefined;
-    const answered = new Promise<void>((resolve) => (answer = resolve));
-    vi.stubGlobal("fetch", (url: string) => answered.then(() => fetched(url)));
-    const dispose = await hydrateApp({ routes });
-    await settle();
-    expect(contexts()).toEqual([a, {}, {}]);
-    answer?.();
-    await settle();
-    expect(contexts()).toEqual([a, { tenant: { name: "C" } }, {}]);
-    expect(fetched).toHaveBeenCalledTimes(1);
+interface Pending {
+  readonly promise: Promise<Response>;
+  readonly resolve: (response: Response) => void;
+  readonly reject: (error: Error) => void;
+}
+
+const ignore = (): void => {};
+
+function pending(): Pending {
+  let resolve: Pending["resolve"] = ignore;
+  let reject: Pending["reject"] = ignore;
+  const promise = new Promise<Response>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+type Answer = { readonly tenant?: string; readonly status?: number; readonly redirect?: string };
+
+const text = (id: string): string => document.querySelector(`#${id}`)?.textContent ?? "";
+
+async function retry(): Promise<void> {
+  document.querySelector<HTMLButtonElement>("#drawer button")?.click();
+  await settle();
+}
+
+const requests: string[] = [];
+const answers = new Map<string, Pending>();
+
+const waitingFor = (path: string): Pending => {
+  const found = answers.get(path) ?? pending();
+  answers.set(path, found);
+  return found;
+};
+
+/** Answers the request for `path`, those to come too, as Go would. */
+async function answer(path: string, { tenant, status, redirect }: Answer): Promise<void> {
+  const end =
+    status !== undefined
+      ? [{ type: "status", status }]
+      : redirect !== undefined
+        ? [{ type: "redirect", location: redirect }]
+        : [...(tenant === undefined ? [] : [{ type: "context", context: { tenant: { name: tenant } } }]), { type: "data", key: "$layout[1].site", ok: true, data: 1 }, { type: "done" }];
+  const frames = [{ type: "match", buildId: "b1", route: path, params: {} }, ...end].map((frame) => `${JSON.stringify(frame)}\n`).join("");
+  waitingFor(path).resolve(new Response(frames, { headers: { "content-type": "application/x-ndjson" } }));
+  await settle();
+}
+
+async function fail(path: string): Promise<void> {
+  waitingFor(path).reject(new Error("offline"));
+  await settle();
+  answers.delete(path);
+}
+
+/**
+ * Hydrates /strict/a with a drawer at /strict/b, whose modules are in, up to
+ * its request. Call the function it returns last: it checks the page and the console.
+ */
+async function hydrateDrawer(): Promise<() => void> {
+  requests.length = 0;
+  answers.clear();
+  vi.stubGlobal("fetch", (url: string) => {
+    const path = new URL(url, "http://x").searchParams.get("path") ?? "";
+    requests.push(path);
+    return waitingFor(path).promise;
+  });
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  window.history.replaceState(null, "", "/strict/a?p=/strict/b");
+  serverPage(undefined, "view-context-unlisted.html");
+  const nodes = [...document.querySelectorAll("p, h2, i")];
+  const dispose = await hydrateApp({ routes });
+  await settle();
+  // It hydrates the fallback the server rendered, and nothing else moves.
+  expect(text("drawer")).toBe("waiting");
+  expect([...document.querySelectorAll("p, h2, i")]).toEqual(nodes);
+  expect(handles["drawer"]).toBeUndefined();
+  expect(requests).toEqual(["/strict/b"]);
+  return () => {
+    expect(text("page")).toBe("Aa A");
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
     dispose();
+  };
+}
+
+describe("a view Go doesn't know of", () => {
+  it("mounts its route once its own context is in, with one request", async () => {
+    const finish = await hydrateDrawer();
+    await answer("/strict/b", { tenant: "B" });
+    expect(text("drawer")).toBe("Bb B");
+    expect(contexts()).toEqual([a, b, {}]);
+    expect(requests).toEqual(["/strict/b"]);
+    finish();
+  });
+
+  it("shows the failure of a load that brought no context, and mounts after a retry", async () => {
+    const finish = await hydrateDrawer();
+    await fail("/strict/b");
+    expect(text("drawer")).toMatch(/^failed: .*Retry$/);
+    expect(requests).toEqual(["/strict/b"]);
+    await retry();
+    expect(requests).toEqual(["/strict/b", "/strict/b"]);
+    await answer("/strict/b", { tenant: "B" });
+    expect(text("drawer")).toBe("Bb B");
+    finish();
+  });
+
+  it("shows the status of a load the middleware stopped, without the route's layouts", async () => {
+    const finish = await hydrateDrawer();
+    await answer("/strict/b", { status: 403 });
+    expect(text("drawer")).toBe("The server answered 403.");
+    finish();
+  });
+
+  it("shows the status when a retry is stopped", async () => {
+    const finish = await hydrateDrawer();
+    await fail("/strict/b");
+    await retry();
+    await answer("/strict/b", { status: 403 });
+    expect(text("drawer")).toBe("The server answered 403.");
+    finish();
+  });
+
+  it("follows a redirect and waits for that path's context", async () => {
+    const finish = await hydrateDrawer();
+    await answer("/strict/b", { redirect: "/orgs/c" });
+    expect(text("drawer")).toBe("waiting");
+    await answer("/orgs/c", { tenant: "C" });
+    expect(text("drawer")).toBe("c C");
+    expect(requests).toEqual(["/strict/b", "/orgs/c"]);
+    finish();
+  });
+
+  it("mounts a route whose middleware gives nothing", async () => {
+    const finish = await hydrateDrawer();
+    await visit("/strict/a?p=/");
+    await answer("/", {});
+    expect(text("drawer")).toBe("plain ");
+    finish();
+  });
+
+  it("keeps the route before on screen until the next one's context is in", async () => {
+    const finish = await hydrateDrawer();
+    await answer("/strict/b", { tenant: "B" });
+    // The layout's data is in the cache already, which must not count as an answer.
+    await visit("/strict/a?p=/strict/c");
+    expect(text("drawer")).toBe("Bb B");
+    await answer("/strict/c", { tenant: "C" });
+    expect(text("drawer")).toBe("Cc C");
+    expect(requests).toEqual(["/strict/b", "/strict/c"]);
+    finish();
+  });
+
+  it("holds a view first mounted after hydration, and shares its request with the drawer", async () => {
+    const finish = await hydrateDrawer();
+    late.open?.("/strict/b");
+    await settle();
+    expect(text("late")).toBe("waiting");
+    await answer("/strict/b", { tenant: "B" });
+    expect([text("late"), text("drawer")]).toEqual(["Bb B", "Bb B"]);
+    expect(requests).toEqual(["/strict/b"]);
+    finish();
+  });
+
+  it("mounts a late view at once on the page's path", async () => {
+    const finish = await hydrateDrawer();
+    late.open?.("/strict/a");
+    flush();
+    expect(text("late")).toBe("Aa A");
+    expect(requests).toEqual(["/strict/b"]);
+    finish();
   });
 });
