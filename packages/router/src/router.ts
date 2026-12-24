@@ -26,6 +26,7 @@ import {
   NotReadyError,
   omit,
   onCleanup,
+  onSettled,
   Show,
   untrack,
   useContext,
@@ -35,7 +36,7 @@ import {
 import { adoptLayouts, createSharedDataCache, type DataCacheEntry, type SharedDataCache } from "./cache.js";
 import { getClientCapability } from "./capabilities.js";
 import { createHydrated } from "./client-only.js";
-import type { BeforeLeaveListener, BeforeLeaveOptions, HistoryLocation, RouterHistory } from "./history.js";
+import { updateHistory, type BeforeLeaveListener, type BeforeLeaveOptions, type HistoryLocation, type RouterHistory } from "./history.js";
 import { afterShell, DataLoadError, errorCode, type DataLoadResult } from "./data-client.js";
 import { applyHead, headTags, mergeHeads } from "./head.js";
 import {
@@ -79,8 +80,10 @@ export {
   type BrowserHistoryOptions,
   type HistoryAction,
   type HistoryLocation,
+  type HistoryTarget,
   type HistoryUpdate,
   type HistoryWindow,
+  type HistoryWindowEntry,
   type LeaveGuard,
   type QueryViewHistory,
   type RouterHistory,
@@ -365,6 +368,10 @@ export interface Router {
    * frame, such as an expired session's, moves the view there. Resolves when
    * every view has its new data or moved. A call that a later one overtakes
    * resolves with the later one.
+   *
+   * `path` may hold spaces and non-ASCII characters raw or percent-encoded.
+   * It is decoded once, so a param that can hold `/`, `?`, `#` or `%` has to
+   * be encoded, as `href()` does.
    */
   revalidate(path?: string): Promise<void>;
 }
@@ -2194,8 +2201,11 @@ function targetHref(to: string, options: UntypedNavigateOptions | undefined, at:
   return from.location.pathname + (next === undefined ? from.location.search : formatSearch(next)) + formatHash(hash);
 }
 
+const findView = (router: Router, nearest: ViewHandle | null, name: string | undefined): ViewHandle | undefined =>
+  name === undefined ? (nearest ?? router.view()) : router.view(name);
+
 function targetView(router: Router, nearest: ViewHandle | null, name: string | undefined): ViewHandle {
-  const view = name === undefined ? (nearest ?? router.view()) : router.view(name);
+  const view = findView(router, nearest, name);
   if (view === undefined) throw new Error(`gosolid[GS510]: no <RouterView>${name === undefined ? "" : ` named ${name}`} to navigate`);
   return view;
 }
@@ -2217,7 +2227,10 @@ export function useNavigate(): Navigate {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     const untyped = options as (UntypedNavigateOptions & NavigateOptions) | undefined;
     const view = targetView(router, nearest, untyped?.view);
-    return go(view, targetHref(route, untyped, () => here(view, view.history.location())), untyped);
+    const target = (): string => targetHref(route, untyped, () => here(view, view.history.location()));
+    // Built from the entry it lands on, after the writes still waiting on a leave listener.
+    if (route === ".") return updateHistory(view.history, untyped?.replace === true ? "replace" : "push", () => ({ to: target(), state: untyped?.state }));
+    return go(view, target(), untyped);
   };
 }
 
@@ -2240,7 +2253,9 @@ export interface UseBeforeLeaveOptions extends BeforeLeaveOptions {
  * Runs `listener` before the nearest `<RouterView>`, else `page`, leaves its
  * entry, until the calling component unmounts. The navigation goes ahead
  * unless the listener calls `event.preventDefault()`, and it may be async.
- * See `RouterHistory.beforeLeave`. Does nothing during server rendering.
+ * See `RouterHistory.beforeLeave`. Does nothing during server rendering. A
+ * `view` that mounts later in the same render, such as a drawer the layout
+ * puts after the page, is guarded once it is in.
  *
  * ```ts
  * useBeforeLeave((event) => {
@@ -2249,9 +2264,15 @@ export interface UseBeforeLeaveOptions extends BeforeLeaveOptions {
  * ```
  */
 export function useBeforeLeave(listener: BeforeLeaveListener, options?: UseBeforeLeaveOptions): void {
-  if (isServer) return;
-  const view = targetView(useRouter(), useView(), options?.view);
-  onCleanup(view.history.beforeLeave(listener, options));
+  const router = useRouter();
+  const nearest = useView();
+  const found = isServer ? undefined : untrack(() => findView(router, nearest, options?.view));
+  if (found !== undefined) onCleanup(found.history.beforeLeave(listener, options));
+  // onSettled takes a hydration id, so the server and a hydrating browser
+  // call it whether or not the view is there yet.
+  if (found === undefined || isHydrating()) {
+    onSettled(() => (found === undefined ? targetView(router, nearest, options?.view).history.beforeLeave(listener, options) : undefined));
+  }
 }
 
 /** What `useSearchParam` reads. Undefined only when the schema rejects a missing param. */
@@ -2286,12 +2307,14 @@ export function useSearchParam<const Schema extends StandardSchemaV1>(
   const read = createMemo(() => parseParam(schema, searchObject(view().location().search)[key]) as SearchParamValue<Schema>);
   const write: SetSearchParam<Schema> = (value, options) => {
     const { history } = view();
-    const { pathname, search, hash, state } = history.location();
-    const query = parseQuery(search).filter(([name]) => name !== key);
-    appendSearch(query, key, value);
-    const text = formatQuery(query);
-    const to = pathname + (text === "" ? "" : `?${text}`) + hash;
-    return options?.push === true ? history.push(to) : history.replace(to, state);
+    const push = options?.push === true;
+    return updateHistory(history, push ? "push" : "replace", () => {
+      const { pathname, search, hash, state } = history.location();
+      const query = parseQuery(search).filter(([name]) => name !== key);
+      appendSearch(query, key, value);
+      const text = formatQuery(query);
+      return { to: pathname + (text === "" ? "" : `?${text}`) + hash, state: push ? undefined : state };
+    });
   };
   return [read, write];
 }

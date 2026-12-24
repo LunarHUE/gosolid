@@ -27,6 +27,8 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"strconv"
+	"sync/atomic"
 
 	"github.com/lunarhue/gosolid/go/engine/quickjs"
 	"github.com/lunarhue/gosolid/go/gosolid"
@@ -62,6 +64,10 @@ func main() {
 	}))
 	app.Handle("item.get", gosolid.NewLoader(func(_ context.Context, in input) (named, error) {
 		return named{Name: "data " + in.ID}, nil
+	}))
+	var loads atomic.Int64
+	app.Handle("item.count", gosolid.NewLoader(func(_ context.Context, in input) (named, error) {
+		return named{Name: in.ID + " " + strconv.FormatInt(loads.Add(1), 10)}, nil
 	}))
 	// Only ?p= is a view Go knows of. The layout also has one at ?u=.
 	app.ResolveViews(func(r *http.Request) []gosolid.ViewRequest {
@@ -129,6 +135,27 @@ export const route = defineRoute({ meta: { tenant: "org" } });
 export default (props) => props.children;
 `,
   "src/routes/orgs/[id]/page.tsx": tenantPage("item.get"),
+  // Its loader counts its calls. The buttons pass the param raw and escaped.
+  "src/routes/items/[id]/page.tsx": `import { cap, defineRoute, param } from "@lunarhue/gosolid";
+import { useRouter } from "@lunarhue/gosolid/router";
+import { createSignal } from "solid-js";
+export const route = defineRoute({ data: { item: cap("item.count", { id: param("id") }) } });
+export default function ItemPage(props) {
+  const router = useRouter();
+  const [done, setDone] = createSignal("");
+  const reload = async (id) => {
+    await router.revalidate("/items/" + id);
+    setDone(props.data.item.data()?.name);
+  };
+  return (
+    <>
+      <p data-done={done()}>{props.data.item.data()?.name}</p>
+      <button type="button" onClick={() => void reload(props.params.id)}>Raw</button>
+      <button type="button" onClick={() => void reload(encodeURIComponent(props.params.id))}>Escaped</button>
+    </>
+  );
+}
+`,
 };
 
 const ignore = (): void => {};
@@ -205,6 +232,34 @@ test.describe("the context and data of a drawer in a production build", () => {
         await expect(page.locator("#drawer p")).toHaveText(want);
         await expect(page.locator("main p")).toHaveText(main);
         expect(data).toEqual([]);
+        expect(errors).toEqual([]);
+        page.removeAllListeners();
+      }
+    });
+  }
+
+  for (const [segment, id] of [
+    ["plain", "plain"],
+    ["two%20words", "two words"],
+    ["caf%C3%A9", "café"],
+  ] as const) {
+    test(`revalidate(path) loads ${id} again from its raw and escaped param`, async ({ page }) => {
+      for (const [path, view] of [
+        [`/items/${segment}`, "main"],
+        [`/?p=/items/${segment}`, "#drawer"],
+      ] as const) {
+        const { html, errors, data } = await open(page, path);
+        const shown = page.locator(`${view} p`);
+        const first = Number(/ (\d+)$/.exec((await shown.textContent()) ?? "")?.[1]);
+        expect(html).toContain(`${id} ${first}`);
+        expect(data).toEqual([]);
+        for (const [i, name] of ["Raw", "Escaped"].entries()) {
+          await page.locator(view).getByRole("button", { name }).click();
+          // What the page read when `await revalidate(path)` returned.
+          await expect(shown).toHaveAttribute("data-done", `${id} ${first + i + 1}`);
+          await expect(shown).toHaveText(`${id} ${first + i + 1}`);
+        }
+        expect(data).toEqual([`/items/${segment}`, `/items/${segment}`]);
         expect(errors).toEqual([]);
         page.removeAllListeners();
       }
