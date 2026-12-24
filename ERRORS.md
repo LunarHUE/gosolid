@@ -279,7 +279,7 @@ Fix: Pass `history`, or render it inside the app the entries create.
 Source: packages/router/src/router.ts
 
 ## GS510 no RouterView to navigate
-Cause: A navigation or `useBeforeLeave()` found no mounted `<RouterView>`, or none with the `view` name it was given.
+Cause: A navigation or `useBeforeLeave()` found no mounted `<RouterView>`, or none with the `view` name it was given. `useBeforeLeave()` checks again once the render settles before it throws.
 Fix: Navigate or call `useBeforeLeave()` from inside a mounted view, or check the `view` name.
 Source: packages/router/src/router.ts
 
