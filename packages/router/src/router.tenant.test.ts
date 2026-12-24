@@ -176,6 +176,33 @@ describe("a layout loader that reads middleware context", () => {
   });
 });
 
+describe("page cache lifetime", () => {
+  it.each([
+    ["leaving directly", []],
+    ["changing only the tab", ["/orgs/a/x?tab=two"]],
+    ["opening and closing a query parameter", ["/orgs/a/x?p=/orgs/b/x", "/orgs/a/x"]],
+  ] as const)("expires a page ten seconds after leaving it, after %s", async (_, paths) => {
+    const app = await open("/orgs/a/x");
+    for (const path of paths) await app.go(path);
+    expect(app.requests).toEqual(["/orgs/a/x"]);
+    await app.go("/");
+    app.wait(10_000);
+    await app.go("/orgs/a/x");
+    expect(app.requests.filter((request) => request.startsWith("/orgs/a/x"))).toHaveLength(2);
+  });
+
+  it.each([9_999, 10_000])("counts time on a 403 toward the previous page's expiry (%i ms)", async (elapsed) => {
+    const app = await open("/orgs/a/x");
+    await app.go("/orgs/a/secret");
+    expect(app.status()).toBe('403 {"org":"a"}');
+    expect(app.layout()).toBe("a|A|A");
+    app.wait(elapsed);
+    await app.go("/orgs/a/x");
+    expect(app.requests.filter((request) => request.startsWith("/orgs/a/x"))).toHaveLength(elapsed < 10_000 ? 1 : 2);
+    expect(app.page()).toBe("A");
+  });
+});
+
 describe("a navigation the middleware stops", () => {
   const input = { org: { $param: "org" } };
 
