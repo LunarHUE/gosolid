@@ -306,6 +306,8 @@ describe("createServerEntry", () => {
       expect(scripts.length).toBeGreaterThanOrEqual(4);
       expect(html.includes("/custom.js")).toBe(nonce === "firstNonce");
       for (const script of scripts) expect(script).toContain(`nonce="${nonce}"`);
+      // What Vite's preload helper reads.
+      expect(html.match(/<meta property="csp-nonce"[^>]*>/g)).toEqual([expect.stringContaining(`nonce="${nonce}"`)]);
     }));
   });
 
