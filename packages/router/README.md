@@ -506,6 +506,55 @@ Declare `frame` on `AppMeta` and `meta().frame` is typed. Go fails a request who
 
 Both are reactive. They change when a navigation commits, so the old page's meta stays until the new route's chunks load. The server renders with the route's modules loaded and the browser hydrates with the same ones, so the frame never flashes empty. While a status shows in place of the page, the list ends at the shared layouts and the meta is theirs. A `page.client.tsx` page's meta stays out, as it does in routes.json.
 
+### Route meta types
+
+`RouteMeta<R>` is the type of the same merged meta for any route id, known at compile time. `defineRoute` keeps literal values, so an app can work out which routes support something from the meta they already declare. Say a settings layout opens its pages in a drawer, one page wants a dialog, and another opts out:
+
+```tsx
+// src/route-meta.ts
+declare module "@lunarhue/gosolid" {
+  interface AppMeta {
+    presentation?: "drawer" | "dialog" | false;
+  }
+}
+export {};
+
+// src/routes/settings/layout.tsx
+export const route = defineRoute({ meta: { presentation: "drawer" } });
+
+// src/routes/settings/profile/page.tsx
+export const route = defineRoute({ meta: { presentation: "dialog" } });
+
+// src/routes/settings/billing/page.tsx
+export const route = defineRoute({ meta: { presentation: false } });
+```
+
+```ts
+import type { HrefArgs, RouteId, RouteMeta } from "@lunarhue/gosolid";
+
+type Presentable = {
+  [R in RouteId]: RouteMeta<R> extends { readonly presentation: "drawer" | "dialog" } ? R : never;
+}[RouteId];
+type PresentationOf<R extends RouteId> = RouteMeta<R> extends { readonly presentation: infer P } ? P : never;
+
+declare function open<const R extends Presentable>(route: R, as: PresentationOf<R>, ...args: HrefArgs<R>): void;
+
+open("/settings/profile", "dialog");
+open("/settings/profile", "drawer"); // error: the page replaced the layout's "drawer"
+open("/settings/billing", "drawer"); // error: billing opted out
+```
+
+The merge follows `useRouteMeta()`:
+
+- An inner layout, then the page, replaces a whole key. Nothing inside a key is merged.
+- A key left out inherits the outer value. To opt out, set a value your app reads that way, such as `false`.
+- A key that no layout or page sets isn't in the type, so `RouteMeta<R>["presentation"]` is an error on such a route.
+- A `page.client.tsx` page's own meta doesn't count. Put it on a layout.
+
+`RouteMeta<R>` doesn't say which file set a key. `InferMeta<[typeof Page]>`, with `import type * as Page from "./page"`, is what one page declares without its layouts. `InferMeta` takes any list of route modules, outermost first.
+
+This is types only. It doesn't give you a route's meta at run time before the route loads. In a `route.head` function, a helper typed by `RouteMeta` of that same route makes the type of `route` depend on itself, and TypeScript reports TS7022. Using it in the component is fine.
+
 ## Head
 
 `route.head` sets a route's title, `<meta>` and `<link>` tags. It is the tags themselves, or a function of `{ params, search, data, context }` that returns them. A page's head reads the page's data and a layout's head the layout's own. A layout's `titleTemplate` wraps the titles of the pages inside it:

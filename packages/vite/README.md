@@ -91,7 +91,7 @@ The plugin writes these, and rewrites a file only when its content changes, so `
 
 | File                                   | What it holds                                                                                          |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `.gosolid/routes.gen.d.ts`             | Every page route in `RouteRegistry`, keyed by id (`"/machines/[id]"`), with its `params`, `search` and `contract`. |
+| `.gosolid/routes.gen.d.ts`             | Every page route in `RouteRegistry`, keyed by id (`"/machines/[id]"`), with its `params`, `search`, effective `meta` and `contract`. |
 | `.gosolid/types/<folder>/$types.d.ts`  | `PageProps`, `LayoutProps`, `NotFoundProps` or `ErrorProps` for the files in that folder of `src/routes`. A folder with a page also gets its `RouteId`. |
 | `.gosolid/context.gen.d.ts`            | `InferContext`, re-exported from `@lunarhue/gosolid`, which the `$types` files use.                    |
 | `<name>.d.client.ts`, beside `<name>.client.tsx` | The component's `fallback` prop and `preload()`. See [Client components](#client-components). |
@@ -123,6 +123,8 @@ export default function MachinePage(props: PageProps) {
 ```
 
 `RouteId` in `./$types` is the id of the folder's own page, here `"/machines/[id]"`. The `RouteId` that `@lunarhue/gosolid` exports is the union of every route's.
+
+An entry's `meta` is the type of what `routes.json` holds for the route: the meta of its layouts and page, merged, with literal values. `RouteMeta<R>` reads it. See [Route meta types](https://github.com/LunarHUE/gosolid/blob/main/packages/router/README.md#route-meta-types).
 
 A page may export a type named `RouteContract`, and the registry carries it as the route's `contract`. See [Route contracts](https://github.com/LunarHUE/gosolid/blob/main/packages/router/README.md#route-contracts). The registry names the type by import, so adding or changing a contract takes effect without running typegen again. The line has a `@ts-ignore`, because TypeScript reports a page that exports none.
 
