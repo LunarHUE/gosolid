@@ -276,7 +276,7 @@ The server bundle's pages link the hashed entry with `<script type="module">`, i
 
 In dev, the page links each stylesheet the browser will load, as `<path>?direct`, which Vite answers with the compiled CSS, so a full reload paints styled. The plugin reads the list from the dev `ssr.js` build's module graph: what the entry, the root layout and the components they import bring in, then what each route's layouts, error modules and page add. Like a production build it leaves out stylesheets that `*.server` modules import themselves, and `?inline`, `?raw` and `?url` imports. A `page.client.tsx` isn't in `ssr.js`, so its own stylesheets load with it in the browser. The client entry imports `virtual:gosolid/dev-styles` first, which removes each `?direct` link once Vite has injected its `<style>` for the same file, so CSS hot updates aren't shadowed by the copy the server rendered.
 
-An imported image, or any other asset import, has the same URL in the dev `ssr.js` as in the browser, such as `/src/assets/logo.png`. The dev server's URLs all start with Vite's `base`. Go serves the client at `/_client/`, so that is the only `base` besides the default that works in dev and in production.
+An asset imported directly from JavaScript has the same URL in the dev `ssr.js` as in the browser, such as `/src/assets/logo.png`. URLs inside a stylesheet imported with `?inline` can still point at production filenames in dev SSR. The dev server's URLs all start with Vite's `base`. Go serves the client at `/_client/`, so that is the only `base` besides the default that works in dev and in production.
 
 Without a server entry or a routes folder the plugin leaves the build config alone.
 
