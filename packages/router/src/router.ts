@@ -61,6 +61,7 @@ import {
   resolveInput,
   routeData,
   routeKey,
+  serverLocations,
   trackView,
   type AnyReadAdapter,
   type Descriptors,
@@ -1698,13 +1699,26 @@ export function RouterView(props: RouterViewProps): JSX.Element {
 
   if (waits ? !isServer : initial?.state instanceof Promise) void navigate(history.location(), initial);
 
+  // The location as the server rendered it, while the view hydrates that HTML
+  // and the browser's has a `#hash` or state the server never got. Hydration
+  // keeps the server's text, so it only changes once the signal does.
+  // createBrowserHistory turns no state into null, which isn't worth a second
+  // run of the effects that read the location.
+  const { location: actual } = current;
+  const served = isHydrating() ? serverLocations.get(history)?.(actual) : undefined;
+  const differs = served !== undefined && (served.hash !== actual.hash || actual.state != null);
+  const [rendered, setRendered] = createSignal(differs ? served : undefined, { ownedWrite: true });
+  const viewLocation = (): HistoryLocation => rendered() ?? state().location;
+
   // Keys that failed after the server wrote the shell hydrate as the HTML has
-  // them, still loading, and fail right after.
+  // them, still loading, and fail right after. The browser's location comes in
+  // here too: an effect of its own would take a hydration id.
   createEffect(
     () => lateErrors,
     (late) => {
-      if (late === undefined) return;
       queueMicrotask(() => {
+        setRendered(undefined);
+        if (late === undefined) return;
         const { entry } = current;
         // The not-found page's middleware turned the request away too late for
         // the server to say so. `/_data` answers with its redirect or status.
@@ -1727,7 +1741,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   const view: InternalView = {
     name,
     history,
-    location: () => state().location,
+    location: viewLocation,
     params: () => state().params,
     pending,
     context,
@@ -2330,7 +2344,10 @@ function useTargetView(): () => ViewHandle {
   return () => targetView(router, nearest, undefined);
 }
 
-/** The location of the nearest `<RouterView>`, else `page`. Reactive. */
+/**
+ * The location of the nearest `<RouterView>`, else `page`. Reactive. While a
+ * page hydrates, `hash` and `state` are empty, as they were on the server.
+ */
 export function useLocation(): Accessor<HistoryLocation> {
   const view = useTargetView();
   return () => view().location();

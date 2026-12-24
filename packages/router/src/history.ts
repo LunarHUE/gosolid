@@ -8,7 +8,7 @@
 // project without the DOM lib, such as the Go server's render bundle, can
 // type-check it.
 import { navigationPath } from "./canonical.js";
-import { browserHistories } from "./internal.js";
+import { browserHistories, serverLocations } from "./internal.js";
 import { parseQuery, resolvePath } from "./query.js";
 
 /** One entry of a history. */
@@ -586,6 +586,7 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
     },
   };
   if (typeof window !== "undefined" && win === window) browserHistories.add(history);
+  serverLocations.set(history, (entry) => ({ ...entry, hash: "", state: undefined }));
   return history;
 }
 
@@ -817,5 +818,7 @@ export function createQueryViewHistory(parent: RouterHistory, param: string): Qu
       return options?.replace === true ? parent.replace(to, options.state) : parent.push(to, options?.state);
     },
   };
+  // The view's hash is part of the param, which the server does get.
+  if (serverLocations.has(parent)) serverLocations.set(history, (entry) => ({ ...entry, state: undefined }));
   return history;
 }

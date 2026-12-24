@@ -112,6 +112,19 @@ describe("hydrateApp with secondary views", () => {
     dispose();
   });
 
+  it("renders the history state the server never got, in the nodes it sent", async () => {
+    window.history.replaceState({ __idx: 2, usr: { from: "list" } }, "", "/?p=/detail");
+    const state = document.querySelector("#state");
+    expect(state?.textContent).toBe("null");
+    const dispose = await hydrateApp({ routes: lazyRoutes().table });
+    await settle();
+    expect(document.querySelector("#state")).toBe(state);
+    expect(state?.textContent).toBe('{"from":"list"}');
+    expect(warn).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    dispose();
+  });
+
   it("still hydrates the page when a secondary view's import fails", async () => {
     let failed = false;
     const { table } = lazyRoutes((id, page) => {

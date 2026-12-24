@@ -10,6 +10,7 @@ import {
   type HistoryUpdate,
   type RouterHistory,
 } from "./history.js";
+import { serverLocations } from "./internal.js";
 
 const hrefOf = (location: Pick<HistoryLocation, "pathname" | "search" | "hash">): string => location.pathname + location.search + location.hash;
 
@@ -22,6 +23,15 @@ describe("createQueryViewHistory", () => {
     expect(view.path()).toBe("/machines/m1?tab=logs#top");
     expect(view.closed()).toBe(false);
     expect(view.location()).toEqual({ pathname: "/machines/m1", search: "?tab=logs", hash: "#top", state: undefined, idx: 0 });
+  });
+
+  it("knows which parts of its entry the server gets", () => {
+    window.history.replaceState({ __idx: 1, usr: "saved" }, "", "/list?p=/a%23cpu#top");
+    const parent = createBrowserHistory();
+    const view = createQueryViewHistory(parent, "p");
+    expect(serverLocations.get(parent)?.(parent.location())).toMatchObject({ pathname: "/list", hash: "", state: undefined });
+    expect(serverLocations.get(view)?.(view.location())).toMatchObject({ pathname: "/a", hash: "#cpu", state: undefined });
+    parent.dispose();
   });
 
   it("is closed without the param, and starts at / then", () => {

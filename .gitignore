@@ -46,4 +46,5 @@ e2e/test-results
 .build-boundaries-*
 .e2e-boundary-*
 .e2e-hydrated-*
+.e2e-location-*
 .e2e-csp-*
