@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
-import { createBuilder, defaultClientConditions, resolveConfig, type InlineConfig } from "vite";
+import { createBuilder, defaultClientConditions, resolveConfig, type ConfigEnv, type InlineConfig, type Plugin, type UserConfig } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSsrBundler, environmentsConfig, keepGitkeep, resolveBuildOptions, ssrMinify } from "./build.js";
 import { gosolid, type GoSolidPluginOptions } from "./index.js";
@@ -20,6 +20,12 @@ const bundledIds = (code: string): unknown => {
   const scope: { ids?: string[] } = {};
   runInNewContext(code, scope);
   return scope.ids;
+};
+
+// Stands in for @solidjs/vite-plugin, which picks its dev mode in config().
+const solidStub = (commands: string[], object = false): Plugin => {
+  const config = (_: UserConfig, env: ConfigEnv): void => void commands.push(env.command);
+  return { name: "solid", enforce: "pre", config: object ? { handler: config } : config };
 };
 
 describe("resolveBuildOptions", () => {
@@ -222,6 +228,36 @@ describe("vite build", () => {
     expect(bundledIds(about)).toEqual(["/about"]);
     expect(bundledIds(home)).toEqual(["/"]);
     expect(bundledIds(all)).toEqual(["/", "/about"]);
+  });
+
+  it("has Solid compile the dev ssr.js in dev mode, and leaves other plugins on the build command", async () => {
+    for (const object of [false, true]) {
+      const dir = app(files);
+      const solid: string[] = [];
+      const other: string[] = [];
+      const stub = solidStub(solid, object);
+      const hook = stub.config;
+      const plugins = [
+        [Promise.resolve([stub])],
+        { name: "other", config: (_: UserConfig, env: ConfigEnv) => void other.push(env.command) },
+        gosolid({ ssrEntry: "src/entry-server.ts", clientEntry: "src/entry-client.ts" }),
+      ];
+      const config = await resolveConfig({ root: dir, configFile: false, logLevel: "silent", plugins }, "serve");
+      await createSsrBundler(config).bundle();
+      // One call for the dev server, then one each time the builder resolves the config.
+      expect(solid.length).toBeGreaterThan(1);
+      expect(new Set(solid)).toEqual(new Set(["serve"]));
+      expect(other).toEqual(["serve", ...Array.from({ length: solid.length - 1 }, () => "build")]);
+      expect(stub.config).toBe(hook);
+    }
+  });
+
+  it("has Solid compile a production build in build mode", async () => {
+    const commands: string[] = [];
+    await build(app(files), {}, { plugins: [solidStub(commands), gosolid({ ssrEntry: "src/entry-server.ts", clientEntry: "src/entry-client.ts" })] });
+    // The last call is the short-lived dev server that reads routes.json.
+    expect(commands.pop()).toBe("serve");
+    expect(new Set(commands)).toEqual(new Set(["build"]));
   });
 
   it("lists routes in scan order however long each module takes to load", async () => {
