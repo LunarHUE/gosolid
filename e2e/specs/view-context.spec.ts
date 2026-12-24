@@ -51,6 +51,12 @@ func main() {
 		log.Fatal(err)
 	}
 	app.Use("tenant", gosolid.NewMiddleware(func(_ context.Context, r *http.Request, kind string) (named, named, error) {
+		switch r.PathValue("id") {
+		case "denied":
+			return named{}, named{}, gosolid.Status(http.StatusForbidden)
+		case "moved":
+			return named{}, named{}, gosolid.Redirect("/strict/b")
+		}
 		n := named{Name: kind + " " + r.PathValue("id")}
 		return n, n, nil
 	}))
@@ -77,16 +83,20 @@ import { gosolid } from "@lunarhue/gosolid-vite";
 import { defineConfig } from "vite";
 export default defineConfig({ plugins: [gosolid(), solid({ ssr: true })] });
 `,
-  "src/routes/layout.tsx": `import { createQueryViewHistory, RouterView, useRouter } from "@lunarhue/gosolid/router";
+  "src/routes/layout.tsx": `import { createMemoryHistory, createQueryViewHistory, RouterView, useRouter } from "@lunarhue/gosolid/router";
+import { createSignal, Show } from "solid-js";
 export default function RootLayout(props) {
   const drawer = createQueryViewHistory(useRouter().history, "p");
   const unlisted = createQueryViewHistory(useRouter().history, "u");
+  const [late, setLate] = createSignal(false);
   return (
     <>
       <main>{props.children}</main>
       <aside id="drawer"><RouterView name="drawer" history={drawer} /></aside>
-      <aside id="unlisted"><RouterView name="unlisted" history={unlisted} /></aside>
+      <aside id="unlisted"><RouterView name="unlisted" history={unlisted} fallback={<i>waiting</i>} /></aside>
       <button type="button" onClick={() => void drawer.push("/orgs/café")}>Open café</button>
+      <button type="button" onClick={() => setLate(true)}>Open late</button>
+      <aside id="late"><Show when={late()}><RouterView name="late" history={createMemoryHistory(["/strict/late"])} fallback={<i>waiting</i>} /></Show></aside>
     </>
   );
 }
@@ -103,12 +113,25 @@ export default (props) => props.children;
   return <p>{props.params.id}|{props.context.tenant?.name ?? "no tenant"}</p>;
 }
 `,
+  // Neither the layout nor the page guards its read of the tenant.
+  "src/routes/strict/[id]/layout.tsx": `import { defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ meta: { tenant: "strict" } });
+export default (props) => <><h2>{props.context.tenant.name}</h2>{props.children}</>;
+`,
+  "src/routes/strict/[id]/page.tsx": `import { createSignal } from "solid-js";
+export default function StrictPage(props) {
+  const [count, setCount] = createSignal(0);
+  return <p>{props.params.id}|{props.context.tenant.name}|<button type="button" onClick={() => setCount(count() + 1)}>{count()}</button></p>;
+}
+`,
   "src/routes/orgs/[id]/layout.tsx": `import { defineRoute } from "@lunarhue/gosolid";
 export const route = defineRoute({ meta: { tenant: "org" } });
 export default (props) => props.children;
 `,
   "src/routes/orgs/[id]/page.tsx": tenantPage("item.get"),
 };
+
+const ignore = (): void => {};
 
 /** Parse the original response separately so hydration cannot change the assertion. */
 const serverText = (page: Page, html: string, id: string): Promise<string | null> =>
@@ -202,13 +225,89 @@ test.describe("the context and data of a drawer in a production build", () => {
     expect(errors).toEqual([]);
   });
 
-  test("a view Go doesn't know of never shows the page's tenant", async ({ page }) => {
-    // The page's route, whose module the server has loaded, so the view renders there too.
-    const { html, errors, data } = await open(page, "/teams/a?u=/teams/b");
-    expect(await serverText(page, html, "unlisted")).toBe("b|no tenant");
-    // The browser asks Go for what the server's HTML lacked.
-    await expect(page.locator("#unlisted p")).toHaveText("b|team b");
-    expect(data).toEqual(["/teams/b"]);
+  // The first two pages are on the view's own route and on another one, and the last has no tenant.
+  for (const [path, main] of [
+    ["/strict/a", "a|strict a|0"],
+    ["/teams/a", "a|team a"],
+    ["/", "home"],
+  ] as const) {
+    test(`a view Go doesn't know of waits for its own tenant beside ${path}`, async ({ page }) => {
+      // Holds the answer, so the page hydrates before it.
+      let release = ignore;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await page.route("**/_data?*", async (route) => {
+        await held;
+        await route.continue();
+      });
+      const errors: string[] = [];
+      const data: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      page.on("console", (message) => {
+        if (message.type() === "error" || message.type() === "warning") errors.push(message.text());
+      });
+      page.on("request", (request) => {
+        const url = new URL(request.url());
+        if (url.pathname === "/_data") data.push(url.searchParams.get("path") ?? "");
+      });
+      const response = await page.goto(`${server?.url ?? ""}${path}?u=/strict/b`);
+      expect(response?.status()).toBe(200);
+      const html = (await response?.text()) ?? "";
+      expect(await serverText(page, html, "unlisted")).toBe("waiting");
+      await hydrated(page);
+      await expect(page.locator("#unlisted")).toHaveText("waiting");
+      await expect(page.locator("main p")).toHaveText(main);
+      release();
+      await expect(page.locator("#unlisted h2")).toHaveText("strict b");
+      await expect(page.locator("#unlisted p")).toHaveText("b|strict b|0");
+      await expect(page.locator("#unlisted i")).toHaveCount(0);
+      // A production page doesn't log a hydration miss: its buttons stay dead.
+      await page.locator("#unlisted button").click();
+      await expect(page.locator("#unlisted button")).toHaveText("1");
+      if (path === "/strict/a") {
+        await page.locator("main button").click();
+        await expect(page.locator("main button")).toHaveText("1");
+      } else {
+        await expect(page.locator("main p")).toHaveText(main);
+      }
+      expect(data).toEqual(["/strict/b"]);
+      expect(errors).toEqual([]);
+    });
+  }
+
+  test("a view Go doesn't know of shows the page's tenant on the page's path", async ({ page }) => {
+    const { html, errors, data } = await open(page, "/strict/a?u=/strict/a");
+    expect(await serverText(page, html, "unlisted")).toBe("strict aa|strict a|0");
+    await page.locator("#unlisted button").click();
+    await expect(page.locator("#unlisted button")).toHaveText("1");
+    expect(data).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test("a view Go doesn't know of ends its wait on a status, a redirect and a failure", async ({ page }) => {
+    await open(page, "/strict/a?u=/strict/denied");
+    await expect(page.locator("#unlisted")).toHaveText("The server answered 403.");
+    await open(page, "/strict/a?u=/strict/moved");
+    await expect(page.locator("#unlisted p")).toHaveText("b|strict b|0");
+    await expect(page.locator("main p")).toHaveText("a|strict a|0");
+    await page.route("**/_data?*", (route) => route.abort());
+    const { errors } = await open(page, "/strict/a?u=/strict/b");
+    await expect(page.locator("#unlisted")).toHaveText("Something went wrong.");
+    await expect(page.locator("main p")).toHaveText("a|strict a|0");
+    expect(errors).toEqual([]);
+  });
+
+  test("a view first mounted after hydration never shows the page's tenant", async ({ page }) => {
+    const { errors } = await open(page, "/strict/a");
+    let release = ignore;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/_data?*", async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.getByRole("button", { name: "Open late" }).click();
+    await expect(page.locator("#late")).toHaveText("waiting");
+    release();
+    await expect(page.locator("#late p")).toHaveText("late|strict late|0");
     expect(errors).toEqual([]);
   });
 });
