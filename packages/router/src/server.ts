@@ -11,7 +11,7 @@ import { createSharedDataCache } from "./cache.js";
 import { DocumentContext, el, Head, headAssets, Scripts, type ClientAssets, type DocumentProps, type DocumentState } from "./document.js";
 import { createMemoryHistory } from "./history.js";
 import type { HeadDescriptor, JsonValue } from "./index.js";
-import { errorCode } from "./data-client.js";
+import { afterShell, DataLoadError, errorCode } from "./data-client.js";
 import { dataSearch, notFoundKey, routeData, type Descriptors } from "./internal.js";
 import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type TrailingSlash } from "./match.js";
 import { pathKey } from "./query.js";
@@ -159,6 +159,22 @@ function moduleResolver(assets: ClientAssets, routes: readonly string[]): ((path
   };
 }
 
+// What Solid streams for a `<Loading>` boundary it leaves to the client. Before
+// 2.0.5 an empty fragment takes the fallback off the screen. Later versions
+// remove the markers around the fallback, and then the client can't take it
+// away with the page a failure replaces.
+const LEFT_BOUNDARY = /<template id="(\w+)" e><\/template>|\(e=>\{[^"]*?\}\)\("pl-(\w+)"\);?/g;
+
+// Leaves the fallback and its markers as they are in the boundaries around
+// `readers`, the owner ids of the reads a late failure ended.
+const keepFallbacks = (chunk: string, readers: readonly string[]): string =>
+  readers.length === 0
+    ? chunk
+    : chunk.replace(LEFT_BOUNDARY, (sent: string, fragment?: string, placeholder?: string) => {
+        const id = fragment ?? placeholder ?? "";
+        return readers.some((reader) => reader.startsWith(id)) ? "" : sent;
+      });
+
 /**
  * Installs `__render` on the host for Go's QuickJS runtime, and returns it.
  * Each call takes the route Go matched for each view, starts every loader
@@ -203,11 +219,14 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
     // view hands the failure to the client.
     let pass = 0;
     let shellSent = false;
+    const lateReaders: string[] = [];
     const load = (cacheKey: string, view: number, key: string, onFail?: () => void): Promise<JsonValue> =>
       new Promise((resolve, reject) => {
         host["__goFetch"](view, key).then(resolve, (error: unknown) => {
           if (shellSent) {
-            reject(error);
+            const late = new DataLoadError(errorCode(error));
+            afterShell.set(late, lateReaders);
+            reject(late);
             return;
           }
           // The promise never settles: a render given up must not go on
@@ -348,7 +367,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
             // with the shell, since Go sends the status with the first byte.
             host["__hostWrite"]("<!DOCTYPE html>");
           }
-          host["__hostWrite"](chunk);
+          host["__hostWrite"](keepFallbacks(chunk, lateReaders));
         },
         end: () => {
           if (mine === pass) host["__hostDone"](failure?.error);

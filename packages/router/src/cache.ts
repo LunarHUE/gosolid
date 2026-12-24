@@ -316,7 +316,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
         });
         // A failed key is the page's to show, not an unhandled rejection.
         settled.catch((error: unknown) => {
-          entry.errors.set(key, new DataLoadError(errorCode(error)));
+          entry.errors.set(key, error instanceof DataLoadError ? error : new DataLoadError(errorCode(error)));
         });
         entry.streaming.set(key, settled);
       }

@@ -61,4 +61,26 @@ describe("a cold load whose loaders answer late", () => {
     expect(html).not.toContain("hunter2");
     await expect(html).toMatchFileSnapshot("./fixtures/settled-optional.html");
   });
+
+  it("leaves a boundary that failed for another reason to Solid", async () => {
+    const { html, shell } = await render("/browser", { slow: "ok" });
+    expect(shell).toContain('class="browser-loading"');
+    expect(html).not.toContain('class="browser-data"');
+    await expect(html).toMatchFileSnapshot("./fixtures/settled-browser.html");
+  });
+
+  it.each([
+    ["loader_failed", "settled-required.html"],
+    ["not_found", "settled-missing.html"],
+  ] as const)("keeps the <Loading> fallback when a required key fails with %s", async (code, file) => {
+    const { html, shell } = await render("/whole", { slow: code });
+    expect(shell).toContain('class="whole-loading"');
+    expect(html).not.toContain('class="whole-empty"');
+    expect(html).not.toContain('class="page-error"');
+    // Nothing takes the fallback's place.
+    expect(html).not.toMatch(/<template id="\w+"[^>]* e>/);
+    expect(html).toContain(`slow:"${code}"`);
+    expect(html).not.toContain("hunter2");
+    await expect(html).toMatchFileSnapshot(`./fixtures/${file}`);
+  });
 });

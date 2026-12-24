@@ -64,4 +64,34 @@ describe("hydrating a page whose loaders answered late", () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(warn).not.toHaveBeenCalled();
   });
+
+  it("takes the fallback away from a boundary that failed for another reason", async () => {
+    serverPage("settled-browser.html", "/browser");
+    await hydrate();
+    expect(one(".browser-data")?.textContent).toBe("slow!");
+    expect(document.querySelectorAll(".frame > *")).toHaveLength(3);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["settled-required.html", ".page-error", "gosolid[GS601]: loader_failed"],
+    ["settled-missing.html", ".page-error", "gosolid[GS601]: not_found"],
+  ])("goes from the fallback of %s straight to the failure", async (file, selector, content) => {
+    serverPage(file, "/whole");
+    expect(one(".whole-loading")).not.toBeNull();
+    const seen = new Set<string>();
+    const observer = new MutationObserver((records) => {
+      for (const node of records.flatMap((record) => [...record.addedNodes])) if (node instanceof Element) seen.add(node.className);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    await hydrate();
+    observer.disconnect();
+    expect(one(selector)?.textContent).toBe(content);
+    expect(one(".whole-loading")).toBeNull();
+    expect(seen).not.toContain("whole-empty");
+    expect([...document.querySelectorAll(".frame > *")].map((node) => node.className)).toEqual(["head", "page-error", "foot"]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
 });

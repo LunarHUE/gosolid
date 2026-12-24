@@ -19,10 +19,12 @@ import {
   createRoot,
   createSignal,
   Errored,
+  getOwner,
   isHydratable,
   isHydrating,
   mapArray,
   merge,
+  NotReadyError,
   omit,
   onCleanup,
   Show,
@@ -35,7 +37,7 @@ import { createSharedDataCache, type DataCacheEntry, type SharedDataCache } from
 import { getClientCapability } from "./capabilities.js";
 import { createHydrated } from "./client-only.js";
 import type { BeforeLeaveListener, BeforeLeaveOptions, HistoryLocation, RouterHistory } from "./history.js";
-import { DataLoadError, errorCode, type DataLoadResult } from "./data-client.js";
+import { afterShell, DataLoadError, errorCode, type DataLoadResult } from "./data-client.js";
 import { applyHead, headTags, mergeHeads } from "./head.js";
 import {
   appendSearch,
@@ -873,6 +875,17 @@ function parseSearch(schema: StandardSchemaV1 | undefined, search: string): unkn
   return parseWith(schema, good, {}) ?? raw;
 }
 
+// Thrown by a read, this never answers. Solid's server render then ends the
+// `<Loading>` boundary around it with the fallback in place, and leaves the
+// content to the client, as it does for `ssrSource: "client"`. That option
+// itself throws when a memo re-runs on a value that lands, so this makes the
+// same marked promise by hand. Outside `<Loading>` it would hold the shell for
+// good, so only a failure in `afterShell` may use it.
+function leftToClient(readers: string[]): NotReadyError {
+  readers.push(getOwner()?.id ?? "");
+  return new NotReadyError(Object.assign(new Promise<never>(() => {}), { $clientHole: true }));
+}
+
 // One key as the page reads it. `data()` goes through a memo on both sides,
 // so the server's and the client's owner trees line up for hydration. On
 // the server, a key `cache.stream` is still loading makes the memo a
@@ -882,7 +895,8 @@ function parseSearch(schema: StandardSchemaV1 | undefined, search: string): unkn
 // `status()` waits the same way, since the client hydrates with the settled
 // read and nothing would correct what the HTML says. So does `error()` of a
 // key that `handles` its own failure. A failure of any other key replaces the
-// page once the client has hydrated, and the read renders as still loading.
+// page: one after the shell keeps the `<Loading>` fallback until the client
+// shows it, and otherwise the read renders as still loading.
 // `entry` may move on to another one under the same read.
 function readKey(entry: Accessor<DataCacheEntry>, key: string, handles: boolean): DataRead<unknown> {
   // Failed before this render began, so the failure's own view is on screen.
@@ -896,17 +910,24 @@ function readKey(entry: Accessor<DataCacheEntry>, key: string, handles: boolean)
     return loading === undefined ? read().data() : loading.then(identity, () => undefined);
   });
   if (!isServer) return { data: loaded, status: () => read().status(), error: () => read().error(), retry: () => untrack(read).retry() };
+  const data = (): unknown => {
+    const value = loaded();
+    const error = entry().errors.get(key);
+    const readers = handles || error === undefined ? undefined : afterShell.get(error);
+    if (readers !== undefined) throw leftToClient(readers);
+    return value;
+  };
   return {
-    data: loaded,
+    data,
     status: () => {
-      loaded();
+      data();
       if (entry().values.has(key)) return "success";
       const error = handles ? entry().errors.get(key) : failed;
       return error === undefined ? read().status() : "error";
     },
     error: () => {
       if (!handles) return failed;
-      loaded();
+      data();
       return entry().errors.get(key);
     },
     retry: () => untrack(read).retry(),
@@ -1172,6 +1193,9 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       // Every read of an own key waited for it, so the HTML shows its failure.
       const errors = codes([...known, ...own]);
       const late = codes(missing.filter((key) => !own.includes(key)));
+      // The client loads the not-found page before it hydrates, so the page
+      // it takes the place of doesn't render without the value meanwhile.
+      if (router.notFound !== undefined && Object.values(late).includes("not_found")) writer.write(routeKey(router.notFound.id), true);
       return {
         values: Object.fromEntries(entry.values),
         ...(Object.keys(errors).length > 0 ? { errors } : {}),

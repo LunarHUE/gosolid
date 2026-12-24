@@ -140,6 +140,9 @@ describe("a cold load whose other loaders fail", () => {
       const { html, shell, fetches, error } = await render({ slow: code }, ["slow"]);
       expect(shell).toMatch(/class="name"[^>]*>item!/);
       expect(shell).toContain('class="slow-pending"');
+      // The fallback stays: the read's content never renders without its value.
+      expect(html).not.toContain("no value");
+      expect(html).not.toMatch(/<template id="\w+"[^>]* e>/);
       expect(html).toContain(`late:`);
       expect(html).toContain(`slow:"${code}"`);
       expect(error).toBeUndefined();

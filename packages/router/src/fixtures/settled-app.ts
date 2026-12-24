@@ -3,7 +3,7 @@
 // into settled-*.html, and settled.test.ts hydrates those pages. Written with
 // createComponent, not JSX, so both builds of Solid run the same code and
 // allocate the same hydration ids.
-import { Dynamic, type JSX } from "@solidjs/web";
+import { Dynamic, isServer, type JSX } from "@solidjs/web";
 import { createComponent, Loading, merge, Show, type Component } from "solid-js";
 import { cap, defineRoute, optional, type DataRead } from "../index.js";
 import type { ClientRoute, RouteModule } from "../router.js";
@@ -101,8 +101,44 @@ const page: RouteModule = {
   }),
 };
 
+// The whole page is one <Loading> right under error.tsx's boundary, and what
+// it shows depends on a value that lands before the failure.
+const whole: RouteModule = {
+  default: (props: { readonly data: { readonly slow: Read; readonly extra: Read } }) =>
+    loading("whole", () =>
+      show({
+        get when() {
+          return props.data.slow.status() === "success";
+        },
+        get fallback() {
+          return tag("p", "whole-empty", () => "empty");
+        },
+        get children() {
+          return tag("p", "whole-data", () => props.data.slow.data()?.hostname);
+        },
+      }),
+    ),
+  route: defineRoute({ data: { slow: machine("slow"), extra: optional(machine("extra")) } }),
+};
+
+// Content only the browser can render: Solid gives the boundary to the client,
+// which has to take the fallback away again.
+const browserOnly: RouteModule = {
+  default: (props: { readonly data: { readonly slow: Read } }) =>
+    loading("browser", () => {
+      const name = props.data.slow.data()?.hostname;
+      if (isServer) throw new Error("no window");
+      return tag("p", "browser-data", () => name);
+    }),
+  route: defineRoute({ data: { slow: machine("slow") } }),
+};
+
 const errorView: RouteModule = { default: (props: { readonly error: unknown }) => tag("p", "page-error", () => (props.error instanceof Error ? props.error.message : "no error")) };
+
+const frame: RouteModule = { default: (props: { readonly children?: JSX.Element }) => tag("main", "frame", () => [tag("h1", "head", () => "head"), props.children, tag("footer", "foot", () => "foot")]) };
 
 export const routes: readonly ClientRoute[] = [
   { id: "/", path: "/", errors: [errorView], page },
+  { id: "/browser", path: "/browser", layouts: [frame], page: browserOnly },
+  { id: "/whole", path: "/whole", layouts: [frame], errors: [errorView], page: whole },
 ];

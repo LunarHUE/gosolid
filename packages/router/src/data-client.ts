@@ -47,6 +47,14 @@ export function errorCode(error: unknown): DataErrorCode {
   return typeof error === "object" && error !== null && "code" in error && isServerCode(error.code) ? error.code : "loader_failed";
 }
 
+/**
+ * The failures a server render learned of once the shell was out. A read still
+ * waiting then is inside `<Loading>`, since one outside holds the shell. The
+ * list takes the owner id of each read the failure ends, which starts with the
+ * id of the boundary around it.
+ */
+export const afterShell = new WeakMap<DataLoadError, string[]>();
+
 /** The init a DataClient passes to `fetch`. */
 export interface DataFetchInit {
   readonly signal?: AbortSignalLike | null | undefined;
