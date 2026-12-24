@@ -38,7 +38,7 @@ import { getClientCapability } from "./capabilities.js";
 import { createHydrated } from "./client-only.js";
 import { updateHistory, type BeforeLeaveListener, type BeforeLeaveOptions, type HistoryLocation, type RouterHistory } from "./history.js";
 import { afterShell, DataLoadError, errorCode, type DataLoadResult } from "./data-client.js";
-import { applyHead, draftOf, headTags, mergeHeads } from "./head.js";
+import { applyHead, headTags, mergeHeads } from "./head.js";
 import {
   appendSearch,
   buildHref,
@@ -1000,24 +1000,6 @@ function readSearch(schema: StandardSchemaV1 | undefined, search: string): ReadS
 // good, so only a failure in `afterShell` may use it.
 const leftToClient = (): NotReadyError => new NotReadyError(Object.assign(new Promise<never>(() => {}), { $clientHole: true }));
 
-// Set while the server runs `head` functions for a shell that goes out before
-// their data. A read still loading then gives undefined instead of suspending.
-// Only synchronous code runs under it.
-let drafting = false;
-
-// The head of one level with what has loaded by now. One that can't do without
-// its data adds nothing.
-function draftHead(head: () => HeadDescriptor | undefined): HeadDescriptor | undefined {
-  drafting = true;
-  try {
-    return draftOf(head());
-  } catch {
-    return undefined;
-  } finally {
-    drafting = false;
-  }
-}
-
 // One key as the page reads it. `data()` goes through a memo on both sides,
 // so the server's and the client's owner trees line up for hydration. On
 // the server, a key `cache.stream` is still loading makes the memo a
@@ -1053,13 +1035,7 @@ function readKey(entry: Accessor<DataCacheEntry>, key: string, handles: boolean)
     return { ...plain, data: wait(loaded), status: wait(plain.status), error: wait(plain.error) };
   }
   const data = (): unknown => {
-    let value: unknown;
-    try {
-      value = loaded();
-    } catch (error) {
-      if (drafting && error instanceof NotReadyError) return undefined;
-      throw error;
-    }
+    const value = loaded();
     const error = entry().errors.get(key);
     if (!handles && error !== undefined && afterShell.has(error)) throw leftToClient();
     return value;
@@ -1917,33 +1893,20 @@ export function RouterView(props: RouterViewProps): JSX.Element {
 
   if (untrack(() => props.head) ?? (!nested && !untrack(() => props.skipLayout))) {
     // null while the first route loads, so the server's tags stay until it
-    // renders, and while the history is closed, so the page's stay. `run` calls
-    // each level's head.
-    const headBy = (run: (own: () => HeadDescriptor | undefined) => HeadDescriptor | undefined): HeadDescriptor | undefined | null => {
+    // renders, and while the history is closed, so the page's stay.
+    const head = createMemo((): HeadDescriptor | undefined | null => {
       const now = state();
       if (now.status === "loading" || now.status === "closed") return null;
-      const heads = modules().map((module, i) => run(() => headOf(module, { ...pageProps, data: levelData(skipped() + i) })));
+      const heads = modules().map((module, i) => {
+        return headOf(module, { ...pageProps, data: levelData(skipped() + i) });
+      });
       const code = now.httpStatus;
       if (code !== undefined) heads.push({ title: String(code) });
       const shown = failed();
-      if (shown !== undefined) heads.push(run(() => headOf(shown.page, notFoundProps)) ?? (shown.page === undefined ? { title: failureTitle(shown.failure) } : undefined));
+      if (shown !== undefined) heads.push(headOf(shown.page, notFoundProps) ?? (shown.page === undefined ? { title: failureTitle(shown.failure) } : undefined));
       return mergeHeads([router.head(), ...heads]);
-    };
-    const head = createMemo(() => headBy((own) => own()));
-    if (isServer) {
-      // Solid runs this as it writes the shell, and drops every tag when it
-      // throws. A read inside `<Loading>` doesn't hold the shell, so the head
-      // may still wait for its data. The tags that don't need it go out now,
-      // and the client sets the rest once it has the data.
-      useHead(() => {
-        try {
-          return headTags(head() ?? undefined);
-        } catch (error) {
-          if (!(error instanceof NotReadyError)) throw error;
-          return headTags(headBy(draftHead) ?? undefined);
-        }
-      });
-    }
+    });
+    if (isServer) useHead(() => headTags(head() ?? undefined));
     createEffect(head, (next) => {
       if (next !== null) applyHead(document, next);
     });
