@@ -1,6 +1,6 @@
 import { describe, expectTypeOf, it } from "vitest";
 import type { Machine } from "./fixtures/app.js";
-import { defineClientCapability, href, type HrefOptions, type JsonValue, type RouteId, type RouteParams } from "./index.js";
+import { defineClientCapability, href, type HrefOptions, type InferContract, type JsonValue, type RouteContract, type RouteId, type RouteMeta, type RouteParams } from "./index.js";
 
 describe("href", () => {
   it("takes the ids in RouteRegistry", () => {
@@ -41,6 +41,36 @@ describe("href", () => {
     // @ts-expect-error not a tab
     href("/machines/[id]", { params: { id: "m1" }, search: { tab: "metrics" } });
     expectTypeOf<NonNullable<HrefOptions<"/machines/[id]">["search"]>>().toEqualTypeOf<{ readonly tab?: "overview" | "logs" }>();
+  });
+});
+
+describe("RouteMeta", () => {
+  it("is the effective meta in the registry, or nothing for an entry without it", () => {
+    expectTypeOf<RouteMeta<"/machines/[id]">>().toEqualTypeOf<{ readonly peek: { readonly surface: "peek" } }>();
+    // oxlint-disable-next-line typescript/no-generated-empty-object-type
+    expectTypeOf<keyof RouteMeta<"/">>().toEqualTypeOf<never>();
+    // @ts-expect-error no such route
+    // oxlint-disable-next-line typescript/no-generated-empty-object-type
+    expectTypeOf<RouteMeta<"/nope">>();
+  });
+});
+
+describe("RouteContract", () => {
+  it("is the contract in the registry, or undefined for an entry without one", () => {
+    expectTypeOf<RouteContract<"/machines/[id]">>().toEqualTypeOf<{ input?: { draft: string }; result: Machine }>();
+    expectTypeOf<RouteContract<"/">>().toEqualTypeOf<undefined>();
+    // @ts-expect-error no such route
+    expectTypeOf<RouteContract<"/nope">>();
+  });
+
+  it("turns only any into undefined", () => {
+    // oxlint-disable-next-line typescript/no-explicit-any
+    expectTypeOf<InferContract<any>>().toEqualTypeOf<undefined>();
+    expectTypeOf<InferContract<unknown>>().toEqualTypeOf<unknown>();
+    expectTypeOf<InferContract<never>>().toEqualTypeOf<never>();
+    // oxlint-disable-next-line typescript/no-explicit-any
+    expectTypeOf<InferContract<{ result: any }>>().toEqualTypeOf<{ result: any }>();
+    expectTypeOf<InferContract<{ kind: "a" } | { kind: "b" }>>().toEqualTypeOf<{ kind: "a" } | { kind: "b" }>();
   });
 });
 

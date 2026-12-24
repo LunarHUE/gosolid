@@ -304,6 +304,36 @@ href("/machines/[id]", { params: { id: "m1" }, search: { tab: "logs" } }); // "/
 
 These hrefs follow the app's trailing-slash policy, which Go sets with `gosolid.WithTrailingSlash`: under `always`, `href("/machines")` is `/machines/`. There is nothing to configure here. Call `href()` where you render, since a call at module scope can run before the policy is known. An app that writes `__render` by hand passes `req.trailingSlash` to `<RouterProvider trailingSlash>` on the server.
 
+### Route contracts
+
+A page can describe what it takes and gives back when an app opens it for a result, such as a picker or an edit form in a drawer. Export a type named `RouteContract`:
+
+```tsx
+// src/routes/projects/[projectId]/edit/page.tsx
+export type RouteContract = {
+  input?: { initialData?: ProjectSummary };
+  result: ProjectReference;
+};
+```
+
+`RouteContract<R>` from `@lunarhue/gosolid` reads it back for any route id, so the app types its own function without a second table of routes:
+
+```ts
+import type { HrefArgs, RouteContract, RouteId } from "@lunarhue/gosolid";
+
+type ResultOf<R extends RouteId> = R extends unknown
+  ? "result" extends keyof RouteContract<R> ? RouteContract<R>["result"] : undefined
+  : never;
+
+declare function openForResult<const R extends RouteId>(route: R, ...args: HrefArgs<R>): Promise<ResultOf<R>>;
+
+const project = await openForResult("/projects/[projectId]/edit", { params: { projectId: "p1" } }); // ProjectReference
+```
+
+The fields are yours: GoSolid gives `input` and `result` no meaning and keeps every field as you wrote it. For a page without a contract `RouteContract<R>` is `undefined`. Test for a field with `keyof`, as above. `RouteContract<R> extends { input?: infer Input }` also matches a contract that has no `input`, and infers `unknown`.
+
+A contract is a type and nothing else. It never reaches the bundles or `routes.json`, it adds no props to the page, and nothing passes the input or the result for you. The page's URL has to work without the input, since anyone can load it directly. A contract belongs to its page, so one exported from a layout is ignored. It can be a type alias, an interface or a type re-export, but it must be usable without type arguments, and a contract that is `any` counts as none.
+
 `defineClientCapability` hooks a client cache into a capability. `hydrate` gets each value the server sent, and `subscribe` takes the key over on the client:
 
 ```ts
@@ -434,7 +464,7 @@ async function rename(name: string) {
 
 The new page shows as soon as its first loader answers, and `navigation.state()` stays `"loading"` until the last one has.
 
-`revalidate()` loads the data of every view again and drops cached copies; `useRouter().revalidate(path)` does it for the views on one path. Each value stays on screen until its new one arrives, and it doesn't count as a navigation. The promise resolves when every loader has answered, or the view has moved. If the session expired and the middleware answers with a redirect frame, the view follows it, to the login page say, and the promise resolves.
+`revalidate()` loads the data of every view again and drops cached copies; `useRouter().revalidate(path)` does it for the views on one path. Each value stays on screen until its new one arrives, and it doesn't count as a navigation. The promise resolves when every loader has answered, or the view has moved. When a second call overtakes the first, both promises resolve with the second call's data. During a navigation, `revalidate()` loads the new page's data again, and a view that shows a middleware status asks the middleware again, so the page comes back once access is granted. If the session expired and the middleware answers with a redirect frame, the view follows it, to the login page say, and the promise resolves.
 
 ### Expired sessions
 
@@ -485,6 +515,55 @@ Declare `frame` on `AppMeta` and `meta().frame` is typed. Go fails a request who
 `useRouteMatches()` lists the layouts and page one by one, outermost first, as `{ id, kind, meta }`. A page's id is its route id; a layout's is its file, such as `src/routes/(auth)/layout.tsx`. `useView()?.matches()` and `useView()?.meta()` read the same for one view.
 
 Both are reactive. They change when a navigation commits, so the old page's meta stays until the new route's chunks load. The server renders with the route's modules loaded and the browser hydrates with the same ones, so the frame never flashes empty. While a status shows in place of the page, the list ends at the shared layouts and the meta is theirs. A `page.client.tsx` page's meta stays out, as it does in routes.json.
+
+### Route meta types
+
+`RouteMeta<R>` is the type of the same merged meta for any route id, known at compile time. `defineRoute` keeps literal values, so an app can work out which routes support something from the meta they already declare. Say a settings layout opens its pages in a drawer, one page wants a dialog, and another opts out:
+
+```tsx
+// src/route-meta.ts
+declare module "@lunarhue/gosolid" {
+  interface AppMeta {
+    presentation?: "drawer" | "dialog" | false;
+  }
+}
+export {};
+
+// src/routes/settings/layout.tsx
+export const route = defineRoute({ meta: { presentation: "drawer" } });
+
+// src/routes/settings/profile/page.tsx
+export const route = defineRoute({ meta: { presentation: "dialog" } });
+
+// src/routes/settings/billing/page.tsx
+export const route = defineRoute({ meta: { presentation: false } });
+```
+
+```ts
+import type { HrefArgs, RouteId, RouteMeta } from "@lunarhue/gosolid";
+
+type Presentable = {
+  [R in RouteId]: RouteMeta<R> extends { readonly presentation: "drawer" | "dialog" } ? R : never;
+}[RouteId];
+type PresentationOf<R extends RouteId> = RouteMeta<R> extends { readonly presentation: infer P } ? P : never;
+
+declare function open<const R extends Presentable>(route: R, as: PresentationOf<R>, ...args: HrefArgs<R>): void;
+
+open("/settings/profile", "dialog");
+open("/settings/profile", "drawer"); // error: the page replaced the layout's "drawer"
+open("/settings/billing", "drawer"); // error: billing opted out
+```
+
+The merge follows `useRouteMeta()`:
+
+- An inner layout, then the page, replaces a whole key. Nothing inside a key is merged.
+- A key left out inherits the outer value. To opt out, set a value your app reads that way, such as `false`.
+- A key that no layout or page sets isn't in the type, so `RouteMeta<R>["presentation"]` is an error on such a route.
+- A `page.client.tsx` page's own meta doesn't count. Put it on a layout.
+
+`RouteMeta<R>` doesn't say which file set a key. `InferMeta<[typeof Page]>`, with `import type * as Page from "./page"`, is what one page declares without its layouts. `InferMeta` takes any list of route modules, outermost first.
+
+These types don't make metadata available at runtime before a route loads. In `route.head`, a helper that reads the current route's metadata can make TypeScript infer the type of `route` from itself (TS7022). This includes helpers constrained by `Presentable` above, even if you call them for a different route, because `Presentable` reads every route. Break the cycle by importing `HeadDescriptor` from `@lunarhue/gosolid` and annotating the return type, as in `head: (): HeadDescriptor => ({ title: presentUrl("/settings/profile") })`. You can also call the helper in the component instead.
 
 ## Head
 

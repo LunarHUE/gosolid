@@ -339,13 +339,18 @@ describe("a view Go doesn't know of", () => {
     finish();
   });
 
-  it("leaves a view the middleware stopped as it is on revalidate()", async () => {
+  it("keeps a stopped drawer isolated until revalidation supplies its own context", async () => {
     const finish = await hydrateDrawer();
     await answer("/strict/b", { status: 403 });
-    await outside.router?.revalidate("/strict/b");
+    answers.clear();
+    const done = outside.router?.revalidate("/strict/b");
     await settle();
     expect(text("drawer")).toBe("denied 403");
-    expect(requests).toEqual(["/strict/b"]);
+    expect(drawerContext()).toEqual({});
+    expect(requests).toEqual(["/strict/b", "/strict/b"]);
+    await answer("/strict/b", { tenant: "B" });
+    await done;
+    expect(text("drawer")).toBe("Bb B");
     finish();
   });
 
