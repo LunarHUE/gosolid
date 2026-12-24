@@ -137,6 +137,47 @@ jobs:
       - if: steps.setup.outputs.docs-only != 'true'
         run: bun run check:templates
 
+  # The router's peer range is Solid ^2.0.0 and the lockfile pins one version.
+  # Keeping a <Loading> fallback after a late failure relies on the markup
+  # Solid streams, which has changed within 2.x, so this tries the newest one.
+  solid-latest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The docs-only check needs the merge base with the base branch.
+          fetch-depth: 0
+          persist-credentials: false
+      - id: setup
+        uses: ./.github/actions/setup
+      - if: steps.setup.outputs.docs-only == 'true'
+        run: echo "Only docs changed, so there is nothing to check."
+      # The runner's gcc covers cgo for the quickjs-ng engine.
+      - if: steps.setup.outputs.docs-only != 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.mod
+      - if: steps.setup.outputs.docs-only != 'true'
+        run: bun scripts/use-latest-solid.ts && bun install --no-frozen-lockfile
+      # The HTML snapshots differ between Solid versions, so this writes new
+      # ones, and the browser half then hydrates them.
+      - if: steps.setup.outputs.docs-only != 'true'
+        run: bun run test --project '@lunarhue/gosolid ssr' --update && bun run test --project '@lunarhue/gosolid'
+      - if: steps.setup.outputs.docs-only != 'true'
+        run: bun run build
+      - if: steps.setup.outputs.docs-only != 'true'
+        uses: ./.github/actions/playwright
+        with:
+          browser: chromium
+      # The spec starts its own server. A base URL keeps Playwright from
+      # starting examples/basic, which isn't built here.
+      - if: steps.setup.outputs.docs-only != 'true'
+        env:
+          E2E_BASE_URL: http://127.0.0.1:8787
+        run: bun run --cwd e2e test late-loaders
+
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20
