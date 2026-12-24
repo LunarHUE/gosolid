@@ -39,6 +39,7 @@ e2e/playwright-report
 e2e/test-results
 .e2e-view-context-*
 .e2e-late-loaders-*
+.e2e-data-cache-*
 .typegen-tsc-*
 .build-boundaries-*
 .e2e-boundary-*
