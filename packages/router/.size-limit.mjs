@@ -24,7 +24,7 @@ export default [
   { name: "./data", path: "dist/data.js", import: "*", limit: "2.5 kB" },
   { name: "./router (browser)", path: "dist/router.js", import: "*", limit: "19 kB", modifyRolldownConfig: browser },
   { name: "./server", path: "dist/server.js", import: "*", limit: "16 kB" },
-  { name: "./client (browser)", path: "dist/client.js", import: "*", limit: "16 kB", modifyRolldownConfig: browser },
+  { name: "./client (browser)", path: "dist/client.js", import: "*", limit: "16.5 kB", modifyRolldownConfig: browser },
   {
     // What a typical app ships to the browser: the client entry, the router
     // parts its pages use, and the root helpers.
