@@ -144,7 +144,7 @@ describe("assets", () => {
     );
     expect(modules).toEqual({
       "src/page.tsx": { css: [], modulepreload: ["/_client/page.js"] },
-      "src/Panel.tsx": { css: ["/_client/panel.css", "/_client/shared.css"], modulepreload: ["/_client/panel.js", "/_client/shared.js"] },
+      "src/Panel.tsx": { css: ["/_client/shared.css", "/_client/panel.css"], modulepreload: ["/_client/panel.js", "/_client/shared.js"] },
       "src/Both.tsx": { css: [], modulepreload: ["/_client/both.js"] },
     });
   });

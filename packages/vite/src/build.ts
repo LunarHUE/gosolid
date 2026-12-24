@@ -13,6 +13,7 @@ import {
   type ViteBuilder,
   type ViteDevServer,
 } from "vite";
+import { clientStyles } from "./client-styles.js";
 import { buildRouteManifest, type RouteManifest, type RouteModuleExports } from "./manifest.js";
 import type { ScannedRoutes } from "./routes.js";
 import { symbolicateStack, type RawSourceMap } from "./sourcemap.js";
@@ -124,16 +125,22 @@ export function ssrMinify(config: UserConfig, command: "build" | "serve", devBun
  * client build empties its folder but keeps any `.gitkeep` there or in
  * `<outDir>`. `minify`, when set, becomes the ssr build's. An entry
  * left undefined leaves its environment as Vite would have it, so apps
- * without one build as before.
+ * without one build as before. `keep` has the modules `clientStyles` keeps in
+ * the client build.
  */
-export function environmentsConfig(options: ResolvedBuildOptions, entries: AppEntries, minify?: SsrMinify): Record<string, EnvironmentOptions> {
+export function environmentsConfig(
+  options: ResolvedBuildOptions,
+  entries: AppEntries,
+  minify?: SsrMinify,
+  keep?: ReadonlySet<string>,
+): Record<string, EnvironmentOptions> {
   const environments: Record<string, EnvironmentOptions> = {};
   if (entries.client !== undefined) {
     environments.client = {
       build: {
         outDir: posix.join(options.outDir, CLIENT_DIR),
         manifest: true,
-        rolldownOptions: { input: entries.client, plugins: [keepGitkeep([options.outDir])] },
+        rolldownOptions: { input: entries.client, plugins: [keepGitkeep([options.outDir]), clientStyles(keep)] },
       },
     };
   }
