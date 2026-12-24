@@ -12,8 +12,8 @@ export const MANAGED_ATTR = "data-gosolid-head";
 
 type Tag = { tag: "title" | "meta" | "link"; props: Attributes };
 
-/** A tag's attributes, as name to value. */
-type Attributes = { readonly [name: string]: string };
+/** A tag's attributes, as name to value. An undefined one is left out, as on the server. */
+type Attributes = { readonly [name: string]: string | undefined };
 
 type TitleTemplate = NonNullable<HeadDescriptor["titleTemplate"]>;
 
@@ -94,12 +94,12 @@ export function headTags(head: HeadDescriptor | undefined): Tag[] {
 }
 
 function signature(attributes: Attributes): string {
-  return JSON.stringify(Object.entries(attributes).filter(([name]) => name !== MANAGED_ATTR));
+  return JSON.stringify(Object.entries(attributes).filter(([name, value]) => name !== MANAGED_ATTR && value !== undefined));
 }
 
 function append(doc: Document, tag: "meta" | "link", attributes: Attributes): void {
   const node = doc.createElement(tag);
-  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  for (const [name, value] of Object.entries(attributes)) if (value !== undefined) node.setAttribute(name, value);
   node.setAttribute(MANAGED_ATTR, "");
   doc.head.append(node);
 }
