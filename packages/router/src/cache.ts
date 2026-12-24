@@ -295,7 +295,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       }
       for (const entry of entries.values()) {
         if (entry.refs === 0) continue;
-        for (const held of layoutAnswers(entry)) if (held.answer === answer && entry.loads.get(held.key) === answer.load) return true;
+        for (const item of layoutAnswers(entry)) if (item.answer === answer && entry.loads.get(item.key) === answer.load) return true;
       }
       return false;
     };
