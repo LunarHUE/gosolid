@@ -112,6 +112,8 @@ func main() {
 	app.Handle("item.get", gosolid.NewLoader(func(_ context.Context, in input) (item, error) {
 		time.Sleep(300 * time.Millisecond)
 		switch in.ID {
+		case "slow":
+			time.Sleep(900 * time.Millisecond)
 		case "broken":
 			return item{}, errors.New("db password is hunter2")
 		case "missing":
@@ -130,7 +132,7 @@ export default defineConfig({ plugins: [gosolid(), solid({ ssr: true })] });
   "src/routes/layout.tsx": `import { Link } from "@lunarhue/gosolid/router";
 export default (props) => (
   <>
-    <nav><Link to="/bare">bare</Link></nav>
+    <nav><Link to="/bare">bare</Link><Link to="/head">head</Link></nav>
     {props.children}
   </>
 );
@@ -152,6 +154,48 @@ export default (props) => (
 );
 `,
   "src/routes/ok/page.tsx": latePage("ok", ""),
+  "src/routes/head/layout.tsx": `import { defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ head: { title: "Acme", titleTemplate: "%s | Acme", meta: [{ name: "author", content: "Acme" }] } });
+export default (props) => <>{props.children}</>;
+`,
+  // The head reads two keys, one through an adapter that keeps its first value. The third is slower, and only the page reads it.
+  "src/routes/head/page.tsx": `import { createMemo, Loading } from "solid-js";
+import { cap, defineRoute } from "@lunarhue/gosolid";
+const kept = (read) => {
+  let value;
+  return { data: () => (value ??= { label: \`About \${read.data()?.name}\` }) };
+};
+const memo = (read) => ({ data: createMemo(() => read.data()) });
+export const route = defineRoute({
+  data: { item: cap("item.get", { id: "late" }, memo), about: cap("item.get", { id: "about" }, kept), slow: cap("item.get", { id: "slow" }) },
+  head: ({ data }) => ({
+    title: data.item.data()?.name ?? "Fallback",
+    meta: [{ name: "robots", content: "noindex" }, { name: "description", content: data.about.data().label }],
+    links: [{ rel: "canonical", href: \`https://acme.test/\${data.item.data()?.name}\` }],
+  }),
+});
+export default (props) => (
+  <main>
+    <Loading fallback={<p id="loading">loading</p>}><p id="value">{props.data.item.data()?.name}|{props.data.about.data().label}</p></Loading>
+    <Loading fallback={<p id="loading-slow">loading</p>}><p id="slow">{props.data.slow.data()?.name}</p></Loading>
+  </main>
+);
+`,
+  "src/routes/head/broken/page.tsx": `import { Loading } from "solid-js";
+import { cap, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { item: cap("item.get", { id: "missing" }) }, head: ({ data }) => ({ title: data.item.data()?.name ?? "Fallback" }) });
+export default (props) => <Loading fallback={<p id="loading">loading</p>}><p id="value">{props.data.item.data()?.name}</p></Loading>;
+`,
+  // The body handles the failure and the head doesn't.
+  "src/routes/head/optional/page.tsx": `import { Loading } from "solid-js";
+import { cap, defineRoute, optional } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { item: optional(cap("item.get", { id: "broken" })) }, head: ({ data }) => ({ title: data.item.data().name }) });
+export default (props) => <Loading fallback={<p id="loading">loading</p>}><p id="value">{props.data.item.data()?.name ?? "unavailable"}</p></Loading>;
+`,
+  "src/routes/head/throws/page.tsx": `import { defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ head: () => { throw new Error("head is broken"); } });
+export default () => <p id="value">page</p>;
+`,
   "src/routes/broken/page.tsx": latePage("broken", ""),
   "src/routes/missing/page.tsx": latePage("missing", ""),
   ...boundaryFiles,
@@ -191,6 +235,15 @@ function watch(page: Page): string[] {
   });
   return problems;
 }
+
+/** Checks the tags of `/head`. */
+const checkHead = async (page: Page): Promise<void> => {
+  await expect(page).toHaveTitle("late | Acme");
+  await expect(page.locator('meta[name="author"]')).toHaveAttribute("content", "Acme");
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex");
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", "About about");
+  await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", "https://acme.test/late");
+};
 
 test.describe("loaders that answer after the shell in a production build", () => {
   // One worker, so the app builds once.
@@ -299,6 +352,67 @@ test.describe("loaders that answer after the shell in a production build", () =>
     await expect(page.locator("#error")).toHaveText("gosolid[GS601]: loader_failed|error");
     expect(await ids()).toEqual(["loading", "error"]);
     expect(problems).toEqual([]);
+  });
+
+  test("a head that reads late loaders is whole in the shell, and through hydration", async ({ page }) => {
+    const problems = watch(page);
+    await page.addInitScript(() => {
+      const titles: string[] = [];
+      Object.assign(window, { seenTitles: titles });
+      new MutationObserver(() => {
+        if (document.title !== "" && document.title !== titles.at(-1)) titles.push(document.title);
+      }).observe(document, { childList: true, subtree: true, characterData: true });
+    });
+    await page.goto(at("/head"), { waitUntil: "commit" });
+    // The shell is out with the head's values while the slowest loader runs.
+    await expect(page.locator("#loading-slow")).toBeVisible();
+    await expect(page.locator("#value")).toHaveText("late|About about");
+    await checkHead(page);
+    await hydrated(page);
+    await expect(page.locator("#slow")).toHaveText("slow");
+    await expect(page.locator("#value")).toHaveText("late|About about");
+    await checkHead(page);
+    await expect(page.locator("title")).toHaveCount(1);
+    expect(await page.evaluate(() => ("seenTitles" in window ? window.seenTitles : undefined))).toEqual(["late | Acme"]);
+    expect(problems).toEqual([]);
+
+    await page.goto(at("/"));
+    await hydrated(page);
+    await page.getByRole("link", { name: "head" }).click();
+    await expect(page.locator("#value")).toHaveText("late|About about");
+    await checkHead(page);
+  });
+
+  test("a head that reads late loaders is whole with scripts off", async ({ browser }) => {
+    const context = await browser.newContext({ javaScriptEnabled: false });
+    const page = await context.newPage();
+    await page.goto(at("/head"));
+    await checkHead(page);
+    await expect(page.locator("#value")).toHaveText("late|About about");
+    await context.close();
+  });
+
+  test("a loader the head reads sets the page's status when it fails", async ({ page }) => {
+    const response = await page.goto(at("/head/broken"));
+    expect(response?.status()).toBe(404);
+    await expect(page.locator("#failure")).toHaveText("not found");
+  });
+
+  test("a head that throws once its optional loader fails leaves the page up without its tags", async ({ browser }) => {
+    const context = await browser.newContext({ javaScriptEnabled: false });
+    const page = await context.newPage();
+    const response = await page.goto(at("/head/optional"));
+    expect(response?.status()).toBe(200);
+    await expect(page.locator("#value")).toHaveText("unavailable");
+    await expect(page.locator("title")).toHaveCount(0);
+    await expect(page.locator('meta[name="author"]')).toHaveCount(0);
+    await expect(page.locator("body")).not.toContainText("hunter2");
+    await context.close();
+    await expect.poll(() => server?.output()).toContain("a route's head threw");
+  });
+
+  test("a head that throws without waiting for data still answers 500", async ({ request }) => {
+    expect((await request.get(at("/head/throws"))).status()).toBe(500);
   });
 
   test("a failed page keeps its fallback with scripts off", async ({ browser }) => {

@@ -80,6 +80,8 @@ export function freePort(): Promise<number> {
 /** A server binary started by a spec. */
 export interface StartedServer {
   readonly url: string;
+  /** What it has logged so far. */
+  output(): string;
   stop(): Promise<void>;
 }
 
@@ -95,8 +97,10 @@ export function startBasic(port: number, env: Readonly<Record<string, string>> =
 export async function startBinary(binary: string, port: number, ready: string, env: Readonly<Record<string, string>> = {}): Promise<StartedServer> {
   const child: ChildProcess = spawn(binary, ["--addr", `127.0.0.1:${port}`], {
     env: { ...process.env, ...env },
-    stdio: "ignore",
+    stdio: ["ignore", "ignore", "pipe"],
   });
+  let output = "";
+  child.stderr?.setEncoding("utf8").on("data", (chunk: string) => (output += chunk));
   const url = `http://127.0.0.1:${port}`;
   const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
   const deadline = Date.now() + 10_000;
@@ -116,6 +120,7 @@ export async function startBinary(binary: string, port: number, ready: string, e
   }
   return {
     url,
+    output: () => output,
     async stop() {
       child.kill("SIGTERM");
       await exited;
