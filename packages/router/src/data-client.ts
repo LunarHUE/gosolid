@@ -80,6 +80,8 @@ export interface DataClientOptions {
   readonly onStatus?: (status: number) => void;
   /** A data frame settled `key` with `value`, from the current load. */
   readonly onData?: (key: string, value: JsonValue) => void;
+  /** A data frame settled `key` with a failure, from the current load. */
+  readonly onFail?: (key: string) => void;
   /** The middleware let the current load through and gave this context. Called before any `onData`. */
   readonly onContext?: (context: MiddlewareContextValue) => void;
   /**
@@ -193,7 +195,8 @@ export function createReloadableDataClient(options: DataClientOptions = {}): Rel
   function slot(key: string, initial: SlotState = unsettled): Slot {
     let found = slots.get(key);
     if (found === undefined) {
-      const [get, set] = createSignal<SlotState>(initial);
+      // A view that mounts onto cached data can seed it with newer data, from inside its component.
+      const [get, set] = createSignal<SlotState>(initial, { ownedWrite: true });
       found = { get, set, state: initial };
       slots.set(key, found);
     }
@@ -296,6 +299,7 @@ export function createReloadableDataClient(options: DataClientOptions = {}): Rel
               options.onData?.(frame.key, frame.data);
             } else {
               write(slot(frame.key), { status: "error", error: new DataLoadError(frame.error.code, frame.error.message) });
+              options.onFail?.(frame.key);
             }
             break;
           // No abort on the last frames: readNDJSON reads the body to EOF so
