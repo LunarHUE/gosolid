@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { createSharedDataCache } from "./cache.js";
+import { createSharedDataCache, type SharedDataCache } from "./cache.js";
 
-function respond(): Response {
-  const lines = [{ type: "match", buildId: "b1", route: "/", params: {} }, { type: "done" }];
+function respond(data: readonly object[] = []): Response {
+  const lines = [{ type: "match", buildId: "b1", route: "/", params: {} }, ...data, { type: "done" }];
   return new Response(lines.map((line) => `${JSON.stringify(line)}\n`).join(""), { headers: { "content-type": "application/x-ndjson" } });
 }
+
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
 
 /** A promise and the function that resolves it. */
 function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void } {
@@ -85,5 +87,64 @@ describe("createSharedDataCache", () => {
     cache.refresh();
     expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/_data?path=%2Fm1", "/_data?path=%2Fm2", "/_data?path=%2Fm1"]);
     expect(cache.has("/m2")).toBe(false);
+  });
+
+  describe("a failed key", () => {
+    const failing = { type: "data", key: "a", ok: false, error: { code: "loader_failed", message: "loader_failed" } };
+    const healthy = { type: "data", key: "a", ok: true, data: 1 };
+
+    it.each([
+      ["a preload", (cache: SharedDataCache) => void cache.prefetch("/m1")],
+      ["a visit", (cache: SharedDataCache) => cache.release(cache.acquire("/m1"))],
+    ])("is not reused after %s", async (_, visit) => {
+      const { cache, fetch } = setup();
+      fetch.mockImplementationOnce(() => Promise.resolve(respond([failing])));
+      fetch.mockImplementationOnce(() => Promise.resolve(respond([healthy])));
+      visit(cache);
+      await settle();
+      expect(cache.has("/m1")).toBe(false);
+      const entry = cache.acquire("/m1");
+      await settle();
+      expect(entry.values.get("a")).toBe(1);
+      cache.release(entry);
+      cache.acquire("/m1");
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it("stays with the views that show it, and goes with the last", async () => {
+      const { cache, fetch } = setup();
+      fetch.mockImplementation(() => Promise.resolve(respond([failing])));
+      const entry = cache.acquire("/m1");
+      await settle();
+      expect(cache.acquire("/m1")).toBe(entry);
+      cache.release(entry);
+      expect(cache.has("/m1")).toBe(true);
+      cache.release(entry);
+      expect(cache.has("/m1")).toBe(false);
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("is reused once a retry loaded it", async () => {
+      const { cache, fetch } = setup();
+      fetch.mockImplementationOnce(() => Promise.resolve(respond([failing])));
+      const entry = cache.acquire("/m1");
+      await settle();
+      fetch.mockImplementationOnce(() => Promise.resolve(respond([healthy])));
+      entry.client.createDataRead("a").retry();
+      await settle();
+      cache.release(entry);
+      expect(cache.has("/m1")).toBe(true);
+    });
+
+    it("from the server's HTML hydrates without a request, and loads on the next visit", () => {
+      const { cache, fetch } = setup();
+      cache.seed("/m1", { b: 2 }, { a: "not_found" });
+      const entry = cache.acquire("/m1");
+      expect(entry.client.createDataRead("a").status()).toBe("error");
+      expect(fetch).not.toHaveBeenCalled();
+      cache.release(entry);
+      cache.acquire("/m1");
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
   });
 });

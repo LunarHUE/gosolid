@@ -5,7 +5,8 @@
 //
 // A view holds the entry for its path while it shows it. An entry nobody holds
 // stays fresh for `ttl` milliseconds after it was loaded or released, which is
-// what preloading and peek promotion live on.
+// what preloading and peek promotion live on. One with a failed key doesn't:
+// the views that show it keep it, and the next visit asks again.
 //
 // Layout data outlives the entry that loaded it. Each layout's values are
 // kept by the params in the layout's folder and the capabilities and inputs
@@ -59,8 +60,8 @@ export interface DataCacheEntry {
 }
 
 /** Settings for createSharedDataCache. */
-export interface SharedDataCacheOptions extends Omit<DataClientOptions, "onData" | "onContext"> {
-  /** How long an entry nobody holds stays fresh, in milliseconds. Defaults to 10 seconds. */
+export interface SharedDataCacheOptions extends Omit<DataClientOptions, "onData" | "onFail" | "onContext"> {
+  /** How long an entry nobody holds and no key of failed stays fresh, in milliseconds. Defaults to 10 seconds. */
   readonly ttl?: number;
   /** The clock. Defaults to `Date.now`. */
   readonly now?: () => number;
@@ -85,7 +86,7 @@ export interface AcquireOptions {
 export interface SharedDataCache {
   /** The entry for `path`, loading it unless a fresh one is cached. Hold it until `release`. */
   acquire(path: string, options?: AcquireOptions): DataCacheEntry;
-  /** Lets go of an entry from `acquire`. It stays fresh for `ttl`. */
+  /** Lets go of an entry from `acquire`. It stays fresh for `ttl`, unless a key of it failed. */
   release(entry: DataCacheEntry): void;
   /**
    * Loads `path` unless a fresh entry has it, without holding it. Until a view
@@ -125,6 +126,8 @@ interface Entry extends DataCacheEntry {
   expiresAt: number;
   /** False after a load that didn't end in data, so the next visit asks again. */
   reusable: boolean;
+  /** The keys whose last answer was a failure. */
+  readonly failed: Set<string>;
   layouts?: readonly (LayoutData | undefined)[] | undefined;
 }
 
@@ -158,6 +161,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
 
   function deliver(entry: Entry, key: string, value: JsonValue): void {
     entry.values.set(key, value);
+    entry.failed.delete(key);
     keep(entry, key, value);
     for (const listener of entry.listeners) listener(key, value);
   }
@@ -182,6 +186,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     const client = createDataClient({
       ...clientOptions,
       onData: (key, value) => deliver(entry, key, value),
+      onFail: (key) => void entry.failed.add(key),
       onRedirect: (location) => {
         if (entry.refs > 0) onRedirect?.(location);
       },
@@ -203,6 +208,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       refs: 0,
       expiresAt: now() + ttl,
       reusable: true,
+      failed: new Set(),
       // A retry loads the entry through the cache, so its watchers see a
       // redirect or status the retry ends in.
       client: { ...client, createDataRead: <T>(key: string): DataRead<T> => ({ ...client.createDataRead<T>(key), retry: () => load(entry) }) },
@@ -215,6 +221,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
   }
 
   function load(entry: Entry, skip?: readonly number[]): void {
+    entry.failed.clear();
     const result = entry.client.load(entry.path, skip);
     entry.result = result;
     void result.then((outcome) => {
@@ -227,7 +234,11 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
   }
 
   function fresh(entry: Entry | undefined): entry is Entry {
-    return entry !== undefined && entry.reusable && (entry.refs > 0 || now() < entry.expiresAt);
+    if (entry === undefined || !entry.reusable) return false;
+    if (entry.refs > 0) return true;
+    // Failures the server rendered are for the view that hydrates them, which
+    // hasn't acquired the entry yet. A preload's are for nobody.
+    return now() < entry.expiresAt && (entry.failed.size === 0 || entry.result === undefined);
   }
 
   function drop(entry: Entry): void {
@@ -281,7 +292,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       entry.refs = Math.max(0, entry.refs - 1);
       if (entry.refs > 0) return;
       release(entry);
-      if (entry.reusable) entry.expiresAt = now() + ttl;
+      if (entry.reusable && entry.failed.size === 0) entry.expiresAt = now() + ttl;
       else drop(entry);
     },
     prefetch: (path, prefetchOptions) => get(path, true, prefetchOptions?.layouts),
@@ -298,7 +309,9 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
         entry.streaming.delete(key);
         entry.errors.set(key, error);
         // A server render reads `errors`; writing a signal there is an error in the making.
-        if (!isServer) entry.client.fail(key, error);
+        if (isServer) continue;
+        entry.client.fail(key, error);
+        entry.failed.add(key);
       }
     },
     stream(path, values) {

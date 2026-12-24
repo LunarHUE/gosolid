@@ -80,6 +80,8 @@ export interface DataClientOptions {
   readonly onStatus?: (status: number) => void;
   /** A data frame settled `key` with `value`, from the current load. */
   readonly onData?: (key: string, value: JsonValue) => void;
+  /** A data frame settled `key` with a failure, from the current load. */
+  readonly onFail?: (key: string) => void;
   /** The middleware let the current load through and gave this context. Called before any `onData`. */
   readonly onContext?: (context: MiddlewareContextValue) => void;
 }
@@ -259,6 +261,7 @@ export function createDataClient(options: DataClientOptions = {}): DataClient {
               options.onData?.(frame.key, frame.data);
             } else {
               write(slot(frame.key), { status: "error", error: new DataLoadError(frame.error.code, frame.error.message) });
+              options.onFail?.(frame.key);
             }
             break;
           // No abort on the last frames: readNDJSON reads the body to EOF so
