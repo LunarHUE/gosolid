@@ -11,8 +11,8 @@ import { createSharedDataCache } from "./cache.js";
 import { DocumentContext, el, Head, headAssets, Scripts, type ClientAssets, type DocumentProps, type DocumentState } from "./document.js";
 import { createMemoryHistory } from "./history.js";
 import type { HeadDescriptor, JsonValue, MiddlewareContextValue } from "./index.js";
-import { errorCode } from "./data-client.js";
-import { dataSearch, NOT_FOUND_CONTEXT_KEY, notFoundKey, routeData, type Descriptors } from "./internal.js";
+import { afterShell, DataLoadError, errorCode } from "./data-client.js";
+import { dataSearch, KEPT_FALLBACKS_ID, NOT_FOUND_CONTEXT_KEY, notFoundKey, routeData, type Descriptors } from "./internal.js";
 import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type TrailingSlash } from "./match.js";
 import { pathKey } from "./query.js";
 import { preloadRoute, RouterProvider, RouterView, type ClientRoute, type RouteModuleSource, type ServerRoute } from "./router.js";
@@ -167,6 +167,13 @@ function moduleResolver(assets: ClientAssets, routes: readonly string[]): ((path
   };
 }
 
+// What Solid streams for a `<Loading>` boundary it leaves to the client. Before
+// 2.0.5 an empty fragment takes the fallback off the screen at once. Later
+// versions keep the fallback but remove the markers around it, and then the
+// client can't always tell what to clear. Without either, the fallback and its
+// markers stay until `hydrateApp` clears them.
+const LEFT_BOUNDARY = /<template id="\w+" e><\/template>|\(e=>\{[^"]*?\}\)\("pl-\w+"\);?/g;
+
 /**
  * Installs `__render` on the host for Go's QuickJS runtime, and returns it.
  * Each call takes the route Go matched for each view, starts every loader
@@ -211,6 +218,16 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
     // view hands the failure to the client.
     let pass = 0;
     let shellSent = false;
+    // From the first late failure on, boundaries left to the client keep their
+    // fallbacks, and the page says so once, for `hydrateApp` to clear them.
+    let failedLate = false;
+    let kept = false;
+    const keepFallbacks = (chunk: string): string => {
+      if (!failedLate) return chunk;
+      const mark = kept ? "" : `<template id="${KEPT_FALLBACKS_ID}"></template>`;
+      kept = true;
+      return mark + chunk.replace(LEFT_BOUNDARY, "");
+    };
     const load = (cacheKey: string, view: number, key: string, required = false): Promise<JsonValue> =>
       new Promise((resolve, reject) => {
         host["__goFetch"](view, key).then(resolve, (error: unknown) => {
@@ -218,7 +235,10 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
           if (shellSent) {
             // The client shows the not-found page, and needs its context by then.
             const ready = required && code === "not_found" ? loadNotFoundContext(cacheKey, view) : Promise.resolve();
-            void ready.catch(() => {}).then(() => reject(error));
+            const late = new DataLoadError(code);
+            afterShell.add(late);
+            if (required) failedLate = true;
+            void ready.catch(() => {}).then(() => reject(late));
             return;
           }
           // The promise never settles: a render given up must not go on
@@ -378,7 +398,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
             // with the shell, since Go sends the status with the first byte.
             host["__hostWrite"]("<!DOCTYPE html>");
           }
-          host["__hostWrite"](chunk);
+          host["__hostWrite"](keepFallbacks(chunk));
         },
         end: () => {
           if (mine === pass) host["__hostDone"](failure?.error);

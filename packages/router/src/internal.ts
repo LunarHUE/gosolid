@@ -15,6 +15,12 @@ export const BUILD_ID_META = "gosolid-build-id";
 export const routeKey = (id: string): string => `gosolid:route:${id}`;
 
 /**
+ * The id of the `<template>` the server entry adds when it keeps the fallbacks
+ * of the `<Loading>` boundaries it leaves to the client, for `hydrateApp` to clear.
+ */
+export const KEPT_FALLBACKS_ID = "gosolid-kept-fallbacks";
+
+/**
  * Where `cap()` keeps a declaration's ReadAdapter. In the global symbol
  * registry, so two copies of this module agree on it.
  */
