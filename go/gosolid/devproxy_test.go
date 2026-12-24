@@ -118,6 +118,10 @@ func TestDevProxyForwardsImportedModules(t *testing.T) {
 			_, _ = io.WriteString(w, "vite:"+r.URL.RequestURI())
 			return
 		}
+		if r.URL.Query().Has("public") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		u := r.URL.Query().Get("url")
 		mu.Lock()
 		asked = append(asked, u)

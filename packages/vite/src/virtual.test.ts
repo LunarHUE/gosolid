@@ -144,7 +144,7 @@ describe("assets", () => {
     );
     expect(modules).toEqual({
       "src/page.tsx": { css: [], modulepreload: ["/_client/page.js"] },
-      "src/Panel.tsx": { css: ["/_client/panel.css", "/_client/shared.css"], modulepreload: ["/_client/panel.js", "/_client/shared.js"] },
+      "src/Panel.tsx": { css: ["/_client/shared.css", "/_client/panel.css"], modulepreload: ["/_client/panel.js", "/_client/shared.js"] },
       "src/Both.tsx": { css: [], modulepreload: ["/_client/both.js"] },
     });
   });
@@ -165,6 +165,7 @@ describe("assets", () => {
       modulepreload: [],
       routes: {},
     });
+    expect(devAssets("/src/entry-client.tsx", undefined, "/_client/")).toMatchObject({ entry: "/_client/src/entry-client.tsx", scripts: ["/_client/@vite/client"] });
   });
 });
 
@@ -178,6 +179,11 @@ describe("devStyleUrl", () => {
 
   it("links a stylesheet outside the root through /@fs/", () => {
     expect(devStyleUrl("/repo/packages/ui/ui.css", "/repo/app")).toBe("/@fs/repo/packages/ui/ui.css?direct");
+  });
+
+  it("starts with the dev server's base", () => {
+    expect(devStyleUrl("/app/src/app.css", "/app", "/_client/")).toBe("/_client/src/app.css?direct");
+    expect(devStyleUrl("/repo/ui/ui.css", "/app", "/_client/")).toBe("/_client/@fs/repo/ui/ui.css?direct");
   });
 
   it("skips imports that don't apply the stylesheet, and anything else", () => {
