@@ -436,6 +436,10 @@ void navigate(".", { search: (prev) => ({ ...prev, q }), view: "peek" });
 
 `prev` holds the params the page's schema reads, parsed, and every other param of the URL as a string, so `{ ...prev }` keeps `utm_source` and the like. With `.` it is typed as `{ readonly [key: string]: unknown }`. A route id takes an updater too, and there `prev` and the result are typed with that route's search. Without `search`, `.` keeps the query, and the hash is only what `hash` says. A `<Link>` builds its href from the location its view shows, on the server and in the browser, and follows it. `navigate()` starts from the view's history entry, so two calls in a row both count.
 
+The router writes a `Date` in `search` as its ISO string, such as `2026-01-15T00:00:00.000Z`, so the schema has to accept one: `v.pipe(v.string(), v.toDate())` does, `v.isoDate()` alone doesn't. A param that a page's own updater passes along unchanged keeps the text it had in the URL. An invalid `Date` is left out.
+
+`?tag=red` can mean one string or a list of one. The schema gets the string first and, if it rejects that, `["red"]`, so `v.optional(v.array(v.string()), [])` reads one value or several. This retry also applies when a cross-field check reports an error on that key. If your schema accepts both forms, check both in the rule. A schema that swallows the error itself, with Valibot's `v.fallback` or Zod's `.catch`, never sees the array. Give the array a default instead.
+
 A filter that only one component cares about doesn't have to live in the route file. `useSearchParam` reads and writes one param of the view the component is in:
 
 ```tsx
