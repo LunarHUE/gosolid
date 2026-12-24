@@ -364,6 +364,10 @@ export interface Router {
    * frame, such as an expired session's, moves the view there. Resolves when
    * every view has its new data or moved. A call that a later one overtakes
    * resolves with the later one.
+   *
+   * `path` may hold spaces and non-ASCII characters raw or percent-encoded.
+   * It is decoded once, so a param that can hold `/`, `?`, `#` or `%` has to
+   * be encoded, as `href()` does.
    */
   revalidate(path?: string): Promise<void>;
 }
