@@ -1,9 +1,11 @@
 package gosolid
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"time"
 )
@@ -117,6 +119,39 @@ func (a *App) runViewChains(r *http.Request, matches []ViewMatch) ([]context.Con
 		contexts[i] = res.Context
 	}
 	return ctxs, contexts, nil
+}
+
+// runNotFoundChain runs the middlewares of the not-found page nf for a
+// request match let through, whose required data found nothing. ran is the
+// result of match's own chain. A middleware match already ran with the same
+// rule doesn't run again; the others run after match's chain, with its params.
+// The result holds the values of both chains, nf's own where they differ.
+// extra is false, and the result ran, when nf had nothing left to run. A panic
+// becomes an error, since a render calls this from a loader's goroutine.
+func (a *App) runNotFoundChain(r *http.Request, match, nf RouteMatch, ran ChainResult) (res ChainResult, extra bool, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			res, err = ChainResult{}, fmt.Errorf("route %q: middleware panic: %v", nf.Route.ID, p)
+		}
+	}()
+	var order []string
+	for _, name := range nf.MetaOrder {
+		if rule, ok := match.Meta[name]; !ok || !bytes.Equal(rule, nf.Meta[name]) {
+			order = append(order, name)
+		}
+	}
+	if len(order) == 0 {
+		return ran, false, nil
+	}
+	nf.MetaOrder, nf.Params = order, match.Params
+	if res, err = a.RunMiddlewareChain(ran.Ctx, r, nf); err != nil {
+		return ChainResult{}, true, err
+	}
+	own := res.Context
+	res.Context = make(map[string]any, len(ran.Context)+len(own))
+	maps.Copy(res.Context, ran.Context)
+	maps.Copy(res.Context, own)
+	return res, true, nil
 }
 
 // writeChainError answers a request the middleware chain stopped: 302 for a

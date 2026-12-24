@@ -39,18 +39,20 @@ The route table the Vite plugin writes to `dist/routes.json` and the Go server e
 | `type` | Fields | Meaning |
 | --- | --- | --- |
 | `match` | `buildId`, `route`, `params` | The first frame of a stream middleware let through. A client whose build ID differs from its own reloads the page instead of rendering. |
-| `context` | `context` | What the route's middlewares returned. Optional; see below. |
+| `context` | `context` | What the route's middlewares returned, or, further on, what the not-found page gets. Optional; see below. |
 | `data` | `key`, `ok`, then `data` or `error` | One per key in the route's `data`, layout keys included and skipped levels left out, in the order the loaders finish. Layout and page loaders run side by side. Keys don't repeat. When a required key fails with `not_found`, the `not-found` route's own page keys follow, each as `$not-found.name`. |
 | `done` | none | Ends a stream that ran its loaders. |
 | `redirect` | `location` | Middleware or a loader sent the client elsewhere. |
 | `status` | `status` | Middleware stopped the request with that HTTP status. |
 
-A stream takes one of three shapes:
+A stream takes one of four shapes:
 
 1. `match`, an optional `context` frame, one `data` frame per key, then `done`.
 2. A single `redirect` or `status` frame. Middleware runs before the server writes anything, so a denied request gets no `match` frame and learns nothing about the route: no ID, no params, no `context`, no `data` and no `done`.
 
 3. `match`, an optional `context` frame, some of the `data` frames, then `redirect`. A loader answered with a same-origin redirect. A loader's redirect to another origin fails its key with `loader_failed` instead.
+
+4. `match`, an optional `context` frame, some of the `data` frames, the not-found page's `context` frame, then `redirect` or `status`. A required key found nothing, and one of the not-found page's own middlewares stopped the request.
 
 A stream that ends any other way was cut off.
 
@@ -65,6 +67,8 @@ Middleware sees the request with the page path and its query as its URL, so a lo
 `context` is a JSON object mapping each middleware the route ran to the value it returned, the same map a cold load renders with as `props.context`. `{"auth":{"viewer":{"id":"u1","name":"Ada"}}}` becomes `props.context.auth.viewer`.
 
 The server sends it right after `match`, which it sends only once the whole middleware chain has let the request through, and before any loader starts. It sends it only when the chain returned at least one value, so a route without middleware streams `match`, its `data` frames and `done`. A client treats a stream without a `context` frame as an empty context. The context belongs to the path the stream is for: two views on different paths each keep their own.
+
+When a required key finds nothing and the `not-found` route has a middleware the matched route didn't run, or ran with another rule, the server runs it before it sends that key's frame. A `context` frame then comes right before the key's: the route's context with the not-found page's own values over it. A client tells it from the route's by what precedes it, another `context` frame or a `data` frame. If neither has gone out yet, the server sends the route's empty context first. A client that doesn't know the frame can ignore it. When one of those middlewares stops the request, the frame repeats the route's context and `redirect` or `status` ends the stream.
 
 A middleware value that can't be encoded as JSON fails the request: the server logs the error and sends `status` `500` in place of the `context` frame.
 
@@ -98,6 +102,7 @@ A middleware value that can't be encoded as JSON fails the request: the server l
 - `data-stream-context.ndjson`: the auth middleware lets the viewer through and its context arrives before the data.
 - `data-stream-error.ndjson`: a loader fails with `not_found` and a safe message.
 - `data-stream-not-found.ndjson`: the required `summary` finds nothing, and the not-found page's own `$not-found.popular` follows.
+- `data-stream-not-found-context.ndjson`: the same, where the not-found page has a `flags` middleware of its own.
 - `data-stream-loader-redirect.ndjson`: one loader answers, then another redirects.
 - `data-stream-redirect.ndjson`: the auth middleware redirects a signed-out viewer to `/auth/login?next=/machines/m1`.
 - `data-stream-status.ndjson`: the auth middleware stops the request with `403`.

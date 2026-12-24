@@ -33,8 +33,10 @@ const DevBuildID = "dev"
 // frame, then a context frame carries the values the middlewares returned,
 // when there are any, and the route's data descriptors run at once, under
 // Limits.DataTimeout, and each result is written and flushed as it settles,
-// followed by done. When a required key finds nothing, the not-found page's
-// own data follows. A loader's same-origin redirect ends the stream with a
+// followed by done. When a required key finds nothing, the middlewares the
+// not-found page has beyond the route's run before that key's frame, which a
+// second context frame with their values precedes, and the page's own data
+// follows. A redirect or status from them ends the stream. A loader's same-origin redirect ends the stream with a
 // redirect frame instead. Only the capabilities the route declares ever run.
 func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 	t := traceFrom(r.Context())
@@ -147,9 +149,15 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 	dataStart := time.Now()
 	// parseSkip accepted it above.
 	skip, _ := parseSkip(q.Get("skip"), len(match.Route.Layouts))
-	missing, ok := a.streamData(res.Ctx, r, s, skipLayouts(match.Data, skip))
+	nfCtx := res.Ctx
+	onMissing := func(begun bool) bool {
+		var ok bool
+		nfCtx, ok = a.streamNotFoundContext(r, target, s, mx, query, match, res, begun || ctxJSON != nil)
+		return ok
+	}
+	missing, ok := a.streamData(res.Ctx, r, s, skipLayouts(match.Data, skip), onMissing)
 	if ok && missing {
-		_, ok = a.streamData(res.Ctx, r, s, mx.notFoundData(query))
+		_, ok = a.streamData(nfCtx, r, s, mx.notFoundData(query), nil)
 	}
 	dataDur := time.Since(dataStart)
 	t.update(func(ev *RequestEvent) { ev.Data = dataDur })
@@ -157,6 +165,55 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.send(DataStreamFrame{Type: FrameDone})
+}
+
+// streamNotFoundContext runs the middlewares the not-found page has beyond
+// match's, before the page takes match's place, and sends their context. A
+// client knows that frame by the context or data frame before it, so when
+// begun says there was none, match's own, empty context goes first. It sends nothing
+// when the page has no middlewares of its own. ctx is what the page's loaders
+// run under. ok is false when a write failed or a middleware stopped the
+// request. The frame then repeats match's context, and the control frame after
+// it ends the stream.
+func (a *App) streamNotFoundContext(r *http.Request, target string, s *dataStream, mx *Matcher, query url.Values, match RouteMatch, ran ChainResult, begun bool) (ctx context.Context, ok bool) {
+	nf, found := mx.NotFoundQuery(query)
+	if !found {
+		return ran.Ctx, true
+	}
+	res, extra, err := a.runNotFoundChain(pageRequest(r, target), match, nf, ran)
+	if !extra && err == nil {
+		return ran.Ctx, true
+	}
+	var b []byte
+	if err == nil {
+		if b, err = json.Marshal(res.Context); err != nil {
+			err = fmt.Errorf("encode middleware context: %w", err)
+		}
+	}
+	if err != nil {
+		// match's own context frame went out, so this one encodes.
+		b, _ = json.Marshal(ran.Context)
+	}
+	if r.Context().Err() != nil {
+		return nil, false
+	}
+	if !begun && s.send(DataStreamFrame{Type: FrameContext, Context: json.RawMessage("{}")}) != nil {
+		return nil, false
+	}
+	if s.send(DataStreamFrame{Type: FrameContext, Context: b}) != nil {
+		return nil, false
+	}
+	if err != nil {
+		t := traceFrom(r.Context())
+		t.stop(err)
+		f := a.chainErrorFrame(r, target, err)
+		if f.Status == http.StatusInternalServerError {
+			t.fail(err)
+		}
+		_ = s.send(f)
+		return nil, false
+	}
+	return res.Ctx, true
 }
 
 // targetQuery parses the query of a /_data path. It refuses one with a
@@ -253,11 +310,13 @@ func (a *App) chainErrorFrame(r *http.Request, target string, err error) DataStr
 
 // streamData runs every descriptor at once and sends a data frame for each
 // as it settles. When Limits.DataTimeout passes, each key still running
-// gets a timeout frame without waiting for its loader to return. missing
+// gets a timeout frame without waiting for its loader to return. onMissing,
+// unless nil, runs before the frame of the first required key that found
+// nothing, told whether a data frame went out. It ends the stream by returning false. missing
 // reports whether a required key found nothing, and ok whether the stream may
 // go on to done: false means the client went away, a write failed or a
 // loader redirected.
-func (a *App) streamData(parent context.Context, r *http.Request, s *dataStream, data []ResolvedData) (missing, ok bool) {
+func (a *App) streamData(parent context.Context, r *http.Request, s *dataStream, data []ResolvedData, onMissing func(begun bool) bool) (missing, ok bool) {
 	if len(data) == 0 {
 		return false, true
 	}
@@ -288,15 +347,18 @@ func (a *App) streamData(parent context.Context, r *http.Request, s *dataStream,
 			f := res.frame
 			delete(pending, res.data.Key)
 			t.loader(loaderTiming(f, res.data, res.dur))
+			if f.Error != nil && f.Error.Code == ErrCodeNotFound && !res.data.Optional {
+				if !missing && onMissing != nil && !onMissing(len(pending) < len(data)-1) {
+					return false, false
+				}
+				missing = true
+			}
 			if s.send(f) != nil {
 				return false, false
 			}
 			if f.Type == FrameRedirect {
 				t.update(func(ev *RequestEvent) { ev.Redirect = f.Location })
 				return false, false
-			}
-			if f.Error != nil && f.Error.Code == ErrCodeNotFound && !res.data.Optional {
-				missing = true
 			}
 		case <-ctx.Done():
 			if r.Context().Err() != nil {
