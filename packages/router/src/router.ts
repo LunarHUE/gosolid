@@ -467,7 +467,7 @@ interface Handoff {
   readonly values: { readonly [key: string]: JsonValue };
   /** The keys the server's HTML shows as failed. */
   readonly errors?: ErrorCodes;
-  /** The keys that failed once the HTML was on its way. It shows them as still loading. */
+  /** The keys that failed once the HTML was on its way, and take over the view. It shows them as still loading. */
   readonly late?: ErrorCodes;
 }
 
@@ -879,22 +879,36 @@ function parseSearch(schema: StandardSchemaV1 | undefined, search: string): unkn
 // promise: Solid holds the shell for a read outside `<Loading>`, and
 // streams the fragment of one inside it when the key lands. A render that
 // suspended may start over after that, and finds the value in `values`.
+// `status()` waits the same way, since the client hydrates with the settled
+// read and nothing would correct what the HTML says. So does `error()` of a
+// key that `handles` its own failure. A failure of any other key replaces the
+// page once the client has hydrated, and the read renders as still loading.
 // `entry` may move on to another one under the same read.
-function readKey(entry: Accessor<DataCacheEntry>, key: string): DataRead<unknown> {
-  // Snapshot the failure for this SSR pass. Late failures surface after hydration.
+function readKey(entry: Accessor<DataCacheEntry>, key: string, handles: boolean): DataRead<unknown> {
+  // Failed before this render began, so the failure's own view is on screen.
   const failed = isServer ? entry().errors.get(key) : undefined;
   const read = (): DataRead<unknown> => entry().client.createDataRead(key);
-  const data = createMemo((): unknown => {
+  const loaded = createMemo((): unknown => {
     const { values, streaming } = entry();
     if (isServer && values.has(key)) return values.get(key);
     if (!isServer || failed !== undefined) return read().data();
     const loading = streaming.get(key);
     return loading === undefined ? read().data() : loading.then(identity, () => undefined);
   });
+  if (!isServer) return { data: loaded, status: () => read().status(), error: () => read().error(), retry: () => untrack(read).retry() };
   return {
-    data,
-    status: () => (isServer && entry().values.has(key) ? "success" : failed === undefined ? read().status() : "error"),
-    error: () => isServer ? failed : read().error(),
+    data: loaded,
+    status: () => {
+      loaded();
+      if (entry().values.has(key)) return "success";
+      const error = handles ? entry().errors.get(key) : failed;
+      return error === undefined ? read().status() : "error";
+    },
+    error: () => {
+      if (!handles) return failed;
+      loaded();
+      return entry().errors.get(key);
+    },
     retry: () => untrack(read).retry(),
   };
 }
@@ -932,6 +946,8 @@ interface AdaptedCall {
   readonly entry: DataCacheEntry;
   readonly adapter: AnyReadAdapter;
   readonly input: JsonValue;
+  /** Whether the component shows the key's failure itself. */
+  readonly handles: boolean;
 }
 
 /** What the page gets for an adapted key, beside the router's own read of it. */
@@ -952,13 +968,13 @@ function adapterId(adapter: AnyReadAdapter): number {
   return id;
 }
 
-function adaptedCalls({ entry, params, search }: ViewState, data: Descriptors): AdaptedCall[] {
+function adaptedCalls({ entry, params, search, route }: ViewState, data: Descriptors): AdaptedCall[] {
   if (entry === undefined) return [];
   return Object.entries(data).flatMap(([key, descriptor]) => {
     const adapter = readAdapter(descriptor);
     if (adapter === undefined) return [];
     const input = resolveInput(descriptor, params, search);
-    return [{ id: JSON.stringify([key, adapterId(adapter), descriptor.capability, input]), key, entry, adapter, input }];
+    return [{ id: JSON.stringify([key, adapterId(adapter), descriptor.capability, input]), key, entry, adapter, input, handles: handlesFailure(route, key, descriptor) }];
   });
 }
 
@@ -967,8 +983,8 @@ function adaptedCalls({ entry, params, search }: ViewState, data: Descriptors): 
 // memo holds what the adapter throws, so an error or a suspension reaches only
 // the components that read this key.
 function adaptRead(call: Accessor<AdaptedCall>): AdaptedRead {
-  const { key, adapter, input } = untrack(call);
-  const source = readKey(() => call().entry, key);
+  const { key, adapter, input, handles } = untrack(call);
+  const source = readKey(() => call().entry, key, handles);
   // In an object, so Solid doesn't await an adapter's thenable.
   const read = createMemo(() => ({ value: untrack(() => adapter(source, input)) }));
   return { key, source, get: () => read().value };
@@ -983,6 +999,13 @@ interface LoadFailure {
 
 const codeOf = (error: Error): string => (error instanceof DataLoadError ? error.code : "loader_failed");
 const isMissing = (failure: LoadFailure): boolean => codeOf(failure.error) === "not_found";
+
+// Whether a failure of `key`, as the route's data names it, stays on its read
+// for the component to show, rather than taking over the view: an optional
+// key's does, and so do those of the not-found page, as `failureOf` has it.
+function handlesFailure(route: ClientRoute | undefined, key: string, descriptor: Descriptors[string] | undefined): boolean {
+  return descriptor?.optional === true || key.startsWith(notFoundKey("")) || (route?.id === NOT_FOUND_ROUTE_ID && !key.startsWith("$layout["));
+}
 
 // The failure that takes over the view: the outermost level's, then a key that
 // found nothing, then the first key by name. Go picks the response status in
@@ -1143,9 +1166,12 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     const missing = keys.filter((key) => !entry.values.has(key) && !entry.errors.has(key));
     const codes = (failed: Iterable<string>): ErrorCodes =>
       Object.fromEntries([...failed].filter((key) => entry.errors.has(key)).map((key) => [key, errorCode(entry.errors.get(key))]));
-    const errors = codes(entry.errors.keys());
+    const known = [...entry.errors.keys()];
+    const own = missing.filter((key) => handlesFailure(state.route, key, data[key]));
     const handoff = (): Handoff => {
-      const late = codes(missing);
+      // Every read of an own key waited for it, so the HTML shows its failure.
+      const errors = codes([...known, ...own]);
+      const late = codes(missing.filter((key) => !own.includes(key)));
       return {
         values: Object.fromEntries(entry.values),
         ...(Object.keys(errors).length > 0 ? { errors } : {}),
@@ -1447,10 +1473,11 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       const hooks = isServer ? undefined : getClientCapability(descriptor.capability);
       const subscribe =
         hooks?.subscribe === undefined ? undefined : () => hooks.subscribe?.(resolveInput(descriptor, now.params, now.search));
+      const handles = handlesFailure(now.route, full, descriptor);
       const read =
         subscribe !== undefined && isHydrating()
-          ? hydrateSubscribed(readKey(() => entry, full), `gosolid:subscribe:${name}:${full}`, subscribe)
-          : ((subscribe === undefined ? undefined : untrack(subscribe)) ?? readKey(() => entry, full));
+          ? hydrateSubscribed(readKey(() => entry, full, handles), `gosolid:subscribe:${name}:${full}`, subscribe)
+          : ((subscribe === undefined ? undefined : untrack(subscribe)) ?? readKey(() => entry, full, handles));
       sources.push(read);
       out[key] = read;
     }

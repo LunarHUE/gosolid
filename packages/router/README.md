@@ -180,7 +180,9 @@ export const route = defineRoute({
 
 Only the page view decides the status. In a secondary view, such as a drawer, a failed loader shows that view's own not-found page or `error.tsx`, and the page around it stays. A redirect from any view's loader still answers 302.
 
-A read inside `<Loading>` can fail after Go has sent the status and the shell. The response then finishes with the fallback in place, and the client shows the not-found page or `error.tsx` right after it hydrates, without asking `/_data` again. If the status matters, read the key outside `<Loading>`.
+A read inside `<Loading>` can fail after Go has sent the status and the shell. The response then finishes with the fallback in place, and the client shows the not-found page or `error.tsx` right after it hydrates, without asking `/_data` again. An `optional()` key's failure is in the streamed HTML instead, on its read. If the status matters, read the key outside `<Loading>`.
+
+During a server render `status()` waits for its loader the way `data()` does, so the HTML never says `pending` beside a value, and so does `error()` of an `optional()` key. Outside `<Loading>` that wait holds the shell. Read a slow key inside `<Loading>`, its `error()` included.
 
 ### When middleware stops a navigation
 
@@ -359,7 +361,7 @@ The router runs the adapter on the server and in the browser, and hands it the v
 - **Lifetime.** In the browser the adapter runs once per view and call. The view keeps it while the key, capability and resolved input stay the same, so a revalidation, an unrelated query param or a new page under the same layout doesn't restart a subscription. When the call changes or the view closes, the router disposes its owner, which runs its cleanups. The server may run it again when a suspended render starts over.
 - **Several views.** Each view runs its own adapter. Share one stream between them in your client, by counting its subscribers.
 - **Preloads** never run adapters.
-- **Suspension.** On the server `read.data()` suspends until the value lands. Call it inside the accessors you return, not in the adapter's body, and don't check `read.status()` first: it is `pending` until then, so a guard on it renders the empty state.
+- **Suspension.** On the server `read.data()` and `read.status()` suspend until the loader answers, and `read.error()` does for an `optional()` key. Call them inside the accessors you return, not in the adapter's body.
 - **Errors.** Wrap an adapted call in `optional()` to handle a loader failure through `read.error()` on the server and in the browser. Required failures render the route’s recovery UI. What the adapter throws reaches only the components that read the key. An `error.tsx` reset loads a failed key again, whatever interface you return.
 
 During a reload `read.data()` can be `undefined`; keep the old value in a memo if you want it on screen. Freshness, retries of a live stream and deduplication belong to your client. Take reads from `props.data` when you use them, since a param change makes new ones. A key with an adapter ignores its capability's `subscribe` hook; `hydrate` still runs.
@@ -546,7 +548,7 @@ globalThis.__render = async (req) => {
 hydrate(() => <App cache={createSharedDataCache()} />, document);
 ```
 
-To stream, hand the cache the loaders' promises with `cache.stream(path, { key: promise })` and render with `renderToStream`. On the server, a page's `data()` read is then a Solid async read: one outside `<Loading>` holds the shell until its key lands, and one inside a `<Loading>` boundary flushes the fallback with the shell and streams its fragment when the key arrives. The view sends the path's data as a promise that settles with the last key. If a key fails, that read renders as still loading, and the client shows the failure once it has hydrated, without asking `/_data`. To render a failure you already know of, pass its code to `cache.seed(path, values, { key: "not_found" })`.
+To stream, hand the cache the loaders' promises with `cache.stream(path, { key: promise })` and render with `renderToStream`. On the server, a page's `data()` read is then a Solid async read: one outside `<Loading>` holds the shell until its key lands, and one inside a `<Loading>` boundary flushes the fallback with the shell and streams its fragment when the key arrives. The view sends the path's data as a promise that settles with the last key. If a required key fails, that read renders as still loading, and the client shows the failure once it has hydrated, without asking `/_data`. An `optional()` key's read renders its failure. To render a failure you already know of, pass its code to `cache.seed(path, values, { key: "not_found" })`.
 
 ```tsx
 const cache = createSharedDataCache();
