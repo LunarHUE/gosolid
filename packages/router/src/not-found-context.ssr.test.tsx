@@ -13,6 +13,8 @@ interface View {
   readonly context: { readonly [name: string]: JsonValue };
   /** The failure code of each key. */
   readonly fails?: { readonly [key: string]: string };
+  /** The keys that answer before the shell on a /late path. */
+  readonly early?: readonly string[];
   /** What Go answers for `$not-found`. Without one it refuses the key, as an older server does. */
   readonly notFound?: JsonValue;
 }
@@ -43,7 +45,7 @@ async function render(page: View, drawer?: View) {
         __goFetch: async (index, key) => {
           fetches.push(`${index}/${key}`);
           const view = views[index];
-          if (view?.path.startsWith("/late") === true) await shell;
+          if (view?.path.startsWith("/late") === true && view.early?.includes(key) !== true) await shell;
           if (key === "$not-found") {
             if (view?.notFound === undefined) throw coded("forbidden");
             return view.notFound;
@@ -112,5 +114,18 @@ describe("the not-found page's own middleware on a cold load", () => {
     const stopped = await render({ path: "/late/x", context: {}, fails: missing, notFound: null });
     expect(stopped.html).toContain("notFoundContext:null");
     await expect(stopped.html).toMatchFileSnapshot("./fixtures/not-found-context-stopped.html");
+  });
+
+  it.each([
+    ["/late-org/x", "$layout[2].item", "not-found-context-stopped-layout.html"],
+    ["/late-reset/x", "item", "not-found-context-stopped-reset.html"],
+    ["/late-live/x", "item", "not-found-context-stopped-live.html"],
+    ["/late-live-org/x", "$layout[2].live", "not-found-context-stopped-live-layout.html"],
+  ])("keeps the fallback of %s when that middleware stops the request after the shell", async (path, key, file) => {
+    const { html, error } = await render({ path, context: {}, fails: { [key]: "not_found" }, notFound: null, early: ["$layout[1].live"] });
+    expect(error).toBeUndefined();
+    expect(html).toContain("notFoundContext:null");
+    expect(html).toContain("loading");
+    await expect(html).toMatchFileSnapshot(`./fixtures/${file}`);
   });
 });

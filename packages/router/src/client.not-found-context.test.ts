@@ -3,10 +3,12 @@
 // page reads its own middleware's value unguarded, and navigates to more.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { flush } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearClientCapabilities, defineClientCapability } from "./capabilities.js";
 import { hydrateApp } from "./client.js";
-import { routes } from "./fixtures/not-found-context-app.js";
+import { routes, setCrashed } from "./fixtures/not-found-context-app.js";
+import type { DataRead, DataStatus } from "./index.js";
 import type { ClientRoute } from "./router.js";
 
 async function settle(): Promise<void> {
@@ -75,10 +77,20 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
+  clearClientCapabilities();
+  setCrashed(false);
   delete document.documentElement.dataset["hydrated"];
   Reflect.deleteProperty(globalThis, "_$HY");
   Reflect.deleteProperty(globalThis, "$R");
 });
+
+/** Takes over the live key with a read of its own. */
+function subscribeWith(status: () => DataStatus, value?: { readonly name: string }): void {
+  // The hook of a capability Go doesn't declare is typed by the tests that do.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  const read = { data: () => value, status, error: () => undefined, retry: () => {} } as unknown as DataRead<never>;
+  defineClientCapability("live.get", { subscribe: () => read });
+}
 
 async function hydrate(file: string, url: string): Promise<void> {
   window.history.replaceState(null, "", url);
@@ -123,6 +135,145 @@ describe("the not-found page's own middleware in the browser", () => {
     await settle();
     expect(shown()).toEqual(["The server answered 403."]);
     expect(fetched).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["status", { type: "status", status: 403 }, ["The server answered 403."]],
+    ["redirect", { type: "redirect", location: "/" }, ["home"]],
+    ["value", ok("item"), ["loaded"]],
+    ["failure", missing("item"), ["404 x beta=true"]],
+  ] as const)("keeps the fallback until /_data answers with a %s", async (kind, last, want) => {
+    const release: (() => void)[] = [];
+    const held = new Promise<void>((resolve) => release.push(resolve));
+    answers["/"] = [done];
+    // A miss the middleware lets through this time has its context.
+    answers["/late/x"] = [context({}), ...(kind === "failure" ? [context(flags("x"))] : []), last, ...(kind === "value" || kind === "failure" ? [done] : [])];
+    fetched.mockImplementationOnce(async (url) => {
+      await held;
+      return fetched(url);
+    });
+    await hydrate("not-found-context-stopped.html", "/late/x");
+    await settle();
+    expect(fetched).toHaveBeenCalledTimes(1);
+    expect(shown()).toEqual([]);
+    expect(document.querySelector("#page")?.textContent).toBe("loading");
+    release.forEach((answer) => answer());
+    await settle();
+    await settle();
+    expect(shown()).toEqual(want);
+    expect(document.querySelector("#page")?.textContent).not.toContain("loading");
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a bare status frame", 403, (): Promise<Response> => Promise.resolve(new Response('{"type":"status","status":403}\n', { headers: { "content-type": "application/x-ndjson" } }))],
+    ["an answer that isn't a stream", 503, (): Promise<Response> => Promise.resolve(new Response("down", { status: 503 }))],
+  ])("shows the status of %s without the layout still waiting for data", async (_, status, respond) => {
+    fetched.mockImplementationOnce(respond);
+    await hydrate("not-found-context-stopped-layout.html", "/late-org/x");
+    const outer = document.querySelector("h1");
+    await settle();
+    expect(document.querySelector("#page")?.textContent).toBe(`outerThe server answered ${status}.`);
+    // The layout that needs nothing stays as it was.
+    expect(document.querySelector("h1")).toBe(outer);
+    expect(document.title).toBe(String(status));
+    // Navigating back to the route brings the layout with its data.
+    answers["/items/ok"] = [ok("item"), ok("extra"), done];
+    await visit("/items/ok");
+    answers["/late-org/x"] = [ok("$layout[2].item"), done];
+    await visit("/late-org/x");
+    expect(document.querySelector("#page")?.textContent).toBe("outerloadedpage");
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  // The first layout's own key is fine and the page's found nothing; the
+  // second layout's own key is the one that found nothing.
+  it.each([
+    ["beside a page still waiting", "not-found-context-stopped-live.html", "/late-live/x", ""],
+    ["whose own key found nothing", "not-found-context-stopped-live-layout.html", "/late-live-org/x", "outer"],
+  ])("keeps a layout %s while its live read reconnects", async (_, file, url, before) => {
+    const [status, setStatus] = createSignal<DataStatus>("success");
+    subscribeWith(status, { name: "live" });
+    const release: (() => void)[] = [];
+    const held = new Promise<void>((resolve) => release.push(resolve));
+    answers[url] = [{ type: "status", status: 403 }];
+    fetched.mockImplementationOnce(async (asked) => {
+      await held;
+      return fetched(asked);
+    });
+    await hydrate(file, url);
+    await settle();
+    const page = document.querySelector("#page");
+    const heading = document.querySelector("h1");
+    expect(heading?.textContent).toBe("live success");
+    setStatus("pending");
+    await settle();
+    expect(document.querySelector("h1")).toBe(heading);
+    expect(heading?.textContent).toBe("live pending");
+    release.forEach((answer) => answer());
+    await settle();
+    expect(document.querySelector("h1")).toBe(heading);
+    expect(page?.textContent).toBe(`${before}live pendingThe server answered 403.`);
+    expect(document.title).toBe("403");
+    // It is still live.
+    setStatus("success");
+    await settle();
+    expect(document.querySelector("h1")).toBe(heading);
+    expect(page?.textContent).toBe(`${before}live successThe server answered 403.`);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("shows the status without a layout whose live read never answered", async () => {
+    subscribeWith(() => "pending");
+    answers["/late-live-org/x"] = [{ type: "status", status: 403 }];
+    await hydrate("not-found-context-stopped-live-layout.html", "/late-live-org/x");
+    await settle();
+    expect(document.querySelector("#page")?.textContent).toBe("outerThe server answered 403.");
+  });
+
+  it("shows the status of a retry that follows a failed one", async () => {
+    fetched.mockImplementationOnce(() => Promise.reject(new Error("offline")));
+    await hydrate("not-found-context-stopped-reset.html", "/late-reset/x");
+    await settle();
+    expect(shown()).toEqual([]);
+    answers["/late-reset/x"] = [{ type: "status", status: 403 }];
+    document.querySelector("button")?.click();
+    await settle();
+    expect(document.querySelector("#page")?.textContent).toBe("The server answered 403.");
+  });
+
+  it("resets error.tsx while /_data is still asked", async () => {
+    const release: (() => void)[] = [];
+    const held = new Promise<void>((resolve) => release.push(resolve));
+    answers["/late-reset/x"] = [ok("item"), done];
+    fetched.mockImplementationOnce(async (url) => {
+      await held;
+      return fetched(url);
+    });
+    await hydrate("not-found-context-stopped-reset.html", "/late-reset/x");
+    await settle();
+    setCrashed(true);
+    await settle();
+    const button = document.querySelector("button");
+    expect(button?.textContent).toBe("crashed");
+    setCrashed(false);
+    const thrown: unknown[] = [];
+    const caught = (event: ErrorEvent): void => {
+      event.preventDefault();
+      thrown.push(event.error);
+    };
+    window.addEventListener("error", caught);
+    button?.click();
+    window.removeEventListener("error", caught);
+    await settle();
+    expect(thrown).toEqual([]);
+    expect(document.querySelector("#page")?.textContent).toBe("fineloading");
+    // The load under way answers the key, so the reset starts no other.
+    expect(fetched).toHaveBeenCalledTimes(1);
+    release.forEach((answer) => answer());
+    await settle();
+    await settle();
+    expect(shown()).toEqual(["fine", "loaded"]);
   });
 
   it("shows the page on navigations, and leaves it again", async () => {
