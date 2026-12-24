@@ -41,8 +41,10 @@ e2e/test-results
 .e2e-before-leave-*
 .e2e-not-found-context-*
 .e2e-late-loaders-*
+.e2e-production-css-*
 .e2e-data-cache-*
 .typegen-tsc-*
 .build-boundaries-*
+.build-css-*
 .e2e-boundary-*
 .e2e-hydrated-*
