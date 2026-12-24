@@ -29,7 +29,7 @@ export const classCases: Readonly<Record<string, Record<string, unknown>>> = {
   nested: { ...both, class: ["tab", [["on"], { off: true }]] },
   "later-key": { ...both, class: [{ on: true, off: true }, { on: false }, { off: false }] },
   "later-joined-key": { ...both, class: { "tab on": true, on: false, off: false } },
-  whitespace: { activeClass: "  on\n now ", inactiveClass: "\toff ", class: ["  tab \n on ", { " off  x ": true }] },
+  whitespace: { activeClass: "  on\n now ", inactiveClass: "\toff ", class: ["  tab\n on ", { " off  x ": true }] },
   string: { ...both, class: "tab on off" },
   "active-only": { activeClass: "on now", class: ["tab", "on"] },
   "active-only-bare": { activeClass: "on now" },
