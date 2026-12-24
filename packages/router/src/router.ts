@@ -2151,7 +2151,7 @@ const here = (view: ViewHandle, location: HistoryLocation): Here => ({
   },
 });
 
-// What the updater `search` gives for the query of `at`. An object it hands
+// What the updater `search` gives for the query of `at`. A value it hands
 // back untouched, such as a Date, keeps the text it was parsed from, since the
 // schema may read no other spelling. A second read tells whether the updater
 // changed it in place. Another route's schema gets the value itself.
@@ -2161,9 +2161,9 @@ function updated(to: string, search: (prev: CurrentSearch) => UntypedHrefOptions
   if (to !== "." && to !== route) return next;
   let fresh: CurrentSearch | undefined;
   for (const [key, value] of Object.entries(next)) {
-    if (typeof value !== "object" || value !== prev[key] || !Object.hasOwn(raw, key)) continue;
+    if (value !== prev[key] || !Object.hasOwn(raw, key)) continue;
     fresh ??= read().prev;
-    if (formatSearch({ key: value }) === formatSearch({ key: fresh[key] })) next[key] = raw[key];
+    if (value === fresh[key] || (typeof value === "object" && formatSearch({ key: value }) === formatSearch({ key: fresh[key] }))) next[key] = raw[key];
   }
   return next;
 }

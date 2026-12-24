@@ -157,6 +157,7 @@ const pagesPage: RouteModule = {
 const day = v.pipe(v.string(), v.isoDate(), v.toDate());
 const tagList = v.optional(v.array(v.string()), []);
 const reportSchema = v.object({
+  flag: v.optional(v.pipe(v.picklist(["yes", "no"]), v.transform((text) => text === "yes"))),
   from: v.optional(v.pipe(v.string(), v.toDate())),
   day: v.optional(day),
   days: v.optional(v.array(day), []),
@@ -540,7 +541,7 @@ describe("transformed dates and one-item arrays", () => {
   });
 
   it.each(["a.second", "button.route"])("keeps the query's own text for values %s carries over", async (selector) => {
-    const page = createMemoryHistory(["/report?from=2026-01-15&day=2026-01-15&days=2026-01-15&ids=a,b&tag=red&utm=x"]);
+    const page = createMemoryHistory(["/report?from=2026-01-15&day=2026-01-15&days=2026-01-15&ids=a,b&tag=red&utm=x&flag=yes"]);
     const view = mount({ page });
     await settle();
     const before = read(view);
@@ -553,6 +554,7 @@ describe("transformed dates and one-item arrays", () => {
       ids: "a,b",
       tag: "red",
       utm: "x",
+      flag: "yes",
       page: "2",
     });
     expect(read(view)).toEqual({ ...before, page: 2 });
