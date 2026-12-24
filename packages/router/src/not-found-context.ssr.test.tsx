@@ -113,4 +113,15 @@ describe("the not-found page's own middleware on a cold load", () => {
     expect(stopped.html).toContain("notFoundContext:null");
     await expect(stopped.html).toMatchFileSnapshot("./fixtures/not-found-context-stopped.html");
   });
+
+  it.each([
+    ["/late-org/x", "$layout[2].item", "not-found-context-stopped-layout.html"],
+    ["/late-reset/x", "item", "not-found-context-stopped-reset.html"],
+  ])("keeps the fallback of %s when that middleware stops the request after the shell", async (path, key, file) => {
+    const { html, error } = await render({ path, context: {}, fails: { [key]: "not_found" }, notFound: null });
+    expect(error).toBeUndefined();
+    expect(html).toContain("notFoundContext:null");
+    expect(html).toContain("loading");
+    await expect(html).toMatchFileSnapshot(`./fixtures/${file}`);
+  });
 });

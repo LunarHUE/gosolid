@@ -162,6 +162,23 @@ export default function UnguardedPage(props: PageProps) {
   return <Loading fallback={<p id="loading">loading</p>}><p id="value">late {props.data.item.data()!.name}</p></Loading>;
 }
 `,
+  "src/routes/held/layout.tsx": `import type { LayoutProps } from "./$types";
+export default function OuterLayout(props: LayoutProps) {
+  return <><h1>outer</h1>{props.children}</>;
+}
+`,
+  "src/routes/held/[id]/layout.tsx": `import { Loading } from "solid-js";
+import { cap, defineRoute, param } from "@lunarhue/gosolid";
+import type { LayoutProps } from "./$types";
+export const route = defineRoute({ data: { item: cap("item.slow", { id: param("id") }) } });
+export default function HeldLayout(props: LayoutProps) {
+  return <Loading fallback={<p id="loading">loading</p>}><h2>{props.data.item.data()!.name}</h2>{props.children}</Loading>;
+}
+`,
+  "src/routes/held/[id]/page.tsx": `export default function HeldPage() {
+  return <p>page</p>;
+}
+`,
   "src/routes/not-found.tsx": `import { defineRoute } from "@lunarhue/gosolid";
 import type { NotFoundProps } from "./$types";
 export const route = defineRoute({ meta: { flags: {} } });
@@ -311,6 +328,38 @@ test.describe("not-found.tsx with its own middleware in a production build", () 
       const seen = await page.evaluate(() => ("seenMain" in window && Array.isArray(window.seenMain) ? window.seenMain.map(String) : []));
       expect(seen.filter((text) => text !== "" && text !== "loading" && text !== final)).toEqual([]);
       expect(data).toEqual(["/unguarded/missing", ...(deny === "redirect" ? ["/"] : [])]);
+      expect(errors).toEqual([]);
+    });
+  }
+
+  for (const [name, answer] of [
+    ["a 503 that isn't a stream", { status: 503, contentType: "text/plain", body: "down" }],
+    ["a bare 403 frame", { status: 200, contentType: "application/x-ndjson", body: '{"type":"status","status":403}\n' }],
+  ] as const) {
+    test(`shows ${name} in place of a layout still waiting for data`, async ({ page, context }) => {
+      const { errors } = watch(page);
+      const url = server?.url ?? "";
+      const code = name.includes("503") ? "503" : "403";
+      await context.addCookies([{ name: "deny", value: "status", url }]);
+      const release: (() => void)[] = [];
+      const held = new Promise<void>((resolve) => release.push(resolve));
+      await page.route(/\/_data\?/, async (route) => {
+        await held;
+        await route.fulfill(answer);
+      });
+      const asked = page.waitForRequest(/\/_data\?/);
+      await page.goto(`${url}/held/missing`);
+      await hydrated(page);
+      await asked;
+      const main = page.locator("main");
+      await expect(main).toHaveText("outerloading");
+      release.forEach((done) => done());
+      await expect(main).toHaveText(`outerThe server answered ${code}.`);
+      await expect(page).toHaveTitle(code);
+      // The view goes on: the next links work.
+      await page.unroute(/\/_data\?/);
+      await page.locator("nav").getByText("ok", { exact: true }).click();
+      await expect(main).toHaveText("machine ok no note");
       expect(errors).toEqual([]);
     });
   }
