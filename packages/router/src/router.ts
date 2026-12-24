@@ -786,8 +786,8 @@ interface InternalView extends ViewHandle {
   reload(): Promise<void>;
   /** The paths of the entries the view shows and loads. */
   held(): readonly string[];
-  /** Parses a query string with the schema of the page on screen. Reactive. */
-  parseSearch(search: string): unknown;
+  /** Reads a query string with the schema of the page on screen. Reactive. */
+  readSearch(search: string): ReadSearch;
 }
 
 interface InternalRouter extends Router {
@@ -943,28 +943,46 @@ function validate(schema: StandardSchemaV1, value: unknown): StandardSchemaV1.Re
   return result;
 }
 
-// Parses `raw` with `schema`. A value the schema rejects falls back to what it
-// gives for `empty`, which is its defaults.
-function parseWith(schema: StandardSchemaV1, raw: unknown, empty: unknown): unknown {
-  const parsed = validate(schema, raw);
-  if (parsed.issues === undefined) return parsed.value;
-  const defaults = validate(schema, empty);
+// The value of one param. `?tag=red` could be "red" or ["red"], so a lone value
+// the schema rejects is tried as an array. One it rejects both ways reads as
+// what the schema gives for no value, its default.
+function parseParam(schema: StandardSchemaV1, raw: string | string[] | undefined): unknown {
+  for (const candidate of typeof raw === "string" ? [raw, [raw]] : [raw]) {
+    const parsed = validate(schema, candidate);
+    if (parsed.issues === undefined) return parsed.value;
+  }
+  const defaults = validate(schema, undefined);
   return defaults.issues === undefined ? defaults.value : undefined;
 }
 
-function parseSearch(schema: StandardSchemaV1 | undefined, search: string): unknown {
-  const raw = searchObject(search);
-  if (schema === undefined) return raw;
-  // A bad key keeps the schema's default, and the good ones keep their values.
-  const parsed = validate(schema, raw);
-  if (parsed.issues === undefined) return parsed.value;
-  const good = { ...raw };
-  for (const { path } of parsed.issues) {
-    const first = path?.[0];
-    const key = typeof first === "object" ? first.key : first;
-    if (typeof key === "string") delete good[key];
+/** A query as a page's schema reads it. */
+interface ReadSearch {
+  readonly value: unknown;
+  /** The params `value` was parsed from, as text, without those the schema rejected. */
+  readonly raw: { readonly [key: string]: string | string[] };
+}
+
+function readSearch(schema: StandardSchemaV1 | undefined, search: string): ReadSearch {
+  const all = searchObject(search);
+  let raw = all;
+  if (schema === undefined) return { value: all, raw };
+  // As in parseParam, a lone value the schema rejects is tried as an array. A
+  // key that is still bad keeps the schema's default, and the good ones keep
+  // their values. When that fails too, every key gets its default.
+  for (const step of ["wrap", "drop", "empty", "end"]) {
+    const parsed = validate(schema, raw);
+    if (parsed.issues === undefined) return { value: parsed.value ?? all, raw };
+    raw = step === "empty" ? {} : { ...raw };
+    for (const { path } of parsed.issues) {
+      const first = path?.[0];
+      const key = typeof first === "object" ? first.key : first;
+      if (typeof key !== "string") continue;
+      const value = raw[key];
+      if (step === "drop") delete raw[key];
+      else if (typeof value === "string") raw[key] = [value];
+    }
   }
-  return parseWith(schema, good, {}) ?? raw;
+  return { value: all, raw: {} };
 }
 
 // Thrown by a read, this never answers. Solid's server render then ends the
@@ -1707,7 +1725,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     pending,
     context,
     status: () => state().httpStatus,
-    parseSearch: (search) => parseSearch(state().page?.route?.search, search),
+    readSearch: (search) => readSearch(state().page?.route?.search, search),
     matches: () => state().matches,
     meta: () => state().meta,
     // A handled redirect can leave the previous state closed while the drawer is open.
@@ -1747,7 +1765,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     return [...layouts.slice(skip), page];
   });
 
-  const search = createMemo(() => parseSearch(state().page?.route?.search, state().location.search));
+  const search = createMemo(() => readSearch(state().page?.route?.search, state().location.search).value);
 
   // The keys whose declaration has a ReadAdapter. Keyed by call, so an adapter
   // outlives a navigation that keeps its key and input, and is disposed by
@@ -1839,7 +1857,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     get context() {
       return state().entry?.notFoundContext ?? context();
     },
-    search: () => parseSearch(failed()?.page?.route?.search, state().location.search),
+    search: () => readSearch(failed()?.page?.route?.search, state().location.search).value,
     get data() {
       return notFoundReads();
     },
@@ -2124,19 +2142,42 @@ interface UntypedNavigateOptions extends Omit<UntypedHrefOptions, "search"> {
 /** Where `.` and a `search` updater start from. */
 interface Here {
   readonly location: HistoryLocation;
-  readonly search: CurrentSearch;
+  /** The id of the route the view shows. */
+  readonly route: string | undefined;
+  readonly read: () => { readonly prev: CurrentSearch; readonly raw: ReadSearch["raw"] };
 }
 
-// `location` of `view`, with its search as the page parses it laid over the
-// raw query, so params the schema leaves out stay.
-function here(view: ViewHandle, location: HistoryLocation): Here {
-  // Every view the router knows is a RouterView's InternalView.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  const parsed = (view as InternalView).parseSearch(location.search);
-  return { location, search: { ...searchObject(location.search), ...(typeof parsed === "object" && parsed !== null ? parsed : {}) } };
+// `location` of `view`. `prev` is its query as the page parses it laid over
+// the raw one, so params the schema leaves out stay.
+const here = (view: ViewHandle, location: HistoryLocation): Here => ({
+  location,
+  route: view.matches().at(-1)?.id,
+  read: () => {
+    // Every view the router knows is a RouterView's InternalView.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    const { value, raw } = (view as InternalView).readSearch(location.search);
+    return { prev: { ...searchObject(location.search), ...(typeof value === "object" && value !== null ? value : {}) }, raw };
+  },
+});
+
+// What the updater `search` gives for the query of `at`. A value it hands
+// back untouched, such as a Date, keeps the text it was parsed from, since the
+// schema may read no other spelling. A second read tells whether the updater
+// changed it in place. Another route's schema gets the value itself.
+function updated(to: string, search: (prev: CurrentSearch) => UntypedHrefOptions["search"], { route, read }: Here): UntypedHrefOptions["search"] {
+  const { prev, raw } = read();
+  const next = dropEmpty(search(prev));
+  if (to !== "." && to !== route) return next;
+  let fresh: CurrentSearch | undefined;
+  for (const [key, value] of Object.entries(next)) {
+    if (value !== prev[key] || !Object.hasOwn(raw, key)) continue;
+    fresh ??= read().prev;
+    if (value === fresh[key] || (typeof value === "object" && formatSearch({ key: value }) === formatSearch({ key: fresh[key] }))) next[key] = raw[key];
+  }
+  return next;
 }
 
-const dropEmpty = (search: UntypedHrefOptions["search"]): UntypedHrefOptions["search"] =>
+const dropEmpty = (search: UntypedHrefOptions["search"]): Record<string, unknown> =>
   Object.fromEntries(Object.entries(search ?? {}).filter(([, value]) => value !== undefined && value !== null && value !== ""));
 
 /**
@@ -2147,10 +2188,10 @@ function targetHref(to: string, options: UntypedNavigateOptions | undefined, at:
   const search = options?.search;
   const hash = options?.hash;
   if (to !== "." && typeof search !== "function") return buildHref(to, { params: options?.params, search, hash });
-  const { location, search: prev } = at();
-  const next = typeof search === "function" ? dropEmpty(search(prev)) : search;
+  const from = at();
+  const next = typeof search === "function" ? updated(to, search, from) : search;
   if (to !== ".") return buildHref(to, { params: options?.params, search: next, hash });
-  return location.pathname + (next === undefined ? location.search : formatSearch(next)) + formatHash(hash);
+  return from.location.pathname + (next === undefined ? from.location.search : formatSearch(next)) + formatHash(hash);
 }
 
 function targetView(router: Router, nearest: ViewHandle | null, name: string | undefined): ViewHandle {
@@ -2240,9 +2281,9 @@ export function useSearchParam<const Schema extends StandardSchemaV1>(
   const router = useRouter();
   const nearest = useView();
   const view = (): ViewHandle => targetView(router, nearest, undefined);
-  // parseWith returns what the schema gives, which is SearchParamValue<Schema>.
+  // parseParam returns what the schema gives, which is SearchParamValue<Schema>.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  const read = createMemo(() => parseWith(schema, searchObject(view().location().search)[key], undefined) as SearchParamValue<Schema>);
+  const read = createMemo(() => parseParam(schema, searchObject(view().location().search)[key]) as SearchParamValue<Schema>);
   const write: SetSearchParam<Schema> = (value, options) => {
     const { history } = view();
     const { pathname, search, hash, state } = history.location();
