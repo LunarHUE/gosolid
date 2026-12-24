@@ -22,7 +22,7 @@ const browser = (config) => ({ ...config, plugins: [config.plugins ?? [], foldIs
 export default [
   { name: ".", path: "dist/index.js", import: "*", limit: "2 kB" },
   { name: "./data", path: "dist/data.js", import: "*", limit: "2.5 kB" },
-  { name: "./router (browser)", path: "dist/router.js", import: "*", limit: "18 kB", modifyRolldownConfig: browser },
+  { name: "./router (browser)", path: "dist/router.js", import: "*", limit: "18.5 kB", modifyRolldownConfig: browser },
   { name: "./server", path: "dist/server.js", import: "*", limit: "15.5 kB" },
   { name: "./client (browser)", path: "dist/client.js", import: "*", limit: "15.5 kB", modifyRolldownConfig: browser },
   {
@@ -35,7 +35,7 @@ export default [
       "dist/router.js": "{ Link, useNavigate, useSearchParam, useLocation, useParams, useRevalidator }",
       "dist/index.js": "{ clientOnly, defineClientCapability }",
     },
-    limit: "17 kB",
+    limit: "17.5 kB",
     modifyRolldownConfig: browser,
   },
 ];

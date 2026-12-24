@@ -2471,6 +2471,8 @@ const linkKeys = [
   "ref",
 ] as const;
 
+const classNames = (value: string | undefined): string[] => value?.split(/\s+/).filter(Boolean) ?? [];
+
 const isFunction = (value: unknown): value is (...args: unknown[]) => unknown => typeof value === "function";
 
 // Calls a user's handler in either of Solid's forms: a function, or `[fn, data]`.
@@ -2568,6 +2570,37 @@ export function Link<const Route extends NavigateTo>(props: LinkProps<Route>): J
     cancel();
     observer?.disconnect();
   });
+  const stateClass = (on: boolean): string | undefined => (on ? props.activeClass : props.inactiveClass);
+  const className = (): JSX.AnchorHTMLAttributes<HTMLAnchorElement>["class"] => {
+    const own = props.class;
+    const extra = stateClass(active());
+    if (extra === undefined) return own;
+    if (own === undefined || own === null || own === "") return extra;
+    return typeof own === "string" ? `${own} ${extra}` : [own, extra];
+  };
+  // Hydration keeps the attributes the server wrote, and Solid then writes
+  // only what changes in the browser. Under Go's WithRewrite the server
+  // renders another URL than the browser shows, so what differs is put right
+  // here. A link the browser creates has no href yet when its ref runs.
+  const adopt = (anchor: HTMLAnchorElement): void => {
+    const sent = anchor.getAttribute("href");
+    if (sent === null) return;
+    if (sent !== target()) anchor.setAttribute("href", target());
+    const on = active();
+    if (anchor.hasAttribute("data-active") === on) return;
+    anchor.toggleAttribute("data-active", on);
+    if (props["aria-current"] === undefined || props["aria-current"] === null) {
+      if (on) anchor.setAttribute("aria-current", "page");
+      else anchor.removeAttribute("aria-current");
+    }
+    const value = className();
+    if (typeof value === "string") {
+      anchor.setAttribute("class", value);
+      return;
+    }
+    anchor.classList.remove(...classNames(stateClass(!on)));
+    anchor.classList.add(...classNames(stateClass(on)));
+  };
 
   return renderDynamic(
     merge(omit(props, ...linkKeys), {
@@ -2576,11 +2609,7 @@ export function Link<const Route extends NavigateTo>(props: LinkProps<Route>): J
         return target();
       },
       get class() {
-        const own = props.class;
-        const extra = active() ? props.activeClass : props.inactiveClass;
-        if (extra === undefined) return own;
-        if (own === undefined || own === null || own === "") return extra;
-        return typeof own === "string" ? `${own} ${extra}` : [own, extra];
+        return className();
       },
       get "aria-current"() {
         return props["aria-current"] ?? (active() ? "page" : undefined);
@@ -2611,6 +2640,7 @@ export function Link<const Route extends NavigateTo>(props: LinkProps<Route>): J
         cancel();
       },
       ref(anchor: HTMLAnchorElement) {
+        untrack(() => adopt(anchor));
         const own: unknown = props.ref;
         for (const fn of Array.isArray(own) ? own : [own]) if (isFunction(fn)) fn(anchor);
         watch(anchor);
