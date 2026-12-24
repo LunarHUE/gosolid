@@ -442,6 +442,13 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
     return { pathname: navigationPath(url.pathname, current.pathname), search: url.search, hash: url.hash, state, idx };
   }
 
+  // Restore the displayed page in place if the browser cannot return to its entry.
+  function stayHere(): void {
+    current = { ...current, idx: at };
+    native.replaceState(stamp(at, current.state), "", hrefOf(current));
+    arrive(at);
+  }
+
   // Takes the browser back to `current` after a pop that won't go through.
   function goBack(): void {
     away = false;
@@ -451,9 +458,7 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
     if (delta === 0 || !reachable) {
       // A `#hash` link took the place of the entry the pop had left, or
       // dropped it. Going there would do nothing, or leave the document.
-      current = { ...current, idx: at };
-      native.replaceState(stamp(at, current.state), "", hrefOf(current));
-      arrive(at);
+      stayHere();
       return;
     }
     let resolve = noop;
@@ -502,6 +507,23 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
   }
 
   const { overtake, ...writes } = createWrites(move);
+
+  // Gives up a pop still waiting on its guards and waits until the browser is
+  // on the entry of `current`. A push that waits for the same return goes
+  // first: it runs before what is chained to this promise.
+  async function rejoin(): Promise<void> {
+    // Again if the user went Back or Forward meanwhile and a guard asks.
+    while (away || returning !== undefined) {
+      if (away) {
+        // The guards' answer no longer counts.
+        navigation += 1;
+        goBack();
+      }
+      await returning?.done;
+      // The browser never came back.
+      if (!away && returning === undefined && at !== current.idx) stayHere();
+    }
+  }
 
   async function settlePop(id: number, update: HistoryUpdate): Promise<void> {
     let allowed = false;
@@ -586,8 +608,8 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
       syncUnload();
     },
   };
-  if (typeof window !== "undefined" && win === window) browserHistories.add(history);
   serverLocations.set(history, (entry) => ({ ...entry, hash: "", state: undefined }));
+  if (typeof window !== "undefined" && win === window) browserHistories.set(history, () => (away || returning !== undefined ? rejoin() : undefined));
   return history;
 }
 

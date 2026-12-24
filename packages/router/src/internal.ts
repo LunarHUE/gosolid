@@ -168,8 +168,13 @@ export function layoutData(
   });
 }
 
-/** The histories that drive the global window, whose entries the browser keeps across page loads. */
-export const browserHistories = new WeakSet<RouterHistory>();
+/**
+ * The histories that drive the global window, whose entries the browser keeps
+ * across page loads. Each has a function that takes the browser back to the
+ * page's entry, or returns undefined if it is there. It drops a leave prompt
+ * for Back or Forward.
+ */
+export const browserHistories = new WeakMap<RouterHistory, () => Promise<void> | undefined>();
 
 /**
  * For a history that knows more than the server was sent: its location as

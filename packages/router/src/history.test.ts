@@ -11,6 +11,7 @@ import {
   type LeaveGuard,
   type RouterHistory,
 } from "./history.js";
+import { browserHistories } from "./internal.js";
 
 // jsdom runs history traversal on a later task, like a browser.
 function nextPop(): Promise<void> {
@@ -130,6 +131,9 @@ describe("createBrowserHistory", () => {
     updates = [];
     return { answers, stop };
   }
+
+  /** What a page load for another build waits for first. */
+  const rejoin = (): Promise<void> | undefined => browserHistories.get(history)?.();
 
   /** The page the browser and the history each say they are on. */
   const where = () => {
@@ -423,6 +427,76 @@ describe("createBrowserHistory", () => {
       answers[1]?.(false);
       await vi.waitFor(() => expect(where()).toEqual(["/form", "/form", 2]));
       expect(window.location.hash).toBe("");
+    });
+
+    describe("taking the browser back to the page before a page load", () => {
+      it("has nothing to do while the browser is on the page", async () => {
+        await history.push("/a");
+        expect(rejoin()).toBeUndefined();
+      });
+
+      it("drops the prompt for Back, whatever its answer", async () => {
+        const { answers } = await promptForBack();
+        const back = rejoin();
+        answers[0]?.(true);
+        await back;
+        expect(where()).toEqual(["/form", "/form", 2]);
+        expect(updates).toEqual([]);
+        expect(rejoin()).toBeUndefined();
+      });
+
+      it("waits for a refused Back that is still being undone", async () => {
+        const { answers } = await promptForBack();
+        answers[0]?.(false);
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(window.location.pathname).toBe("/a");
+        await rejoin();
+        expect(where()).toEqual(["/form", "/form", 2]);
+      });
+
+      it("ends on the page of a push made meanwhile", async () => {
+        const { stop } = await promptForBack();
+        stop();
+        const back = rejoin();
+        const pushed = history.push("/newer");
+        await back;
+        expect(where()).toEqual(["/newer", "/newer", 3]);
+        await expect(pushed).resolves.toBe(true);
+      });
+
+      it("ends on the entry of a Back made meanwhile", async () => {
+        const { stop } = await promptForBack();
+        stop();
+        const go = vi.spyOn(window.history, "go").mockImplementation(() => {});
+        const back = rejoin();
+        go.mockRestore();
+        // Instead of the return, the browser goes further back.
+        window.history.go(-1);
+        await back;
+        expect(where()).toEqual(["/start", "/start", 0]);
+      });
+
+      it("undoes a second Back that asks again", async () => {
+        const { answers } = await promptForBack();
+        const go = vi.spyOn(window.history, "go").mockImplementation(() => {});
+        const back = rejoin();
+        go.mockRestore();
+        window.history.go(-1);
+        await back;
+        expect(answers).toHaveLength(2);
+        expect(where()).toEqual(["/form", "/form", 2]);
+        expect(updates).toEqual([]);
+      });
+
+      it("puts the page's URL and state in the entry the browser is on when it can't go back", async () => {
+        await promptForBack();
+        vi.spyOn(window.history, "go").mockImplementation(() => {});
+        await rejoin();
+        expect(where()).toEqual(["/form", "/form", 1]);
+        expect(rejoin()).toBeUndefined();
+      });
     });
 
     it("rolls back after an async listener cancels", async () => {

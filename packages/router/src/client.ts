@@ -9,7 +9,7 @@ import { createSharedDataCache } from "./cache.js";
 import { DataLoadError, hardNavigate } from "./data-client.js";
 import { createBrowserHistory, hrefOf, type RouterHistory } from "./history.js";
 import type { HeadDescriptor } from "./index.js";
-import { BUILD_ID_META, KEPT_FALLBACKS_ID, routeKey } from "./internal.js";
+import { browserHistories, BUILD_ID_META, KEPT_FALLBACKS_ID, routeKey } from "./internal.js";
 import { matchRoutes, notFoundRoute } from "./match.js";
 import { preloadRoute, RouterProvider, RouterView, type ClientRoute, type HotEvents } from "./router.js";
 import { createScrollManager } from "./scroll.js";
@@ -107,21 +107,31 @@ function entryState(history: RouterHistory): object {
  * The history entry keeps the build and URL a load is to replace, next to the
  * router's own state. It outlives a reload where the browser blocks storage.
  * A load that brought a new build, or was redirected, matches neither.
+ *
+ * While a Back prompt is open or the browser is undoing a Back navigation, it
+ * may be on a different entry. Return to the displayed page first so the
+ * load keeps that entry's state and hash and the entries around it.
  */
 function createSkewHandler(history: RouterHistory, buildId: string | undefined): (target: string) => void {
   const markOf = (target: string): string => `${buildId} ${target}`;
   const { [SKEW_KEY]: mark, ...state }: { [SKEW_KEY]?: unknown } = entryState(history);
-  let tried = mark === markOf(hrefOf(history.location()));
+  const initial = hrefOf(history.location());
+  let triedAt = mark === markOf(initial) ? initial : undefined;
   if (mark !== undefined) window.history.replaceState(state, "");
-  const triedAt = hrefOf(history.location());
   history.listen(({ location }) => {
-    if (hrefOf(location) !== triedAt) tried = false;
+    if (hrefOf(location) !== triedAt) triedAt = undefined;
   });
-  return (target) => {
-    if (tried && target === triedAt) throw new DataLoadError("network_error", "still another build after a full page load");
-    // If the browser refuses this, the data load fails: without the mark, page loads could repeat for good.
+  function reload(target: string): void {
+    if (target === triedAt) throw new DataLoadError("network_error", "build mismatch after reload");
+    // Mark only the entry we reload. If the browser refuses the mark, stop to avoid a reload loop.
     window.history.replaceState({ ...entryState(history), [SKEW_KEY]: markOf(target) }, "");
     hardNavigate(target);
+  }
+  return (target) => {
+    const back = browserHistories.get(history)?.();
+    if (back === undefined) return reload(target);
+    // A newer navigation may have won while the browser was returning.
+    void back.then(() => reload(hrefOf(history.location()))).catch(console.error);
   };
 }
 

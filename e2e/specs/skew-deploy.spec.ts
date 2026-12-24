@@ -69,6 +69,7 @@ export default function RootLayout(props) {
         <Link to="/draft" id="draft" preload={false}>Draft</Link>
         <button id="revalidate" onClick={() => void revalidate()}>Revalidate</button>
         <button id="stateful" onClick={() => void navigate("/items/[id]", { params: { id: "1" }, search: { view: "compact", filter: "open" }, hash: "details", state: { from: "list" } })}>Stateful</button>
+        <button id="noted" onClick={() => void navigate("/draft", { search: { n: "1" }, hash: "notes", state: { from: "list" } })}>Noted</button>
       </nav>
       <main>{props.children}</main>
     </>
@@ -94,7 +95,7 @@ export default function DraftPage() {
     if (!(await new Promise((resolve) => setPrompt(() => resolve)))) event.preventDefault();
     setPrompt(undefined);
   }, { when: () => false });
-  return <><h1>Draft ${build}</h1><Show when={prompt()}><button id="stay" onClick={() => prompt()(false)}>Stay</button></Show></>;
+  return <><h1>Draft ${build}</h1><Show when={prompt()}><button id="stay" onClick={() => prompt()(false)}>Stay</button><button id="leave" onClick={() => prompt()(true)}>Leave</button></Show></>;
 }
 `,
   // Go gives the second view no context, so each page load asks /_data for it.
@@ -104,6 +105,7 @@ export default () => <><h1>Beside page</h1><RouterView name="side" history={crea
 });
 
 const target = "/items/1?view=compact&filter=open#details";
+const noted = "/draft?n=1#notes";
 const isChunk = (url: URL): boolean => /\/_client\/.*\.js$/.test(url.pathname);
 const isData = (url: URL): boolean => url.pathname === "/_data";
 
@@ -131,6 +133,16 @@ async function delay(page: Page, only: (url: URL) => boolean, ms: number): Promi
     await new Promise((resolve) => setTimeout(resolve, ms));
     // The page may have moved on and dropped the request.
     await route.continue().catch(() => undefined);
+  });
+}
+
+const historyState = (page: Page): Promise<unknown> => page.evaluate((): unknown => window.history.state);
+
+/** Answers /_data as a newer build would, while the page loads stay on the old one. */
+async function staleData(page: Page): Promise<void> {
+  await page.route(isData, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(), "x-build-id": "newer" } });
   });
 }
 
@@ -207,10 +219,7 @@ test.describe("a deploy that replaces a route's chunk", () => {
   async function openStale(page: Page): Promise<Watched> {
     await serve(apps[0]);
     const seen = watch(page);
-    await page.route(isData, async (route) => {
-      const response = await route.fetch();
-      await route.fulfill({ response, headers: { ...response.headers(), "x-build-id": "newer" } });
-    });
+    await staleData(page);
     await page.goto(`${server?.url}/beside#here`);
     return seen;
   }
@@ -313,24 +322,78 @@ test.describe("a deploy that replaces a route's chunk", () => {
     expect(seen.errors).toEqual([]);
   });
 
-  test("a deploy found while a prompt for Back is open loads the page the prompt is on", async ({ page }) => {
-    const seen = await open(page);
-    await page.locator("#draft").click();
+  /**
+   * Opens `path`, then a draft with a query, hash and state of its own, then
+   * Home. Back twice from there leaves a prompt open, with the browser on
+   * `path` and an entry ahead of the draft's.
+   */
+  async function promptForBack(page: Page, path: string): Promise<Watched> {
+    const seen = await open(page, path);
+    const leave = page.locator("#leave");
+    await page.locator("#noted").click();
+    if (path.startsWith("/draft")) await leave.click();
+    await expect(page).toHaveURL(`${server?.url}${noted}`);
+    await page.locator("#home").click();
+    await leave.click();
+    await expect(page.locator("h1")).toHaveText("Home page");
+    await page.goBack();
     await expect(page.locator("h1")).toHaveText("Draft A");
     await page.goBack();
-    await expect(page.locator("#stay")).toBeVisible();
-    expect(new URL(page.url()).pathname).toBe("/");
-    await serve(apps[1]);
-    await page.locator("#revalidate").click();
-    await expect(page.locator("h1")).toHaveText("Draft B");
+    await expect(leave).toBeVisible();
+    expect(page.url()).toBe(`${server?.url}${path}`);
+    expect(seen.documents).toEqual([]);
+    return seen;
+  }
+
+  /** One page load brought the draft back, in its own entry. */
+  async function onDraft(page: Page, name: string, seen: Watched): Promise<void> {
+    await expect.poll(() => hasMark(page).catch(() => true)).toBe(false);
     await hydrated(page);
-    expect(new URL(page.url()).pathname).toBe("/draft");
-    expect(seen.documents).toEqual(["/draft"]);
-    await page.goBack();
-    await expect(page.locator("h1")).toHaveText("Home page");
-    expect(new URL(page.url()).pathname).toBe("/");
+    await expect(page.locator("h1")).toHaveText(`Draft ${name}`);
+    expect(page.url()).toBe(`${server?.url}${noted}`);
+    expect(seen.documents).toEqual(["/draft?n=1"]);
+    expect(await historyState(page)).toEqual({ __idx: 1, usr: { from: "list" } });
     expect(seen.errors).toEqual([]);
-  });
+  }
+
+  // The second one differs from the draft by its hash alone.
+  for (const path of ["/about", "/draft?n=1#other"]) {
+    test(`a deploy found while a prompt for Back to ${path} is open loads the page the prompt is on, in its entry`, async ({ page }) => {
+      const seen = await promptForBack(page, path);
+      await serve(apps[1]);
+      await page.locator("#revalidate").click();
+      await onDraft(page, "B", seen);
+      // Both neighbors are still there. The new page asks before it is left.
+      await page.goForward();
+      await page.locator("#leave").click();
+      await expect(page.locator("h1")).toHaveText("Home page");
+      expect(await historyState(page)).toMatchObject({ __idx: 2 });
+      await page.goBack();
+      await expect(page.locator("h1")).toHaveText("Draft B");
+      expect(page.url()).toBe(`${server?.url}${noted}`);
+      await page.goBack();
+      await page.locator("#leave").click();
+      await expect(page.locator("#leave")).toHaveCount(0);
+      await expect(page.locator("h1")).toHaveText(path === "/about" ? "About page" : "Draft B");
+      expect(page.url()).toBe(`${server?.url}${path}`);
+      expect(await historyState(page)).toMatchObject({ __idx: 0 });
+      expect(await historyState(page)).not.toHaveProperty("__skew");
+      expect(seen.errors).toEqual([]);
+    });
+
+    test(`a prompt for Back to ${path} behind a cache with stale HTML loads the page once`, async ({ page }) => {
+      const seen = await promptForBack(page, path);
+      await staleData(page);
+      await page.locator("#revalidate").click();
+      await onDraft(page, "A", seen);
+      // The data still comes from another build, and another load wouldn't help.
+      const answer = page.waitForResponse((response) => isData(new URL(response.url())));
+      await page.locator("#revalidate").click();
+      await answer;
+      await page.waitForTimeout(1000);
+      await onDraft(page, "A", seen);
+    });
+  }
 
   test("a deploy found after a refused Back loads the page once and keeps the entry", async ({ page }) => {
     const seen = await open(page);
@@ -345,7 +408,7 @@ test.describe("a deploy that replaces a route's chunk", () => {
     await hydrated(page);
     expect(seen.documents).toEqual(["/draft"]);
     // The mark is gone, and the entry has the index it had.
-    expect(await page.evaluate((): unknown => window.history.state)).toEqual({ __idx: 1 });
+    expect(await historyState(page)).toEqual({ __idx: 1 });
     expect(seen.errors).toEqual([]);
   });
 
@@ -382,19 +445,18 @@ test.describe("a deploy that replaces a route's chunk", () => {
       await page.locator("#stateful").click();
       await onBuildB(page, seen);
       await hydrated(page);
-      const state = (): Promise<unknown> => page.evaluate((): unknown => window.history.state);
-      expect(await state()).toEqual({ __idx: 2, usr: { from: "list" } });
+      expect(await historyState(page)).toEqual({ __idx: 2, usr: { from: "list" } });
       await page.goBack();
       await expect(page.locator("h1")).toHaveText("About page");
-      expect(await state()).toMatchObject({ __idx: 1 });
+      expect(await historyState(page)).toMatchObject({ __idx: 1 });
       await page.goBack();
       await expect(page.locator("h1")).toHaveText("Home page");
-      expect(await state()).toMatchObject({ __idx: 0 });
+      expect(await historyState(page)).toMatchObject({ __idx: 0 });
       await page.goForward();
       await expect(page.locator("h1")).toHaveText("About page");
       await page.goForward();
       await onItem(page, "B");
-      expect(await state()).toEqual({ __idx: 2, usr: { from: "list" } });
+      expect(await historyState(page)).toEqual({ __idx: 2, usr: { from: "list" } });
       expect(seen.errors).toEqual([]);
     });
 
