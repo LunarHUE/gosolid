@@ -199,6 +199,25 @@ describe("vite build", () => {
     expect(existsSync(join(dir, "dist/client/.vite/manifest.json"))).toBe(true);
   });
 
+  // Go caches what the manifest lists forever, and revalidates the rest.
+  it("lists generated assets in the manifest, but not copies of public/assets/", async () => {
+    const dir = app({
+      ...files,
+      "public/assets/pub.svg": "<svg/>",
+      "src/style.css": "body { margin: 0 }",
+      "src/data.bin": "data",
+      "src/work.ts": "postMessage(1);\n",
+      "src/entry-client.ts": `import "./style.css";\nimport data from "./data.bin?url";\nObject.assign(globalThis, { data, worker: new Worker(new URL("./work.ts", import.meta.url), { type: "module" }) });\n`,
+    });
+    await build(dir, {}, { build: { assetsInlineLimit: 0, sourcemap: false } });
+    const manifest = readFileSync(join(dir, "dist/client/.vite/manifest.json"), "utf8");
+    const written = readdirSync(join(dir, "dist/client/assets"));
+    expect(new Set(written.map((file) => file.replace(/-[\w-]{8}\./, "-[hash].")))).toEqual(
+      new Set(["data-[hash].bin", "entry-client-[hash].css", "entry-client-[hash].js", "pub.svg", "work-[hash].js"]),
+    );
+    expect(written.filter((file) => !manifest.includes(`"assets/${file}"`))).toEqual(["pub.svg"]);
+  });
+
   // An entry whose local name survives only when ssr.js isn't minified.
   const named = {
     ...files,

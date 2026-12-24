@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"mime"
 	"net/http"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,9 +26,13 @@ import (
 // public/ into it.
 const ClientDir = "client"
 
-// Cache-Control values for client assets. Vite writes content-hashed
-// files under assets/, so those never change; anything else, such as an
-// entry named client.js or a favicon, is revalidated with its ETag.
+// viteManifest is the file of [ClientDir] where Vite lists what it generated.
+const viteManifest = ".vite/manifest.json"
+
+// Cache-Control values for client assets. A file Vite wrote under assets/
+// with a content hash in its name never changes. Anything else, such as an
+// entry named client.js or a copy of a public/ file, is revalidated with its
+// ETag.
 const (
 	cacheImmutable  = "public, max-age=31536000, immutable"
 	cacheRevalidate = "public, max-age=0, must-revalidate"
@@ -97,7 +103,7 @@ func (a *App) serveAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cache := cacheRevalidate
-	if strings.HasPrefix(name, "assets/") {
+	if a.hashedFiles[name] {
 		cache = cacheImmutable
 	}
 	a.serveFile(w, r, ClientDir+"/"+name, cache)
@@ -357,6 +363,60 @@ func acceptsEncoding(header, encoding string) bool {
 		return listed > 0
 	}
 	return star > 0
+}
+
+// hashedFiles lists the files under assets/ in webFS's client directory whose
+// names hold a hash of their content, for [App.serveAsset]. Vite copies
+// public/assets/ there too, under names that can look hashed, so only files in
+// its manifest count. The list is empty without a manifest Go can read, and
+// then every asset is revalidated.
+func hashedFiles(webFS fs.FS) map[string]bool {
+	files := map[string]bool{}
+	b, err := fs.ReadFile(webFS, ClientDir+"/"+viteManifest)
+	if err != nil {
+		return files
+	}
+	var manifest map[string]struct {
+		File   string   `json:"file"`
+		Name   string   `json:"name"`
+		Src    string   `json:"src"`
+		CSS    []string `json:"css"`
+		Assets []string `json:"assets"`
+	}
+	if json.Unmarshal(b, &manifest) != nil {
+		return files
+	}
+	// An app can configure output names without a hash, which leaves a file
+	// the name of its source or chunk.
+	plain := map[string]bool{}
+	for _, c := range manifest {
+		plain[path.Base(c.Name)] = true
+		plain[stem(c.Src)] = true
+	}
+	add := func(names ...string) {
+		for _, name := range names {
+			if s := stem(name); strings.HasPrefix(name, "assets/") && !plain[s] && hashSuffix.MatchString(s) {
+				files[name] = true
+			}
+		}
+	}
+	for _, c := range manifest {
+		add(c.File)
+		add(c.CSS...)
+		add(c.Assets...)
+	}
+	return files
+}
+
+// hashSuffix matches a file name, less its extension, that ends in a hash:
+// the 8 base64url characters Vite writes by default, or a longer run of
+// letters and digits.
+var hashSuffix = regexp.MustCompile(`(^|[-._])([A-Za-z0-9_-]{8}|[A-Za-z0-9]{9,})$`)
+
+// stem returns the last element of p without its extension.
+func stem(p string) string {
+	base := path.Base(p)
+	return strings.TrimSuffix(base, path.Ext(base))
 }
 
 // rootFiles lists the URL paths of the files in webFS's client directory

@@ -177,11 +177,12 @@ func TestRootStaticFilesWithoutRoutes(t *testing.T) {
 func TestPrecompressedAssets(t *testing.T) {
 	js := []byte(strings.Repeat("console.log(1);", 10))
 	webFS := fstest.MapFS{
-		"client/assets/app.js":    {Data: js},
-		"client/assets/app.js.br": {Data: []byte("brotli-bytes")},
-		"client/assets/app.js.gz": {Data: []byte("gzip-bytes")},
-		"client/robots.txt":       {Data: []byte("User-agent: *")},
-		"client/robots.txt.gz":    {Data: []byte("gz-robots")},
+		"client/.vite/manifest.json":       {Data: []byte(`{"src/app.ts":{"file":"assets/app-BQDZ5bfZ.js","name":"app","isEntry":true}}`)},
+		"client/assets/app-BQDZ5bfZ.js":    {Data: js},
+		"client/assets/app-BQDZ5bfZ.js.br": {Data: []byte("brotli-bytes")},
+		"client/assets/app-BQDZ5bfZ.js.gz": {Data: []byte("gzip-bytes")},
+		"client/robots.txt":                {Data: []byte("User-agent: *")},
+		"client/robots.txt.gz":             {Data: []byte("gz-robots")},
 	}
 	h := mustNew(t, gosolid.WithDist(webFS))
 
@@ -198,7 +199,7 @@ func TestPrecompressedAssets(t *testing.T) {
 		{"br;q=0, gzip;q=0", string(js), "", etagOf(js, "")},
 	}
 	for _, c := range cases {
-		rec := getWith(t, h, "/_client/assets/app.js", "Accept-Encoding", c.accept)
+		rec := getWith(t, h, "/_client/assets/app-BQDZ5bfZ.js", "Accept-Encoding", c.accept)
 		hdr := rec.Header()
 		if rec.Code != http.StatusOK || rec.Body.String() != c.body {
 			t.Errorf("Accept-Encoding %q = %d %q, want %q", c.accept, rec.Code, rec.Body.String(), c.body)
@@ -222,16 +223,16 @@ func TestPrecompressedAssets(t *testing.T) {
 	}
 
 	// Each encoding revalidates only against its own ETag.
-	if rec := getWith(t, h, "/_client/assets/app.js", "Accept-Encoding", "br", "If-None-Match", etagOf(js, "-br")); rec.Code != http.StatusNotModified {
+	if rec := getWith(t, h, "/_client/assets/app-BQDZ5bfZ.js", "Accept-Encoding", "br", "If-None-Match", etagOf(js, "-br")); rec.Code != http.StatusNotModified {
 		t.Errorf("br If-None-Match br ETag = %d", rec.Code)
 	}
-	if rec := getWith(t, h, "/_client/assets/app.js", "Accept-Encoding", "gzip", "If-None-Match", etagOf(js, "-br")); rec.Code != http.StatusOK || rec.Body.String() != "gzip-bytes" {
+	if rec := getWith(t, h, "/_client/assets/app-BQDZ5bfZ.js", "Accept-Encoding", "gzip", "If-None-Match", etagOf(js, "-br")); rec.Code != http.StatusOK || rec.Body.String() != "gzip-bytes" {
 		t.Errorf("gzip If-None-Match br ETag = %d %q", rec.Code, rec.Body.String())
 	}
-	if rec := getWith(t, h, "/_client/assets/app.js", "If-None-Match", etagOf(js, "-gz")); rec.Code != http.StatusOK || rec.Body.String() != string(js) {
+	if rec := getWith(t, h, "/_client/assets/app-BQDZ5bfZ.js", "If-None-Match", etagOf(js, "-gz")); rec.Code != http.StatusOK || rec.Body.String() != string(js) {
 		t.Errorf("identity If-None-Match gz ETag = %d %q", rec.Code, rec.Body.String())
 	}
-	if rec := getWith(t, h, "/_client/assets/app.js", "Accept-Encoding", "gzip", "If-None-Match", etagOf(js, "-gz")); rec.Code != http.StatusNotModified || rec.Header().Get("Vary") != "Accept-Encoding" {
+	if rec := getWith(t, h, "/_client/assets/app-BQDZ5bfZ.js", "Accept-Encoding", "gzip", "If-None-Match", etagOf(js, "-gz")); rec.Code != http.StatusNotModified || rec.Header().Get("Vary") != "Accept-Encoding" {
 		t.Errorf("gzip If-None-Match gz ETag = %d, Vary %q", rec.Code, rec.Header().Get("Vary"))
 	}
 
@@ -309,4 +310,80 @@ func TestGzipRange(t *testing.T) {
 	if rec.Code != http.StatusPartialContent || !bytes.Equal(rec.Body.Bytes(), full[:4]) {
 		t.Errorf("Range = %d %x, want the first bytes of the gzip body", rec.Code, rec.Body.Bytes())
 	}
+}
+
+// The files of a Vite 8 build with public/assets/, and what Vite's manifest
+// says of them. Vite copies public/ in without hashing or listing it.
+func TestAssetCacheControl(t *testing.T) {
+	const (
+		immutable  = "public, max-age=31536000, immutable"
+		revalidate = "public, max-age=0, must-revalidate"
+		manifest   = `{
+"src/a.png": {"file": "assets/a-jlzMyZOb.png", "src": "src/a.png"},
+"src/dup.png": {"file": "assets/a-jlzMyZOb.png", "src": "src/a.png"},
+"src/dash.png": {"file": "assets/dash-x_-Z9-_a.png", "src": "src/dash.png"},
+"src/long.png": {"file": "assets/long.0123456789abcdef.png", "src": "src/long.png"},
+"src/plain.png": {"file": "assets/plain.png", "src": "src/plain.png"},
+"src/site-homepage.png": {"file": "assets/site-homepage.png", "src": "src/site-homepage.png"},
+"src/root.png": {"file": "root-jlzMyZOb.png", "src": "src/root.png"},
+"_shared-DuBhbR29.js": {"file": "assets/shared-DuBhbR29.js", "name": "shared"},
+"virtual:x/user-settings": {"file": "assets/user-settings.js", "name": "user-settings", "css": ["assets/user-settings.css"]},
+"src/main.ts": {
+  "file": "assets/main-BQDZ5bfZ.js", "name": "main", "src": "src/main.ts", "isEntry": true,
+  "css": ["assets/main-Cy9EHmw3.css"], "assets": ["assets/a-jlzMyZOb.png", "assets/work-Dg_pHxeL.js"]
+}}`
+	)
+	want := map[string]string{
+		// Vite wrote these under a hash.
+		"assets/main-BQDZ5bfZ.js":          immutable,
+		"assets/main-Cy9EHmw3.css":         immutable,
+		"assets/shared-DuBhbR29.js":        immutable,
+		"assets/work-Dg_pHxeL.js":          immutable,
+		"assets/a-jlzMyZOb.png":            immutable,
+		"assets/dash-x_-Z9-_a.png":         immutable,
+		"assets/long.0123456789abcdef.png": immutable,
+		// These came from public/assets/, whatever they are called.
+		"assets/pub.svg":          revalidate,
+		"assets/my-homepage.svg":  revalidate,
+		"assets/pub-BQDZ5bfZ.svg": revalidate,
+		"assets/fonts/inter.woff": revalidate,
+		// The app's own output names leave the hash out.
+		"assets/plain.png":         revalidate,
+		"assets/site-homepage.png": revalidate,
+		"assets/user-settings.js":  revalidate,
+		"assets/user-settings.css": revalidate,
+		// Only assets/ is immutable.
+		"root-jlzMyZOb.png": revalidate,
+		"plain.svg":         revalidate,
+	}
+	webFS := fstest.MapFS{}
+	for name := range want {
+		webFS["client/"+name] = &fstest.MapFile{Data: []byte(name)}
+	}
+	check := func(t *testing.T, want map[string]string) {
+		t.Helper()
+		h := mustNew(t, gosolid.WithDist(webFS))
+		for name, cache := range want {
+			rec := getWith(t, h, "/_client/"+name)
+			if got := rec.Header().Get("Cache-Control"); rec.Code != http.StatusOK || got != cache {
+				t.Errorf("%s = %d, Cache-Control %q, want %q", name, rec.Code, got, cache)
+			}
+			rec = getWith(t, h, "/_client/"+name, "If-None-Match", etagOf([]byte(name), ""))
+			if got := rec.Header().Get("Cache-Control"); rec.Code != http.StatusNotModified || got != cache {
+				t.Errorf("%s If-None-Match = %d, Cache-Control %q, want 304 with %q", name, rec.Code, got, cache)
+			}
+		}
+	}
+	webFS["client/.vite/manifest.json"] = &fstest.MapFile{Data: []byte(manifest)}
+	check(t, want)
+
+	// Nothing tells a generated file from a copied one without a manifest.
+	none := map[string]string{}
+	for name := range want {
+		none[name] = revalidate
+	}
+	webFS["client/.vite/manifest.json"].Data = []byte("not JSON")
+	check(t, none)
+	delete(webFS, "client/.vite/manifest.json")
+	check(t, none)
 }
