@@ -88,29 +88,39 @@ function clearKeptFallbacks(): void {
   }
 }
 
-const SKEW_KEY = "gosolid:skew";
+const SKEW_KEY = "__skew";
+
+/** The state of the browser's history entry, as `createBrowserHistory` stamps it. */
+function entryState(history: RouterHistory): object {
+  const state: unknown = window.history.state;
+  if (typeof state === "object" && state !== null && "__idx" in state) return state;
+  // The app wrote the entry itself. Its state goes where the router looks for it.
+  return { __idx: history.location().idx, usr: state };
+}
 
 /**
  * Loads the page in full when the server runs another build, unless it was
  * just loaded for that and still came from the old one, as behind a cache with
  * stale HTML. Loading it again would repeat for good, so the data load fails
  * instead, until the user goes elsewhere.
+ *
+ * The history entry keeps the build and URL a load is to replace, next to the
+ * router's own state. It outlives a reload where the browser blocks storage.
+ * A load that brought a new build, or was redirected, matches neither.
  */
-function createSkewHandler(history: RouterHistory): (target: string) => void {
-  let tried: string | null = null;
-  // Storage throws where the browser blocks it. Then nothing stops a repeat.
-  try {
-    tried = sessionStorage.getItem(SKEW_KEY);
-    sessionStorage.removeItem(SKEW_KEY);
-  } catch {}
+function createSkewHandler(history: RouterHistory, buildId: string | undefined): (target: string) => void {
+  const markOf = (target: string): string => `${buildId} ${target}`;
+  const { [SKEW_KEY]: mark, ...state }: { [SKEW_KEY]?: unknown } = entryState(history);
+  let tried = mark === markOf(hrefOf(history.location()));
+  if (mark !== undefined) window.history.replaceState(state, "");
+  const triedAt = hrefOf(history.location());
   history.listen(({ location }) => {
-    if (hrefOf(location) !== tried) tried = null;
+    if (hrefOf(location) !== triedAt) tried = false;
   });
   return (target) => {
-    if (target === tried) throw new DataLoadError("network_error", "still another build after a full page load");
-    try {
-      sessionStorage.setItem(SKEW_KEY, target);
-    } catch {}
+    if (tried && target === triedAt) throw new DataLoadError("network_error", "still another build after a full page load");
+    // If the browser refuses this, the data load fails: without the mark, page loads could repeat for good.
+    window.history.replaceState({ ...entryState(history), [SKEW_KEY]: markOf(target) }, "");
     hardNavigate(target);
   };
 }
@@ -131,7 +141,7 @@ export async function hydrateApp(options: HydrateAppOptions): Promise<() => void
   // Before the route modules load, since they may call href().
   applyTrailingSlash(options.routes);
   const history = createBrowserHistory();
-  const cache = createSharedDataCache({ ...(buildId === undefined ? {} : { buildId }), onVersionSkew: createSkewHandler(history) });
+  const cache = createSharedDataCache({ ...(buildId === undefined ? {} : { buildId }), onVersionSkew: createSkewHandler(history, buildId) });
   createScrollManager().attach(history);
   const routes = await loadRendered(options.routes, history.location().pathname);
   // In the same task as the hydration, so the page never shows without them.
