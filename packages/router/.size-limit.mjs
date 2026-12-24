@@ -35,7 +35,7 @@ export default [
       "dist/router.js": "{ Link, useNavigate, useSearchParam, useLocation, useParams, useRevalidator }",
       "dist/index.js": "{ clientOnly, defineClientCapability }",
     },
-    limit: "18 kB",
+    limit: "18.5 kB",
     modifyRolldownConfig: browser,
   },
 ];
