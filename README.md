@@ -241,6 +241,23 @@ For the last two, use `WithRedirect`, or have the loader resolve `newest`.
 `<Link>` hrefs and active state follow the browser's URL once the page has
 hydrated. The HTML the server sends has the rewritten path in `<Link to=".">`.
 
+## Files in `public/`
+
+Vite copies `public/` into the build and Go serves it from the site root, so
+`public/favicon.ico` answers `/favicon.ico`. Go skips any file or folder whose
+name starts with a dot, in dev and in production. That includes `.well-known/`:
+`public/.well-known/security.txt` is a 404. Keep the file under a plain name and
+rewrite to it:
+
+```go
+gosolid.WithRewrite("/.well-known/security.txt", "/security.txt") // public/security.txt
+```
+
+The file also answers at `/security.txt`, and its extension sets the
+`Content-Type`. Give a file such as `apple-app-site-association` a `.json` name
+in `public/`. For a response you build in Go, put a handler for the path on an
+`http.ServeMux` around the app.
+
 ## Trailing slashes
 
 `gosolid.WithTrailingSlash` picks how page paths end. Set it once in Go. The

@@ -317,6 +317,8 @@ Every request Vite doesn't serve itself is proxied to Go, so open Vite's port. V
 
 Files in `public/` go through Go too, so `WithRedirect`, `WithProxy`, `WithRewrite`, your own handlers and routes without params come before them, as in production. Go then gets the file from Vite. It leaves out what a build doesn't serve from the site root: `assets/`, dotfiles, `index.html`, and a `.br` or `.gz` next to the file it compresses.
 
+Dotfiles include `public/.well-known/`, which is a 404 in dev and in production. To serve `/.well-known/security.txt`, keep the file at `public/security.txt` and add `gosolid.WithRewrite("/.well-known/security.txt", "/security.txt")` in Go.
+
 Go has 30 seconds to send response headers before the proxy drops the request and answers 502. After the headers, a response can stay quiet for any length of time, so event streams and long polls work in dev. If Go cuts a response off partway, the proxy cuts the client off too, as in production.
 
 Keep imported files and Go endpoints on distinct URLs. If a route imports `data/items.json`, a browser `fetch("/data/items.json")` can get that file from Vite in dev even when Go handles the same URL in production. Use a separate endpoint such as `/api/items`.

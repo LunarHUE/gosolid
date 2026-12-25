@@ -129,6 +129,14 @@ const SSRFile = "ssr.js"
 // outside assets/ such as a favicon that Vite copied from public/, at the
 // site root. [New] compiles routes.json with [NewMatcher] and fails if it
 // can't be read or is invalid. A build without routes.json has no routes.
+//
+// The App never serves a file or folder whose name starts with a dot, so
+// public/.well-known/security.txt is a 404. Keep the file at
+// public/security.txt and rewrite to it:
+//
+//	gosolid.WithRewrite("/.well-known/security.txt", "/security.txt")
+//
+// A handler for the path on an [http.ServeMux] around the App works too.
 func WithDist(fsys fs.FS) Option {
 	return func(a *App) { a.dist = fsys }
 }
@@ -619,7 +627,8 @@ func (a *App) RunMiddleware(ctx context.Context, name string, r *http.Request, r
 //     revalidated.
 //   - GET or HEAD of a file in the "client" directory outside assets/, such
 //     as /favicon.ico or /robots.txt, the same way. A file never hides a
-//     route without params at the same path.
+//     route without params at the same path. Dotfiles and dot folders such
+//     as .well-known/ aren't served (see [WithDist]).
 //   - /_data?path=...: the route's data as an NDJSON stream (see
 //     [DataStreamFrame]), after the route's middleware chain lets it
 //     through

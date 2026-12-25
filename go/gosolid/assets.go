@@ -22,7 +22,8 @@ import (
 // ClientDir is the directory of webFS that /_client/ serves. Files at its
 // root and in its subdirectories, other than assets/, dotfiles and
 // index.html, are also served from the site root, the way Vite copies
-// public/ into it.
+// public/ into it. Any file or folder whose name starts with a dot counts as
+// a dotfile, .well-known/ included, and gets 404 under /_client/ too.
 const ClientDir = "client"
 
 // hashedAssetsFile is the file of [ClientDir] where @lunarhue/gosolid-vite
