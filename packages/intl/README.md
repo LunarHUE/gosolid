@@ -32,13 +32,13 @@ export default defineConfig({
 
 ## Locales
 
-`locales` takes any valid BCP 47 tag. `en-gb` loads `en-GB`, and an extension such as `-u-nu-latn` is dropped when picking data. You can still pass it to a constructor.
+`locales` takes any valid BCP 47 tag. `en-gb` loads `en-GB`, and an extension such as `-u-nu-latn` is dropped when picking data. You can still pass it to a constructor. An invalid tag such as `en_US` fails the build.
 
 A region without data of its own uses the data in its script, so `zh-TW` loads Traditional Chinese (`zh-Hant`) and `sr-ME` loads Latin Serbian. List every script you format in. With only `zh` bundled, a request for `zh-TW` gets `defaultLocale`.
 
-When you bundle two scripts of a language, such as `sr` and `sr-Latn`, `sr-RS` stays in Cyrillic whatever the order of `locales`. This can add one more data file per constructor.
+When you bundle two scripts of a language, such as `sr` and `sr-Latn`, `sr-RS` stays in Cyrillic whatever the order of `locales`. That can add files you didn't list to each constructor's data. For example, `sr-Cyrl-ME` with `sr-Latn` also loads `sr-Cyrl` and `sr-Latn-ME`.
 
-`defaultLocale` is what every constructor uses when a call names no locale, or one that isn't bundled. If no entry in `locales` covers it, its data is bundled as well.
+`defaultLocale` is what every constructor uses when a call names no locale, or one that isn't bundled. Its data is always bundled, so `defaultLocale: "en-GB"` with `locales: ["en"]` adds `en-GB`.
 
 ## Memory and pool sizing
 
