@@ -47,6 +47,33 @@ describe("createSharedDataCache", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("gives an entry seeded for one whole query to that query alone", () => {
+    const { cache, fetch, tick } = setup();
+    const layouts = [{ id: "root", keys: ["org"] }];
+    cache.seed("/m1?q=1", { "$layout[0].org": "A", rows: "A" }, {}, undefined, "/m1?q=1&tenant=a");
+    const a = cache.acquire("/m1?q=1", { layouts, fullPath: "/m1?q=1&tenant=a" });
+    expect(a.values.get("rows")).toBe("A");
+    expect(fetch).not.toHaveBeenCalled();
+
+    cache.prefetch("/m1?q=1", { layouts, fullPath: "/m1?q=1&tenant=b" });
+    const b = cache.acquire("/m1?q=1", { layouts, shown: a, keepValues: true, fullPath: "/m1?q=1&tenant=b" });
+    expect(b).not.toBe(a);
+    expect(b.client.createDataRead("rows").data()).toBeUndefined();
+    expect(b.client.createDataRead("$layout[0].org").data()).toBeUndefined();
+    expect(skipped(fetch.mock.lastCall?.[0])).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(cache.acquire("/m1?q=1")).toBe(b);
+
+    // It goes stale as any other, and the path's own entry takes its place.
+    cache.release(a);
+    tick(99);
+    expect(cache.acquire("/m1?q=1", { fullPath: "/m1?q=1&tenant=a" })).toBe(a);
+    cache.release(a);
+    tick(100);
+    expect(cache.acquire("/m1?q=1", { fullPath: "/m1?q=1&tenant=a" })).toBe(b);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("loads again after the ttl", () => {
     const { cache, fetch, tick } = setup();
     cache.prefetch("/m1");

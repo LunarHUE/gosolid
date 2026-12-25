@@ -108,6 +108,20 @@ describe("hydrateApp with a context per view", () => {
     dispose();
   });
 
+  it("hydrates a drawer on the page's own path from the page's data", async () => {
+    window.history.replaceState(null, "", "/metered/a?p=/metered/a");
+    serverPage(undefined, "view-context-shared.html");
+    const nodes = [...document.querySelectorAll("p")];
+    const dispose = await hydrateApp({ routes });
+    await settle();
+    expect(shown()).toEqual(["a|A|loaded", "a|A|loaded", "plain "]);
+    expect(contexts()).toEqual([a, a, {}]);
+    expect([...document.querySelectorAll("p")]).toEqual(nodes);
+    expect(warn).not.toHaveBeenCalled();
+    expect(fetched).not.toHaveBeenCalled();
+    dispose();
+  });
+
   // The page's history hands the drawer the raw path in the first two.
   it.each(["caf%C3%A9", "café", "caf%25C3%25A9"])("adopts the server's context and data for ?p=/items/%s", async (value) => {
     window.history.replaceState(null, "", `/teams/a?p=/items/${value}`);
