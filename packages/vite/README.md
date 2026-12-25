@@ -27,7 +27,7 @@ export default defineConfig({
 | `ssrEntry`     | `src/entry-server.tsx` | The server entry, bundled into `ssr.js`. A generated one when the file doesn't exist. |
 | `clientEntry`  | `src/entry-client.tsx` | The browser entry. A generated one when the file doesn't exist. |
 | `clientBoundaries` | `true`             | Turns default imports of `*.client.tsx` components into `clientOnly()` components. See [Client components](#client-components). |
-| `intl`         | off                    | Opt-in ECMA-402 `Intl` polyfills for QuickJS SSR (requires `@lunarhue/gosolid-intl`). |
+| `intl`         | off                    | Opt-in ECMA-402 `Intl` polyfills for QuickJS SSR (requires `@lunarhue/gosolid-intl`). Does not include `Intl.Collator`, so [sort strings in a Go loader](https://github.com/LunarHUE/gosolid/blob/main/packages/intl/README.md#sorting-strings) instead of with `localeCompare()`. |
 | `ssrGlobals`   | `"warn"`               | Static SSR browser-global check (`GS104`): `"warn"`, `"error"`, or `"off"`. |
 | `go`           | off                    | Builds, runs and proxies to the Go server in dev. See below. |
 

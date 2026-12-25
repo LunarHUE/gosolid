@@ -259,7 +259,8 @@ func isGosolid(obj types.Object, name string) bool {
 // rules in codegen.go.
 type typeWalker struct {
 	docs *docIndex
-	// seen holds the struct types on the current path, to stop recursion.
+	// seen holds the structs, pointers, slices, arrays and maps on the
+	// current path, to stop recursion.
 	seen []types.Type
 }
 
@@ -309,23 +310,23 @@ func (w *typeWalker) typ(t types.Type) (*Type, error) {
 	case *types.Interface:
 		out.Kind = TypeUnknown
 	case *types.Pointer:
-		return w.elem(out, TypePointer, u.Elem())
+		return w.elem(t, out, TypePointer, u.Elem())
 	case *types.Slice:
 		if b, ok := u.Elem().Underlying().(*types.Basic); ok && b.Kind() == types.Uint8 {
 			out.Kind = TypeString // base64
 			return out, nil
 		}
-		return w.elem(out, TypeSlice, u.Elem())
+		return w.elem(t, out, TypeSlice, u.Elem())
 	case *types.Array:
-		return w.elem(out, TypeArray, u.Elem())
+		return w.elem(t, out, TypeArray, u.Elem())
 	case *types.Map:
 		b, ok := u.Key().Underlying().(*types.Basic)
 		if (!ok || (b.Info()&types.IsString == 0 && !isInteger(b))) && !implements(u.Key(), "MarshalText", false) {
 			return nil, fmt.Errorf("map key type %s is not JSON-encodable", u.Key())
 		}
-		return w.elem(out, TypeMap, u.Elem())
+		return w.elem(t, out, TypeMap, u.Elem())
 	case *types.Struct:
-		if slices.ContainsFunc(w.seen, func(s types.Type) bool { return types.Identical(s, t) }) {
+		if containsType(w.seen, t) {
 			out.Kind = TypeRef // recursive type
 			return out, nil
 		}
@@ -335,7 +336,7 @@ func (w *typeWalker) typ(t types.Type) (*Type, error) {
 		if named, ok := t.(*types.Named); ok {
 			owner = named.Obj()
 		}
-		fields, err := w.fields(u, owner)
+		fields, err := w.fields(t, u, owner)
 		if err != nil {
 			return nil, err
 		}
@@ -346,7 +347,28 @@ func (w *typeWalker) typ(t types.Type) (*Type, error) {
 	return out, nil
 }
 
-func (w *typeWalker) elem(out *Type, kind TypeKind, elem types.Type) (*Type, error) {
+// elem fills in out for t, a pointer, slice, array or map of elem.
+func (w *typeWalker) elem(t types.Type, out *Type, kind TypeKind, elem types.Type) (*Type, error) {
+	// Look back only as far as the enclosing struct: a cycle through a
+	// struct ends at the struct, which has an interface to refer to.
+	onlyPointers := true
+	for _, s := range slices.Backward(w.seen) {
+		if _, ok := s.Underlying().(*types.Struct); ok {
+			break
+		}
+		if _, ok := s.Underlying().(*types.Pointer); !ok {
+			onlyPointers = false
+		}
+		if out.Name != "" && types.Identical(s, t) {
+			if onlyPointers {
+				return nil, fmt.Errorf("type %s points only to itself", t)
+			}
+			out.Kind = TypeRef
+			return out, nil
+		}
+	}
+	w.seen = append(w.seen, t)
+	defer func() { w.seen = w.seen[:len(w.seen)-1] }()
 	e, err := w.typ(elem)
 	if err != nil {
 		return nil, err
@@ -356,9 +378,12 @@ func (w *typeWalker) elem(out *Type, kind TypeKind, elem types.Type) (*Type, err
 }
 
 // fields lists the fields encoding/json would encode for st, including
-// promoted fields of embedded structs.
-func (w *typeWalker) fields(st *types.Struct, owner *types.TypeName) ([]Field, error) {
+// promoted fields of embedded structs. st underlies t.
+func (w *typeWalker) fields(t types.Type, st *types.Struct, owner *types.TypeName) ([]Field, error) {
 	var list fieldList
+	// Like encoding/json, walk each struct once, so one that embeds itself
+	// ends. A second walk could only find names the list already has.
+	walked := []types.Type{t}
 	var walk func(st *types.Struct, owner *types.TypeName, depth int) error
 	walk = func(st *types.Struct, owner *types.TypeName, depth int) error {
 		for i := range st.NumFields() {
@@ -374,6 +399,10 @@ func (w *typeWalker) fields(st *types.Struct, owner *types.TypeName) ([]Field, e
 					inner = p.Elem()
 				}
 				if s, ok := inner.Underlying().(*types.Struct); ok {
+					if containsType(walked, inner) {
+						continue
+					}
+					walked = append(walked, inner)
 					var innerOwner *types.TypeName
 					if named, ok := types.Unalias(inner).(*types.Named); ok {
 						innerOwner = named.Obj()
@@ -410,6 +439,10 @@ func (w *typeWalker) fields(st *types.Struct, owner *types.TypeName) ([]Field, e
 		return nil, err
 	}
 	return list.fields, nil
+}
+
+func containsType(list []types.Type, t types.Type) bool {
+	return slices.ContainsFunc(list, func(s types.Type) bool { return types.Identical(s, t) })
 }
 
 func isInteger(b *types.Basic) bool {

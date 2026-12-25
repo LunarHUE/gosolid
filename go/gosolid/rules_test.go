@@ -39,6 +39,7 @@ func TestRedirect(t *testing.T) {
 		{"/home", "https://example.com", http.StatusFound},
 		{"/search", "/find?src=old", http.StatusFound},
 		{"/search?q=go&src=x", "/find?q=go&src=old", http.StatusFound},
+		{"/search?q=a;b&src=x", "/find?q=a%3Bb&src=old", http.StatusFound},
 		{"/clean?utm=1", "/landing", http.StatusFound},
 		{"/guide?v=2", "/docs/guide?v=2#install", http.StatusFound},
 		{"/one/two/swap", "/two/one", http.StatusFound},

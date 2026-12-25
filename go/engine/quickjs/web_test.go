@@ -436,6 +436,130 @@ func TestEventsAbortStructuredCloneAndIntervals(t *testing.T) {
 	}
 }
 
+// structuredClone copies class instances to plain objects, as browsers do.
+func TestStructuredCloneClassInstances(t *testing.T) {
+	got := runWebScript(t, `
+		class Point { constructor(x, y) { this.x = x; this.y = y; } norm() { return 1; } }
+		class Secret { #hidden = 1; shown = 2; get hidden() { return this.#hidden; } }
+		class Node { constructor() { this.self = this; this.child = { parent: this }; } }
+		const plain = (o) => Object.getPrototypeOf(o) === Object.prototype;
+		const same = (o, want) => plain(o) && JSON.stringify(o) === JSON.stringify(want);
+		const inherit = (proto, own) => Object.assign(Object.create(proto), own);
+
+		const checks = {
+			instance: () => same(structuredClone(new Point(3, 4)), { x: 3, y: 4 }),
+			subclass: () => same(structuredClone(new (class extends Point { z = 5; })(3, 4)), { x: 3, y: 4, z: 5 }),
+			inObject: () => same(structuredClone({ p: new Point(3, 4) }).p, { x: 3, y: 4 }),
+			inArray: () => same(structuredClone([new Point(3, 4)])[0], { x: 3, y: 4 }),
+			inMap: () => same(structuredClone(new Map([["p", new Point(3, 4)]])).get("p"), { x: 3, y: 4 }),
+			inSet: () => same([...structuredClone(new Set([new Point(3, 4)]))][0], { x: 3, y: 4 }),
+			privateAndGetter: () => same(structuredClone(new Secret()), { shown: 2 }),
+			inheritedLeftOut: () => {
+				const c = structuredClone(inherit({ inherited: 1 }, { own: 2 }));
+				return same(c, { own: 2 }) && !("inherited" in c);
+			},
+			nullProto: () => same(structuredClone(inherit(null, { x: 1, y: 2 })), { x: 1, y: 2 }),
+			nonEnumerableAndSymbol: () => {
+				const v = new Point(3, 4);
+				Object.defineProperty(v, "secret", { value: 1 });
+				v[Symbol("s")] = 1;
+				return Reflect.ownKeys(structuredClone(v)).join() === "x,y";
+			},
+			ownGetter: () => {
+				const v = new Point(3, 4);
+				Object.defineProperty(v, "sum", { get() { return this.x + this.y; }, enumerable: true });
+				return Object.getOwnPropertyDescriptor(structuredClone(v), "sum").value === 7;
+			},
+			deletedByGetter: () => same(structuredClone({ get a() { delete this.b; return 1; }, b: 2 }), { a: 1 }),
+			arrayOwnMethod: () => {
+				const a = Object.defineProperty([], "map", { value: 42, enumerable: true });
+				const c = structuredClone(a);
+				return Array.isArray(c) && Object.hasOwn(c, "map") && c.map === 42;
+			},
+			protoKey: () => {
+				const c = structuredClone(JSON.parse('{"__proto__":{"evil":1}}'));
+				return plain(c) && c.evil === undefined && Object.hasOwn(c, "__proto__");
+			},
+			cycle: () => {
+				const n = new Node();
+				const c = structuredClone(n);
+				return plain(c) && c !== n && c.self === c && c.child.parent === c;
+			},
+			sharedReference: () => {
+				const p = new Point(3, 4);
+				const c = structuredClone([p, p]);
+				return c[0] === c[1] && c[0] !== p;
+			},
+			errorCauseCycle: () => {
+				class AppError extends Error {}
+				const e = new AppError("m");
+				e.cause = { error: e };
+				const c = structuredClone(e);
+				return Object.getPrototypeOf(c) === Error.prototype && c.message === "m" && c.cause.error === c;
+			},
+			builtinSubclass: () => {
+				const c = structuredClone(new (class extends Map {})([[1, 2]]));
+				return Object.getPrototypeOf(c) === Map.prototype && c.get(1) === 2;
+			},
+			// No internal state, so these are ordinary objects despite what they inherit.
+			mapProto: () => same(structuredClone(inherit(Map.prototype, { a: 1 })), { a: 1 }),
+			promiseProto: () => same(structuredClone(inherit(Promise.prototype, { a: 1 })), { a: 1 }),
+			errorProto: () => same(structuredClone(inherit(Error.prototype, { a: 1 })), { a: 1 }),
+			iteratorSubclass: () => same(structuredClone(new (class extends Iterator { a = 1; })()), { a: 1 }),
+		};
+		const rejected = {
+			function: () => () => {},
+			class: () => Point,
+			symbol: () => Symbol("s"),
+			symbolObject: () => Object(Symbol("s")),
+			functionField: () => new (class { f = () => {}; })(),
+			nestedPromise: () => new (class { p = Promise.resolve(); })(),
+			promise: () => Promise.resolve(),
+			promiseSubclass: () => new (class extends Promise {})(() => {}),
+			promiseNullProto: () => Object.setPrototypeOf(Promise.resolve(), null),
+			promisePlainProto: () => Object.setPrototypeOf(Promise.resolve(), Object.prototype),
+			promiseTagged: () => Object.defineProperty(Promise.resolve(), Symbol.toStringTag, { value: "Object" }),
+			weakMap: () => new WeakMap(),
+			weakSet: () => new WeakSet(),
+			weakRef: () => new WeakRef({}),
+			finalizationRegistry: () => new FinalizationRegistry(() => {}),
+			generator: () => (function* () {})(),
+			arrayIterator: () => [][Symbol.iterator](),
+			arguments: () => (function () { return arguments; })(1),
+			proxy: () => new Proxy({ a: 1 }, {}),
+			proxyInstance: () => new Proxy(new Point(3, 4), {}),
+			proxyArray: () => new Proxy([1], {}),
+			proxyMap: () => new Proxy(new Map(), {}),
+			url: () => new URL("http://a.test/"),
+			urlSearchParams: () => new URLSearchParams("a=1"),
+			textEncoder: () => new TextEncoder(),
+			textDecoder: () => new TextDecoder(),
+			event: () => new Event("x"),
+			customEvent: () => new CustomEvent("x"),
+			eventTarget: () => new EventTarget(),
+			eventTargetSubclass: () => new (class extends EventTarget { a = 1; })(),
+			abortController: () => new AbortController(),
+			abortSignal: () => new AbortController().signal,
+		};
+
+		const failures = [];
+		for (const name of Object.keys(checks)) {
+			try { if (!checks[name]()) failures.push(name + ": wrong clone"); }
+			catch (e) { failures.push(name + ": " + e); }
+		}
+		for (const name of Object.keys(rejected)) {
+			try { structuredClone(rejected[name]()); failures.push(name + ": cloned"); }
+			catch (e) {
+				if (!(e instanceof DOMException) || e.name !== "DataCloneError") failures.push(name + ": " + e);
+			}
+		}
+		return failures;
+	`)
+	if got != "[]" {
+		t.Errorf("structuredClone failures: %s", got)
+	}
+}
+
 func TestBootTimeTimerIsIgnoredWithWarning(t *testing.T) {
 	const bundle = `
 		setTimeout(() => { throw new Error("should never fire"); }, 0);
@@ -667,6 +791,71 @@ func TestTypedArrayToLocale(t *testing.T) {
 	got = runWebScript(t, `return [new Int32Array([7, 8]).toLocaleString("de"), new Uint8Array(0).toLocaleString()];`)
 	if got != `["7,8",""]` {
 		t.Errorf("without Intl: got %s", got)
+	}
+}
+
+func TestLocaleCompareWithoutCollator(t *testing.T) {
+	const partialIntl = `globalThis.Intl = { NumberFormat: class { format(n) { return String(n); } } };`
+	const sortWithLocales = `
+		const names = ["Zoe", "\u00c4pfel", "apple"];
+		const byDe = names.toSorted((a, b) => a.localeCompare(b, "de"));
+		const byEn = names.toSorted((a, b) => a.localeCompare(b, "en", { numeric: true }));
+		__hostWrite(JSON.stringify([byDe, byEn]));
+	`
+	const sorted = `[["Zoe","apple","Äpfel"],["Zoe","apple","Äpfel"]]`
+	tests := []struct {
+		name          string
+		setup         string
+		render        string
+		want          string
+		collatorWarns int
+		intlWarns     int
+	}{
+		{"no Intl", "", sortWithLocales, sorted, 1, 0},
+		{"Intl without Collator", partialIntl, sortWithLocales, sorted, 1, 0},
+		{"no Intl, after a toLocaleString warning", "", `(1).toLocaleString("de");` + sortWithLocales, sorted, 1, 1},
+		{"no Intl, no locales", "", `__hostWrite(String("b".localeCompare("a")));`, "1", 0, 0},
+		{"Intl without Collator, no locales", partialIntl, `__hostWrite(String("b".localeCompare("a")));`, "1", 0, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			rt, err := New(Config{
+				Bundle:   []byte(tt.setup + `globalThis.__render = () => {` + tt.render + `; __hostDone(); };`),
+				PoolSize: 1,
+				Logger:   slog.New(slog.NewTextHandler(&logs, nil)),
+			})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			defer func() { _ = rt.Close() }()
+
+			// The second render reuses the engine and must not warn again.
+			req := gosolid.RenderRequest{URL: "/", Views: []gosolid.ViewRequest{{Name: gosolid.DefaultView, Path: "/"}}}
+			for range 2 {
+				var out bytes.Buffer
+				if err := rt.Render(context.Background(), req, nopLoader, &out); err != nil {
+					t.Fatalf("Render: %v", err)
+				}
+				if out.String() != tt.want {
+					t.Errorf("out = %s, want %s", out.String(), tt.want)
+				}
+			}
+			got := logs.String()
+			if n := strings.Count(got, "String.prototype.localeCompare called with locales"); n != tt.collatorWarns {
+				t.Errorf("got %d localeCompare warnings, want %d, logs: %q", n, tt.collatorWarns, got)
+			}
+			if n := strings.Count(got, "Intl is not installed"); n != tt.intlWarns {
+				t.Errorf("got %d missing-Intl warnings, want %d, logs: %q", n, tt.intlWarns, got)
+			}
+			if tt.collatorWarns > 0 {
+				for _, want := range []string{"no Intl.Collator", "code-unit order", "hydration", "clicks", "Sort in a Go loader"} {
+					if !strings.Contains(got, want) {
+						t.Errorf("warning lacks %q, logs: %q", want, got)
+					}
+				}
+			}
+		})
 	}
 }
 

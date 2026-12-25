@@ -40,6 +40,14 @@ Only the Gregorian and ISO 8601 calendars are available. FormatJS formats any ot
 
 FormatJS and the browser can carry different CLDR versions, so a string may still differ in its spaces or punctuation, for example a narrow no-break space before `PM`. `Intl.DateTimeFormat.prototype.formatRange()` also differs when the options leave out the day or the month, such as `{ day: "numeric" }` or `{ month: "short", hour: "numeric" }`. Browsers add the missing date fields there and FormatJS doesn't, so ask for the fields you want to see.
 
+When you request seconds without an hour, FormatJS can render `00:00` where browsers render `0`. Japanese date ranges with a time zone name can also use a different pattern.
+
+## Sorting strings
+
+This package does not include `Intl.Collator`, so `localeCompare()` ignores its locale and options during SSR and compares strings in code-unit order: `Zoe`, `apple`, `Äpfel`. Browsers use the locale's order. Calls that pass a locale log one warning per QuickJS engine. Calls without one fall back silently.
+
+If a component sorts with `localeCompare()`, the server and the browser can disagree. The page can keep the server's order after hydration, and a click in a `<For>` list can select the wrong item. Sort in a Go loader and render the list in that order, without sorting it again in the client.
+
 ## Memory and pool sizing
 
 FormatJS CLDR locale tables live on the QuickJS heap per pooled engine:

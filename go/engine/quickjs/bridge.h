@@ -18,6 +18,9 @@ const char *qjs_version(void);
 // qjs_new creates a runtime and one context. handle is a cgo.Handle passed
 // back to host callbacks. A zero mem_limit or max_stack leaves QuickJS's
 // default. Returns NULL if QuickJS can't allocate the runtime or context.
+// The context has one extra global, __qjsSameClass(a, b), which reports
+// whether two objects share an internal class. prelude/host.js captures and
+// deletes it.
 qjs_engine *qjs_new(uintptr_t handle, size_t mem_limit, size_t max_stack);
 void qjs_free(qjs_engine *e);
 
