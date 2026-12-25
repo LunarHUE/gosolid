@@ -131,15 +131,35 @@ export default (props) => <h1>{props.data.rows.data()}, {props.context.tenant}</
   "src/components/widget.client.tsx": widget("first"),
 };
 
-/** Opens the home page and lists the `/_data` paths it asks for from then on. */
-const open = async (page: Page, url: string): Promise<string[]> => {
+/** Lists the `/_data` paths the page asks for from now on. */
+const dataRequests = (page: Page): string[] => {
   const requests: string[] = [];
-  await page.goto(url);
-  await hydrated(page);
   page.on("request", (request) => {
     const { pathname, searchParams } = new URL(request.url());
     if (pathname === "/_data") requests.push(searchParams.get("path") ?? "");
   });
+  return requests;
+};
+/** Opens the home page and lists the `/_data` paths it asks for from then on. */
+const open = async (page: Page, url: string): Promise<string[]> => {
+  await page.goto(url);
+  await hydrated(page);
+  return dataRequests(page);
+};
+/**
+ * What tenant b's rows may show. No loader reads tenant, so `/_data` can be
+ * asked without it, and then the middleware answers nobody.
+ */
+const tenantB = /^rows 1 of (nobody, nobody|b, b)$/;
+/** Opens tenant a's rows from the server, which hydrate without a `/_data` request, and lists the ones after. */
+const openTenantA = async (page: Page, url: string): Promise<string[]> => {
+  const requests = dataRequests(page);
+  await page.goto(new URL("/rows?q=1&tenant=a", url).href);
+  await hydrated(page);
+  await page.waitForLoadState("networkidle");
+  await expect(page.locator("h1")).toHaveText("rows 1 of a, a");
+  expect(requests).toEqual([]);
+  await markWindow(page);
   return requests;
 };
 const fallbacks = (page: Page): Promise<unknown> => page.evaluate(() => Reflect.get(window, "__fallbacks") ?? 0);
@@ -228,6 +248,33 @@ export default { plugins: [gosolid(), solid({ ssr: true })] };
         await page.locator(`#${id}`).click();
         await expect(page.locator("h1")).toHaveText(id === "home" ? "home" : "rows 1 of nobody, nobody");
       }
+    });
+
+    test(`${mode}: a click that changes only a middleware's query param replaces the server's data and context`, async ({ page }) => {
+      const requests = await openTenantA(page, url());
+      await page.locator("#tenant-b").click();
+      await expect(page).toHaveURL(/\/rows\?q=1&tenant=b$/);
+      await expect(page.locator("h1")).toHaveText(tenantB);
+      expect(requests).not.toHaveLength(0);
+      for (const path of requests) expect(path).toMatch(/^\/rows\?q=1(&tenant=b)?$/);
+      expect(await hasMark(page)).toBe(true);
+    });
+
+    test(`${mode}: the server's data and context for one middleware query stay gone after leaving and returning to another`, async ({ page }) => {
+      const requests = await openTenantA(page, url());
+      // The test above checks the first click, so this one gets to the return even when that fails.
+      await page.locator("#tenant-b").click();
+      await expect(page).toHaveURL(/\/rows\?q=1&tenant=b$/);
+      for (const away of ["home", "tenant-a", "home"]) {
+        await page.locator(`#${away}`).click();
+        await expect(page).toHaveURL(away === "home" ? /\/$/ : /\/rows\?q=1&tenant=a$/);
+        if (away === "home") await expect(page.locator("h1")).toHaveText("home");
+        await page.locator("#tenant-b").click();
+        await expect(page).toHaveURL(/\/rows\?q=1&tenant=b$/);
+        await expect(page.locator("h1")).toHaveText(tenantB);
+      }
+      for (const path of requests) if (path !== "/") expect(path).toMatch(/^\/rows\?q=1(&tenant=[ab])?$/);
+      expect(await hasMark(page)).toBe(true);
     });
 
     test(`${mode}: a component one page preloaded shows at once on another that imports it`, async ({ page }) => {
