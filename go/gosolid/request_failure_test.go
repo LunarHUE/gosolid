@@ -1,6 +1,7 @@
 package gosolid_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -33,15 +34,15 @@ type eventApp struct {
 }
 
 // newEventApp's loaders fail with first and second, and its guard is guard.
-func newEventApp(t *testing.T, rt gosolid.Runtime, first, second error, guard func() error) *eventApp {
+func newEventApp(t *testing.T, rt gosolid.Runtime, first, second error, guard func() error, opts ...gosolid.Option) *eventApp {
 	t.Helper()
 	e := &eventApp{}
-	e.App = mustNew(t,
+	e.App = mustNew(t, append([]gosolid.Option{
 		gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(eventRoutes)}}),
 		gosolid.WithRuntime(rt),
 		gosolid.WithLogger(gosolid.LoggerConfig{Handler: slog.NewTextHandler(&e.logs, nil)}),
 		gosolid.WithRequestObserver(e.rec.observe),
-	)
+	}, opts...)...)
 	handle(e.App, "first", func(context.Context) error { return first })
 	handle(e.App, "second", func(context.Context) error { return second })
 	e.Use("guard", gosolid.NewMiddleware(func(context.Context, *http.Request, bool) (string, string, error) {
@@ -106,7 +107,11 @@ func TestObserverLoaderRedirect(t *testing.T) {
 	}{
 		{"redirect", &parallelRuntime{calls: []string{"d0"}}, gosolid.Redirect("/other"), 302, "/other", "", false},
 		{"external", &parallelRuntime{calls: []string{"d0"}}, gosolid.ExternalRedirect(sso), 302, sso, "", false},
-		{"render stops", &parallelRuntime{calls: []string{"d0"}, fail: errors.New("loader_failed")}, gosolid.Redirect("/other"), 302, "/other", "", false},
+		{"render stops", &parallelRuntime{calls: []string{"d0"}, fail: errors.New("quickjs: render failed: loader_failed\n    at x (ssr.js:1:2)")}, gosolid.Redirect("/other"), 302, "/other", "", false},
+		{"router error in a worker", &parallelRuntime{calls: []string{"d0"}, fail: errors.New("ipc: worker: quickjs: render failed: gosolid[GS601]: loader_failed\n    at x")}, gosolid.Redirect("/other"), 302, "/other", "", false},
+		{"runtime returns it", &parallelRuntime{calls: []string{"d0"}, fail: fmt.Errorf("load: %w", gosolid.Redirect("/other"))}, gosolid.Redirect("/other"), 302, "/other", "", false},
+		{"out of memory", &parallelRuntime{calls: []string{"d0"}, fail: errors.New("quickjs: render failed: out of memory\n    at loader_failed")}, gosolid.Redirect("/other"), 302, "/other", "", true},
+		{"lost worker", &parallelRuntime{calls: []string{"d0"}, fail: fmt.Errorf("ipc: read from worker: %w", io.ErrUnexpectedEOF)}, gosolid.Redirect("/other"), 302, "/other", "", true},
 		{"render times out", &parallelRuntime{calls: []string{"d0"}, fail: context.DeadlineExceeded}, gosolid.Redirect("/other"), 302, "/other", "", true},
 		{"after the shell", &parallelRuntime{calls: []string{"d0"}, late: true}, gosolid.Redirect("/other"), 200, "", gosolid.ErrCodeLoaderFailed, false},
 		{"unsafe", &parallelRuntime{calls: []string{"d0"}}, &gosolid.RedirectError{Location: "//evil.example"}, 500, "", gosolid.ErrCodeLoaderFailed, true},
@@ -285,5 +290,102 @@ func TestPanicClosesConnection(t *testing.T) {
 	srv.Close()
 	if ev := app.rec.only(t); ev.Status != http.StatusInternalServerError || !errors.Is(ev.Err, http.ErrAbortHandler) {
 		t.Errorf("event = %d %v", ev.Status, ev.Err)
+	}
+}
+
+// proxyStream serves an event stream through a [gosolid.WithProxy] rule on a
+// real server and reads its first event. The upstream then runs rest. It
+// returns the rest of the body, with a way to cancel the client.
+func proxyStream(t *testing.T, rest func(r *http.Request)) (app *eventApp, srv *httptest.Server, body *bufio.Reader, cancel func()) {
+	t.Helper()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: one\n")
+		_ = http.NewResponseController(w).Flush()
+		rest(r)
+	}))
+	t.Cleanup(upstream.Close)
+	app = newEventApp(t, &scriptRuntime{}, nil, nil, nil, gosolid.WithProxy("/events", upstream.URL))
+	srv = httptest.NewServer(app)
+	t.Cleanup(srv.Close)
+	ctx, stop := context.WithCancel(t.Context())
+	t.Cleanup(stop)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/events", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = res.Body.Close() })
+	body = bufio.NewReader(res.Body)
+	if line, err := body.ReadString('\n'); err != nil || line != "data: one\n" {
+		t.Fatalf("first event = %q, %v", line, err)
+	}
+	return app, srv, body, stop
+}
+
+func TestObserverProxyClientLeaves(t *testing.T) {
+	app, srv, _, cancel := proxyStream(t, func(r *http.Request) { <-r.Context().Done() })
+	cancel()
+	srv.Close() // waits for the handler
+	ev := app.rec.only(t)
+	if ev.Kind != gosolid.KindHTTP || ev.Status != http.StatusOK || !ev.Aborted || ev.Err != nil {
+		t.Errorf("event = %+v, want an aborted 200 without Err", ev)
+	}
+	if logs := app.logs.String(); !strings.Contains(logs, "aborted=true") || strings.Contains(logs, "err=") {
+		t.Errorf("log = %s", logs)
+	}
+}
+
+func TestObserverProxyUpstreamBreaksOff(t *testing.T) {
+	app, srv, body, _ := proxyStream(t, func(*http.Request) { panic(http.ErrAbortHandler) })
+	// The panic went on, so net/http cut the client's response off too.
+	if _, err := io.ReadAll(body); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("client read ended with %v, want an unexpected EOF", err)
+	}
+	srv.Close()
+	ev := app.rec.only(t)
+	if ev.Status != http.StatusOK || !errors.Is(ev.Err, http.ErrAbortHandler) {
+		t.Errorf("event = %d %v, want 200 with the abort", ev.Status, ev.Err)
+	}
+}
+
+// Only an abort after a write is the client's doing.
+func TestObserverPanicAfterCancel(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		value  any
+		write  bool
+		status int
+		err    bool
+	}{
+		{"abort mid-stream", http.ErrAbortHandler, true, 200, false},
+		{"abort before a write", http.ErrAbortHandler, false, 500, true},
+		{"bug mid-stream", "boom", true, 200, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			app := newEventApp(t, &scriptRuntime{}, nil, nil, nil)
+			ctx, cancel := context.WithCancel(t.Context())
+			h := app.LogMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tt.write {
+					_, _ = io.WriteString(w, "part")
+				}
+				cancel()
+				panic(tt.value)
+			}))
+			func() {
+				defer func() {
+					if p := recover(); p != tt.value {
+						t.Errorf("panicked with %v, want %v", p, tt.value)
+					}
+				}()
+				h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, http.MethodGet, "/", http.NoBody))
+			}()
+			if ev := app.rec.only(t); ev.Status != tt.status || !ev.Aborted || (ev.Err != nil) != tt.err {
+				t.Errorf("event = %d aborted=%v %v", ev.Status, ev.Aborted, ev.Err)
+			}
+		})
 	}
 }

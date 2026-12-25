@@ -57,10 +57,13 @@ type RequestEvent struct {
 	// Pattern is the matched route's path pattern, such as
 	// "/machines/{id}".
 	Pattern string
-	// Status is the HTTP status sent. A /_data stream that a middleware
-	// stopped reports the stop: the status frame's code, or 302 for a
-	// redirect frame. A handler that panicked before it sent a response
-	// reports 500, although the client got none.
+	// Status is the HTTP status the handler wrote to its ResponseWriter. A
+	// /_data stream that a middleware stopped reports the stop: the status
+	// frame's code, or 302 for a redirect frame. A handler that panicked
+	// before it wrote anything reports 500, although the client got no
+	// response. One that panicked later keeps the status it wrote, which
+	// net/http may still have been buffering, so the client may not have
+	// seen it.
 	Status int
 	// Bytes counts the response body bytes written.
 	Bytes int64
@@ -96,7 +99,9 @@ type RequestEvent struct {
 	// required loader's when it made an SSR page a 5xx, or the panic of the
 	// handler. A panic with an error wraps it, so errors.Is finds
 	// [http.ErrAbortHandler] when the handler cut the response off on
-	// purpose. Its text never reaches the client.
+	// purpose, as a [WithProxy] rule does when its upstream breaks off. When
+	// the client went away first, such an abort sets only Aborted. Err's
+	// text never reaches the client.
 	Err error
 }
 
@@ -196,7 +201,7 @@ func (a *App) beginTrace(w http.ResponseWriter, r *http.Request) (*requestTrace,
 func (a *App) finishTrace(t *requestTrace, tw *traceWriter, r *http.Request) {
 	if p := recover(); p != nil {
 		defer panic(p)
-		t.panicked(p, tw)
+		t.panicked(r.Context(), p, tw)
 	}
 	a.endTrace(t, tw, r)
 }
@@ -385,9 +390,15 @@ func (t *requestTrace) fail(err error) {
 	})
 }
 
-// panicked records that the handler panicked with p. The status is what went
-// out, or 500 when nothing did.
-func (t *requestTrace) panicked(p any, tw *traceWriter) {
+// panicked records that the handler panicked with p. The status is what it
+// wrote to tw, flushed or not, or 500 when it wrote nothing.
+func (t *requestTrace) panicked(ctx context.Context, p any, tw *traceWriter) {
+	wrote := tw.code != 0 || tw.hijacked
+	if wrote && p == any(http.ErrAbortHandler) && errors.Is(ctx.Err(), context.Canceled) {
+		// The client left mid-stream, and httputil.ReverseProxy stops this
+		// way then. endTrace sets Aborted.
+		return
+	}
 	err, ok := p.(error)
 	if ok {
 		err = fmt.Errorf("panic: %w", err)
@@ -395,7 +406,7 @@ func (t *requestTrace) panicked(p any, tw *traceWriter) {
 		err = fmt.Errorf("panic: %v", p)
 	}
 	t.fail(err)
-	if tw.code == 0 && !tw.hijacked {
+	if !wrote {
 		t.update(func(ev *RequestEvent) {
 			if ev.Status == 0 {
 				ev.Status = http.StatusInternalServerError
@@ -457,8 +468,8 @@ func (w *traceWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// Flush forwards to the underlying writer, so streaming still works. The
-// first flush sends a 200 when no status went out before it.
+// Flush forwards to the underlying writer, so streaming still works. A
+// flush before any status was written writes a 200.
 func (w *traceWriter) Flush() {
 	err := http.NewResponseController(w.ResponseWriter).Flush()
 	if w.code == 0 && !errors.Is(err, http.ErrNotSupported) {
