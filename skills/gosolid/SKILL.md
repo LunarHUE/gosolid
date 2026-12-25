@@ -15,7 +15,7 @@ This file says how the pieces fit and where to look. It does not list the API. R
 4. `gosolid gen` reads the Go `app.Handle` / `app.Use` calls and writes `.gosolid/capabilities.gen.d.ts`, so `cap("name", input)` is typed from the Go structs. A third argument, `cap("name", input, (read, input) => ...)`, is a read adapter: `props.data` and `head` get what it returns instead of a `DataRead`.
 5. The Go binary embeds `dist/`. On a page request it runs the route's middleware, runs the loaders the route declares, and renders `ssr.js` in QuickJS, streaming slow loaders in later.
 6. The root `src/routes/layout.tsx` is the whole app shell. Its default export renders once around the page and every `<RouterView>` it holds, and stays mounted across navigations. Its optional `export function Document` renders `<html>` around `#app` on the server only. There is no `root.tsx` or `app.tsx` (GS413), and no entry files unless the app writes its own.
-7. Solid hydrates `#app` in the browser. Client navigations fetch `/_data?path=...`, an NDJSON stream of `match`, `context`, `data`, then `done` frames, or a lone `redirect` or `status` frame when middleware denies the request. A loader's redirect ends the stream with a `redirect` frame. A second `context` frame is for `not-found.tsx`, when it has middleware of its own and a required loader found nothing.
+7. Solid hydrates `#app` in the browser. Client navigations fetch `/_data?path=...`, an NDJSON stream of `match`, `context`, `data`, then `done` frames, or a lone `redirect` or `status` frame when middleware denies the request. A loader's same-origin redirect ends the stream with a `redirect` frame. A second `context` frame is for `not-found.tsx`, when it has middleware of its own and a required loader found nothing.
 8. In dev, Vite serves the browser and `/__gosolid/*`, and the Go server (`WithDevProxy`) reloads `routes.json` and `ssr.js` from it. Dev mode exists only in binaries built with `-tags gosolid_dev`, which the Vite plugin passes. A production binary given a non-empty `GOSOLID_DEV` fails at `gosolid.New` (GS818).
 
 Go is the only backend. Pages never fetch their own data. They declare it, and Go loads it.
@@ -55,7 +55,7 @@ Each pair is the wrong way, then the right way.
 
 **Middleware controls the response with values, not writes.**
 - Wrong: writing to the `ResponseWriter` in a middleware, or returning a bare error to redirect.
-- Right: return `gosolid.Redirect("/login")`, `gosolid.ExternalRedirect(url)` or `gosolid.Status(403)`, wrapped or not. (GS817, GS902, GS906)
+- Right: return `gosolid.Redirect("/login")`, `gosolid.ExternalRedirect(url)` or `gosolid.Status(403)`, wrapped or not. `ExternalRedirect` works only when the browser loads the page from the server. After a `<Link>` or `navigate()`, middleware that returns it gives status 500 and a loader fails with `loader_failed`. Use a plain `<a>` to such a route, or `Redirect` to a page on the app that links out. (GS817, GS902, GS906)
 
 **Middleware keeps server state out of the page.**
 - Wrong: returning a session token, a database handle or a full user record as the value the page gets, since `props.context` is serialized into the HTML and the `/_data` context frame.

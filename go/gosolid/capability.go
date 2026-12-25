@@ -199,7 +199,8 @@ type Middleware[R, S, C any] struct {
 // through by returning (server, client, nil). It stops the request by
 // returning an error: one made by [Redirect], [ExternalRedirect] or
 // [Status], possibly wrapped, or any other error, which fails the request.
-// NewMiddleware panics if fn is nil.
+// [ExternalRedirect] also fails it on a client navigation. NewMiddleware
+// panics if fn is nil.
 func NewMiddleware[R, S, C any](fn func(ctx context.Context, r *http.Request, rule R) (server S, client C, err error)) *Middleware[R, S, C] {
 	if fn == nil {
 		panic("gosolid[GS707]: NewMiddleware: nil function")
