@@ -2555,8 +2555,9 @@ const trimSlash = (path: string): string => (path.length > 1 && path.endsWith("/
 /** Whether a link to `href` is active on `location`. */
 export function isLinkActive(href: string, location: HistoryLocation, options: LinkActiveOptions = {}): boolean {
   const link = resolvePath(href, location.pathname);
-  const to = trimSlash(link.pathname);
-  const at = trimSlash(location.pathname);
+  // href() leaves a static segment as its folder is named, and the browser escapes it.
+  const to = trimSlash(pathKey(link.pathname));
+  const at = trimSlash(pathKey(location.pathname));
   const exact = options.exact ?? to === "/";
   if (to !== at && (exact || !at.startsWith(to === "/" ? to : `${to}/`))) return false;
   if (options.includeSearch !== true) return true;

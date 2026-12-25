@@ -1,4 +1,5 @@
 import { Dynamic, type JSX } from "@solidjs/web";
+import type { Component } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { createMemoryHistory, Link, RouterView, Head as RouterHead, Scripts as RouterScripts, type ClientRoute, type RouteModule } from "./router.js";
 import { createServerEntry, Head, type ClientAssets, type DocumentProps, type RenderRequest, type ServerHost } from "./server.js";
@@ -97,6 +98,11 @@ const request = (path: string, matched?: RenderRequest["routes"]): RenderRequest
 
 const Links = (): JSX.Element => <Link to="/machines/[id]" params={{ id: "m1" }} data-href={buildHref("/machines/[id]", { params: { id: "m1" } })} />;
 
+// The test registry has no /café.
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion
+const AnyLink = Link as unknown as Component<Record<string, unknown>>;
+const Cafe = (): JSX.Element => <AnyLink to="/café" id="cafe" activeClass="on" />;
+
 const LeftOut = (): JSX.Element => (
   <>
     <a id="item" href={buildHref("/items/[id]", { params: { id: "1" } })} />
@@ -138,6 +144,15 @@ describe("createServerEntry", () => {
     const html = await h.html;
     const hrefOf = (id: string): string | undefined => new RegExp(`<a[^>]*id="${id}"[^>]*>`).exec(html)?.[0].match(/href="([^"]*)"/)?.[1];
     expect([hrefOf("item"), hrefOf("about"), hrefOf("unknown")]).toEqual([item, about, "/nowhere/"]);
+  });
+
+  it("marks a link to a static non-ASCII route as active", async () => {
+    const h = host();
+    createServerEntry({ routes: [{ id: "/café", path: "/café", page: { default: Cafe } }], assets, host: h.host })(request("/caf%C3%A9"));
+    const link = /<a[^>]*id="cafe"[^>]*>/.exec(await h.html)?.[0] ?? "";
+    expect(link).toContain('aria-current="page"');
+    expect(link).toContain("data-active");
+    expect(link).toContain('class="on"');
   });
 
   it("installs __render and streams a standards-mode page with preload links", async () => {
