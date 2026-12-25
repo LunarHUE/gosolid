@@ -64,6 +64,13 @@ func tooManyParams(rawQuery string, maxParams int) bool {
 	return false
 }
 
+// parseQuery is [url.ParseQuery], except that a raw ";" is part of the key or
+// value it is in, as in URLSearchParams and the router. ParseQuery drops such
+// a pair. A pair with a bad percent escape is still dropped, with an error.
+func parseQuery(rawQuery string) (url.Values, error) {
+	return url.ParseQuery(strings.ReplaceAll(rawQuery, ";", "%3B"))
+}
+
 // hasUnsafeByte reports whether s holds a control character (including NUL,
 // CR and LF), DEL or a backslash.
 func hasUnsafeByte(s string) bool {

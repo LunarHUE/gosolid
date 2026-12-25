@@ -285,8 +285,8 @@ func (t *target) mergeQuery(reqQuery string) string {
 	case t.query == "":
 		return ""
 	}
-	q, _ := url.ParseQuery(reqQuery)
-	tq, _ := url.ParseQuery(t.query)
+	q, _ := parseQuery(reqQuery)
+	tq, _ := parseQuery(t.query)
 	for k, v := range tq {
 		q[k] = v
 	}
