@@ -359,9 +359,10 @@ type rewriteRule struct {
 // Client navigations skip redirects. <Link> and navigate() match the route
 // table in the browser and ask /_data, so a click on an old path shows the
 // route that matches it, or the not-found page. Link to the new path, or
-// use a plain <a> to load the old one from the server. If an old path has a
-// route, its middleware or loader can return [Redirect] instead, which works
-// on page loads and client navigations.
+// use a plain <a> to load the old one from the server. On a route, return
+// [Redirect] from middleware to cover page loads and client navigations.
+// A loader can redirect a page load only before the server sends the shell.
+// Read its key outside <Loading> or in route.head to make the shell wait.
 func WithRedirect(from, to string, status int) Option {
 	return func(a *App) {
 		rule, err := newRedirect(from, to, status)

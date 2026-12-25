@@ -155,6 +155,8 @@ A key in `route.data` is required unless you say otherwise. When a required load
 | `gosolid.ExternalRedirect(url)` | 302 | the other site, on a cold load only |
 | any other error, a timeout or a panic | 500 | the nearest `error.tsx` |
 
+A loader can redirect a cold load only before the server sends the shell. Read its key outside `<Loading>` or in `route.head` to make the shell wait, or redirect from middleware. Once the shell is out, a late redirect shows an error instead.
+
 An SPA navigation shows the same views, except that it can't follow an `ExternalRedirect`: a loader that returns one fails with `loader_failed`, and middleware that returns one gives status 500. Link to those routes with a plain `<a>`. A request that never reached Go counts as a failure too. `props.error` is a `DataLoadError` whose `code` is safe to show, such as `loader_failed`. The Go error's text stays in the server log.
 
 A layout's loader fails the layout. The view that takes its place sits where the layout was, so an `error.tsx` beside `layout.tsx` doesn't show it and the one a folder up does. When several keys fail, the outermost layout's failure wins. Within one level `not_found` wins. Without an `error.tsx` or `not-found.tsx` to show, the view renders a one-line message, and so does a failed root layout loader. If the error view throws as well, the next `error.tsx` up gets that error. With none left, Go answers in plain text with the status.

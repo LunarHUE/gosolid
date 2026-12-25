@@ -321,7 +321,7 @@ Dotfiles include `public/.well-known/`, which is a 404 in dev and in production.
 
 Go has 30 seconds to send response headers before the proxy drops the request and answers 502. After the headers, a response can stay quiet for any length of time, so event streams and long polls work in dev. If Go cuts a response off partway, the proxy cuts the client off too, as in production.
 
-Vite's CORS middleware runs before the proxy and answers every `OPTIONS` request with a 204, so your Go handlers and `WithProxy` upstreams never see one in dev. It also adds `Access-Control-Allow-Origin` to Go's responses when the request comes from a `localhost` origin, which can hide a missing header until production. If Go handles `OPTIONS` or CORS, turn Vite's off:
+Vite's CORS middleware runs before the proxy and answers every `OPTIONS` request with a 204, so your Go handlers and `WithProxy` upstreams never see one in dev. It also adds `Access-Control-Allow-Origin` to Go's responses when the request comes from a local origin (`localhost`, `*.localhost`, `127.0.0.1` or `[::1]`), which can hide a missing header until production. If Go handles `OPTIONS` or CORS, turn Vite's off:
 
 ```ts
 // vite.config.ts

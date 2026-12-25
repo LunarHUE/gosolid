@@ -72,8 +72,10 @@ func Redirect(path string) error {
 // with a host, no userinfo and no control characters; anything else gets an
 // error wrapping [ErrBadRedirect], as with [Redirect].
 //
-// It works when the browser loads the page from the server, not on a client
-// navigation with <Link> or navigate(). A redirect frame on /_data holds
+// Use a full page load and return the redirect before the server sends the
+// shell. Return it from middleware or read the loader key outside <Loading>
+// or in route.head. Client navigations with <Link> or navigate() cannot
+// follow it. A redirect frame on /_data holds
 // only same-origin paths, so there an ExternalRedirect from middleware
 // becomes status 500 and one from a loader fails its key with
 // [ErrCodeLoaderFailed]. Link to such a route with a plain <a>. To guard

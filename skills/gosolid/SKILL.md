@@ -55,7 +55,7 @@ Each pair is the wrong way, then the right way.
 
 **Middleware controls the response with values, not writes.**
 - Wrong: writing to the `ResponseWriter` in a middleware, or returning a bare error to redirect.
-- Right: return `gosolid.Redirect("/login")`, `gosolid.ExternalRedirect(url)` or `gosolid.Status(403)`, wrapped or not. `ExternalRedirect` works only when the browser loads the page from the server. After a `<Link>` or `navigate()`, middleware that returns it gives status 500 and a loader fails with `loader_failed`. Use a plain `<a>` to such a route, or `Redirect` to a page on the app that links out. (GS817, GS902, GS906)
+- Right: return `gosolid.Redirect("/login")`, `gosolid.ExternalRedirect(url)` or `gosolid.Status(403)`, wrapped or not. `ExternalRedirect` works only when the browser loads the page from the server. For a loader redirect, read its key outside `<Loading>` or in `route.head` so the shell waits. After a `<Link>` or `navigate()`, middleware that returns it gives status 500 and a loader fails with `loader_failed`. Use a plain `<a>` to such a route, or `Redirect` to a page on the app that links out. (GS817, GS902, GS906)
 
 **Middleware keeps server state out of the page.**
 - Wrong: returning a session token, a database handle or a full user record as the value the page gets, since `props.context` is serialized into the HTML and the `/_data` context frame.

@@ -221,9 +221,10 @@ the details.
 Client navigations skip the rules. `<Link>` and `navigate()` match the route
 table in the browser and ask `/_data`, so a click on `/old-blog/a` shows
 whichever route matches it, or `not-found.tsx`. Link to the new path, or use a
-plain `<a>` to load the old one from the server. If an old path has a route, its
-middleware or loader can return `gosolid.Redirect` instead, which works on page
-loads and client navigations.
+plain `<a>` to load the old one from the server. If the old path has a route,
+return `gosolid.Redirect` from middleware to cover both page loads and client
+navigations. A loader can redirect a page load only before the server sends
+the shell. Read its key outside `<Loading>` or in `route.head` to make the shell wait.
 
 A rewrite changes what the server serves but not the browser's URL. That suits
 static files. A page also hydrates, and the client router then takes the route,
@@ -244,7 +245,8 @@ hydrated. The HTML the server sends has the rewritten path in `<Link to=".">`.
 ## Files in `public/`
 
 Vite copies `public/` into the build and Go serves it from the site root, so
-`public/favicon.ico` answers `/favicon.ico`. Go skips any file or folder whose
+`public/favicon.ico` answers `/favicon.ico`. Go skips `assets/`, `index.html`,
+compressed sidecars and any file or folder whose
 name starts with a dot, in dev and in production. That includes `.well-known/`:
 `public/.well-known/security.txt` is a 404. Keep the file under a plain name and
 rewrite to it:
