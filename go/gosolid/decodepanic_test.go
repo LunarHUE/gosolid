@@ -77,7 +77,8 @@ func TestInputDecodePanicIsBadInput(t *testing.T) {
 		calls++
 		return rule.ID, rule.ID, nil
 	}))
-	ctx, r := t.Context(), httptest.NewRequest(http.MethodGet, "/", nil)
+	ctx := t.Context()
+	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", http.NoBody)
 
 	if out, err := app.Call(ctx, "custom", json.RawMessage(`{"id":"m1"}`)); err != nil || out != "m1" {
 		t.Errorf("loader with normal input: got %v, %v", out, err)
@@ -124,7 +125,8 @@ func TestHandlerPanicIsNotRecovered(t *testing.T) {
 	app.Use("boom", gosolid.NewMiddleware(func(context.Context, *http.Request, panicInput) (string, string, error) {
 		panic(panicDetail)
 	}))
-	ctx, r := t.Context(), httptest.NewRequest(http.MethodGet, "/", nil)
+	ctx := t.Context()
+	r := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", http.NoBody)
 	in := json.RawMessage(`{"id":"m1"}`)
 
 	for name, call := range map[string]func(){
