@@ -30,6 +30,16 @@ export default defineConfig({
 });
 ```
 
+## Locales
+
+`locales` takes any valid BCP 47 tag. `en-gb` loads `en-GB`, and an extension such as `-u-nu-latn` is dropped when picking data. You can still pass it to a constructor.
+
+A region without data of its own uses the data in its script, so `zh-TW` loads Traditional Chinese (`zh-Hant`) and `sr-ME` loads Latin Serbian. List every script you format in. With only `zh` bundled, a request for `zh-TW` gets `defaultLocale`.
+
+When you bundle two scripts of a language, such as `sr` and `sr-Latn`, `sr-RS` stays in Cyrillic whatever the order of `locales`. This can add one more data file per constructor.
+
+`defaultLocale` is what every constructor uses when a call names no locale, or one that isn't bundled. If no entry in `locales` covers it, its data is bundled as well.
+
 ## Memory and pool sizing
 
 FormatJS CLDR locale tables live on the QuickJS heap per pooled engine:
