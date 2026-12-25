@@ -539,6 +539,71 @@ func TestIntlDelegationAndLock(t *testing.T) {
 	}
 }
 
+func TestLocaleCompareWithoutCollator(t *testing.T) {
+	const partialIntl = `globalThis.Intl = { NumberFormat: class { format(n) { return String(n); } } };`
+	const sortWithLocales = `
+		const names = ["Zoe", "\u00c4pfel", "apple"];
+		const byDe = names.toSorted((a, b) => a.localeCompare(b, "de"));
+		const byEn = names.toSorted((a, b) => a.localeCompare(b, "en", { numeric: true }));
+		__hostWrite(JSON.stringify([byDe, byEn]));
+	`
+	const sorted = `[["Zoe","apple","Äpfel"],["Zoe","apple","Äpfel"]]`
+	tests := []struct {
+		name          string
+		setup         string
+		render        string
+		want          string
+		collatorWarns int
+		intlWarns     int
+	}{
+		{"no Intl", "", sortWithLocales, sorted, 1, 0},
+		{"Intl without Collator", partialIntl, sortWithLocales, sorted, 1, 0},
+		{"no Intl, after a toLocaleString warning", "", `(1).toLocaleString("de");` + sortWithLocales, sorted, 1, 1},
+		{"no Intl, no locales", "", `__hostWrite(String("b".localeCompare("a")));`, "1", 0, 0},
+		{"Intl without Collator, no locales", partialIntl, `__hostWrite(String("b".localeCompare("a")));`, "1", 0, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			rt, err := New(Config{
+				Bundle:   []byte(tt.setup + `globalThis.__render = () => {` + tt.render + `; __hostDone(); };`),
+				PoolSize: 1,
+				Logger:   slog.New(slog.NewTextHandler(&logs, nil)),
+			})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			defer func() { _ = rt.Close() }()
+
+			// The second render reuses the engine and must not warn again.
+			req := gosolid.RenderRequest{URL: "/", Views: []gosolid.ViewRequest{{Name: gosolid.DefaultView, Path: "/"}}}
+			for range 2 {
+				var out bytes.Buffer
+				if err := rt.Render(context.Background(), req, nopLoader, &out); err != nil {
+					t.Fatalf("Render: %v", err)
+				}
+				if out.String() != tt.want {
+					t.Errorf("out = %s, want %s", out.String(), tt.want)
+				}
+			}
+			got := logs.String()
+			if n := strings.Count(got, "String.prototype.localeCompare called with locales"); n != tt.collatorWarns {
+				t.Errorf("got %d localeCompare warnings, want %d, logs: %q", n, tt.collatorWarns, got)
+			}
+			if n := strings.Count(got, "Intl is not installed"); n != tt.intlWarns {
+				t.Errorf("got %d missing-Intl warnings, want %d, logs: %q", n, tt.intlWarns, got)
+			}
+			if tt.collatorWarns > 0 {
+				for _, want := range []string{"no Intl.Collator", "code-unit order", "hydration", "clicks", "Sort in a Go loader"} {
+					if !strings.Contains(got, want) {
+						t.Errorf("warning lacks %q, logs: %q", want, got)
+					}
+				}
+			}
+		})
+	}
+}
+
 func BenchmarkBoot(b *testing.B) {
 	const bundle = `globalThis.__render = () => { __hostWrite("ok"); __hostDone(); };`
 	code, err := Compile([]byte(bundle))
