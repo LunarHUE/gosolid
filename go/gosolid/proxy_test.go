@@ -463,3 +463,19 @@ func TestRulePrecedence(t *testing.T) {
 		t.Error("an unsafe path reached the upstream")
 	}
 }
+
+func TestProxyObserverTransportCancellation(t *testing.T) {
+	var rec recorder
+	app := mustNew(t,
+		gosolid.WithRequestObserver(rec.observe),
+		gosolid.WithProxy("/api", "http://upstream.test", gosolid.ProxyConfig{
+			Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return nil, context.Canceled
+			}),
+		}),
+	)
+	serve(t, app, http.MethodGet, "/api")
+	if ev := rec.only(t); ev.Status != http.StatusBadGateway || ev.Aborted || !errors.Is(ev.Err, context.Canceled) {
+		t.Errorf("transport canceled a live request: event %+v, want 502 with the transport error", ev)
+	}
+}

@@ -168,7 +168,7 @@ func newProxy(a *App, prefix, rawTarget string, cfgs []ProxyConfig) (*proxyRule,
 	}
 	if rp.ErrorHandler == nil {
 		rp.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-			if !errors.Is(err, context.Canceled) {
+			if !errors.Is(r.Context().Err(), context.Canceled) {
 				a.logger.WarnContext(r.Context(), "gosolid: proxy upstream failed", "prefix", trimmed, "target", target.Redacted(), "path", r.URL.EscapedPath(), "err", err)
 				traceFrom(r.Context()).fail(err)
 			}
