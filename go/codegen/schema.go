@@ -64,7 +64,8 @@ const (
 	TypeMap
 	// TypeObject is a struct with Fields.
 	TypeObject
-	// TypeRef is a struct that contains itself. It stands for the
+	// TypeRef is a type that contains itself: a struct, or a pointer,
+	// slice, array or map with no struct in between. It stands for the
 	// enclosing type with the same Name and PkgPath.
 	TypeRef
 )

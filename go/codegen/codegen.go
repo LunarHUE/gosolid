@@ -12,7 +12,11 @@
 // []byte becomes string, pointers become T | null, and maps with string
 // keys become Record<string, T>. Nil slices and maps encode as null, so
 // their types include null. Exported structs become named interfaces, so a
-// struct that contains itself refers to its own interface.
+// struct that contains itself refers to its own interface. An exported map,
+// slice or array type that contains itself without a struct in between,
+// such as type Dir map[string]Dir, becomes a named type alias the same way.
+// An unexported type gets no name, so where it contains itself the inner
+// value is unknown. A pointer type that points only to itself is an error.
 //
 // A gosolid struct tag adds what Go's types can't say. enum lists the
 // values a string field takes, and its type becomes a union of literals.
@@ -41,6 +45,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/lunarhue/gosolid/go/gosolid"
@@ -106,12 +111,13 @@ var (
 )
 
 func reflectType(t reflect.Type) (*Type, error) {
-	return (&reflector{seen: map[reflect.Type]bool{}}).typ(t)
+	return (&reflector{}).typ(t)
 }
 
 type reflector struct {
-	// seen holds the struct types on the current path, to stop recursion.
-	seen map[reflect.Type]bool
+	// seen holds the structs, pointers, slices, arrays and maps on the
+	// current path, to stop recursion.
+	seen []reflect.Type
 }
 
 func (r *reflector) typ(t reflect.Type) (*Type, error) {
@@ -151,12 +157,12 @@ func (r *reflector) typ(t reflect.Type) (*Type, error) {
 	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
 		return r.container(t, out)
 	case reflect.Struct:
-		if r.seen[t] {
+		if slices.Contains(r.seen, t) {
 			out.Kind = TypeRef // recursive type
 			return out, nil
 		}
-		r.seen[t] = true
-		defer delete(r.seen, t)
+		r.seen = append(r.seen, t)
+		defer func() { r.seen = r.seen[:len(r.seen)-1] }()
 		fields, err := r.fields(t)
 		if err != nil {
 			return nil, err
@@ -187,6 +193,26 @@ func (r *reflector) container(t reflect.Type, out *Type) (*Type, error) {
 		}
 		out.Kind = TypeMap
 	}
+	// Look back only as far as the enclosing struct: a cycle through a
+	// struct ends at the struct, which has an interface to refer to.
+	onlyPointers := true
+	for _, s := range slices.Backward(r.seen) {
+		if s.Kind() == reflect.Struct {
+			break
+		}
+		if s.Kind() != reflect.Pointer {
+			onlyPointers = false
+		}
+		if s == t {
+			if onlyPointers {
+				return nil, fmt.Errorf("type %s points only to itself", t)
+			}
+			out.Kind = TypeRef
+			return out, nil
+		}
+	}
+	r.seen = append(r.seen, t)
+	defer func() { r.seen = r.seen[:len(r.seen)-1] }()
 	elem, err := r.typ(t.Elem())
 	if err != nil {
 		return nil, err

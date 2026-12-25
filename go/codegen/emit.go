@@ -25,7 +25,8 @@ const (
 // same schema always produces the same bytes.
 //
 // Every exported Go struct with fields becomes an exported interface with
-// its Go doc comment, named after the Go type. When two such types share a
+// its Go doc comment, named after the Go type. An exported map, slice or
+// array type that contains itself becomes an exported type alias. When two such types share a
 // name, the later one in (name, package path) order takes its package name
 // as a prefix, then a number. GosolidCapabilities and GosolidMiddleware
 // list the endpoints, and a module augmentation makes ServerCapabilities
@@ -49,7 +50,11 @@ func EmitSchema(s Schema) []byte {
 	for _, d := range e.defs {
 		b.WriteString("\n")
 		writeDoc(&b, "", d.t.Doc)
-		fmt.Fprintf(&b, "export interface %s %s\n", d.ident, e.object(d.t.Fields, 0))
+		if d.t.Kind == TypeObject {
+			fmt.Fprintf(&b, "export interface %s %s\n", d.ident, e.object(d.t.Fields, 0))
+		} else {
+			fmt.Fprintf(&b, "export type %s = %s;\n", d.ident, e.shape(d.t, 0))
+		}
 	}
 
 	b.WriteString("\n")
@@ -72,30 +77,34 @@ func EmitSchema(s Schema) []byte {
 	return b.Bytes()
 }
 
-// emitter holds the interface name of every named struct in a schema.
+// emitter holds the names of a schema's interfaces and type aliases.
 type emitter struct {
-	// names maps each occurrence of an interface's struct to its name.
+	// names maps each occurrence of a named type to its name.
 	names map[*Type]string
-	// refs maps a recursive reference to the interface it stands for.
+	// refs maps a recursive reference to the name of the type it stands for.
 	refs map[*Type]string
-	defs []def
-	fps  map[*Type]string
+	// inAlias holds the maps between a type alias and its reference to
+	// itself. TypeScript rejects type Dir = Record<string, Dir>, so they
+	// are written as index signatures.
+	inAlias map[*Type]bool
+	defs    []def
+	fps     map[*Type]string
 }
 
-// def is one exported interface.
+// def is one exported interface or type alias.
 type def struct {
 	ident string
 	t     *Type
 }
 
-// defKey identifies one interface. Instances of a generic Go type share a
+// defKey identifies one def. Instances of a generic Go type share a
 // name and package, so the fingerprint of the shape tells them apart.
 type defKey struct {
 	name, pkgPath, fp string
 }
 
 func newEmitter(s Schema) *emitter {
-	e := &emitter{names: map[*Type]string{}, refs: map[*Type]string{}, fps: map[*Type]string{}}
+	e := &emitter{names: map[*Type]string{}, refs: map[*Type]string{}, inAlias: map[*Type]bool{}, fps: map[*Type]string{}}
 	occurrences := map[defKey][]*Type{}
 	refsTo := map[defKey][]*Type{}
 	type frame struct {
@@ -113,12 +122,25 @@ func newEmitter(s Schema) *emitter {
 		case TypeRef:
 			for i := len(stack) - 1; i >= 0; i-- {
 				f := stack[i]
-				if f.t.Name == t.Name && f.t.PkgPath == t.PkgPath {
-					if f.ok {
-						refsTo[f.key] = append(refsTo[f.key], t)
-					}
-					break
+				if f.t.Name != t.Name || f.t.PkgPath != t.PkgPath || (f.t.Kind != TypeObject && t.Name == "") {
+					continue
 				}
+				if f.t.Kind != TypeObject {
+					base := exportedBase(f.t)
+					if base == "" {
+						break
+					}
+					// Only a type that something refers to needs an alias.
+					f.key, f.ok = defKey{name: base, pkgPath: t.PkgPath, fp: e.fingerprint(f.t)}, true
+					occurrences[f.key] = append(occurrences[f.key], f.t)
+					for _, in := range stack[i:] {
+						e.inAlias[in.t] = in.t.Kind == TypeMap
+					}
+				}
+				if f.ok {
+					refsTo[f.key] = append(refsTo[f.key], t)
+				}
+				break
 			}
 			return
 		case TypeObject:
@@ -134,7 +156,11 @@ func newEmitter(s Schema) *emitter {
 			stack = stack[:len(stack)-1]
 			return
 		}
-		walk(t.Elem)
+		if t.Elem != nil {
+			stack = append(stack, frame{t: t})
+			walk(t.Elem)
+			stack = stack[:len(stack)-1]
+		}
 	}
 	for _, c := range s.Capabilities {
 		walk(c.Input)
@@ -174,6 +200,12 @@ func interfaceBase(t *Type) string {
 	if t.Kind != TypeObject || len(t.Fields) == 0 {
 		return ""
 	}
+	return exportedBase(t)
+}
+
+// exportedBase returns the name of an exported Go type without its type
+// arguments, or "" if t is unexported or unnamed.
+func exportedBase(t *Type) string {
 	// reflect names generic instances Page[pkg.T].
 	name, _, _ := strings.Cut(t.Name, "[")
 	if !isIdent(name) || name[0] < 'A' || name[0] > 'Z' {
@@ -242,6 +274,14 @@ func (e *emitter) fingerprint(t *Type) string {
 // typ renders t as a TypeScript type. indent is the number of spaces
 // before the line the type starts on; object members go two deeper.
 func (e *emitter) typ(t *Type, indent int) string {
+	if name, ok := e.names[t]; ok {
+		return name
+	}
+	return e.shape(t, indent)
+}
+
+// shape renders t like typ, but spells it out even if t itself has a name.
+func (e *emitter) shape(t *Type, indent int) string {
 	if t == nil {
 		return "unknown"
 	}
@@ -259,11 +299,11 @@ func (e *emitter) typ(t *Type, indent int) string {
 	case TypeArray:
 		return e.array(t.Elem, indent)
 	case TypeMap:
+		if e.inAlias[t] {
+			return "{ [key: string]: " + e.typ(t.Elem, indent) + " } | null"
+		}
 		return "Record<string, " + e.typ(t.Elem, indent) + "> | null"
 	case TypeObject:
-		if name, ok := e.names[t]; ok {
-			return name
-		}
 		return e.object(t.Fields, indent)
 	case TypeRef:
 		if name, ok := e.refs[t]; ok {
@@ -294,7 +334,8 @@ func (e *emitter) nonNull(t *Type, indent int) string {
 
 func (e *emitter) array(elem *Type, indent int) string {
 	inner := e.typ(elem, indent)
-	if elem != nil && (elem.Kind == TypePointer || elem.Kind == TypeSlice || elem.Kind == TypeMap) {
+	_, named := e.names[elem]
+	if elem != nil && !named && (elem.Kind == TypePointer || elem.Kind == TypeSlice || elem.Kind == TypeMap) {
 		inner = "(" + inner + ")" // T | null
 	}
 	return inner + "[]"
