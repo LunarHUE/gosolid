@@ -5,8 +5,8 @@
 /** One `key=value` pair of a query string. */
 export type QueryPair = readonly [key: string, value: string];
 
-// Percent-decodes `text`, leaving it as it is if it isn't valid UTF-8.
-function decode(text: string): string {
+/** Percent-decodes `text`, leaving it as it is if it isn't valid UTF-8. */
+export function decode(text: string): string {
   try {
     return decodeURIComponent(text);
   } catch {
@@ -45,6 +45,11 @@ export function formatQuery(pairs: readonly QueryPair[]): string {
   return pairs.map(([key, value]) => `${encode(key)}=${encode(value)}`).join("&");
 }
 
+/** `pairs` as the search part of a URL: a query string with its `?`, or empty without pairs. */
+export function searchFrom(pairs: readonly QueryPair[]): string {
+  return pairs.length === 0 ? "" : `?${formatQuery(pairs)}`;
+}
+
 /** The parts of a path. `search` and `hash` keep their `?` and `#`, or are empty. */
 export interface PathParts {
   readonly pathname: string;
@@ -52,7 +57,8 @@ export interface PathParts {
   readonly hash: string;
 }
 
-function splitPath(path: string): PathParts {
+/** Splits a same-origin path. A `?` or `#` with nothing after it is dropped. */
+export function splitPath(path: string): PathParts {
   const hashAt = path.indexOf("#");
   const hash = hashAt === -1 ? "" : path.slice(hashAt);
   const rest = hashAt === -1 ? path : path.slice(0, hashAt);
@@ -84,25 +90,21 @@ function segmentKey(segment: string): string {
  * may hold either. An escaped slash stays escaped, so `/a%2Fb` isn't `/a/b`.
  */
 export function pathKey(path: string): string {
-  const at = path.indexOf("?");
-  const pathname = at === -1 ? path : path.slice(0, at);
-  return pathname.split("/").map(segmentKey).join("/") + path.slice(pathname.length);
+  return path.replace(/^[^?]*/, (pathname) => pathname.split("/").map(segmentKey).join("/"));
 }
 
 // Drops `.` segments and lets `..` remove the one before it.
 function normalize(pathname: string): string {
   const out: string[] = [];
-  const segments = pathname.split("/");
-  for (const [i, segment] of segments.entries()) {
-    if (segment === ".") {
-      if (i === segments.length - 1) out.push("");
-    } else if (segment === "..") {
+  for (const segment of pathname.split("/")) {
+    if (segment === "..") {
       if (out.length > 1) out.pop();
-      if (i === segments.length - 1) out.push("");
-    } else {
+    } else if (segment !== ".") {
       out.push(segment);
     }
   }
+  // A final dot segment names a folder, so its slash stays.
+  if (/(^|\/)\.\.?$/.test(pathname)) out.push("");
   const joined = out.join("/");
   return joined.startsWith("/") ? joined : `/${joined}`;
 }

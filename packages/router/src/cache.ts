@@ -325,18 +325,10 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
   // screen. One a held entry has yet to load, or saw fail, isn't on screen.
   function freshLayout(layout: LayoutData): ReadonlyMap<string, LayoutAnswer> | undefined {
     const answers = layouts.get(layout.id);
-    const shown = (answer: LayoutAnswer): boolean => {
-      for (const { entry, levels } of holds) {
-        for (const item of layoutAnswers(entry)) {
-          if (item.level < levels && item.answer === answer && entry.loads.get(item.key) === answer.load) return true;
-        }
-      }
-      for (const entry of entries.values()) {
-        if (entry.refs === 0) continue;
-        for (const item of layoutAnswers(entry)) if (item.answer === answer && entry.loads.get(item.key) === answer.load) return true;
-      }
-      return false;
-    };
+    const shows = (entry: Entry, answer: LayoutAnswer, levels = Infinity): boolean =>
+      [...layoutAnswers(entry)].some((item) => item.level < levels && item.answer === answer && entry.loads.get(item.key) === answer.load);
+    const shown = (answer: LayoutAnswer): boolean =>
+      [...holds].some(({ entry, levels }) => shows(entry, answer, levels)) || [...entries.values()].some((entry) => entry.refs > 0 && shows(entry, answer));
     const usable = layout.keys.every((key) => {
       const answer = answers?.get(key);
       return answer?.value !== undefined && (now() < answer.expiresAt || shown(answer));

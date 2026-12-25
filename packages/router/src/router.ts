@@ -69,7 +69,7 @@ import {
   type LayoutData,
 } from "./internal.js";
 import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, withRoutePaths, type TrailingSlash } from "./match.js";
-import { formatQuery, parseQuery, pathKey, resolvePath } from "./query.js";
+import { parseQuery, pathKey, resolvePath, searchFrom } from "./query.js";
 import { applyTrailingSlash, publishTrailingSlash } from "./trailing-slash.js";
 
 export {
@@ -2431,8 +2431,7 @@ export function useSearchParam<const Schema extends StandardSchemaV1>(
       const { pathname, search, hash, state } = history.location();
       const query = parseQuery(search).filter(([name]) => name !== key);
       appendSearch(query, key, value);
-      const text = formatQuery(query);
-      return { to: pathname + (text === "" ? "" : `?${text}`) + hash, state: push ? undefined : state };
+      return { to: pathname + searchFrom(query) + hash, state: push ? undefined : state };
     });
   };
   return [read, write];
