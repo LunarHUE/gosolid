@@ -20,6 +20,7 @@ bun run e2e                        # builds both examples, then runs the suite
 | `scroll.spec.ts` | Builds a small app with tall, slow and short pages, and checks that a `#hash` link to another page lands on its target, that reload and Back restore the position, also from another document or with a list that takes 1.8 s, and that the user scrolling meanwhile wins. |
 | `location-state.spec.ts` | Checks that `useLocation()` restores history state and the URL hash without a data request. Covers HTML that streams in late and a lazy panel that hydrates after the page. Effects run once when both state and hash are absent. |
 | `csp-nonce.spec.ts` | Builds a small app under a nonce-only policy without `'strict-dynamic'`, and checks that the chunks a `<Link>` preloads carry the nonce and nothing is blocked. |
+| `intl.spec.ts` | Builds a small app with `intl` configured, and checks that what QuickJS formats equals what the browser does, for non-canonical tags, `zh-TW`, two scripts of Serbian and calls without a locale. |
 | `auth.spec.ts` | 302 and 403 on a cold load; the redirect and 403 frames on an SPA navigation. |
 | `guard.spec.ts` | `useBeforeLeave` asks before leaving a dirty form, and a refused Back is rolled back. |
 | `skew.spec.ts` | A `/_data` answer with another `X-Build-ID` makes the client load the page in full. |

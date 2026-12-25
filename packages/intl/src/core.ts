@@ -3,6 +3,7 @@ import { getCanonicalLocales } from "@formatjs/intl-getcanonicallocales";
 import { Locale } from "@formatjs/intl-locale";
 import { NumberFormat } from "@formatjs/intl-numberformat";
 import { PluralRules } from "@formatjs/intl-pluralrules";
+import { baseLocale, localeCandidates } from "./locale-tags.js";
 
 interface MutableIntl {
   getCanonicalLocales?: unknown;
@@ -47,9 +48,14 @@ export function installCore(): void {
   setDefaultTimeZone("UTC");
 }
 
-/** Sets the default locale on every installed FormatJS Intl constructor. */
+/**
+ * Sets the default locale on every installed FormatJS Intl constructor, or
+ * the closest one it has data for. Call it once the locale data is loaded.
+ */
 export function setDefaultLocale(locale: string): void {
+  addPluralRuleScripts();
   const intl = ensureIntlObject();
+  const candidates = localeCandidates(baseLocale(locale));
   const ctors: readonly unknown[] = [
     intl.PluralRules,
     intl.NumberFormat,
@@ -60,9 +66,52 @@ export function setDefaultLocale(locale: string): void {
   ];
   for (const ctor of ctors) {
     if (typeof ctor === "function") {
-      Reflect.set(ctor, "__defaultLocale", locale);
+      const closest = candidates.find((tag) => hasLocaleData(ctor, tag));
+      Reflect.set(ctor, "__defaultLocale", closest ?? baseLocale(locale));
     }
   }
+}
+
+function hasLocaleData(ctor: object, tag: string): boolean {
+  const data: unknown = Reflect.get(ctor, "localeData");
+  return typeof data === "object" && data !== null && Object.hasOwn(data, tag);
+}
+
+/**
+ * Plural rules come per language, with no file for `zh-Hant`, and FormatJS
+ * doesn't match `zh-TW` to `zh`. Registers a language's rules for each script
+ * the number data has.
+ */
+function addPluralRuleScripts(): void {
+  for (const tag of Object.keys(NumberFormat.localeData)) {
+    const [language = "", script] = tag.split("-");
+    if (script?.length !== 4 || hasLocaleData(PluralRules, tag)) continue;
+    const data = PluralRules.localeData[language];
+    // oxlint-disable-next-line no-underscore-dangle -- FormatJS's name for it.
+    if (data !== undefined) PluralRules.__addLocaleData({ data, locale: tag });
+  }
+}
+
+/**
+ * Makes `ctor` follow `setDefaultLocale`. FormatJS's ListFormat,
+ * RelativeTimeFormat and DisplayNames have no default locale to set: they
+ * fall back to whichever locale data loaded first. NumberFormat has data for
+ * the same locales, so it picks the locale when the request has no exact match.
+ */
+export function followDefaultLocale<T extends new (...args: never[]) => object>(ctor: T): T {
+  return new Proxy(ctor, {
+    construct(target, args: unknown[], newTarget): object {
+      const [locales, options] = args;
+      const defaultLocale: unknown = Reflect.get(target, "__defaultLocale");
+      const exact = typeof locales === "string" && hasLocaleData(target, locales);
+      if (typeof defaultLocale === "string" && !exact && hasLocaleData(NumberFormat, defaultLocale)) {
+        const localeMatcher: unknown = typeof options === "object" && options !== null ? Reflect.get(options, "localeMatcher") : undefined;
+        const resolved: Intl.NumberFormat = Reflect.construct(NumberFormat, [locales, { localeMatcher }]);
+        return Reflect.construct(target, [resolved.resolvedOptions().locale, ...args.slice(1)], newTarget);
+      }
+      return Reflect.construct(target, args, newTarget);
+    },
+  });
 }
 
 /** Sets the default IANA time zone for `Intl.DateTimeFormat` (defaults to `"UTC"`). */

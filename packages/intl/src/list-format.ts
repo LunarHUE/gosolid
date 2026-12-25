@@ -1,9 +1,9 @@
 import ListFormat from "@formatjs/intl-listformat";
-import { ensureIntlObject } from "./core.js";
+import { ensureIntlObject, followDefaultLocale } from "./core.js";
 
 /** Installs `Intl.ListFormat` onto `globalThis.Intl`. */
 export function installListFormat(): void {
-  ensureIntlObject().ListFormat = ListFormat;
+  ensureIntlObject().ListFormat = followDefaultLocale(ListFormat);
 }
 
 installListFormat();

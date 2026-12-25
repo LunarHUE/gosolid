@@ -20,6 +20,7 @@ var (
 	ErrJSONTooDeep    = errors.New("gosolid[GS904]: JSON nested too deeply")
 	ErrTooManyViews   = errors.New("gosolid[GS905]: too many views")
 	errTrailingTokens = errors.New("trailing data after JSON value")
+	errDecodePanic    = errors.New("JSON value can't be decoded into its Go type")
 )
 
 // guardIngress runs before routing. It rejects oversized URLs and query
@@ -192,7 +193,8 @@ func validateExternalRedirect(rawURL string) error {
 // DecodeStrictJSON decodes one JSON value from r into dst. It reads at most
 // limits.MaxBodyBytes, rejects nesting deeper than limits.MaxJSONDepth
 // before decoding, and rejects unknown object fields and anything after the
-// first value. Zero fields of limits fall back to [DefaultLimits].
+// first value. Zero fields of limits fall back to [DefaultLimits]. A panic
+// while decoding into dst becomes an error that leaves out the panic's value.
 func DecodeStrictJSON(r io.Reader, dst any, limits Limits) error {
 	limits = limits.withDefaults()
 	b, err := io.ReadAll(io.LimitReader(r, limits.MaxBodyBytes+1))
@@ -211,13 +213,25 @@ func decodeStrictBytes(b []byte, dst any, maxDepth int) error {
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
+	if err := decodeRecover(dec, dst); err != nil {
 		return err
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return errTrailingTokens
 	}
 	return nil
+}
+
+// decodeRecover is dec.Decode(dst) with a panic turned into errDecodePanic.
+// encoding/json panics on some types, such as a struct that embeds a tagged
+// pointer to an unexported struct, and an UnmarshalJSON method can panic too.
+func decodeRecover(dec *json.Decoder, dst any) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = errDecodePanic
+		}
+	}()
+	return dec.Decode(dst)
 }
 
 // checkJSONDepth scans b for nesting deeper than maxDepth, skipping string
