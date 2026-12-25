@@ -25,10 +25,12 @@ var devProxyPrefixes = []string{"/@vite/", "/@fs/", "/@id/", "/src/", "/node_mod
 
 const (
 	// devOpenInEditorPath is where Vite's error overlay asks for a file to be
-	// opened in the editor.
+	// opened in the editor. The App forwards it only if Vite claims it at
+	// devServesPath: gosolid-vite 0.3.4 and older send it back to Go.
 	devOpenInEditorPath = "/__open-in-editor"
 	// devServesPath answers 204 when Vite serves the file at the url query
-	// parameter as a module, and anything else when the path is the App's.
+	// parameter as a module or answers devOpenInEditorPath there, and
+	// anything else when the path is the App's.
 	// The public query parameter asks instead whether public/ has a file.
 	devServesPath = DevInternalPrefix + "serves"
 	// devPublicPath and a path answer the file at that path in public/.
@@ -47,8 +49,8 @@ const (
 // WithDevProxy(os.Getenv("GOSOLID_DEV")) works in production too.
 //
 // In dev mode the App forwards Vite's client paths (/@vite/, /@fs/, /@id/,
-// /src/, /node_modules/, /_client/), its /__open-in-editor endpoint, any
-// other file of the app that the browser imports, and Vite's HMR WebSocket
+// /src/, /node_modules/, /_client/), its /__open-in-editor endpoint if the
+// plugin claims it, any other file of the app that the browser imports, and Vite's HMR WebSocket
 // to the dev server. Files in the app's public/ directory come from there
 // too, once the App's redirects, proxies and rewrites have run. Before each page render or /_data request
 // it refetches the route manifest from /__gosolid/routes.json, so route and
@@ -155,9 +157,10 @@ func isLoopbackHost(host string) bool {
 }
 
 // proxies reports whether r belongs to the Vite dev server: one of Vite's
-// client paths, a module of the app outside them, or Vite's HMR WebSocket.
+// client paths, its open-in-editor endpoint, a module of the app outside
+// them, or Vite's HMR WebSocket.
 func (d *devServer) proxies(r *http.Request) bool {
-	if r.URL.Path == devOpenInEditorPath {
+	if r.URL.Path == devOpenInEditorPath && d.serves(r.Context(), "url", devOpenInEditorPath) {
 		return true
 	}
 	for _, p := range devProxyPrefixes {

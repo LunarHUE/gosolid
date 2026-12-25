@@ -645,6 +645,10 @@ globalThis.result = { entry: assets.entry, scripts: assets.scripts, big, small, 
     expect(res.status).toBe(500);
     expect(await res.text()).toContain(`required query param "file" is missing`);
     expect(await (await fetch(app.url("/open-in-editor"))).text()).toBe("Go stub");
+    // Go asks before it forwards the request, and only about this exact path.
+    const asksVite = async (path: string): Promise<number> => (await fetch(app.url(`/__gosolid/serves?url=${encodeURIComponent(path)}`))).status;
+    expect(await asksVite("/__open-in-editor")).toBe(204);
+    for (const path of ["/__open-in-editorial", "/__open-in-editor/x", "/api/__open-in-editor"]) expect(await asksVite(path)).toBe(404);
   });
 
   it("matches the Go dev proxy's split of paths", () => {

@@ -291,7 +291,7 @@ Go's dev mode (`GOSOLID_DEV=http://127.0.0.1:5173`) reads these from the Vite de
 | `GET /__gosolid/routes.json`      | The live route table.                                                                                      |
 | `GET /__gosolid/ssr.js`           | The server bundle, built the same way as `dist/ssr.js`. 404 while there is neither an `ssrEntry` nor a routes folder. |
 | `GET /__gosolid/ssr.js?route=<id>` | The same bundle with only the routes named, one `route` parameter per route id, plus the not-found route. Go asks for this one. |
-| `GET /__gosolid/serves?url=`      | Answers 204 when Vite serves the file at that URL as a module and 404 when the path is Go's. A Go server opened directly asks it before forwarding a file outside Vite's own paths. |
+| `GET /__gosolid/serves?url=`      | Answers 204 when Vite serves the file at that URL as a module, or the URL is `/__open-in-editor`, and 404 when the path is Go's. A Go server opened directly asks it before forwarding either one. |
 | `GET /__gosolid/serves?public=`   | Answers 204 when `public/` has a file at that path and 404 when it doesn't.                                |
 | `GET /__gosolid/public/<path>`    | The file at that path in `public/`. Go asks for it once its own rules have run.                            |
 | `POST /__gosolid/server-ready`    | Sends browsers the `gosolid:server-restarted` HMR event, with `{ timestamp }`, and answers 204.            |

@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -45,6 +46,10 @@ func TestDevProxyForwards(t *testing.T) {
 	vite := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Upgrade") == "websocket" {
 			hijackEcho(t, w, r)
+			return
+		}
+		if r.URL.Path == "/__gosolid/serves" && r.URL.Query().Get("url") == "/__open-in-editor" {
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		_, _ = io.WriteString(w, "vite:"+r.URL.Path)
@@ -92,6 +97,49 @@ func TestDevProxyForwards(t *testing.T) {
 	_, _ = fmt.Fprint(conn, "ping\n")
 	if line, err := br.ReadString('\n'); err != nil || line != "echo:ping\n" {
 		t.Errorf("tunnel = %q, %v", line, err)
+	}
+}
+
+// gosolid-vite 0.3.4 and older proxy /__open-in-editor to Go, so sending it
+// back to them would loop.
+func TestDevProxyKeepsOpenInEditorFromOldVite(t *testing.T) {
+	for name, status := range map[string]int{
+		"path not claimed": http.StatusNotFound,
+		"no endpoint":      http.StatusOK,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var app http.Handler
+			var asked, forwarded atomic.Int32
+			vite := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/__gosolid/serves":
+					if r.URL.Query().Get("url") == "/__open-in-editor" {
+						asked.Add(1)
+					}
+					w.WriteHeader(status)
+				case "/__open-in-editor":
+					if forwarded.Add(1) > 3 {
+						http.Error(w, "loop", http.StatusLoopDetected)
+						return
+					}
+					app.ServeHTTP(w, r)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer vite.Close()
+			app = mustNew(t, gosolid.WithDevProxy(vite.URL))
+			srv := httptest.NewServer(app)
+			defer srv.Close()
+
+			code, body := get(t, srv.Client(), srv.URL+"/__open-in-editor?file=a.ts:1:2")
+			if code == http.StatusLoopDetected || forwarded.Load() != 0 {
+				t.Errorf("= %d %q, forwarded to Vite %d times", code, body, forwarded.Load())
+			}
+			if asked.Load() != 1 {
+				t.Errorf("asked Vite %d times, want 1", asked.Load())
+			}
+		})
 	}
 }
 

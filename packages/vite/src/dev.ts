@@ -31,7 +31,8 @@ export const VITE_PATH_PREFIXES: readonly string[] = ["/@vite/", "/@fs/", "/@id/
 
 /**
  * Where Vite's error overlay asks for a file to be opened in the editor. Vite
- * answers it, so both this proxy and Go's (`devOpenInEditorPath`) leave it to Vite.
+ * answers it, so this proxy leaves it to Vite. `/__gosolid/serves` claims it, and
+ * Go (`devOpenInEditorPath`) forwards it only then.
  */
 export const OPEN_IN_EDITOR_PATH = "/__open-in-editor";
 
@@ -348,7 +349,8 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
  * - `POST /__gosolid/server-ready`: sends browsers the
  *   `gosolid:server-restarted` HMR event and answers 204.
  * - `GET /__gosolid/serves?url=<path and query>`: 204 when Vite serves the
- *   file at that URL as a module, 404 when the path is Go's.
+ *   file at that URL as a module or the path is {@link OPEN_IN_EDITOR_PATH},
+ *   404 when the path is Go's.
  * - `GET /__gosolid/serves?public=<path>`: 204 when `public/` has a file at
  *   that path, 404 when it doesn't.
  * - `GET /__gosolid/public/<path>`: that file, as Vite serves it. Go asks for
@@ -473,7 +475,7 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
         const shared = query.get("public");
         const found =
           shared === null
-            ? options.serves?.({ method: "GET", url: query.get("url") ?? "", headers: {} }) === true
+            ? query.get("url") === OPEN_IN_EDITOR_PATH || options.serves?.({ method: "GET", url: query.get("url") ?? "", headers: {} }) === true
             : publicFile(server.config.publicDir, shared) !== undefined;
         res.statusCode = found ? 204 : 404;
         res.setHeader("Cache-Control", "no-cache");
