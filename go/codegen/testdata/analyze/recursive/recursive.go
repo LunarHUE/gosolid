@@ -13,6 +13,15 @@ type Dir map[string]Dir
 
 type Tree []Tree
 
+// The unnamed wrapper repeats before the named type when entered through Roots.
+type Branch map[string][]Branch
+type Links []*Links
+
+type Roots struct {
+	Branches []Branch `json:"branches"`
+	Links    *Links   `json:"links"`
+}
+
 // A and B contain each other.
 type (
 	A map[string]B
@@ -61,6 +70,7 @@ func zero[T any]() *gosolid.Loader[struct{}, T] {
 func Register(app *gosolid.App) {
 	app.Handle("dir", zero[Dir]())
 	app.Handle("dirs", zero[[]Dir]())
+	app.Handle("roots", zero[Roots]())
 	app.Handle("tree", zero[Tree]())
 	app.Handle("trees", zero[[]Tree]())
 	app.Handle("a", zero[A]())

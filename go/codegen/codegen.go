@@ -203,7 +203,7 @@ func (r *reflector) container(t reflect.Type, out *Type) (*Type, error) {
 		if s.Kind() != reflect.Pointer {
 			onlyPointers = false
 		}
-		if s == t {
+		if s == t && t.Name() != "" {
 			if onlyPointers {
 				return nil, fmt.Errorf("type %s points only to itself", t)
 			}

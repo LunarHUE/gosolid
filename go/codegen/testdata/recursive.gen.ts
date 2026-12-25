@@ -4,6 +4,8 @@ export type A = { [key: string]: { [key: string]: A } | null } | null;
 
 export type B = { [key: string]: { [key: string]: B } | null } | null;
 
+export type Branch = { [key: string]: Branch[] | null } | null;
+
 export interface Ctx {
   dir: Dir;
   tree: Tree;
@@ -18,6 +20,8 @@ export interface Folder {
 
 export type Index = { [key: string]: Index } | null;
 
+export type Links = (Links | null)[] | null;
+
 export type ListMap = ({ [key: string]: ListMap } | null)[] | null;
 
 export type Pair = (Pair | null)[];
@@ -25,6 +29,11 @@ export type Pair = (Pair | null)[];
 export type Ptr = Ptr[] | null | null;
 
 export type PtrDir = { [key: string]: PtrDir | null } | null;
+
+export interface Roots {
+  branches: Branch[] | null;
+  links: Links | null;
+}
 
 export interface Rule {
   mode: "on" | "off";
@@ -97,6 +106,11 @@ export interface GosolidCapabilities {
     kind: "loader";
     input: Record<string, never>;
     output: PtrDir;
+  };
+  "roots": {
+    kind: "loader";
+    input: Record<string, never>;
+    output: Roots;
   };
   "tree": {
     kind: "loader";

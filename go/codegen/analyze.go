@@ -359,7 +359,7 @@ func (w *typeWalker) elem(t types.Type, out *Type, kind TypeKind, elem types.Typ
 		if _, ok := s.Underlying().(*types.Pointer); !ok {
 			onlyPointers = false
 		}
-		if types.Identical(s, t) {
+		if out.Name != "" && types.Identical(s, t) {
 			if onlyPointers {
 				return nil, fmt.Errorf("type %s points only to itself", t)
 			}
