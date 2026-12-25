@@ -485,6 +485,13 @@ func TestStructuredCloneClassInstances(t *testing.T) {
 				const c = structuredClone([p, p]);
 				return c[0] === c[1] && c[0] !== p;
 			},
+			errorCauseCycle: () => {
+				class AppError extends Error {}
+				const e = new AppError("m");
+				e.cause = { error: e };
+				const c = structuredClone(e);
+				return Object.getPrototypeOf(c) === Error.prototype && c.message === "m" && c.cause.error === c;
+			},
 			builtinSubclass: () => {
 				const c = structuredClone(new (class extends Map {})([[1, 2]]));
 				return Object.getPrototypeOf(c) === Map.prototype && c.get(1) === 2;

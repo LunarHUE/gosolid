@@ -249,9 +249,9 @@
       const ErrCtor = findErrorCtor(v);
       if (ErrCtor) {
         const out = new ErrCtor(v.message);
+        apply(mapSet, seen, [v, out]);
         if (v.name !== out.name) out.name = v.name;
         if ("cause" in v) out.cause = clone(v.cause);
-        apply(mapSet, seen, [v, out]);
         return out;
       }
       if (v instanceof SafeBoolean) {
