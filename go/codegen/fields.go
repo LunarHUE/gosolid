@@ -131,13 +131,22 @@ func selectFields[T any](root T, fieldsOf func(T) []structField[T], same func(a,
 	return out
 }
 
-// quotable reports whether the string tag option can apply to a field of
-// type t. A scalar with its own MarshalJSON ignores it.
-func quotable(t *Type) bool {
-	if t.Kind == TypePointer {
-		t = t.Elem
+// setQuoted applies the string tag option of sf to f, whose Type is set.
+// scalar reports whether sf.base is a boolean, number or string. Encoding a
+// scalar with its own MarshalJSON ignores the option, but decoding one with
+// its own UnmarshalJSON unquotes the value first.
+func setQuoted[T any](f *Field, sf selectedField[T], scalar, input bool) {
+	if !sf.json.quoted || !scalar {
+		return
 	}
-	return t.Kind != TypeUnknown
+	custom := f.Type.Kind == TypeUnknown || f.Type.Kind == TypePointer && f.Type.Elem.Kind == TypeUnknown
+	if custom && !input {
+		return
+	}
+	f.Quoted = true
+	if sf.pointer && f.Type.Kind == TypeUnknown {
+		f.Type = &Type{Kind: TypePointer, Elem: f.Type}
+	}
 }
 
 func btoi(b bool) int {

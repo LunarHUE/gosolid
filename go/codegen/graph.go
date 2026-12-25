@@ -100,6 +100,11 @@ func (g *typeGraph) classify() {
 			var b strings.Builder
 			fmt.Fprintf(&b, "%d %d", g.classes[t], g.class(t.Elem))
 			for _, f := range t.Fields {
+				if f.Quoted {
+					// A string or null, whatever is inside.
+					fmt.Fprintf(&b, " %t", f.Type.Kind == TypePointer)
+					continue
+				}
 				fmt.Fprintf(&b, " %d", g.class(f.Type))
 			}
 			b.WriteString(" " + labels[t])

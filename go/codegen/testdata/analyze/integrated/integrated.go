@@ -4,8 +4,10 @@ package integrated
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/lunarhue/gosolid/go/gosolid"
 )
@@ -64,6 +66,22 @@ type (
 	}
 )
 
+// Count is an int with its own UnmarshalJSON.
+type Count int
+
+func (c *Count) UnmarshalJSON(b []byte) error {
+	n, err := strconv.Atoi(string(b))
+	*c = Count(n)
+	return err
+}
+
+type Quoted struct {
+	Handle *uintptr     `json:"handle,string"`
+	Number *json.Number `json:"number,string"`
+	Count  Count        `json:"count,string"`
+	Ptr    *Count       `json:"ptr,string"`
+}
+
 type inner struct {
 	A string `json:"a"`
 }
@@ -121,6 +139,7 @@ func Register(app *gosolid.App) {
 	app.Handle("team", echo[Team]())
 	app.Handle("member", echo[Member]())
 	app.Handle("mode", echo[ModeRule]())
+	app.Handle("quoted", echo[Quoted]())
 	app.Handle("tagged", echo[Tagged]())
 	app.Handle("promoted", echo[Promoted]())
 	app.Handle("nested", echo[Nested]())

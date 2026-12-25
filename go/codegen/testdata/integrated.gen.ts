@@ -74,6 +74,13 @@ export interface Promoted {
   a?: string;
 }
 
+export interface Quoted {
+  handle: string | null;
+  number: string | null;
+  count: string;
+  ptr: string | null;
+}
+
 export interface Settable {
   meta: {
     a: string;
@@ -126,6 +133,11 @@ export interface GosolidCapabilities {
     kind: "loader";
     input: IntegratedPromoted;
     output: Promoted;
+  };
+  "quoted": {
+    kind: "loader";
+    input: Quoted;
+    output: Quoted;
   };
   "settable": {
     kind: "loader";

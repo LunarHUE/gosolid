@@ -347,9 +347,13 @@ func (w *typeWalker) typ(t types.Type, addr bool) (*Type, error) {
 		return w.elem(here, out, TypeArray, u.Elem(), addr)
 	case *types.Map:
 		b, ok := u.Key().Underlying().(*types.Basic)
-		if (!ok || (b.Info()&types.IsString == 0 && !isInteger(b))) &&
-			!types.Implements(u.Key(), textMarshaler) && (!w.input || !hasMethod(u.Key(), textUnmarshaler)) {
-			return nil, fmt.Errorf("map key type %s is not JSON-encodable", u.Key())
+		if !ok || b.Info()&types.IsString == 0 && !isInteger(b) {
+			if w.input && !types.Implements(types.NewPointer(u.Key()), textUnmarshaler) {
+				return nil, fmt.Errorf("map key type %s is not JSON-decodable; it needs an UnmarshalText method", u.Key())
+			}
+			if !w.input && !types.Implements(u.Key(), textMarshaler) {
+				return nil, fmt.Errorf("map key type %s is not JSON-encodable", u.Key())
+			}
 		}
 		return w.elem(here, out, TypeMap, u.Elem(), false)
 	case *types.Struct:
@@ -426,8 +430,8 @@ func (w *typeWalker) fields(t types.Type, addr bool) ([]Field, error) {
 		}
 		f.Type = typ
 		b, ok := sf.base.Underlying().(*types.Basic)
-		f.Quoted = sf.json.quoted && quotable(typ) && ok &&
-			(b.Kind() == types.Bool || b.Info()&types.IsString != 0 || isNumber(b))
+		scalar := ok && (b.Kind() == types.Bool || b.Info()&types.IsString != 0 || isNumber(b))
+		setQuoted(&f, sf, scalar, w.input)
 		if err := applyGosolidTag(&f, sf.tag.Get("gosolid"), w.input && isString(sf.typ)); err != nil {
 			return nil, fmt.Errorf("field %s: %w", f.Name, err)
 		}

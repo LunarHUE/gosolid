@@ -136,7 +136,8 @@ type Field struct {
 	// field promoted through an embedded pointer, which may be nil.
 	Optional bool
 	// Quoted is set by the string tag option on a scalar field or a pointer
-	// to one, which encodes the value as a JSON string. A nil pointer is
+	// to one, which encodes the value as a JSON string and decodes it from
+	// one. A nil pointer is
 	// still null.
 	Quoted bool
 	Type   *Type

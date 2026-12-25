@@ -40,6 +40,7 @@ func integratedSchemas(t *testing.T) map[string]codegen.Schema {
 
 func TestIntegratedOutput(t *testing.T) {
 	parent := integrated.Parent{Color: 1, Child: &integrated.Child{Parent: &integrated.Parent{Color: 2}}}
+	handle, number, count := uintptr(7), json.Number("1.5"), integrated.Count(2)
 	tests := []struct {
 		cap  string
 		val  any
@@ -47,6 +48,8 @@ func TestIntegratedOutput(t *testing.T) {
 	}{
 		{"parent", parent, `{"color":1,"child":{"parent":{"color":2,"child":null}}}`},
 		{"child", parent.Child, `{"parent":{"color":2,"child":null}}`},
+		{"quoted", integrated.Quoted{}, `{"handle":null,"number":null,"count":"0","ptr":null}`},
+		{"quoted", integrated.Quoted{Handle: &handle, Number: &number, Count: 1, Ptr: &count}, `{"handle":"7","number":"1.5","count":"1","ptr":"2"}`},
 		{"tagged", integrated.Tagged{}, `{"id":"","meta":null}`},
 		{"tagged", integrated.NewTagged("1", "x"), `{"id":"1","meta":{"a":"x"}}`},
 		{"promoted", integrated.Promoted{}, `{"id":""}`},
@@ -86,6 +89,12 @@ func TestIntegratedInput(t *testing.T) {
 		{"mode", `{"mode":"on"}`, true},
 		{"mode", `{"mode":"never"}`, false},
 		{"mode", `{"mode":1}`, false},
+		{"quoted", `{"handle":null,"number":null,"count":"1","ptr":null}`, true},
+		{"quoted", `{"handle":"7","number":"1.5","count":"1","ptr":"2"}`, true},
+		{"quoted", `{"handle":7,"number":null,"count":"1","ptr":null}`, false},
+		{"quoted", `{"handle":null,"number":1.5,"count":"1","ptr":null}`, false},
+		{"quoted", `{"handle":null,"number":null,"count":1,"ptr":null}`, false},
+		{"quoted", `{"handle":null,"number":null,"count":"1","ptr":2}`, false},
 		{"tagged", `{"id":"1"}`, true},
 		{"tagged", `{"id":"1","meta":null}`, false},
 		{"tagged", `{"id":"1","meta":{"a":"x"}}`, false},
@@ -234,5 +243,43 @@ func TestEnumOnUnaddressableText(t *testing.T) {
 	}
 	if out, err := gen(reflect.TypeFor[*leveled]()); err != nil || !strings.Contains(out, `level: "low" | "high";`) {
 		t.Errorf("pointer: %s, %v", out, err)
+	}
+}
+
+// textKey can be sent as a map key but not read as one.
+type textKey struct{ N int }
+
+func (textKey) MarshalText() ([]byte, error) { return []byte("k"), nil }
+
+// readKey can be read as a map key but not sent as one.
+type readKey struct{ N int }
+
+func (*readKey) UnmarshalText([]byte) error { return nil }
+
+func TestMapKeyDirections(t *testing.T) {
+	for _, tt := range []struct {
+		typ     reflect.Type
+		in, out bool
+	}{
+		{typ: reflect.TypeFor[map[textKey]int](), out: true},
+		{typ: reflect.TypeFor[map[readKey]int](), in: true},
+		{typ: reflect.TypeFor[map[*readKey]int]()},
+	} {
+		gen := func(c gosolid.CapabilityInfo) error {
+			c.Name, c.Kind = "x", gosolid.KindLoader
+			_, err := codegen.Generate(fakeRegistry{caps: []gosolid.CapabilityInfo{c}})
+			return err
+		}
+		goErr := json.Unmarshal([]byte(`{"k":1}`), reflect.New(tt.typ).Interface())
+		if err := gen(gosolid.CapabilityInfo{Input: tt.typ}); (err == nil) != tt.in || (goErr == nil) != tt.in {
+			t.Errorf("%s input: gen %v, Go %v, want ok = %t", tt.typ, err, goErr, tt.in)
+		}
+		_, goErr = json.Marshal(reflect.MakeMap(tt.typ).Interface())
+		if err := gen(gosolid.CapabilityInfo{Output: tt.typ}); (err == nil) != tt.out || (goErr == nil) != tt.out {
+			t.Errorf("%s output: gen %v, Go %v, want ok = %t", tt.typ, err, goErr, tt.out)
+		}
+	}
+	if _, err := analyze(t, "inputkey"); err == nil || !strings.Contains(err.Error(), "inputkey.Key is not JSON-decodable") {
+		t.Errorf("analyze: err = %v", err)
 	}
 }

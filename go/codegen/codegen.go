@@ -256,9 +256,13 @@ func (r *reflector) container(t seenType, addr bool, out *Type) (*Type, error) {
 		out.Kind = TypeArray
 	default:
 		k := t.Key().Kind()
-		if k != reflect.String && (k < reflect.Int || k > reflect.Uintptr) &&
-			!t.Key().Implements(textMarshalerType) && (!r.input || !has(t.Key(), textUnmarshalerType)) {
-			return nil, fmt.Errorf("map key type %s is not JSON-encodable", t.Key())
+		if k != reflect.String && (k < reflect.Int || k > reflect.Uintptr) {
+			if r.input && !reflect.PointerTo(t.Key()).Implements(textUnmarshalerType) {
+				return nil, fmt.Errorf("map key type %s is not JSON-decodable; it needs an UnmarshalText method", t.Key())
+			}
+			if !r.input && !t.Key().Implements(textMarshalerType) {
+				return nil, fmt.Errorf("map key type %s is not JSON-encodable", t.Key())
+			}
 		}
 		out.Kind = TypeMap
 		addr = false
@@ -309,7 +313,7 @@ func (r *reflector) fields(t reflect.Type, addr bool) ([]Field, error) {
 			return nil, fmt.Errorf("field %s: %w", f.Name, err)
 		}
 		f.Type = typ
-		f.Quoted = sf.json.quoted && quotable(typ) && isScalar(sf.base)
+		setQuoted(&f, sf, isScalar(sf.base), r.input)
 		if err := applyGosolidTag(&f, sf.tag.Get("gosolid"), r.input && sf.typ.Kind() == reflect.String); err != nil {
 			return nil, fmt.Errorf("field %s: %w", f.Name, err)
 		}
