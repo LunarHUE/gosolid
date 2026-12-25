@@ -4,6 +4,7 @@ import { createMemoryHistory, Link, RouterView, Head as RouterHead, Scripts as R
 import { createServerEntry, Head, type ClientAssets, type DocumentProps, type RenderRequest, type ServerHost } from "./server.js";
 import { buildHref, cap, param, query, type JsonValue } from "./index.js";
 import type { Machine } from "./fixtures/app.js";
+import { ROUTE_PATHS } from "./match.js";
 
 const machine: RouteModule = {
   default: (props: { readonly data: { readonly summary: { data(): Machine | undefined } } }) => <h1 class="hostname">{props.data.summary.data()?.hostname}</h1>,
@@ -96,6 +97,14 @@ const request = (path: string, matched?: RenderRequest["routes"]): RenderRequest
 
 const Links = (): JSX.Element => <Link to="/machines/[id]" params={{ id: "m1" }} data-href={buildHref("/machines/[id]", { params: { id: "m1" } })} />;
 
+const LeftOut = (): JSX.Element => (
+  <>
+    <a id="item" href={buildHref("/items/[id]", { params: { id: "1" } })} />
+    <a id="about" href={buildHref("/about/")} />
+    <a id="unknown" href={buildHref("/nowhere/")} />
+  </>
+);
+
 describe("createServerEntry", () => {
   it.each([
     ["always", "/machines/m1/", true],
@@ -110,6 +119,25 @@ describe("createServerEntry", () => {
     expect(html).toContain(` href="${href}"`);
     expect(html).toContain(`data-href="${href}"`);
     expect(html.includes("gosolid:trailing-slash")).toBe(sent);
+  });
+
+  it.each([
+    ["always", "/items/1/", "/about/"],
+    ["preserve", "/items/1", "/about/"],
+    ["redirect", "/items/1", "/about"],
+  ] as const)("applies the %s policy to links to routes a dev bundle leaves out", async (trailingSlash, item, about) => {
+    const paths = [
+      { id: "/", path: "/" },
+      { id: "/about", path: "/about" },
+      { id: "/items/[id]", path: "/items/{id}" },
+    ];
+    // A lazy page, so the table is copied once its modules are in.
+    const table: readonly ClientRoute[] = Object.defineProperty([{ id: "/", path: "/", page: () => Promise.resolve({ default: LeftOut }) }], ROUTE_PATHS, { value: paths });
+    const h = host();
+    createServerEntry({ routes: table, assets, host: h.host })({ ...request("/"), trailingSlash });
+    const html = await h.html;
+    const hrefOf = (id: string): string | undefined => new RegExp(`<a[^>]*id="${id}"[^>]*>`).exec(html)?.[0].match(/href="([^"]*)"/)?.[1];
+    expect([hrefOf("item"), hrefOf("about"), hrefOf("unknown")]).toEqual([item, about, "/nowhere/"]);
   });
 
   it("installs __render and streams a standards-mode page with preload links", async () => {

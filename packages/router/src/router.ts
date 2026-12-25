@@ -68,7 +68,7 @@ import {
   type Descriptors,
   type LayoutData,
 } from "./internal.js";
-import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type TrailingSlash } from "./match.js";
+import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, withRoutePaths, type TrailingSlash } from "./match.js";
 import { formatQuery, parseQuery, pathKey, resolvePath } from "./query.js";
 import { applyTrailingSlash, publishTrailingSlash } from "./trailing-slash.js";
 
@@ -273,7 +273,10 @@ export async function preloadRoute(routes: readonly ClientRoute[], id: string): 
     layouts: loaded.slice(0, layouts.length),
     errors: loaded.slice(layouts.length, layouts.length + errors.length),
   };
-  return routes.map((route) => (route === target ? ready : route));
+  return withRoutePaths(
+    routes.map((route) => (route === target ? ready : route)),
+    routes,
+  );
 }
 
 // ---------------------------------------------------------------------------
