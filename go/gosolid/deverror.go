@@ -3,6 +3,7 @@
 package gosolid
 
 import (
+	"errors"
 	"html/template"
 	"net/http"
 	"strings"
@@ -45,7 +46,7 @@ pre { margin: 0; padding: 16px; overflow-x: auto; white-space: pre-wrap; word-br
 </main>
 <script type="module">
 import { ErrorOverlay, createHotContext } from "/@vite/client";
-const err = {{.Err}};
+const err = {{.Overlay}};
 document.body.appendChild(new ErrorOverlay(err));
 createHotContext("/__gosolid/ssr-error").on({{.Event}}, () => location.reload());
 </script>
@@ -55,27 +56,42 @@ createHotContext("/__gosolid/ssr-error").on({{.Event}}, () => location.reload())
 
 // splitJSError splits a runtime error into its first line, the message, and
 // the rest, the JS stack, when the engine appended one.
-func splitJSError(err error) (message, stack string) {
-	message, stack, _ = strings.Cut(err.Error(), "\n")
+func splitJSError(text string) (message, stack string) {
+	message, stack, _ = strings.Cut(text, "\n")
 	return message, strings.TrimRight(stack, "\n")
+}
+
+// overlayStack is the stack Vite's overlay gets. The overlay links only
+// absolute paths, while the page and the log show paths from the app root.
+func overlayStack(err error) string {
+	text := err.Error()
+	if e, ok := errors.AsType[*symbolicatedError](err); ok && e.overlay != "" {
+		// err may wrap e in more text.
+		text = strings.Replace(text, e.msg, e.overlay, 1)
+	}
+	_, stack := splitJSError(text)
+	return stack
 }
 
 // writeDevRenderError answers a failed render in dev mode with a page that
 // shows the error, and Vite's overlay on top of it.
 func (a *App) writeDevRenderError(w http.ResponseWriter, r *http.Request, route string, err error) {
-	message, stack := splitJSError(err)
+	message, stack := splitJSError(err.Error())
 	if d, ok := DiagnoseRenderError(err); ok && !strings.Contains(message, "gosolid["+d.Code+"]:") {
 		message = message + "\n\ngosolid[" + d.Code + "]: " + d.Hint
 	}
 	data := struct {
-		Err   devRenderError
-		URL   string
-		Event string
+		Err     devRenderError
+		Overlay devRenderError
+		URL     string
+		Event   string
 	}{
 		Err:   devRenderError{Message: message, Stack: stack, ID: route, Plugin: "gosolid:ssr"},
 		URL:   r.URL.RequestURI(),
 		Event: DevSourceChangedEvent,
 	}
+	data.Overlay = data.Err
+	data.Overlay.Stack = overlayStack(err)
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")

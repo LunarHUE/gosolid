@@ -182,10 +182,16 @@
   define("__hostWrite", (chunk) => {
     raw.Write(SafeString(chunk));
   });
+  // Go's DiagnoseRenderError looks for the name, which show leaves out.
+  const showFailure = (x) => {
+    const text = show(x);
+    const name = "ReferenceError: ";
+    return x instanceof SafeReferenceError && !apply(stringStartsWith, text, [name]) ? name + text : text;
+  };
   // Only undefined means success. QuickJS throws null when it has no memory
   // left for an Error, so null is a failure.
   define("__hostDone", (error) => {
-    raw.Done(stringify(error === undefined ? null : error === null ? "null (out of memory, or the render threw it)" : show(error)));
+    raw.Done(stringify(error === undefined ? null : error === null ? "null (out of memory, or the render threw it)" : showFailure(error)));
   });
 
   // A failed fetch rejects with an Error whose message and code are one of

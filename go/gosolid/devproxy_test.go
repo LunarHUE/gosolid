@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -46,13 +48,17 @@ func TestDevProxyForwards(t *testing.T) {
 			hijackEcho(t, w, r)
 			return
 		}
+		if r.URL.Path == "/__gosolid/serves" && r.URL.Query().Get("url") == "/__open-in-editor" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		_, _ = io.WriteString(w, "vite:"+r.URL.Path)
 	}))
 	defer vite.Close()
 	srv := httptest.NewServer(mustNew(t, gosolid.WithDevProxy(vite.URL)))
 	defer srv.Close()
 
-	for _, path := range []string{"/@vite/client", "/src/app.tsx", "/_client/main.js", "/@fs/home/x.ts", "/node_modules/.vite/deps/solid-js.js"} {
+	for _, path := range []string{"/@vite/client", "/src/app.tsx", "/_client/main.js", "/@fs/home/x.ts", "/node_modules/.vite/deps/solid-js.js", "/__open-in-editor"} {
 		if code, body := get(t, srv.Client(), srv.URL+path); code != http.StatusOK || body != "vite:"+path {
 			t.Errorf("%s = %d %q", path, code, body)
 		}
@@ -60,6 +66,13 @@ func TestDevProxyForwards(t *testing.T) {
 	for _, path := range []string{"/__gosolid/routes.json", "/__gosolid/ssr.js", "/__gosolid/server-ready"} {
 		if code, body := get(t, srv.Client(), srv.URL+path); code != http.StatusNotFound || strings.Contains(body, "vite:") {
 			t.Errorf("%s = %d %q", path, code, body)
+		}
+	}
+
+	// Only the exact path opens the editor. The App has any other.
+	for _, path := range []string{"/__open-in-editorial", "/__open-in-editor/x", "/api/__open-in-editor"} {
+		if _, body := get(t, srv.Client(), srv.URL+path); strings.Contains(body, "vite:") {
+			t.Errorf("%s went to Vite", path)
 		}
 	}
 
@@ -84,6 +97,49 @@ func TestDevProxyForwards(t *testing.T) {
 	_, _ = fmt.Fprint(conn, "ping\n")
 	if line, err := br.ReadString('\n'); err != nil || line != "echo:ping\n" {
 		t.Errorf("tunnel = %q, %v", line, err)
+	}
+}
+
+// gosolid-vite 0.3.4 and older proxy /__open-in-editor to Go, so sending it
+// back to them would loop.
+func TestDevProxyKeepsOpenInEditorFromOldVite(t *testing.T) {
+	for name, status := range map[string]int{
+		"path not claimed": http.StatusNotFound,
+		"no endpoint":      http.StatusOK,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var app http.Handler
+			var asked, forwarded atomic.Int32
+			vite := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/__gosolid/serves":
+					if r.URL.Query().Get("url") == "/__open-in-editor" {
+						asked.Add(1)
+					}
+					w.WriteHeader(status)
+				case "/__open-in-editor":
+					if forwarded.Add(1) > 3 {
+						http.Error(w, "loop", http.StatusLoopDetected)
+						return
+					}
+					app.ServeHTTP(w, r)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer vite.Close()
+			app = mustNew(t, gosolid.WithDevProxy(vite.URL))
+			srv := httptest.NewServer(app)
+			defer srv.Close()
+
+			code, body := get(t, srv.Client(), srv.URL+"/__open-in-editor?file=a.ts:1:2")
+			if code == http.StatusLoopDetected || forwarded.Load() != 0 {
+				t.Errorf("= %d %q, forwarded to Vite %d times", code, body, forwarded.Load())
+			}
+			if asked.Load() != 1 {
+				t.Errorf("asked Vite %d times, want 1", asked.Load())
+			}
+		})
 	}
 }
 
@@ -529,6 +585,49 @@ func TestDevRenderErrorPage(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "render failed") {
 		t.Errorf("server log misses the error: %s", log.String())
+	}
+}
+
+// The page and the log show paths from the app root. Only Vite's overlay,
+// which can't link those, gets absolute ones.
+func TestDevRenderErrorOverlayStack(t *testing.T) {
+	const shown, absolute = "at render (src/routes/page.tsx:10:2)", "at render (/work/app/src/routes/page.tsx:10:2)"
+	for _, tt := range []struct{ name, frame, overlay, want string }{
+		{"absolute paths", shown, absolute, absolute},
+		{"a dev server without them", shown, "", shown},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			devSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case gosolid.DevRoutesPath:
+					_, _ = io.WriteString(w, ssrRoutes)
+				case gosolid.DevSymbolicatePath:
+					out := map[string]string{"stack": "quickjs: Error: bad\n    " + tt.frame}
+					if tt.overlay != "" {
+						out["overlay"] = "quickjs: Error: bad\n    " + tt.overlay
+					}
+					_ = json.NewEncoder(w).Encode(out)
+				default:
+					w.WriteHeader(http.StatusNoContent)
+				}
+			}))
+			defer devSrv.Close()
+			var log strings.Builder
+			body := serve(t, newErrApp(t, &log, gosolid.WithDevProxy(devSrv.URL)), http.MethodGet, "/plain").Body.String()
+			page, script, ok := strings.Cut(body, "<script")
+			if !ok {
+				t.Fatalf("no script:\n%s", body)
+			}
+			if !strings.Contains(page, tt.frame) || strings.Contains(page, "/work/app") {
+				t.Errorf("page shows the wrong paths:\n%s", page)
+			}
+			if !strings.Contains(script, `"stack":"    `+tt.want+`"`) {
+				t.Errorf("overlay misses %q:\n%s", tt.want, script)
+			}
+			if !strings.Contains(log.String(), tt.frame) || strings.Contains(log.String(), "/work/app") {
+				t.Errorf("log shows the wrong paths: %s", log.String())
+			}
+		})
 	}
 }
 
