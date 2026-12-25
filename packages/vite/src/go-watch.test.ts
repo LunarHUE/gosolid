@@ -281,6 +281,35 @@ describe("goWatchPlan", () => {
     expect(plan.matches(join(dir, "go.mod"))).toBe(false);
   });
 
+  it("watches a package or module in a folder named dist, but no build output there", () => {
+    write(dir, { "internal/dist/sub/deep.go": "", "dist/client/app.js": "", "dist/fork/fork.go": "", "internal/dist/page.tmpl": "" });
+    const Module = { Path: "example.com/app", Main: true, Dir: dir };
+    const plan = goWatchPlan({
+      goDir: dir,
+      watch: ["internal/dist/**/*", "**/*.go"],
+      packages: [
+        { Dir: dir, Module, EmbedPatterns: ["all:dist"], EmbedFiles: ["dist/client/app.js"] },
+        { Dir: join(dir, "internal/dist"), Module },
+        { Dir: join(dir, "internal/dist/sub"), Module },
+        { Dir: join(dir, "dist/fork"), Module: { Path: "example.com/fork", Version: "v1.0.0", Replace: { Path: "./dist/fork", Dir: join(dir, "dist/fork") } } },
+      ],
+    });
+    expect(plan.dirs).toEqual(expect.arrayContaining([join(dir, "internal/dist"), join(dir, "internal/dist/sub"), join(dir, "dist/fork")]));
+    const files = [
+      "internal/dist/dist.go",
+      "internal/dist/sub/deep.go",
+      "dist/fork/fork.go",
+      "dist/fork/go.mod",
+      "internal/dist/dist_test.go",
+      "internal/dist/page.tmpl",
+      "internal/dist/other/x.go",
+      "dist/x.go",
+      "dist/client/app.js",
+      "dist/ssr.js",
+    ];
+    expect(files.filter((file) => plan.matches(join(dir, file)))).toEqual(["internal/dist/dist.go", "internal/dist/sub/deep.go", "dist/fork/fork.go", "dist/fork/go.mod"]);
+  });
+
   it("watches only goDir itself before go list has answered", () => {
     const plan = goWatchPlan({ goDir: dir, watch: [] });
     expect(plan.dirs).toEqual([dir]);
