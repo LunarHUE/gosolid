@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sync"
 	"time"
 )
@@ -28,6 +29,20 @@ func isBusy(err error) bool {
 	}
 	var b interface{ Busy() bool }
 	return errors.As(err, &b) && b.Busy()
+}
+
+// redirectFailure matches the first line of the error a QuickJS render ends
+// with when nothing caught a loader's loader_failed, the code JS sees for a
+// redirect. The router's DataLoadError puts GS601 before the code.
+var redirectFailure = regexp.MustCompile(`^[^\n]*render failed: (?:gosolid\[GS601\]: )?loader_failed(?:\n|$)`)
+
+// isRedirectFailure reports whether a render that a loader redirected failed
+// with err only because it lacked that loader's data. An engine limit, a lost
+// worker or another JS error is a failure of its own. QuickJS and the IPC
+// worker keep nothing of a JS error but its text.
+func isRedirectFailure(err error) bool {
+	var re *RedirectError
+	return errors.As(err, &re) || redirectFailure.MatchString(err.Error())
 }
 
 // rewrittenKey marks the context of a request a [WithRewrite] rule changed.
@@ -196,9 +211,10 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	busy := isBusy(err)
-	if _, location := rw.control.get(); location != "" && !rw.committed && !busy && !errors.Is(err, context.DeadlineExceeded) {
+	if _, location := rw.control.get(); location != "" && !rw.committed && isRedirectFailure(err) {
 		// The page can't render without the data of the loader that
-		// redirected, and the client gets no page anyway.
+		// redirected. Any other error is reported below, and the client
+		// gets the redirect all the same.
 		a.logger.DebugContext(ctx, "gosolid: render stopped by a loader redirect", "path", r.URL.Path, "err", err)
 		rw.commit()
 		return
