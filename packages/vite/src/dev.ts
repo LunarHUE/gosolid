@@ -30,6 +30,12 @@ export const SOURCE_CHANGED_EVENT = "gosolid:source-changed";
 export const VITE_PATH_PREFIXES: readonly string[] = ["/@vite/", "/@fs/", "/@id/", "/src/", "/node_modules/", "/_client/", "/__gosolid/"];
 
 /**
+ * Where Vite's error overlay asks for a file to be opened in the editor. Vite
+ * answers it, so both this proxy and Go's (`devOpenInEditorPath`) leave it to Vite.
+ */
+export const OPEN_IN_EDITOR_PATH = "/__open-in-editor";
+
+/**
  * How long the proxy lets the connection to Go sit idle before the response
  * headers arrive, in milliseconds. After that it drops the request and Vite
  * answers 502. A response that has started may stay quiet for any length of
@@ -121,8 +127,8 @@ export async function loadDevAsset(server: ViteDevServer, id: string, onFile: (f
 
 /**
  * A `server.proxy` table that sends every path outside
- * {@link VITE_PATH_PREFIXES} to the Go server at `target`, so the app is
- * opened on Vite's port, unless `serves` says Vite has the file. Go asks the
+ * {@link VITE_PATH_PREFIXES} and {@link OPEN_IN_EDITOR_PATH} to the Go
+ * server at `target`, so the app is opened on Vite's port, unless `serves` says Vite has the file. Go asks the
  * same question of `/__gosolid/serves` before it forwards such a path, so a
  * request can't bounce between the servers. The Host header is kept, so Go
  * sees the address the browser used.
@@ -139,7 +145,7 @@ export async function loadDevAsset(server: ViteDevServer, id: string, onFile: (f
 export function goServerProxy(target: string, serves: (req: ModuleRequest) => boolean = () => false, timeout: number = GO_PROXY_TIMEOUT): Record<string, ProxyOptions> {
   const vite = VITE_PATH_PREFIXES.map((prefix) => prefix.slice(1).replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
   return {
-    [`^/(?!${vite})`]: {
+    [`^/(?!${vite}|${OPEN_IN_EDITOR_PATH.slice(1)}(?:\\?|$))`]: {
       target,
       changeOrigin: false,
       xfwd: true,

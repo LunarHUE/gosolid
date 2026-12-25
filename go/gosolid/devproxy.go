@@ -23,6 +23,9 @@ import (
 var devProxyPrefixes = []string{"/@vite/", "/@fs/", "/@id/", "/src/", "/node_modules/", ClientPrefix}
 
 const (
+	// devOpenInEditorPath is where Vite's error overlay asks for a file to be
+	// opened in the editor.
+	devOpenInEditorPath = "/__open-in-editor"
 	// devServesPath answers 204 when Vite serves the file at the url query
 	// parameter as a module, and anything else when the path is the App's.
 	// The public query parameter asks instead whether public/ has a file.
@@ -43,10 +46,10 @@ const (
 // WithDevProxy(os.Getenv("GOSOLID_DEV")) works in production too.
 //
 // In dev mode the App forwards Vite's client paths (/@vite/, /@fs/, /@id/,
-// /src/, /node_modules/, /_client/), any other file of the app that the
-// browser imports, and Vite's HMR WebSocket to the dev server. Files in the
-// app's public/ directory come from there too, once the App's redirects,
-// proxies and rewrites have run. Before each page render or /_data request
+// /src/, /node_modules/, /_client/), its /__open-in-editor endpoint, any
+// other file of the app that the browser imports, and Vite's HMR WebSocket
+// to the dev server. Files in the app's public/ directory come from there
+// too, once the App's redirects, proxies and rewrites have run. Before each page render or /_data request
 // it refetches the route manifest from /__gosolid/routes.json, so route and
 // SSR edits apply without restarting Go. With [WithRuntimeFactory], a page render then
 // uses a Runtime built from /__gosolid/ssr.js?route=<id> for just the
@@ -153,6 +156,9 @@ func isLoopbackHost(host string) bool {
 // proxies reports whether r belongs to the Vite dev server: one of Vite's
 // client paths, a module of the app outside them, or Vite's HMR WebSocket.
 func (d *devServer) proxies(r *http.Request) bool {
+	if r.URL.Path == devOpenInEditorPath {
+		return true
+	}
 	for _, p := range devProxyPrefixes {
 		if strings.HasPrefix(r.URL.Path, p) {
 			return true

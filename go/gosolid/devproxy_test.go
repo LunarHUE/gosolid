@@ -52,7 +52,7 @@ func TestDevProxyForwards(t *testing.T) {
 	srv := httptest.NewServer(mustNew(t, gosolid.WithDevProxy(vite.URL)))
 	defer srv.Close()
 
-	for _, path := range []string{"/@vite/client", "/src/app.tsx", "/_client/main.js", "/@fs/home/x.ts", "/node_modules/.vite/deps/solid-js.js"} {
+	for _, path := range []string{"/@vite/client", "/src/app.tsx", "/_client/main.js", "/@fs/home/x.ts", "/node_modules/.vite/deps/solid-js.js", "/__open-in-editor"} {
 		if code, body := get(t, srv.Client(), srv.URL+path); code != http.StatusOK || body != "vite:"+path {
 			t.Errorf("%s = %d %q", path, code, body)
 		}
@@ -60,6 +60,13 @@ func TestDevProxyForwards(t *testing.T) {
 	for _, path := range []string{"/__gosolid/routes.json", "/__gosolid/ssr.js", "/__gosolid/server-ready"} {
 		if code, body := get(t, srv.Client(), srv.URL+path); code != http.StatusNotFound || strings.Contains(body, "vite:") {
 			t.Errorf("%s = %d %q", path, code, body)
+		}
+	}
+
+	// Only the exact path opens the editor. The App has any other.
+	for _, path := range []string{"/__open-in-editorial", "/__open-in-editor/x", "/api/__open-in-editor"} {
+		if _, body := get(t, srv.Client(), srv.URL+path); strings.Contains(body, "vite:") {
+			t.Errorf("%s went to Vite", path)
 		}
 	}
 
