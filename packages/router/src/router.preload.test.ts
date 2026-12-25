@@ -452,8 +452,14 @@ function searchApp() {
     const path = new URL(url, "http://x").searchParams.get("path") ?? "";
     if (!path.startsWith("/search")) return Promise.resolve(ndjson([{ type: "done" }]));
     requests.push(path);
+    const tenant = new URL(path, "http://x").searchParams.get("tenant");
     const answer = (): Response =>
-      ndjson(state.gate === "open" ? [{ type: "data", key: "list", ok: true, data: `answer ${requests.length}` }, { type: "done" }] : [{ type: "redirect", location: "/login" }]);
+      ndjson(
+        state.gate === "open"
+          ? // What middleware that reads `tenant` from the URL would make of the request.
+            [{ type: "data", key: "list", ok: true, data: `answer ${requests.length}${tenant === null ? "" : ` for ${tenant}`}` }, { type: "done" }]
+          : [{ type: "redirect", location: "/login" }],
+      );
     if (!state.hold) return Promise.resolve(answer());
     return new Promise((resolve) => answers.push(() => resolve(answer())));
   });
@@ -501,12 +507,12 @@ describe("preloading a route whose chunk isn't in yet", () => {
     const app = searchApp();
     await settle();
     const preloaded = app.preload(search);
-    // The data doesn't wait for the chunk.
-    expect(app.requests).toHaveLength(1);
+    // The chunk says which params the data reads.
+    expect(app.requests).toEqual([]);
     app.chunks[0]?.load();
     await preloaded;
     await settle();
-    expect(app.cache.has("/search?page=2&q=web")).toBe(true);
+    expect(app.requests).toEqual(["/search?page=2&q=web"]);
     const to = `/search?${new URLSearchParams(search)}`;
     await app.history.push(to);
     await settle();
@@ -517,7 +523,21 @@ describe("preloading a route whose chunk isn't in yet", () => {
     app.dispose();
   });
 
-  it("shares the load with a click before the chunk is in, and with a later one", async () => {
+  it("asks for a path without a query beside the chunk", async () => {
+    const app = searchApp();
+    await settle();
+    const preloaded = app.preload({});
+    expect(app.requests).toEqual(["/search"]);
+    app.chunks[0]?.load();
+    await preloaded;
+    await app.history.push("/search");
+    await settle();
+    expect(app.text()).toBe("answer 1");
+    expect(app.requests).toHaveLength(1);
+    app.dispose();
+  });
+
+  it("leaves the load to a click before the chunk is in", async () => {
     const app = searchApp();
     await settle();
     app.state.hold = true;
@@ -531,12 +551,39 @@ describe("preloading a route whose chunk isn't in yet", () => {
     await clicked;
     await settle();
     expect(app.text()).toBe("answer 1");
-    await app.history.push("/");
+    expect(app.requests).toHaveLength(1);
+    app.dispose();
+  });
+
+  it("never shows what middleware answered for another value of a param no loader reads", async () => {
+    const app = searchApp();
     await settle();
-    await app.history.push("/search?view=b&page=2&q=web");
+    const preloaded = app.preload({ q: "web", page: "2", tenant: "a" });
+    app.chunks[0]?.load();
+    await preloaded;
+    await app.history.push("/search?q=web&page=2&tenant=b");
     await settle();
     expect(app.text()).toBe("answer 1");
-    expect(app.requests).toHaveLength(1);
+    expect(app.requests).toEqual(["/search?page=2&q=web"]);
+    app.dispose();
+  });
+
+  it.each(["view", "tenant"])("doesn't reuse a click's load from before the chunk for another %s later", async (name) => {
+    const app = searchApp();
+    await settle();
+    const preloaded = app.preload({ q: "web", page: "2", [name]: "a" });
+    const clicked = app.history.push(`/search?q=web&page=2&${name}=a`);
+    app.chunks[0]?.load();
+    await Promise.all([preloaded, clicked]);
+    await settle();
+    // The click asked with the whole query, so this answer is for `a` alone.
+    expect(app.text()).toBe(name === "tenant" ? "answer 1 for a" : "answer 1");
+    await app.history.push("/");
+    await settle();
+    await app.history.push(`/search?q=web&page=2&${name}=b`);
+    await settle();
+    expect(app.text()).toBe("answer 2");
+    expect(app.requests).toEqual([`/search?q=web&page=2&${name}=a`, "/search?page=2&q=web"]);
     app.dispose();
   });
 
@@ -549,7 +596,7 @@ describe("preloading a route whose chunk isn't in yet", () => {
     await app.history.push("/search?q=db&page=2");
     await settle();
     expect(app.text()).toBe("answer 2");
-    expect(app.requests).toEqual(["/search?q=web&page=2", "/search?page=2&q=db"]);
+    expect(app.requests).toEqual(["/search?page=2&q=web", "/search?page=2&q=db"]);
     app.dispose();
   });
 
@@ -573,12 +620,13 @@ describe("preloading a route whose chunk isn't in yet", () => {
     app.dispose();
   });
 
-  it("loads a failed chunk again on the click, and keeps the data", async () => {
+  it("loads a failed chunk again on the click, with the data", async () => {
     const app = searchApp();
     await settle();
     const preloaded = app.preload({ q: "web", page: "2" });
     app.chunks[0]?.fail();
     await expect(preloaded).rejects.toThrow("chunk gone");
+    expect(app.requests).toEqual([]);
     const clicked = app.history.push("/search?q=web&page=2");
     await settle();
     expect(app.chunk).toHaveBeenCalledTimes(2);

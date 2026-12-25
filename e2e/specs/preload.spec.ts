@@ -34,6 +34,10 @@ type listInput struct {
 	Status string \`json:"status"\`
 }
 
+type rowsInput struct {
+	Q string \`json:"q"\`
+}
+
 func main() {
 	addr := flag.String("addr", "", "")
 	flag.Parse()
@@ -47,6 +51,19 @@ func main() {
 	}
 	app.Handle("shipment.list", gosolid.NewLoader(func(_ context.Context, in listInput) (string, error) {
 		return in.Status + " by " + in.Sort, nil
+	}))
+	// Reads a query param no loader does.
+	tenant := gosolid.NewMiddleware(func(_ context.Context, r *http.Request, _ struct{}) (string, string, error) {
+		name := r.URL.Query().Get("tenant")
+		if name == "" {
+			name = "nobody"
+		}
+		return name, name, nil
+	})
+	app.Use("tenant", tenant)
+	app.Handle("rows.list", gosolid.NewLoader(func(ctx context.Context, in rowsInput) (string, error) {
+		name, _ := tenant.FromContext(ctx)
+		return "rows " + in.Q + " of " + name, nil
 	}))
 	log.Fatal(http.ListenAndServe(*addr, app))
 }
@@ -94,6 +111,7 @@ export default function RootLayout(props) {
         ${Object.entries(links)
           .map(([id, search]) => `<Link to="/shipments" id="${id}" search={${search}}>${id}</Link>`)
           .join("\n        ")}
+        ${["a", "b"].map((name) => `<Link to="/rows" id="tenant-${name}" search={{ q: "1", tenant: "${name}" }}>${name}</Link>`).join("\n        ")}
       </nav>
       <main>{props.children}</main>
     </>
@@ -105,6 +123,10 @@ export default function RootLayout(props) {
   "src/routes/shipments/page.tsx": `import { cap, defineRoute, query } from "@lunarhue/gosolid";
 export const route = defineRoute({ data: { list: cap("shipment.list", { sort: query("sort"), status: query("status") }) } });
 export default (props) => <h1>{props.data.list.data()}</h1>;
+`,
+  "src/routes/rows/page.tsx": `import { cap, defineRoute, query } from "@lunarhue/gosolid";
+export const route = defineRoute({ meta: { tenant: {} }, data: { rows: cap("rows.list", { q: query("q") }) } });
+export default (props) => <h1>{props.data.rows.data()}, {props.context.tenant}</h1>;
 `,
   "src/components/widget.client.tsx": widget("first"),
 };
@@ -195,6 +217,18 @@ export default { plugins: [gosolid(), solid({ ssr: true })] };
         });
       }
     }
+
+    test(`${mode}: a preload never fills a page with another query's middleware context`, async ({ page }) => {
+      const requests = await open(page, url());
+      const answered = page.waitForResponse((response) => new URL(response.url()).pathname === "/_data");
+      await page.locator("#tenant-a").hover();
+      await (await answered).finished();
+      expect(requests).toEqual(["/rows?q=1"]);
+      for (const id of ["tenant-b", "home", "tenant-a", "tenant-b"]) {
+        await page.locator(`#${id}`).click();
+        await expect(page.locator("h1")).toHaveText(id === "home" ? "home" : "rows 1 of nobody, nobody");
+      }
+    });
 
     test(`${mode}: a component one page preloaded shows at once on another that imports it`, async ({ page }) => {
       await open(page, url());

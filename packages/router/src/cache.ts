@@ -168,7 +168,6 @@ export interface SharedDataCache {
 }
 
 interface Entry extends DataCacheEntry {
-  path: string;
   readonly client: ReloadableDataClient;
   result: Promise<DataLoadResult> | undefined;
   readonly values: Map<string, JsonValue>;
@@ -223,18 +222,6 @@ const adopters = new WeakMap<DataCacheEntry, (levels: readonly (LayoutData | und
  */
 export function adoptLayouts(entry: DataCacheEntry, levels: readonly (LayoutData | undefined)[] | undefined): void {
   adopters.get(entry)?.(levels);
-}
-
-const movers = new WeakMap<DataCacheEntry, (from: string, to: string) => void>();
-
-/**
- * Moves `entry` from the path `from` to `to`, once the route's modules say
- * which query params its data reads. A load under way goes on. Nothing moves
- * if the cache dropped the entry, has it under another path than `from`, as a
- * cache of the app's own may, or already has `to`.
- */
-export function moveEntry(entry: DataCacheEntry, from: string, to: string): void {
-  movers.get(entry)?.(from, to);
 }
 
 /** Creates the cache to pass to `<RouterProvider cache={...}>`. */
@@ -415,18 +402,6 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       if (own(entry) === undefined) return;
       adopt(entry, levels);
       pullAll(entry);
-    });
-    movers.set(entry, (from, to) => {
-      const target = pathKey(to);
-      if (own(entry) === undefined || entry.path !== pathKey(from) || target === entry.path) return;
-      const there = entries.get(target);
-      if (there !== undefined) {
-        if (held(there) || fresh(there)) return;
-        drop(there);
-      }
-      entries.delete(entry.path);
-      entry.path = target;
-      entries.set(target, entry);
     });
     return entry;
   }
