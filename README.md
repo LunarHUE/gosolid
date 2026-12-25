@@ -218,6 +218,14 @@ rule touches `/_data` or `/_client/` unless it names them. See
 `go doc github.com/lunarhue/gosolid/go/gosolid.WithProxy` and its siblings for
 the details.
 
+Client navigations skip the rules. `<Link>` and `navigate()` match the route
+table in the browser and ask `/_data`, so a click on `/old-blog/a` shows
+whichever route matches it, or `not-found.tsx`. Link to the new path, or use a
+plain `<a>` to load the old one from the server. If the old path has a route,
+return `gosolid.Redirect` from middleware to cover both page loads and client
+navigations. A loader can redirect a page load only before the server sends
+the shell. Read its key outside `<Loading>` or in `route.head` to make the shell wait.
+
 A rewrite changes what the server serves but not the browser's URL. That suits
 static files. A page also hydrates, and the client router then takes the route,
 params and query from the browser's URL. Rewrite a page only when both URLs
@@ -233,6 +241,24 @@ match the same route and nothing it renders or loads depends on what differs:
 For the last two, use `WithRedirect`, or have the loader resolve `newest`.
 `<Link>` hrefs and active state follow the browser's URL once the page has
 hydrated. The HTML the server sends has the rewritten path in `<Link to=".">`.
+
+## Files in `public/`
+
+Vite copies `public/` into the build and Go serves it from the site root, so
+`public/favicon.ico` answers `/favicon.ico`. Go skips `assets/`, `index.html`,
+compressed sidecars and any file or folder whose
+name starts with a dot, in dev and in production. That includes `.well-known/`:
+`public/.well-known/security.txt` is a 404. Keep the file under a plain name and
+rewrite to it:
+
+```go
+gosolid.WithRewrite("/.well-known/security.txt", "/security.txt") // public/security.txt
+```
+
+The file also answers at `/security.txt`, and its extension sets the
+`Content-Type`. Give a file such as `apple-app-site-association` a `.json` name
+in `public/`. For a response you build in Go, put a handler for the path on an
+`http.ServeMux` around the app.
 
 ## Trailing slashes
 

@@ -3,7 +3,7 @@
 // through Solid's hydration channel, so both sides build the same URLs.
 import { getHydrationWriter, isServer, takeHydrationValue } from "@solidjs/web";
 import { setCanonicalPath } from "./canonical.js";
-import { pagePath, type MatchableRoute, type TrailingSlash } from "./match.js";
+import { allRoutePaths, pagePath, type MatchableRoute, type TrailingSlash } from "./match.js";
 
 const TRAILING_SLASH_KEY = "gosolid:trailing-slash";
 
@@ -12,7 +12,8 @@ let current: TrailingSlash = "redirect";
 /**
  * Makes `href()`, links and histories follow `policy` for `routes`. Without
  * `policy`, the browser takes the one the page carries, and otherwise the
- * last one applied stays.
+ * last one applied stays. A dev server bundle's `routes` may leave some of the
+ * app's out, and the policy still holds for links to those.
  */
 export function applyTrailingSlash(routes: readonly MatchableRoute[], policy?: TrailingSlash): void {
   // The server's build of takeHydrationValue gives undefined.
@@ -20,7 +21,8 @@ export function applyTrailingSlash(routes: readonly MatchableRoute[], policy?: T
   const next = policy ?? (taken?.status === "resolved" ? taken.value : undefined);
   if (next !== undefined) current = next;
   const applied = current;
-  setCanonicalPath((pathname) => pagePath(routes, pathname, applied));
+  const paths = allRoutePaths(routes);
+  setCanonicalPath((pathname) => pagePath(paths, pathname, applied));
 }
 
 /** Sends the policy with the page. The default isn't written. */

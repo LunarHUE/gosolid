@@ -148,6 +148,28 @@ function matchExact<Route extends MatchableRoute>(routes: readonly Route[], path
 }
 
 /**
+ * Where a dev server bundle with only some of the app's routes keeps the paths
+ * of all of them, on its route table. `@lunarhue/gosolid-vite` writes it, so
+ * the symbol is in the global registry.
+ */
+export const ROUTE_PATHS: unique symbol = Symbol.for("gosolid.routePaths");
+
+interface PartialTable {
+  readonly [ROUTE_PATHS]?: readonly MatchableRoute[] | undefined;
+}
+
+/** Every route of the app `routes` belongs to: `routes` itself, unless the table is a part of a larger one. */
+export function allRoutePaths(routes: readonly MatchableRoute[] & PartialTable): readonly MatchableRoute[] {
+  return routes[ROUTE_PATHS] ?? routes;
+}
+
+/** `routes`, a copy of `from`, with the paths `from` keeps of the app's other routes. */
+export function withRoutePaths<Route>(routes: readonly Route[], from: readonly MatchableRoute[] & PartialTable): readonly Route[] {
+  const paths = from[ROUTE_PATHS];
+  return paths === undefined ? routes : Object.defineProperty(routes, ROUTE_PATHS, { value: paths });
+}
+
+/**
  * Which spelling of a page's path is canonical, as Go's
  * `gosolid.WithTrailingSlash` sets it: `redirect` drops the trailing slash,
  * `always` adds it, and `preserve` keeps the path as it was asked for.

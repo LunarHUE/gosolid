@@ -232,13 +232,15 @@ describe("dev endpoints", () => {
       "src/routes/b/page.ts": `import "./b.css";\n${mark("B_PAGE")}`,
       "src/routes/b/b.css": ".b { color: red; }\n",
     });
-    const bundle = async (query: string): Promise<{ code: string; routes: string[]; css: string[] }> => {
+    const bundle = async (query: string): Promise<{ code: string; routes: string[]; css: string[]; paths: string[] | undefined }> => {
       const res = await fetch(app.url(`/__gosolid/ssr.js${query}`));
       const code = await res.text();
       if (res.status !== 200) throw new Error(code);
       const scope: { routes?: { id: string }[]; assets?: { routes: Record<string, unknown> } } = {};
       runInNewContext(code, scope);
-      return { code, routes: (scope.routes ?? []).map((route) => route.id), css: Object.keys(scope.assets?.routes ?? {}) };
+      const known: unknown = Reflect.get(scope.routes ?? [], Symbol.for("gosolid.routePaths"));
+      const paths = Array.isArray(known) ? known.map((route: { readonly path: string }) => route.path) : undefined;
+      return { code, routes: (scope.routes ?? []).map((route) => route.id), css: Object.keys(scope.assets?.routes ?? {}), paths };
     };
 
     const a = await bundle("?route=%2Fa");
@@ -246,6 +248,8 @@ describe("dev endpoints", () => {
     for (const name of ["ROOT_LAYOUT", "ROOT_ERROR", "NOT_FOUND_PAGE", "A_LAYOUT", "A_ERROR", "A_PAGE"]) expect(a.code).toContain(name);
     expect(a.code).not.toContain("B_PAGE");
     expect(a.css).toEqual(["/a"]);
+    // For the trailing-slash policy, it knows the paths of the routes it leaves out.
+    expect(a.paths).toEqual(["/a", "/b", "/_not-found"]);
 
     // A path no route matches builds the not-found route alone, and so does an id no route has.
     for (const query of ["?route=not-found", "?route=%2Fgone"]) {
@@ -260,6 +264,7 @@ describe("dev endpoints", () => {
     expect((await bundle("?route=%2Fb&route=%2Fa")).routes).toEqual(["/a", "/b", "not-found"]);
     const full = await bundle("");
     expect(full.routes).toEqual(["/a", "/b", "not-found"]);
+    expect(full.paths).toBeUndefined();
     expect(full.css).toEqual(["/a", "/b"]);
   });
 

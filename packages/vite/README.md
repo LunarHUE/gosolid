@@ -2,7 +2,7 @@
 
 The Vite 8 plugin for GoSolid apps.
 
-This is a pre-0.1 release, and the API can still change. On `buildStart` the plugin scans the routes folder, fails the build if two routes conflict, and writes route types to `.gosolid/`. The dev server rewrites them when you add or remove a route file or folder. It generates the route table and both entries, so an app is its routes folder and nothing else: `vite build` writes the browser build, the QuickJS server bundle and `routes.json`, and the dev server serves the last two live to Go.
+GoSolid is pre-1.0, and a minor release can still break the API. On `buildStart` the plugin scans the routes folder, fails the build if two routes conflict, and writes route types to `.gosolid/`. The dev server rewrites them when you add or remove a route file or folder. It generates the route table and both entries, so an app is its routes folder and nothing else: `vite build` writes the browser build, the QuickJS server bundle and `routes.json`, and the dev server serves the last two live to Go.
 
 ```sh
 bun add -D @lunarhue/gosolid-vite vite
@@ -299,7 +299,7 @@ Go's dev mode (`GOSOLID_DEV=http://127.0.0.1:5173`) reads these from the Vite de
 
 Every change to a file Vite watches, apart from `generatedDir` and `outDir`, starts a new revision. Both GET endpoints send it as `X-GoSolid-SSR-Rev` and as the `ETag`, and answer 304 when `If-None-Match` names the current one. The bundle is built on the first request after a change, not on every save.
 
-Go builds one runtime per set of routes a page shows, from `ssr.js?route=`. The first render of `/machines/[id]` after a change builds a bundle with that route's page, its layouts and error modules, and `not-found.tsx`, and leaves the app's other routes out. Each set of routes is built once per revision, and requests for the same set share the build. On a 100-route app this halves the cold build and the rebuild after an edit, since both scale with the page's routes instead of the app's.
+Go builds one runtime per set of routes a page shows, from `ssr.js?route=`. The first render of `/machines/[id]` after a change builds a bundle with that route's page, its layouts and error modules, and `not-found.tsx`, and leaves the app's other routes out. The bundle still lists every route's path, without its modules, so `href()` and `<Link>` follow the trailing-slash policy for links to them. A custom server entry has to pass on the `routes` array itself for that, not a copy. Each set of routes is built once per revision, and requests for the same set share the build. On a 100-route app this halves the cold build and the rebuild after an edit, since both scale with the page's routes instead of the app's.
 
 ## The Go server in dev
 
@@ -313,11 +313,23 @@ Once Vite is listening, the dev server runs `gosolid gen` into `.gosolid/capabil
 
 While the server runs, its PID and binary path are in `.gosolid/tmp/server.pid`. If Vite dies without stopping it (`SIGKILL`, a closed terminal, a cancelled task), the server keeps the port and the next `vite` would fail with `bind: address already in use`. So before the first build, the plugin reads that file and stops the server it names, SIGTERM to its process group and SIGKILL after 5 seconds. It checks first that the PID still runs `.gosolid/tmp/server`, through `/proc/<pid>/exe` on Linux and `ps` elsewhere, so a PID the system has since given to another program is never signalled. `gosolid stop` does the same by hand. Neither works on Windows, where the plugin doesn't write the file.
 
-Every request Vite doesn't serve itself is proxied to Go, so open Vite's port. Vite serves `/@vite/`, `/@fs/`, `/@id/`, `/src/`, `/node_modules/`, `/_client/` and `/__gosolid/`, plus any other file under the Vite root that the app imports, such as `lib/helper.ts`, `data/items.json` or a page under `routesDir: "routes"`. A Go route can share a folder's name: `/data/report` still reaches Go, and so does a file the app never imports, or an imported one opened as a page.
+Every request Vite doesn't answer itself is proxied to Go, so open Vite's port. Vite serves `/@vite/`, `/@fs/`, `/@id/`, `/src/`, `/node_modules/`, `/_client/` and `/__gosolid/`, plus any other file under the Vite root that the app imports, such as `lib/helper.ts`, `data/items.json` or a page under `routesDir: "routes"`. A Go route can share a folder's name: `/data/report` still reaches Go, and so does a file the app never imports, or an imported one opened as a page.
 
 Files in `public/` go through Go too, so `WithRedirect`, `WithProxy`, `WithRewrite`, your own handlers and routes without params come before them, as in production. Go then gets the file from Vite. It leaves out what a build doesn't serve from the site root: `assets/`, dotfiles, `index.html`, and a `.br` or `.gz` next to the file it compresses.
 
+Dotfiles include `public/.well-known/`, which is a 404 in dev and in production. To serve `/.well-known/security.txt`, keep the file at `public/security.txt` and add `gosolid.WithRewrite("/.well-known/security.txt", "/security.txt")` in Go.
+
 Go has 30 seconds to send response headers before the proxy drops the request and answers 502. After the headers, a response can stay quiet for any length of time, so event streams and long polls work in dev. If Go cuts a response off partway, the proxy cuts the client off too, as in production.
+
+Vite's CORS middleware runs before the proxy and answers every `OPTIONS` request with a 204, so your Go handlers and `WithProxy` upstreams never see one in dev. It also adds `Access-Control-Allow-Origin` to Go's responses when the request comes from a local origin (`localhost`, `*.localhost`, `127.0.0.1` or `[::1]`), which can hide a missing header until production. If Go handles `OPTIONS` or CORS, turn Vite's off:
+
+```ts
+// vite.config.ts
+export default defineConfig({
+  server: { cors: false },
+  // plugins: [...]
+});
+```
 
 Keep imported files and Go endpoints on distinct URLs. If a route imports `data/items.json`, a browser `fetch("/data/items.json")` can get that file from Vite in dev even when Go handles the same URL in production. Use a separate endpoint such as `/api/items`.
 

@@ -42,10 +42,14 @@ function FormPage(): JSX.Element {
   return el("p", { class: "form", children: "form" });
 }
 
-function PeekGuardPage(): JSX.Element {
+function PeekGuard(): JSX.Element {
   useBeforeLeave((event) => form.listener(event), { view: "peek" });
   return el("p", { class: "guards-peek", children: "guards peek" });
 }
+
+// Solid's strict-read check covers a component made with createComponent, as
+// JSX does, but not the page itself, which the view renders with <Dynamic>.
+const PeekGuardPage = (): JSX.Element => createComponent(PeekGuard, {});
 
 let thrown: unknown;
 
@@ -70,7 +74,8 @@ function emptyFetch() {
   );
 }
 
-function mount(history: RouterHistory, peek?: RouterHistory) {
+function mount(history: RouterHistory, peek?: RouterHistory, peekFirst = false) {
+  const peekView = (): JSX.Element => (peek === undefined ? undefined : createComponent(RouterView, { name: "peek", history: peek }));
   const container = document.createElement("div");
   document.body.append(container);
   const dispose = render(
@@ -79,10 +84,7 @@ function mount(history: RouterHistory, peek?: RouterHistory) {
         routes,
         cache: createSharedDataCache({ fetch: emptyFetch() }),
         get children() {
-          return [
-            createComponent(RouterView, { history }),
-            peek === undefined ? undefined : createComponent(RouterView, { name: "peek", history: peek }),
-          ];
+          return peekFirst ? [peekView(), createComponent(RouterView, { history })] : [createComponent(RouterView, { history }), peekView()];
         },
       }),
     container,
@@ -217,6 +219,28 @@ describe("useBeforeLeave", () => {
     await settle();
     await expect(peek.close()).resolves.toBe(true);
     expect(form.listener).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["a page outside it", "/guards-peek", "/other"],
+    ["a page inside it", "/other", "/guards-peek"],
+  ])("logs no strict-read warning when %s guards a named view", async (_, path, peeked) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const peek = createQueryViewHistory(createMemoryHistory([`/?p=${peeked}`]), "p");
+    form.listener.mockImplementation((event) => event.preventDefault());
+    // Mounted first, the peek is there when the page looks it up. Mounted last, it isn't yet.
+    for (const peekFirst of [true, false]) {
+      form.listener.mockClear();
+      view = mount(createMemoryHistory([path]), peek, peekFirst);
+      await settle();
+      expect(view.shows("p.guards-peek")).toBe(true);
+      await expect(peek.close()).resolves.toBe(false);
+      expect(form.listener).toHaveBeenCalledOnce();
+      view.dispose();
+      view = undefined;
+    }
+    expect(warn.mock.calls).toEqual([]);
+    warn.mockRestore();
   });
 
   it("shows the error view with GS510 when the named view never mounts", async () => {

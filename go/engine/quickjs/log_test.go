@@ -5,12 +5,14 @@ package quickjs_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/lunarhue/gosolid/go/engine/quickjs"
+	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
 type requestIDKey struct{}
@@ -94,5 +96,24 @@ func TestConsoleLogsWithRenderContext(t *testing.T) {
 	}
 	if got := h.find(t, "quickjs: loader failed", "").requestID; got != "req-42" {
 		t.Errorf("loader failure log: request ID = %v, want req-42", got)
+	}
+}
+
+// A redirect is the loader's answer, so it isn't logged as a failure.
+func TestLoaderRedirectIsNotLogged(t *testing.T) {
+	h := &ctxHandler{}
+	rt := newRuntime(t, quickjs.Config{Logger: slog.New(h)})
+	got := render(t, rt, "/loader-error", func(context.Context, int, string) (any, error) {
+		return nil, fmt.Errorf("signed out: %w", gosolid.Redirect("/login"))
+	})
+	if got != "fail=loader_failed/loader_failed" {
+		t.Errorf("got %q", got)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, r := range h.records {
+		if r.msg == "quickjs: loader failed" {
+			t.Errorf("logged %+v", r)
+		}
 	}
 }
