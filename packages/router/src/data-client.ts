@@ -288,8 +288,7 @@ export function createReloadableDataClient(options: DataClientOptions = {}): Rel
         return skew(ac, path, serverBuild);
       }
       // A bad path or one no route matches gets a JSON error body, not a stream.
-      const isStream = response.headers.get("content-type")?.includes("ndjson") ?? false;
-      if (!response.ok && !isStream) {
+      if (!response.ok && response.headers.get("content-type")?.includes("ndjson") !== true) {
         options.onStatus?.(response.status);
         return { kind: "status", status: response.status };
       }

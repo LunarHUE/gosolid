@@ -85,7 +85,7 @@ export function parseFrame(line: string): DataStreamFrame {
 
 // Frames the server sends last. After one, only EOF should follow.
 function isLast(frame: DataStreamFrame): boolean {
-  return frame.type === "done" || frame.type === "redirect" || frame.type === "status";
+  return ["done", "redirect", "status"].includes(frame.type);
 }
 
 /**

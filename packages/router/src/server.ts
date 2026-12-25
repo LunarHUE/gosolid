@@ -150,15 +150,13 @@ interface ModuleAssets {
 function moduleResolver(assets: ClientAssets, routes: readonly string[]): ((path: string) => ModuleAssets | null) | undefined {
   const { modules } = assets;
   if (modules === undefined) return undefined;
-  const linked = headAssets(assets, routes);
-  const css = new Set(linked.css);
-  const js = new Set(linked.modulepreload);
+  const { css, modulepreload } = headAssets(assets, routes);
   return (path) => {
     const found = modules[path];
     if (found === undefined) return null;
     return {
-      js: found.modulepreload.filter((href, index) => index === 0 || !js.has(href)),
-      css: found.css.filter((href) => !css.has(href)),
+      js: found.modulepreload.filter((href, index) => index === 0 || !modulepreload.includes(href)),
+      css: found.css.filter((href) => !css.includes(href)),
     };
   };
 }
@@ -234,19 +232,21 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
       new Promise((resolve, reject) => {
         host["__goFetch"](view, key).then(resolve, (error: unknown) => {
           const code = errorCode(error);
+          const notFound = required && code === "not_found";
           if (shellSent) {
             // The client shows the not-found page, and needs its context by then.
-            const ready = required && code === "not_found" ? loadNotFoundContext(cacheKey, view) : Promise.resolve();
             const late = new DataLoadError(code);
             afterShell.add(late);
-            if (required) failedLate = true;
-            void ready.catch(() => {}).then(() => reject(late));
+            failedLate ||= required;
+            void Promise.resolve(notFound && loadNotFoundContext(cacheKey, view))
+              .catch(() => {})
+              .then(() => reject(late));
             return;
           }
           // The promise never settles: a render given up must not go on
           // without the value.
           cache.seed(cacheKey, {}, { [key]: code });
-          if (required && code === "not_found") preparing = preparing.then(() => showNotFound(cacheKey, view));
+          if (notFound) preparing = preparing.then(() => showNotFound(cacheKey, view));
           restart();
         });
       });
@@ -285,8 +285,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
     }
     let preparing: Promise<void> = Promise.resolve();
     function restart(): void {
-      pass += 1;
-      const mine = pass;
+      const mine = (pass += 1);
       preparing
         .then(() => {
           if (mine === pass) start();
@@ -300,7 +299,6 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
     // search, so views on one path share a context. A view Go has none for gets
     // an empty one, not the page's.
     const serverContexts = req.contexts ? new Map<string, { readonly [name: string]: unknown }>() : undefined;
-    const streamed = new Set<string>();
     let primaryKey: string | undefined;
     for (const [index, view] of views.entries()) {
       const path = pathOf(view.path);
@@ -313,8 +311,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
       const data = routeData(route.data ?? dataOf(route.page), (route.layouts ?? []).map(dataOf));
       const cacheKey = path + dataSearch(data, search);
       if (index === 0) primaryKey = cacheKey;
-      if (streamed.has(cacheKey)) continue;
-      streamed.add(cacheKey);
+      if (cache.has(cacheKey)) continue;
       cache.stream(cacheKey, Object.fromEntries(Object.entries(data).map(([key, { optional }]) => [key, load(cacheKey, index, key, optional !== true)])));
     }
 
@@ -362,13 +359,15 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
                 return createComponent(Document, {
                   nonce: req.nonce,
                   get children() {
-                    const container = el("div", {
-                      id: "app",
-                      get children() {
-                        return app();
-                      },
-                    });
-                    return [container, createComponent(Scripts, {})];
+                    return [
+                      el("div", {
+                        id: "app",
+                        get children() {
+                          return app();
+                        },
+                      }),
+                      createComponent(Scripts, {}),
+                    ];
                   },
                 });
               },
@@ -408,9 +407,5 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
     start();
   }
 
-  const entry = (req: RenderRequest): void => {
-    render(req).catch(fail);
-  };
-  host["__render"] = entry;
-  return entry;
+  return (host["__render"] = (req) => void render(req).catch(fail));
 }
