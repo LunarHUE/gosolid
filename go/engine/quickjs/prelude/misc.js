@@ -393,6 +393,9 @@
     function toLocale(locales, options) {
       const intl = g.Intl;
       if (intl && typeof intl.DateTimeFormat === "function") {
+        // DateTimeFormat.format throws for an invalid date; these methods don't.
+        const time = apply(dateGetTime, this, []);
+        if (time !== time) return "Invalid Date";
         // DateTimeFormat throws the TypeError for null.
         const opts = options === null ? null : fillOptions(options === undefined ? { __proto__: null } : options);
         return new intl.DateTimeFormat(locales, opts).format(this);

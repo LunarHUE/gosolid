@@ -620,6 +620,32 @@ func TestDateToLocaleDefaults(t *testing.T) {
 	}
 }
 
+func TestInvalidDateToLocale(t *testing.T) {
+	const calls = `
+		const bad = new Date(NaN);
+		return [
+			attempt(() => bad.toLocaleString()),
+			attempt(() => bad.toLocaleString("en", { timeZone: "UTC", dateStyle: "short" })),
+			attempt(() => bad.toLocaleDateString("en")),
+			attempt(() => bad.toLocaleTimeString("en")),
+			attempt(() => [new Date("")].toLocaleString()),
+			attempt(() => bad.toLocaleString("en", null)),
+			attempt(() => Date.prototype.toLocaleString.call({})),
+		];`
+	const want = `["Invalid Date","Invalid Date","Invalid Date","Invalid Date","Invalid Date","Invalid Date","TypeError"]`
+	if got := runWebScript(t, stubIntl+calls); got != want {
+		t.Errorf("with Intl: got %s, want %s", got, want)
+	}
+	const noIntl = `const attempt = (fn) => { try { return fn(); } catch (e) { return e.name; } };`
+	if got := runWebScript(t, noIntl+calls); got != want {
+		t.Errorf("without Intl: got %s, want %s", got, want)
+	}
+	const format = `return attempt(() => new Intl.DateTimeFormat("en").format(new Date(NaN)));`
+	if got := runWebScript(t, stubIntl+format); got != `"RangeError"` {
+		t.Errorf("DateTimeFormat.format: got %s, want RangeError", got)
+	}
+}
+
 func BenchmarkBoot(b *testing.B) {
 	const bundle = `globalThis.__render = () => { __hostWrite("ok"); __hostDone(); };`
 	code, err := Compile([]byte(bundle))
