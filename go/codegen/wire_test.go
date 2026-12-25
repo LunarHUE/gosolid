@@ -52,15 +52,12 @@ func capability(t *testing.T, s codegen.Schema, name string) codegen.CapabilityS
 // unknown type is an error too, so a test can't pass by typing nothing.
 func conforms(typ *codegen.Type, v any) error { return conformsIn(nil, typ, v, false) }
 
-// conformsIn is conforms below the types in outer, which references name. It
-// accepts unknown types if anyOK is set.
+// conformsIn is conforms below the types in outer. It accepts unknown types
+// if anyOK is set.
 func conformsIn(outer []*codegen.Type, typ *codegen.Type, v any, anyOK bool) error {
 	if typ.Kind == codegen.TypeRef {
-		for i, o := range slices.Backward(outer) {
-			if o.Name == typ.Name && o.PkgPath == typ.PkgPath {
-				return conformsIn(outer[:i], o, v, anyOK)
-			}
-		}
+		i := len(outer) - typ.Up
+		return conformsIn(outer[:i], outer[i], v, anyOK)
 	}
 	outer = append(slices.Clone(outer), typ)
 	bad := fmt.Errorf("%T value %v does not fit type kind %d", v, v, typ.Kind)
@@ -163,6 +160,11 @@ func TestWireOutput(t *testing.T) {
 	role := wire.Role(1)
 	price := wire.Price{Price: wire.Money{Cents: 5}, Pair: [1]wire.Money{{Cents: 6}}}
 	data := []byte("hi")
+	cart := wire.Cart{
+		Total: wire.Money{Cents: 1},
+		List:  []wire.Cart{{Total: wire.Money{Cents: 2}, ByKey: map[string]wire.Cart{"b": {Total: wire.Money{Cents: 3}}}}},
+		ByKey: map[string]wire.Cart{"c": {Total: wire.Money{Cents: 4}, List: []wire.Cart{{Total: wire.Money{Cents: 5}}}}},
+	}
 	tests := []struct {
 		cap  string
 		val  any
@@ -210,6 +212,8 @@ func TestWireOutput(t *testing.T) {
 			"embeds", wire.Embeds{Price: price, Tax: &wire.Tax{Tax: wire.Money{Cents: 1}}},
 			`{"price":{"Cents":5},"pair":[{"Cents":6}],"tax":"1"}`,
 		},
+		{"cart", cart, `{"total":{"Cents":1},"list":[{"total":"2","list":null,"byKey":{"b":{"total":{"Cents":3},"list":null,"byKey":null}}}],"byKey":{"c":{"total":{"Cents":4},"list":[{"total":"5","list":null,"byKey":null}],"byKey":null}}}`},
+		{"cartPtr", &cart, `{"total":"1","list":[{"total":"2","list":null,"byKey":{"b":{"total":{"Cents":3},"list":null,"byKey":null}}}],"byKey":{"c":{"total":{"Cents":4},"list":[{"total":"5","list":null,"byKey":null}],"byKey":null}}}`},
 		{"color", wire.Color(1), `1`},
 		{"shared", wire.Shared{Color: 1}, `{"color":1,"next":null}`},
 		{"text", wire.Text{}, `{"any":null}`},

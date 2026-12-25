@@ -71,9 +71,8 @@ const (
 	// TypeObject is a struct with Fields.
 	TypeObject
 	// TypeRef is a type that contains itself: a struct, or a pointer,
-	// slice, array or map with no struct in between. It stands for the
-	// nearest enclosing type with the same Name and PkgPath that has the
-	// same shape.
+	// slice, array or map with no struct in between. Up says which
+	// enclosing type it stands for.
 	TypeRef
 )
 
@@ -93,12 +92,18 @@ type Type struct {
 	// Doc is the doc comment of a defined type, when the source is
 	// available.
 	Doc string
-
-	variant variant
+	// Up is how many levels out the type a TypeRef stands for is, counting
+	// each enclosing Type through Elem and Fields. The Type directly around
+	// the reference is 1. If Up is 0, the reference stands for the nearest
+	// enclosing type with the same Name and PkgPath.
+	Up int
+	// Unaddressable is set on an output that encodes differently from other
+	// values of its Go type, because encoding/json can't take its address
+	// and so can't call a MarshalText method declared on the pointer.
+	Unaddressable bool
 }
 
-// variant tells apart the JSON shapes one Go type can have. The emitter
-// gives the lowest variant of a type its plain name.
+// variant tells apart the JSON shapes one Go type can have.
 type variant uint8
 
 const (

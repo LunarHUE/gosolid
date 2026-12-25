@@ -150,3 +150,15 @@ func TestNarrowingInCapability(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// A hand-built reference may name its target instead of counting levels.
+func TestEmitRefByName(t *testing.T) {
+	node := object("example.com/a", "Node")
+	node.Fields = []codegen.Field{{Name: "next", Type: &codegen.Type{
+		Kind: codegen.TypePointer, Elem: &codegen.Type{Kind: codegen.TypeRef, Name: "Node", PkgPath: "example.com/a"},
+	}}}
+	s := codegen.Schema{Capabilities: []codegen.CapabilitySchema{{Name: "node", Kind: gosolid.KindLoader, Output: node}}}
+	if out := string(codegen.EmitSchema(s)); !strings.Contains(out, "next: Node | null;") {
+		t.Errorf("got %s", out)
+	}
+}

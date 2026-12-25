@@ -98,100 +98,73 @@ type def struct {
 	t     *Type
 }
 
-// defKey identifies one def. Instances of a generic Go type share a
-// name and package, so the fingerprint of the shape tells them apart.
+// defKey identifies one def. Instances of a generic Go type share a name
+// and package, and so do the shapes of a type whose input and output differ.
+// The class tells them apart.
 type defKey struct {
-	name, pkgPath, fp string
+	name, pkgPath string
+	class         int
 }
 
 func newEmitter(s Schema) *emitter {
 	e := &emitter{names: map[*Type]string{}, refs: map[*Type]string{}, inAlias: map[*Type]bool{}, fps: map[*Type]string{}}
+	g := newTypeGraph(s)
 	occurrences := map[defKey][]*Type{}
-	refsTo := map[defKey][]*Type{}
-	type frame struct {
-		t   *Type
-		key defKey
-		ok  bool
-	}
-	var stack []frame
-	var walk func(t *Type)
-	walk = func(t *Type) {
-		if t == nil {
-			return
+	for _, t := range g.types {
+		target := g.targets[t]
+		if target == nil || target.Kind == TypeObject {
+			continue
 		}
-		switch t.Kind {
-		case TypeRef:
-			for i := len(stack) - 1; i >= 0; i-- {
-				f := stack[i]
-				if f.t.Name != t.Name || f.t.PkgPath != t.PkgPath || f.t.variant != t.variant || (f.t.Kind != TypeObject && t.Name == "") {
-					continue
-				}
-				if f.t.Kind != TypeObject {
-					base := exportedBase(f.t)
-					if base == "" {
-						break
-					}
-					// Only a type that something refers to needs an alias.
-					f.key, f.ok = defKey{name: base, pkgPath: t.PkgPath, fp: e.fingerprint(f.t)}, true
-					occurrences[f.key] = append(occurrences[f.key], f.t)
-					for _, in := range stack[i:] {
-						e.inAlias[in.t] = in.t.Kind == TypeMap
-					}
-				}
-				if f.ok {
-					refsTo[f.key] = append(refsTo[f.key], t)
-				}
-				break
-			}
-			return
-		case TypeObject:
-			f := frame{t: t}
-			if base := interfaceBase(t); base != "" {
-				f.key, f.ok = defKey{name: base, pkgPath: t.PkgPath, fp: e.fingerprint(t)}, true
-				occurrences[f.key] = append(occurrences[f.key], t)
-			}
-			stack = append(stack, f)
-			for _, field := range t.Fields {
-				walk(field.Type)
-			}
-			stack = stack[:len(stack)-1]
-			return
-		}
-		if t.Elem != nil {
-			stack = append(stack, frame{t: t})
-			walk(t.Elem)
-			stack = stack[:len(stack)-1]
+		// Every type from the alias down to the reference is in the cycle.
+		for _, in := range g.cycles[t] {
+			e.inAlias[in] = in.Kind == TypeMap
 		}
 	}
-	for _, c := range s.Capabilities {
-		walk(c.Input)
-		walk(c.Output)
+	aliased := map[*Type]bool{}
+	for _, target := range g.targets {
+		aliased[target] = true
 	}
-	for _, m := range s.Middlewares {
-		walk(m.Rule)
-		walk(m.Context)
+	keyOf := func(t *Type) defKey {
+		return defKey{name: exportedBase(t), pkgPath: t.PkgPath, class: g.classes[t]}
+	}
+	for _, t := range g.types {
+		// Only a map, slice or array that something refers to needs an alias.
+		if interfaceBase(t) != "" || t.Kind != TypeObject && aliased[t] {
+			occurrences[keyOf(t)] = append(occurrences[keyOf(t)], t)
+		}
 	}
 
-	keys := make([]defKey, 0, len(occurrences))
-	lowest := map[defKey]variant{}
-	for k, ts := range occurrences {
-		keys = append(keys, k)
-		lowest[k] = slices.MinFunc(ts, func(a, b *Type) int { return cmp.Compare(a.variant, b.variant) }).variant
+	// Among types that share a name, one that Go sends goes before one that
+	// only the client sends, and an addressable value before others.
+	type order struct {
+		defKey
+		rank int
+		fp   string
 	}
-	slices.SortFunc(keys, func(a, b defKey) int {
-		return cmp.Or(cmp.Compare(a.name, b.name), cmp.Compare(a.pkgPath, b.pkgPath), cmp.Compare(lowest[a], lowest[b]), cmp.Compare(a.fp, b.fp))
+	keys := make([]order, 0, len(occurrences))
+	for k, ts := range occurrences {
+		o := order{defKey: k, rank: g.rank(ts[0]), fp: e.fingerprint(ts[0])}
+		for _, t := range ts[1:] {
+			o.rank = min(o.rank, g.rank(t))
+			o.fp = min(o.fp, e.fingerprint(t))
+		}
+		keys = append(keys, o)
+	}
+	slices.SortFunc(keys, func(a, b order) int {
+		return cmp.Or(cmp.Compare(a.name, b.name), cmp.Compare(a.pkgPath, b.pkgPath),
+			cmp.Compare(a.rank, b.rank), cmp.Compare(a.fp, b.fp), cmp.Compare(a.class, b.class))
 	})
 	taken := map[string]bool{"Record": true, capabilitiesIdent: true, middlewareIdent: true}
 	for _, k := range keys {
-		ident := pickIdent(k, taken)
+		ident := pickIdent(k.defKey, taken)
 		taken[ident] = true
-		for _, t := range occurrences[k] {
+		for _, t := range occurrences[k.defKey] {
 			e.names[t] = ident
 		}
-		for _, t := range refsTo[k] {
-			e.refs[t] = ident
-		}
-		e.defs = append(e.defs, def{ident: ident, t: occurrences[k][0]})
+		e.defs = append(e.defs, def{ident: ident, t: occurrences[k.defKey][0]})
+	}
+	for ref, target := range g.targets {
+		e.refs[ref] = e.names[target]
 	}
 	slices.SortFunc(e.defs, func(a, b def) int { return cmp.Compare(a.ident, b.ident) })
 	return e
@@ -250,8 +223,9 @@ func pkgIdent(pkgPath string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// fingerprint hashes the JSON shape of t, so equal shapes get equal
-// fingerprints wherever they occur.
+// fingerprint hashes the JSON shape of t. It only orders types that share a
+// name, so that order doesn't depend on the rest of the schema. It doesn't
+// look at what a reference stands for; typeGraph compares shapes.
 func (e *emitter) fingerprint(t *Type) string {
 	if t == nil {
 		return "nil"

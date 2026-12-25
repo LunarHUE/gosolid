@@ -160,7 +160,8 @@ func (r *reflector) typ(t reflect.Type, addr bool) (*Type, error) {
 	if t == nil {
 		return &Type{Kind: TypeUnknown}, nil
 	}
-	out := &Type{Name: t.Name(), PkgPath: t.PkgPath(), variant: r.variantOf(t, addr)}
+	here := seenType{t, r.variantOf(t, addr)}
+	out := &Type{Name: t.Name(), PkgPath: t.PkgPath(), Unaddressable: here.variant == variantNoAddr}
 	switch t {
 	case rawMessageType:
 		out.Kind = TypeUnknown
@@ -203,11 +204,10 @@ func (r *reflector) typ(t reflect.Type, addr bool) (*Type, error) {
 	case reflect.Interface:
 		out.Kind = TypeUnknown
 	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
-		return r.container(t, addr, out)
+		return r.container(here, addr, out)
 	case reflect.Struct:
-		here := seenType{t, out.variant}
-		if slices.Contains(r.seen, here) {
-			out.Kind = TypeRef // recursive type
+		if i := slices.Index(r.seen, here); i >= 0 {
+			out.Kind, out.Up = TypeRef, len(r.seen)-i // recursive type
 			return out, nil
 		}
 		r.seen = append(r.seen, here)
@@ -223,7 +223,7 @@ func (r *reflector) typ(t reflect.Type, addr bool) (*Type, error) {
 	return out, nil
 }
 
-func (r *reflector) container(t reflect.Type, addr bool, out *Type) (*Type, error) {
+func (r *reflector) container(t seenType, addr bool, out *Type) (*Type, error) {
 	switch t.Kind() {
 	case reflect.Pointer:
 		out.Kind = TypePointer
@@ -253,22 +253,22 @@ func (r *reflector) container(t reflect.Type, addr bool, out *Type) (*Type, erro
 	// Look back only as far as the enclosing struct: a cycle through a
 	// struct ends at the struct, which has an interface to refer to.
 	onlyPointers := true
-	for _, s := range slices.Backward(r.seen) {
+	for i, s := range slices.Backward(r.seen) {
 		if s.Kind() == reflect.Struct {
 			break
 		}
 		if s.Kind() != reflect.Pointer {
 			onlyPointers = false
 		}
-		if t.Name() != "" && s.Type == t && s.variant == out.variant {
+		if t.Name() != "" && s == t {
 			if onlyPointers {
-				return nil, fmt.Errorf("type %s points only to itself", t)
+				return nil, fmt.Errorf("type %s points only to itself", t.Type)
 			}
-			out.Kind = TypeRef
+			out.Kind, out.Up = TypeRef, len(r.seen)-i
 			return out, nil
 		}
 	}
-	r.seen = append(r.seen, seenType{t, out.variant})
+	r.seen = append(r.seen, t)
 	defer func() { r.seen = r.seen[:len(r.seen)-1] }()
 	elem, err := r.typ(t.Elem(), addr)
 	if err != nil {

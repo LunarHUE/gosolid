@@ -273,14 +273,15 @@ type seenGoType struct {
 	variant variant
 }
 
-func (s seenGoType) is(t types.Type, v variant) bool {
-	return s.variant == v && types.Identical(s.Type, t)
+func (s seenGoType) is(t seenGoType) bool {
+	return s.variant == t.variant && types.Identical(s.Type, t.Type)
 }
 
 // typ reduces t to its JSON shape. addr is as for [reflector.typ].
 func (w *typeWalker) typ(t types.Type, addr bool) (*Type, error) {
 	t = types.Unalias(t)
-	out := &Type{variant: w.variantOf(t, addr)}
+	here := seenGoType{t, w.variantOf(t, addr)}
+	out := &Type{Unaddressable: here.variant == variantNoAddr}
 	if named, ok := t.(*types.Named); ok {
 		obj := named.Obj()
 		out.Name = obj.Name()
@@ -334,29 +335,29 @@ func (w *typeWalker) typ(t types.Type, addr bool) (*Type, error) {
 	case *types.Interface:
 		out.Kind = TypeUnknown
 	case *types.Pointer:
-		return w.elem(t, out, TypePointer, u.Elem(), true)
+		return w.elem(here, out, TypePointer, u.Elem(), true)
 	case *types.Slice:
 		if isUint8(u.Elem()) {
 			if customJSON, customText := w.methods(types.Unalias(u.Elem()), true); !customJSON && !customText {
 				return nullableString(out), nil // base64
 			}
 		}
-		return w.elem(t, out, TypeSlice, u.Elem(), true)
+		return w.elem(here, out, TypeSlice, u.Elem(), true)
 	case *types.Array:
-		return w.elem(t, out, TypeArray, u.Elem(), addr)
+		return w.elem(here, out, TypeArray, u.Elem(), addr)
 	case *types.Map:
 		b, ok := u.Key().Underlying().(*types.Basic)
 		if (!ok || (b.Info()&types.IsString == 0 && !isInteger(b))) &&
 			!types.Implements(u.Key(), textMarshaler) && (!w.input || !hasMethod(u.Key(), textUnmarshaler)) {
 			return nil, fmt.Errorf("map key type %s is not JSON-encodable", u.Key())
 		}
-		return w.elem(t, out, TypeMap, u.Elem(), false)
+		return w.elem(here, out, TypeMap, u.Elem(), false)
 	case *types.Struct:
-		if slices.ContainsFunc(w.seen, func(s seenGoType) bool { return s.is(t, out.variant) }) {
-			out.Kind = TypeRef // recursive type
+		if i := slices.IndexFunc(w.seen, here.is); i >= 0 {
+			out.Kind, out.Up = TypeRef, len(w.seen)-i // recursive type
 			return out, nil
 		}
-		w.seen = append(w.seen, seenGoType{t, out.variant})
+		w.seen = append(w.seen, here)
 		defer func() { w.seen = w.seen[:len(w.seen)-1] }()
 		fields, err := w.fields(t, addr)
 		if err != nil {
@@ -371,26 +372,26 @@ func (w *typeWalker) typ(t types.Type, addr bool) (*Type, error) {
 
 // elem fills in out for t, a pointer, slice, array or map of elem.
 // addr says whether elem is addressable.
-func (w *typeWalker) elem(t types.Type, out *Type, kind TypeKind, elem types.Type, addr bool) (*Type, error) {
+func (w *typeWalker) elem(t seenGoType, out *Type, kind TypeKind, elem types.Type, addr bool) (*Type, error) {
 	// Look back only as far as the enclosing struct: a cycle through a
 	// struct ends at the struct, which has an interface to refer to.
 	onlyPointers := true
-	for _, s := range slices.Backward(w.seen) {
+	for i, s := range slices.Backward(w.seen) {
 		if _, ok := s.Underlying().(*types.Struct); ok {
 			break
 		}
 		if _, ok := s.Underlying().(*types.Pointer); !ok {
 			onlyPointers = false
 		}
-		if out.Name != "" && s.is(t, out.variant) {
+		if out.Name != "" && s.is(t) {
 			if onlyPointers {
-				return nil, fmt.Errorf("type %s points only to itself", t)
+				return nil, fmt.Errorf("type %s points only to itself", t.Type)
 			}
-			out.Kind = TypeRef
+			out.Kind, out.Up = TypeRef, len(w.seen)-i
 			return out, nil
 		}
 	}
-	w.seen = append(w.seen, seenGoType{t, out.variant})
+	w.seen = append(w.seen, t)
 	defer func() { w.seen = w.seen[:len(w.seen)-1] }()
 	if w.input {
 		addr = kind == TypePointer

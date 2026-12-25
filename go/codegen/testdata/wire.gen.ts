@@ -15,19 +15,7 @@ export interface Bytes {
 export interface Cart {
   total: string;
   list: Cart[] | null;
-  byKey: Record<string, Cart2> | null;
-}
-
-export interface Cart2 {
-  total: Money;
-  list: Cart[] | null;
-  byKey: Record<string, Cart2> | null;
-}
-
-export interface Cart3 {
-  total: Money;
-  list: WireCart[] | null;
-  byKey: Record<string, Cart3> | null;
+  byKey: Record<string, WireCart> | null;
 }
 
 export interface ColorRule {
@@ -126,9 +114,9 @@ export interface Uintptrs {
 }
 
 export interface WireCart {
-  total: string;
-  list: WireCart[] | null;
-  byKey: Record<string, Cart3> | null;
+  total: Money;
+  list: Cart[] | null;
+  byKey: Record<string, WireCart> | null;
 }
 
 export interface WirePrice {
@@ -150,12 +138,12 @@ export interface GosolidCapabilities {
   "cart": {
     kind: "loader";
     input: Record<string, never>;
-    output: Cart2;
+    output: WireCart;
   };
   "cartPtr": {
     kind: "loader";
     input: Record<string, never>;
-    output: WireCart | null;
+    output: Cart | null;
   };
   "color": {
     kind: "loader";
