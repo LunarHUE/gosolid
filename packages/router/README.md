@@ -2,7 +2,7 @@
 
 The Solid 2 side of GoSolid: route authoring helpers, the types that describe the contract with the Go server, and the client router.
 
-This is a pre-0.1 release, and the API can still change. The root entry has the route authoring helpers, contract types and `href()`. `@lunarhue/gosolid/data` has the `/_data` client (`createDataClient`, `DataLoadError`, `DataStreamError`, `withChunkSkewFallback`), `@lunarhue/gosolid/router` has `<RouterProvider>`, `<RouterView>`, `<Link>`, `useSearchParam`, the view state hooks, history, the scroll manager, `matchRoutes()` and `preloadRoutes()`, and `@lunarhue/gosolid/server` and `@lunarhue/gosolid/client` have the entries `@lunarhue/gosolid-vite` generates. A route's `search` schema can be any synchronous [Standard Schema v1](https://standardschema.dev) schema: Valibot, Zod or ArkType (see [Search params](#search-params)).
+GoSolid is pre-1.0, and a minor release can still break the API. The root entry has the route authoring helpers, contract types and `href()`. `@lunarhue/gosolid/data` has the `/_data` client (`createDataClient`, `DataLoadError`, `DataStreamError`, `withChunkSkewFallback`), `@lunarhue/gosolid/router` has `<RouterProvider>`, `<RouterView>`, `<Link>`, `useSearchParam`, the view state hooks, history, the scroll manager, `matchRoutes()` and `preloadRoutes()`, and `@lunarhue/gosolid/server` and `@lunarhue/gosolid/client` have the entries `@lunarhue/gosolid-vite` generates. A route's `search` schema can be any synchronous [Standard Schema v1](https://standardschema.dev) schema: Valibot, Zod or ArkType (see [Search params](#search-params)).
 
 ```sh
 bun add @lunarhue/gosolid solid-js @solidjs/web

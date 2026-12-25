@@ -2,7 +2,7 @@
 
 The Vite 8 plugin for GoSolid apps.
 
-This is a pre-0.1 release, and the API can still change. On `buildStart` the plugin scans the routes folder, fails the build if two routes conflict, and writes route types to `.gosolid/`. The dev server rewrites them when you add or remove a route file or folder. It generates the route table and both entries, so an app is its routes folder and nothing else: `vite build` writes the browser build, the QuickJS server bundle and `routes.json`, and the dev server serves the last two live to Go.
+GoSolid is pre-1.0, and a minor release can still break the API. On `buildStart` the plugin scans the routes folder, fails the build if two routes conflict, and writes route types to `.gosolid/`. The dev server rewrites them when you add or remove a route file or folder. It generates the route table and both entries, so an app is its routes folder and nothing else: `vite build` writes the browser build, the QuickJS server bundle and `routes.json`, and the dev server serves the last two live to Go.
 
 ```sh
 bun add -D @lunarhue/gosolid-vite vite
