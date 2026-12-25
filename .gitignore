@@ -52,3 +52,4 @@ e2e/test-results
 .e2e-location-*
 .e2e-csp-*
 .e2e-dev-assets-*
+.e2e-intl-*
