@@ -330,6 +330,19 @@
       }),
     );
   };
+  // gosolid-intl has no Collator, so localeCompare can't suggest enabling it.
+  // The separate flag keeps an earlier toLocaleString warning from hiding this one.
+  let warnedNoCollator = false;
+  const warnMissingCollator = (locales) => {
+    if (locales === undefined || warnedNoCollator) return;
+    warnedNoCollator = true;
+    raw.Log(
+      stringify({
+        level: "warn",
+        msg: "String.prototype.localeCompare called with locales, but QuickJS has no Intl.Collator (@lunarhue/gosolid-intl does not add one), so strings compare in code-unit order. A list sorted this way can differ from the browser's order, and after hydration it can keep the server's order while clicks select the wrong item. Sort in a Go loader and render that order in the client without sorting again",
+      }),
+    );
+  };
 
   const nativeNumberToLocale = Number.prototype.toLocaleString;
   const nativeBigIntToLocale = typeof BigInt !== "undefined" ? BigInt.prototype.toLocaleString : null;
@@ -417,7 +430,7 @@
     if (intl && typeof intl.Collator === "function") {
       return new intl.Collator(locales, options).compare(this, that);
     }
-    warnMissingIntl("String.prototype.localeCompare", locales);
+    warnMissingCollator(locales);
     return apply(nativeLocaleCompare, this, arguments);
   });
 })();
