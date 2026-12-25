@@ -3,7 +3,7 @@
 // one of the @lunarhue/gosolid-cli-<platform>-<arch> optional dependencies,
 // the way esbuild and Biome ship theirs: the package manager installs only the
 // one whose `os` and `cpu` match.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import { createRequire } from "node:module";
 
@@ -148,6 +148,66 @@ export function missingBinaryMessage(platform, arch) {
  * }} Runtime
  */
 
+/**
+ * What `run` uses: a Runtime whose spawn may finish later.
+ * @typedef {Omit<Runtime, "spawn"> & {
+ *   spawn: (...args: Parameters<Runtime["spawn"]>) => SpawnResult | Promise<SpawnResult>,
+ * }} AsyncRuntime
+ */
+
+/**
+ * The signals passed on to the binary. None on Windows: Ctrl-C reaches every
+ * process on the console by itself, and Node can only end a process there,
+ * not signal it.
+ * @type {readonly NodeJS.Signals[]}
+ */
+const FORWARDED_SIGNALS = process.platform === "win32" ? [] : ["SIGINT", "SIGTERM", "SIGHUP"];
+
+// How long the binary gets to exit by itself before a signal is passed on, in
+// milliseconds. Ctrl-C in a terminal signals the whole process group, so the
+// binary usually has the signal already, and Node can't tell who sent it.
+const FORWARD_DELAY = 250;
+
+/**
+ * Runs the binary on this process's stdio and passes on the signals this
+ * process gets, unless the binary exits within FORWARD_DELAY.
+ * @param {string} file
+ * @param {readonly string[]} args
+ * @param {Record<string, string | undefined>} env
+ * @returns {Promise<SpawnResult>}
+ */
+function spawnForwarding(file, args, env) {
+  return new Promise((resolve) => {
+    /** @type {Map<NodeJS.Signals, NodeJS.Timeout>} */
+    const pending = new Map();
+    /** @param {NodeJS.Signals} signal */
+    const onSignal = (signal) => {
+      if (pending.has(signal)) return;
+      pending.set(
+        signal,
+        setTimeout(() => {
+          pending.delete(signal);
+          child.kill(signal);
+        }, FORWARD_DELAY),
+      );
+    };
+    /** @param {SpawnResult} result */
+    const finish = (result) => {
+      for (const timer of pending.values()) clearTimeout(timer);
+      // With the listeners gone, the re-raised signal ends this process.
+      for (const signal of FORWARDED_SIGNALS) process.off(signal, onSignal);
+      resolve(result);
+    };
+    const child = spawn(file, args, { stdio: "inherit", env });
+    for (const signal of FORWARDED_SIGNALS) process.on(signal, onSignal);
+    child.on("exit", (status, signal) => finish({ status, signal }));
+    child.on("error", (error) => {
+      // A failed kill reports here too, with the binary still running.
+      if (child.pid === undefined) finish({ status: null, signal: null, error });
+    });
+  });
+}
+
 /** @type {() => Runtime} */
 function defaultRuntime() {
   const require = createRequire(import.meta.url);
@@ -190,9 +250,36 @@ export function main(args, runtime = defaultRuntime()) {
     runtime.stderr(`${found.error}\n`);
     return 1;
   }
-  const result = runtime.spawn(found.path, args, { ...runtime.env, [WRAPPED_ENV]: "1" });
+  return exitCode(found.path, runtime.spawn(found.path, args, { ...runtime.env, [WRAPPED_ENV]: "1" }), runtime);
+}
+
+/**
+ * Like `main`, without blocking: a SIGINT, SIGTERM or SIGHUP sent to this
+ * process alone reaches the binary too, except on Windows.
+ * @param {readonly string[]} args
+ * @param {AsyncRuntime} [runtime]
+ * @returns {Promise<number>}
+ */
+export async function run(args, runtime = { ...defaultRuntime(), spawn: spawnForwarding }) {
+  const found = resolveBinary(runtime);
+  if ("error" in found) {
+    runtime.stderr(`${found.error}\n`);
+    return 1;
+  }
+  return exitCode(found.path, await runtime.spawn(found.path, args, { ...runtime.env, [WRAPPED_ENV]: "1" }), runtime);
+}
+
+/**
+ * The exit code for the binary's result, after reporting a failed start or
+ * re-raising the signal that killed it.
+ * @param {string} path
+ * @param {SpawnResult} result
+ * @param {Pick<Runtime, "kill" | "stderr">} runtime
+ * @returns {number}
+ */
+function exitCode(path, result, runtime) {
   if (result.error !== undefined) {
-    runtime.stderr(`gosolid: running ${found.path}: ${result.error.message}\n`);
+    runtime.stderr(`gosolid: running ${path}: ${result.error.message}\n`);
     return 1;
   }
   if (result.signal !== null) {

@@ -1,9 +1,10 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BINARY_PATH_ENV,
   PLATFORM_PACKAGES,
@@ -12,6 +13,7 @@ import {
   missingBinaryMessage,
   platformPackage,
   resolveBinary,
+  run,
 } from "../lib/gosolid.js";
 
 type Host = Parameters<typeof resolveBinary>[0];
@@ -193,6 +195,25 @@ describe("main", () => {
   });
 });
 
+describe("run", () => {
+  it("waits for the binary and returns its exit code", async () => {
+    const rt = { ...runtime(), spawn: () => Promise.resolve({ status: 3, signal: null }) };
+    expect(await run([], rt)).toBe(3);
+  });
+
+  it("prints the missing-binary message and fails", async () => {
+    const rt = runtime({ env: {}, isExecutable: () => false });
+    expect(await run([], rt)).toBe(1);
+    expect(rt.log.join("")).toBe(`${missingBinaryMessage("linux", "x64")}\n`);
+  });
+
+  it("re-raises the signal that killed the binary", async () => {
+    const rt = runtime({ spawn: () => ({ status: null, signal: "SIGTERM" }) });
+    expect(await run([], rt)).toBe(1);
+    expect(rt.killed).toEqual(["SIGTERM"]);
+  });
+});
+
 describe.skipIf(process.platform === "win32")("bin/gosolid.js", () => {
   let dir: string | undefined;
   afterEach(() => {
@@ -212,5 +233,61 @@ describe.skipIf(process.platform === "win32")("bin/gosolid.js", () => {
     expect(result.status).toBe(7);
     expect(result.stdout).toBe("args: gen --out x.ts\n");
     expect(result.stderr).toBe("oops\n");
+  });
+
+  /** Starts the wrapper, in its own process group, on a binary running `script`, and waits for it to print ready. */
+  async function start(script: string) {
+    dir = mkdtempSync(join(tmpdir(), "gosolid-cli-"));
+    const fake = join(dir, "gosolid");
+    writeFileSync(fake, `#!${process.execPath}\n${script}\nsetInterval(() => {}, 1000);\nconsole.log("ready " + process.pid);\n`);
+    chmodSync(fake, 0o755);
+    const bin = fileURLToPath(new URL("../bin/gosolid.js", import.meta.url));
+    const wrapper = spawn(process.execPath, [bin, "gen", "--watch"], {
+      detached: true,
+      stdio: ["ignore", "pipe", "inherit"],
+      env: { ...process.env, [BINARY_PATH_ENV]: fake },
+    });
+    const closed = once(wrapper, "close");
+    let output = "";
+    wrapper.stdout.setEncoding("utf8").on("data", (text: string) => (output += text));
+    await vi.waitFor(() => expect(output).toMatch(/^ready \d+\n/), { timeout: 10_000 });
+    const pid = wrapper.pid;
+    if (pid === undefined) throw new Error("the wrapper has no PID");
+    return { pid, closed, output: () => output.replace(/^ready \d+\n/, "") };
+  }
+
+  // Logs each signal and exits 5 a little after the first.
+  const graceful = `for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => { console.log(s); setTimeout(() => process.exit(5), 50); });`;
+
+  it.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)("passes on a %s sent to the wrapper alone, once", async (signal) => {
+    const { pid, closed, output } = await start(graceful);
+    process.kill(pid, signal);
+    // close also waits for the binary, which holds the same stdout.
+    expect(await closed).toEqual([5, null]);
+    expect(output()).toBe(`${signal}\n`);
+  });
+
+  it.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)("doesn't repeat a %s the process group already got", async (signal) => {
+    const { pid, closed, output } = await start(graceful);
+    process.kill(-pid, signal);
+    expect(await closed).toEqual([5, null]);
+    expect(output()).toBe(`${signal}\n`);
+  });
+
+  it("dies from the forwarded signal when the binary does", async () => {
+    const { pid, closed } = await start("");
+    process.kill(pid, "SIGHUP");
+    expect(await closed).toEqual([null, "SIGHUP"]);
+  });
+
+  it("reports a binary that can't start", () => {
+    dir = mkdtempSync(join(tmpdir(), "gosolid-cli-"));
+    const fake = join(dir, "gosolid");
+    writeFileSync(fake, "#!/nonexistent/interpreter\n");
+    chmodSync(fake, 0o755);
+    const bin = fileURLToPath(new URL("../bin/gosolid.js", import.meta.url));
+    const result = spawnSync(process.execPath, [bin], { encoding: "utf8", env: { ...process.env, [BINARY_PATH_ENV]: fake } });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`gosolid: running ${fake}: `);
   });
 });
