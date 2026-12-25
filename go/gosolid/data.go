@@ -55,8 +55,8 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := q["path"][0]
-	t.claim(KindData, target)
 	rawPath, rawQuery, _ := strings.Cut(target, "?")
+	t.claim(KindData, rawPath)
 	query, err := a.targetQuery(rawQuery)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, CodeBadPath)
@@ -103,7 +103,7 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 		if r.Context().Err() != nil {
 			return
 		}
-		f := a.chainErrorFrame(r, target, err)
+		f := a.chainErrorFrame(r, rawPath, err)
 		t.update(func(ev *RequestEvent) {
 			ev.Status = f.Status
 			if f.Type == FrameRedirect {
@@ -122,7 +122,7 @@ func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 	if len(res.Context) > 0 {
 		if ctxJSON, err = json.Marshal(res.Context); err != nil {
 			err = fmt.Errorf("encode middleware context: %w", err)
-			a.logger.ErrorContext(r.Context(), "gosolid: /_data middleware context failed", "path", target, "err", err)
+			a.logger.ErrorContext(r.Context(), "gosolid: /_data middleware context failed", "path", rawPath, "err", err)
 			t.update(func(ev *RequestEvent) {
 				ev.Status = http.StatusInternalServerError
 				ev.Err = err
@@ -206,7 +206,8 @@ func (a *App) streamNotFoundContext(r *http.Request, target string, s *dataStrea
 	if err != nil {
 		t := traceFrom(r.Context())
 		t.stop(err)
-		f := a.chainErrorFrame(r, target, err)
+		path, _, _ := strings.Cut(target, "?")
+		f := a.chainErrorFrame(r, path, err)
 		if f.Status == http.StatusInternalServerError {
 			t.fail(err)
 		}
@@ -290,8 +291,9 @@ func pageRequest(r *http.Request, target string) *http.Request {
 // chainErrorFrame turns a middleware chain error into the control frame
 // that ends the stream. Errors other than a same-origin redirect or a
 // status stop are logged and become status 500, so their text stays on the
-// server.
-func (a *App) chainErrorFrame(r *http.Request, target string, err error) DataStreamFrame {
+// server. path is the page's, without a query, which can carry tokens or
+// personal data.
+func (a *App) chainErrorFrame(r *http.Request, path string, err error) DataStreamFrame {
 	var re *RedirectError
 	if errors.As(err, &re) && !re.External {
 		return DataStreamFrame{Type: FrameRedirect, Location: re.Location}
@@ -304,7 +306,7 @@ func (a *App) chainErrorFrame(r *http.Request, target string, err error) DataStr
 		// The redirect frame holds only same-origin paths.
 		err = fmt.Errorf("external redirect can't be sent on /_data: %w", err)
 	}
-	a.logger.ErrorContext(r.Context(), "gosolid: /_data middleware chain failed", "path", target, "err", err)
+	a.logger.ErrorContext(r.Context(), "gosolid: /_data middleware chain failed", "path", path, "err", err)
 	return DataStreamFrame{Type: FrameStatus, Status: http.StatusInternalServerError}
 }
 

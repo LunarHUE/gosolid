@@ -68,7 +68,7 @@ import {
   type Descriptors,
   type LayoutData,
 } from "./internal.js";
-import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type TrailingSlash } from "./match.js";
+import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, withRoutePaths, type TrailingSlash } from "./match.js";
 import { formatQuery, parseQuery, pathKey, resolvePath } from "./query.js";
 import { applyTrailingSlash, publishTrailingSlash } from "./trailing-slash.js";
 
@@ -273,7 +273,10 @@ export async function preloadRoute(routes: readonly ClientRoute[], id: string): 
     layouts: loaded.slice(0, layouts.length),
     errors: loaded.slice(layouts.length, layouts.length + errors.length),
   };
-  return routes.map((route) => (route === target ? ready : route));
+  return withRoutePaths(
+    routes.map((route) => (route === target ? ready : route)),
+    routes,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -2564,8 +2567,9 @@ const trimSlash = (path: string): string => (path.length > 1 && path.endsWith("/
 /** Whether a link to `href` is active on `location`. */
 export function isLinkActive(href: string, location: HistoryLocation, options: LinkActiveOptions = {}): boolean {
   const link = resolvePath(href, location.pathname);
-  const to = trimSlash(link.pathname);
-  const at = trimSlash(location.pathname);
+  // href() leaves a static segment as its folder is named, and the browser escapes it.
+  const to = trimSlash(pathKey(link.pathname));
+  const at = trimSlash(pathKey(location.pathname));
   const exact = options.exact ?? to === "/";
   if (to !== at && (exact || !at.startsWith(to === "/" ? to : `${to}/`))) return false;
   if (options.includeSearch !== true) return true;

@@ -9,7 +9,7 @@
 // A module that only runs in the browser keeps its static import. TypeScript
 // can't tell the two apart, so there the component is wrapped to take
 // `fallback` and have `preload()` too, without a boundary.
-import { parseSync } from "vite";
+import { parseModule } from "./ast.js";
 
 /** Whether `file`, a resolved module id, is a component module an import can turn into a boundary. */
 export const isClientComponent = (file: string): boolean => file.endsWith(".client.tsx");
@@ -63,7 +63,7 @@ export async function rewriteClientImports(
 ): Promise<ClientImports> {
   const unsupported = new Map<string, UnsupportedClientImport>();
   if (!/\b(?:import|export)\b/.test(code)) return { code: undefined, unsupported };
-  const { program } = parseSync(file.split("?")[0] ?? file, code);
+  const program = parseModule(code, file);
   const edits: (readonly [start: number, end: number, text: string])[] = [];
   const declared: string[] = [];
   const shared: string[] = [];

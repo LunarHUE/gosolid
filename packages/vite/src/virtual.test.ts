@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { routesFromFiles } from "./routes.js";
+import { routesFromFiles, scopeRoutes } from "./routes.js";
 import {
   buildAssets,
   clientComponentFile,
@@ -59,6 +59,22 @@ describe("routesModule", () => {
     const code = routesModule(scanned, path, false);
     expect(code).toContain(`import * as m0 from "/app/src/routes/layout.tsx";`);
     expect(code).not.toContain("import(");
+  });
+});
+
+describe("routesModule for some of the routes", () => {
+  const all = routesFromFiles(["page.tsx", "about/page.tsx", "docs/[[...slug]]/page.tsx"], "src/routes");
+
+  it("keeps the paths of the others without importing them", () => {
+    const code = routesModule(scopeRoutes(all, ["/about"]), path, false, all);
+    expect(code.match(/^import .*$/gm)).toEqual([`import * as m0 from "/app/src/routes/about/page.tsx";`]);
+    expect(code).toContain(
+      `], Symbol.for("gosolid.routePaths"), { value: [{"id":"/","path":"/"},{"id":"/about","path":"/about"},{"id":"/docs/[[...slug]]","path":"/docs/{slug...}","optionalSplat":true}] });`,
+    );
+  });
+
+  it("adds nothing to a full table", () => {
+    expect(routesModule(scopeRoutes(all, undefined), path, false, all)).not.toContain("gosolid.routePaths");
   });
 });
 

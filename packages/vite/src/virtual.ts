@@ -95,8 +95,13 @@ export type ViteManifest = { readonly [key: string]: ManifestChunk };
  * never imports it and renders an empty page inside its layouts; the browser
  * hydrates that, then mounts the page. Its layouts read the same meta on both
  * sides.
+ *
+ * When `scanned` is only a part of `all`, the table also keeps the id and path
+ * of every route, without its modules, under the symbol the router's
+ * `ROUTE_PATHS` names. The trailing-slash policy then holds for links to the
+ * routes left out.
  */
-export function routesModule(scanned: ScannedRoutes, paths: (module: string) => string, lazy: boolean): string {
+export function routesModule(scanned: ScannedRoutes, paths: (module: string) => string, lazy: boolean, all: ScannedRoutes = scanned): string {
   const names = new Map<string, string>();
   const lines: string[] = [];
   const clientPages = new Set(scanned.routes.filter((route) => route.clientOnly === true).map((route) => route.module));
@@ -129,7 +134,9 @@ export function routesModule(scanned: ScannedRoutes, paths: (module: string) => 
     const root = scanned.layout !== undefined && route.layouts[0] === scanned.layout ? " rootLayout: true," : "";
     return `  { id: ${JSON.stringify(route.id)}, path: ${JSON.stringify(route.path)},${optional} layouts: [${layouts}], layoutIds: [${layoutIds}],${root} errors: [${errors}], errorLevels: [${levels}], page: ${page} },`;
   });
-  return [...lines, "export const routes = [", ...entries, "];", ""].join("\n");
+  if (all.routes.length === scanned.routes.length) return [...lines, "export const routes = [", ...entries, "];", ""].join("\n");
+  const known = all.routes.map(({ id, path, optionalSplat }) => ({ id, path, optionalSplat }));
+  return [...lines, "export const routes = Object.defineProperty([", ...entries, `], Symbol.for("gosolid.routePaths"), { value: ${JSON.stringify(known)} });`, ""].join("\n");
 }
 
 /** What the generated entries render. */

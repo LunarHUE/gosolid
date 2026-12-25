@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sync"
 	"time"
 )
@@ -28,6 +29,20 @@ func isBusy(err error) bool {
 	}
 	var b interface{ Busy() bool }
 	return errors.As(err, &b) && b.Busy()
+}
+
+// redirectFailure matches the first line of the error a QuickJS render ends
+// with when nothing caught a loader's loader_failed, the code JS sees for a
+// redirect. The router's DataLoadError puts GS601 before the code.
+var redirectFailure = regexp.MustCompile(`^[^\n]*render failed: (?:gosolid\[GS601\]: )?loader_failed(?:\n|$)`)
+
+// isRedirectFailure reports whether a render that a loader redirected failed
+// with err only because it lacked that loader's data. An engine limit, a lost
+// worker or another JS error is a failure of its own. QuickJS and the IPC
+// worker keep nothing of a JS error but its text.
+func isRedirectFailure(err error) bool {
+	var re *RedirectError
+	return errors.As(err, &re) || redirectFailure.MatchString(err.Error())
 }
 
 // rewrittenKey marks the context of a request a [WithRewrite] rule changed.
@@ -196,12 +211,23 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	busy := isBusy(err)
+	if _, location := rw.control.get(); location != "" && !rw.committed && isRedirectFailure(err) {
+		// The page can't render without the data of the loader that
+		// redirected. Any other error is reported below, and the client
+		// gets the redirect all the same.
+		a.logger.DebugContext(ctx, "gosolid: render stopped by a loader redirect", "path", r.URL.Path, "err", err)
+		rw.commit()
+		return
+	}
 	if !busy && a.dev != nil {
 		routeIDs := make([]string, len(matches))
 		for i := range matches {
 			routeIDs[i] = matches[i].Match.Route.ID
 		}
 		err = a.symbolicateError(ctx, err, routeIDs)
+	}
+	if cause := rw.control.cause(); cause != nil && !rw.committed {
+		t.fail(cause)
 	}
 	t.fail(err)
 	if busy {
@@ -253,8 +279,9 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 // of range, fails without running anything. The keys of [Matcher.notFoundData]
 // load too, under the context of missing's chain for the view, which
 // [notFoundContextKey] gives the runtime. The value is encoded here, so observe hears of every way a
-// declared key can fail, unless the render was canceled.
-func (a *App) viewData(matches []ViewMatch, ctxs []context.Context, missing *notFoundChains, observe func(view int, d ResolvedData, err error)) DataFunc {
+// declared key can fail, unless the render was canceled. An error the runtime
+// gets matches [RedirectError] only when the response can still redirect.
+func (a *App) viewData(matches []ViewMatch, ctxs []context.Context, missing *notFoundChains, observe func(view int, d ResolvedData, err error) (redirected bool)) DataFunc {
 	return func(ctx context.Context, view int, key string) (any, error) {
 		if view < 0 || view >= len(matches) {
 			a.logger.WarnContext(ctx, "gosolid: runtime asked for data of a view that doesn't exist", "view", view, "key", key)
@@ -290,17 +317,21 @@ func (a *App) viewData(matches []ViewMatch, ctxs []context.Context, missing *not
 		ctx = withValuesFrom(ctx, values)
 		start := time.Now()
 		v, err := a.loadJSON(ctx, d)
-		if t := traceFrom(ctx); t != nil {
-			l := LoaderTiming{Capability: d.Capability, Duration: time.Since(start), OK: err == nil}
-			if err != nil {
-				l.ErrCode = dataErrorCode(ctx, err)
-			}
-			t.loader(l)
-		}
+		l := LoaderTiming{Capability: d.Capability, Duration: time.Since(start), OK: err == nil}
 		if err != nil {
-			if !errors.Is(ctx.Err(), context.Canceled) {
-				observe(view, d, err)
+			canceled := errors.Is(ctx.Err(), context.Canceled)
+			if canceled || !observe(view, d, err) {
+				l.ErrCode = dataErrorCode(ctx, err)
+				var re *RedirectError
+				if !canceled && errors.As(err, &re) {
+					// Unsafe, or too late. %v hides the redirect from the
+					// runtime, so it logs a failure like any other.
+					err = fmt.Errorf("redirect not sent: %v", err) //nolint:errorlint // See above.
+				}
 			}
+		}
+		traceFrom(ctx).loader(l)
+		if err != nil {
 			return nil, err
 		}
 		return v, nil
@@ -417,10 +448,14 @@ func (rw *renderWriter) commit() {
 		rw.headers.apply(h)
 	}
 	status := rw.status
-	if code, location := rw.control.get(); code != 0 {
+	if code, location := rw.control.seal(); code != 0 {
 		status = code
+		if cause := rw.control.cause(); cause != nil {
+			rw.trace.fail(cause)
+		}
 		if location != "" {
 			rw.redirected = true
+			rw.trace.update(func(ev *RequestEvent) { ev.Redirect = location })
 			h.Del("Content-Type")
 			h.Set("Location", location)
 		}
