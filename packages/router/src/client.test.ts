@@ -5,6 +5,7 @@ import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hydrateApp } from "./client.js";
 import { routes } from "./fixtures/hydration-app.js";
+import type { HeadDescriptor } from "./index.js";
 
 async function settle(): Promise<void> {
   for (let i = 0; i < 10; i += 1) {
@@ -83,6 +84,30 @@ describe("hydrateApp", () => {
     const dispose = await hydrateApp({ routes, root, head: { titleTemplate: "%s · My App" } });
     await settle();
     expect(document.title).toBe("m1.lab · My App");
+    dispose();
+  });
+
+  it("keeps the server's repeated head tags when it hydrates", async () => {
+    window.history.replaceState(null, "", "/machines/m1");
+    const root = serverPage();
+    vi.stubGlobal("fetch", vi.fn<(url: string) => Promise<Response>>());
+    const head: HeadDescriptor = {
+      meta: [{ property: "og:image", content: "/1.png" }, { property: "og:image", content: "/2.png" }],
+      links: [{ rel: "alternate", hreflang: "en", href: "/en" }, { rel: "alternate", hreflang: "x-default", href: "/en" }],
+    };
+    // Solid's server gives repeated tags the same data-dh.
+    const server = document.createElement("template");
+    server.innerHTML =
+      '<meta property="og:image" content="/1.png" data-gosolid-head="" data-dh="meta:property:og:image">' +
+      '<meta property="og:image" content="/2.png" data-gosolid-head="" data-dh="meta:property:og:image">' +
+      '<link rel="alternate" hreflang="en" href="/en" data-gosolid-head="" data-dh="link:alternate:/en">' +
+      '<link rel="alternate" hreflang="x-default" href="/en" data-gosolid-head="" data-dh="link:alternate:/en">';
+    document.head.append(server.content);
+    const dispose = await hydrateApp({ routes, root, head });
+    await settle();
+    expect(document.title).toBe("m1.lab");
+    const tags = Array.from(document.head.querySelectorAll("[data-gosolid-head]"), (tag) => tag.getAttribute("content") ?? tag.getAttribute("hreflang"));
+    expect(tags).toEqual(["/1.png", "/2.png", "en", "x-default"]);
     dispose();
   });
 });

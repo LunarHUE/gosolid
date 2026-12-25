@@ -173,6 +173,39 @@ const rejecting: Adapter = (own) => {
   return { ...own, data: value };
 };
 
+describe("repeated tags", () => {
+  it("sends every one of the page's, in order, and none of the layout's they replace", async () => {
+    const { shell } = await render(
+      {
+        meta: [
+          { name: "description", content: "default" },
+          { property: "og:title", content: "default" },
+          { property: "og:image", content: "/1.png" },
+          { property: "og:image:width", content: "1200" },
+          { property: "og:image", content: "/2.png" },
+          { property: "og:image:width", content: "600" },
+          { name: "description", content: "page" },
+          { property: "og:title", content: "page" },
+        ],
+        links: [{ rel: "alternate", hreflang: "en", href: "/en" }, { rel: "alternate", hreflang: "de", href: "/de" }, { rel: "alternate", hreflang: "x-default", href: "/en" }],
+      },
+      { layout: { meta: [{ property: "og:image", content: "/0.png" }] } },
+    );
+    // Solid writes links before meta tags.
+    expect(tagsOf(shell)).toEqual([
+      '<link rel="alternate" hreflang="en" href="/en">',
+      '<link rel="alternate" hreflang="de" href="/de">',
+      '<link rel="alternate" hreflang="x-default" href="/en">',
+      '<meta property="og:image" content="/1.png">',
+      '<meta property="og:image:width" content="1200">',
+      '<meta property="og:image" content="/2.png">',
+      '<meta property="og:image:width" content="600">',
+      '<meta name="description" content="page">',
+      '<meta property="og:title" content="page">',
+    ]);
+  });
+});
+
 describe("a head whose data fails", () => {
   it("waits for a required key, and the shell shows its failure", async () => {
     const { shell, error } = await render(({ data }) => ({ title: data.a.data()?.hostname ?? "Fallback" }), { layout: acme, answers: { a: [20, bad] } });

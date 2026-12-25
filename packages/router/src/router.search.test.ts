@@ -241,6 +241,21 @@ const docsPage = (name: string): RouteModule => ({
   },
 });
 
+const shareLayout: RouteModule = {
+  default: (props: { readonly children: JSX.Element }) => props.children,
+  route: { head: { meta: [{ property: "og:image", content: "/acme-1.png" }, { property: "og:image", content: "/acme-2.png" }] } },
+};
+
+const sharePage = (name: string, languages: readonly string[]): RouteModule => ({
+  default: () => el("p", { children: name }),
+  route: {
+    head: {
+      meta: [{ property: "og:image", content: `/${name}-1.png` }, { property: "og:image", content: `/${name}-2.png` }],
+      links: languages.map((hreflang) => ({ rel: "alternate", hreflang, href: "/en" })),
+    },
+  },
+});
+
 const routes: readonly ClientRoute[] = [
   { id: "/list", path: "/list", page: listPage },
   { id: "/pager", path: "/pager", page: pagerPage },
@@ -249,6 +264,9 @@ const routes: readonly ClientRoute[] = [
   { id: "/machines/[id]", path: "/machines/{id}", page: { default: () => el("p", { class: "machine", children: "machine" }) } },
   { id: "/docs/a", path: "/docs/a", layouts: [brandLayout], page: docsPage("a") },
   { id: "/docs/b", path: "/docs/b", layouts: [brandLayout], page: docsPage("b") },
+  { id: "/shared/a", path: "/shared/a", layouts: [shareLayout], page: sharePage("a", ["x-default"]) },
+  { id: "/shared/b", path: "/shared/b", layouts: [shareLayout], page: sharePage("b", ["en", "x-default"]) },
+  { id: "/shared", path: "/shared", layouts: [shareLayout], page: { default: () => el("p", { children: "shared" }) } },
   { id: "/plain", path: "/plain", page: { default: () => el("p", { class: "plain", children: "plain" }) } },
 ];
 
@@ -639,6 +657,29 @@ describe("head", () => {
     expect(managedLinks()).toEqual([]);
     expect(managed()).toEqual([]);
     expect(document.title).toBe("b | Acme");
+    view.dispose();
+  });
+});
+
+function linkLanguages(): (string | null)[] {
+  return Array.from(document.head.querySelectorAll("link"), (link) => link.getAttribute("hreflang"));
+}
+
+describe("repeated head tags on navigation", () => {
+  it("shows each page's own in order, and the layout's where a page has none", async () => {
+    const page = createMemoryHistory(["/shared/a"]);
+    const view = mount({ page });
+    await settle();
+    expect(managed()).toEqual(["og:image=/a-1.png", "og:image=/a-2.png"]);
+    expect(linkLanguages()).toEqual(["x-default"]);
+    await page.push("/shared/b");
+    await settle();
+    expect(managed()).toEqual(["og:image=/b-1.png", "og:image=/b-2.png"]);
+    expect(linkLanguages()).toEqual(["en", "x-default"]);
+    await page.push("/shared");
+    await settle();
+    expect(managed()).toEqual(["og:image=/acme-1.png", "og:image=/acme-2.png"]);
+    expect(linkLanguages()).toEqual([]);
     view.dispose();
   });
 });
