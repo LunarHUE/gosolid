@@ -54,4 +54,5 @@ e2e/test-results
 .e2e-csp-*
 .e2e-intl-*
 .e2e-dev-assets-*
+.e2e-dev-links-*
 .e2e-intl-*

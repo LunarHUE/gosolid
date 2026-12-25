@@ -31,6 +31,8 @@ export interface DevAppOptions {
   readonly vite?: string;
   /** The Go server, built with -tags gosolid_dev. The examples/tailwind one by default. */
   readonly binary?: string;
+  /** More environment variables for the Go server. */
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 /** Writes an app of `files` and starts it. */
@@ -76,7 +78,7 @@ export async function startDevApp(files: Readonly<Record<string, string | Uint8A
   };
   try {
     // Answers once both are up. No page is loaded yet, so the browser's first visit is a cold one.
-    const go = await startBinary(options.binary ?? TAILWIND_DEV_BINARY, goPort, "/@vite/client", { GOSOLID_DEV: url });
+    const go = await startBinary(options.binary ?? TAILWIND_DEV_BINARY, goPort, "/@vite/client", { ...options.env, GOSOLID_DEV: url });
     return {
       dir,
       vite: url,
