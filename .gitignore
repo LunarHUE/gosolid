@@ -52,5 +52,6 @@ e2e/test-results
 .e2e-skew-deploy-*
 .e2e-location-*
 .e2e-csp-*
+.e2e-intl-*
 .e2e-dev-assets-*
 .e2e-intl-*
