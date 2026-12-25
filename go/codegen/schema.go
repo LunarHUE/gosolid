@@ -53,10 +53,12 @@ const (
 	TypeBoolean
 	// TypeNumber includes json.Number.
 	TypeNumber
-	// TypeString includes []byte (base64), time.Time and types that
-	// implement encoding.TextMarshaler.
+	// TypeString includes time.Time and types that implement
+	// encoding.TextMarshaler.
 	TypeString
-	// TypePointer is Elem or null.
+	// TypePointer is Elem or null. Besides Go pointers, that covers
+	// []byte, which is a base64 string or null, and interfaces that
+	// include encoding.TextMarshaler. Both have a string Elem.
 	TypePointer
 	// TypeSlice is an array of Elem, or null for a nil slice.
 	TypeSlice
@@ -75,7 +77,8 @@ const (
 // Type is a Go type reduced to its JSON shape.
 type Type struct {
 	Kind TypeKind
-	// Elem is the element type of pointers, slices, arrays and maps.
+	// Elem is the element type of pointers, slices, arrays and maps. A
+	// []byte has a string Elem.
 	Elem *Type
 	// Fields are the members of an object, in encoding order, with
 	// promoted fields of embedded structs inlined.
@@ -87,6 +90,12 @@ type Type struct {
 	// Doc is the doc comment of a defined type, when the source is
 	// available.
 	Doc string
+}
+
+// nullableString makes t a string or null.
+func nullableString(t *Type) *Type {
+	t.Kind, t.Elem = TypePointer, &Type{Kind: TypeString}
+	return t
 }
 
 // Field is one encoded member of an object.

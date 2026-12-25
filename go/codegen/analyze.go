@@ -288,12 +288,18 @@ func (w *typeWalker) typ(t types.Type) (*Type, error) {
 	if _, ok := t.(*types.TypeParam); ok {
 		return nil, fmt.Errorf("type parameter %s has no static type", t)
 	}
-	if implements(t, "MarshalJSON", true) {
+	if !isTimePointer(t) && hasMethod(t, jsonMarshaler) {
 		return out, nil // unknown
 	}
 	under := t.Underlying()
-	if b, ok := under.(*types.Basic); !ok || b.Info()&types.IsString == 0 {
-		if implements(t, "MarshalText", true) {
+	if hasMethod(t, textMarshaler) {
+		switch {
+		case isString(under), isPointer(under):
+			// Both get their type below: a string encodes as one either
+			// way, and a nil pointer is null without a call to MarshalText.
+		case types.IsInterface(t):
+			return nullableString(out), nil
+		default:
 			out.Kind = TypeString
 			return out, nil
 		}
@@ -315,16 +321,15 @@ func (w *typeWalker) typ(t types.Type) (*Type, error) {
 	case *types.Pointer:
 		return w.elem(t, out, TypePointer, u.Elem())
 	case *types.Slice:
-		if b, ok := u.Elem().Underlying().(*types.Basic); ok && b.Kind() == types.Uint8 {
-			out.Kind = TypeString // base64
-			return out, nil
+		if isUint8(u.Elem()) && !hasMethod(u.Elem(), jsonMarshaler) && !hasMethod(u.Elem(), textMarshaler) {
+			return nullableString(out), nil // base64
 		}
 		return w.elem(t, out, TypeSlice, u.Elem())
 	case *types.Array:
 		return w.elem(t, out, TypeArray, u.Elem())
 	case *types.Map:
 		b, ok := u.Key().Underlying().(*types.Basic)
-		if (!ok || (b.Info()&types.IsString == 0 && !isInteger(b))) && !implements(u.Key(), "MarshalText", false) {
+		if (!ok || (b.Info()&types.IsString == 0 && !isInteger(b))) && !types.Implements(u.Key(), textMarshaler) {
 			return nil, fmt.Errorf("map key type %s is not JSON-encodable", u.Key())
 		}
 		return w.elem(t, out, TypeMap, u.Elem())
@@ -441,30 +446,53 @@ func isNumber(b *types.Basic) bool {
 	return isInteger(b) || b.Kind() == types.Float32 || b.Kind() == types.Float64
 }
 
-// implements reports whether t (or *t, if withPtr) has a method name with
-// the signature of MarshalJSON and MarshalText: func() ([]byte, error).
-func implements(t types.Type, name string, withPtr bool) bool {
-	check := []types.Type{t}
-	if withPtr {
-		check = append(check, types.NewPointer(t))
+func isUint8(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Kind() == types.Uint8
+}
+
+func isString(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsString != 0
+}
+
+func isPointer(t types.Type) bool {
+	_, ok := t.Underlying().(*types.Pointer)
+	return ok
+}
+
+// isTimePointer reports whether t is *time.Time.
+func isTimePointer(t types.Type) bool {
+	p, ok := t.(*types.Pointer)
+	if !ok {
+		return false
 	}
-	for _, c := range check {
-		sel := types.NewMethodSet(c).Lookup(nil, name)
-		if sel == nil {
-			continue
+	named, ok := types.Unalias(p.Elem()).(*types.Named)
+	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "time" && named.Obj().Name() == "Time"
+}
+
+// The interfaces encoding/json looks for. They are built here because the
+// analyzed package need not import the packages that declare them.
+var (
+	bytesType     = types.NewSlice(types.Typ[types.Uint8])
+	errorType     = types.Universe.Lookup("error").Type()
+	jsonMarshaler = oneMethod("MarshalJSON", nil, []types.Type{bytesType, errorType})
+	textMarshaler = oneMethod("MarshalText", nil, []types.Type{bytesType, errorType})
+)
+
+func oneMethod(name string, params, results []types.Type) *types.Interface {
+	tuple := func(list []types.Type) *types.Tuple {
+		vars := make([]*types.Var, len(list))
+		for i, t := range list {
+			vars[i] = types.NewParam(token.NoPos, nil, "", t)
 		}
-		sig, ok := sel.Type().(*types.Signature)
-		if !ok || sig.Params().Len() != 0 || sig.Results().Len() != 2 {
-			continue
-		}
-		s, ok := sig.Results().At(0).Type().Underlying().(*types.Slice)
-		if !ok {
-			continue
-		}
-		if b, ok := s.Elem().Underlying().(*types.Basic); ok && b.Kind() == types.Uint8 &&
-			types.Identical(sig.Results().At(1).Type(), types.Universe.Lookup("error").Type()) {
-			return true
-		}
+		return types.NewTuple(vars...)
 	}
-	return false
+	sig := types.NewSignatureType(nil, nil, nil, tuple(params), tuple(results), false)
+	return types.NewInterfaceType([]*types.Func{types.NewFunc(token.NoPos, nil, name, sig)}, nil).Complete()
+}
+
+// hasMethod reports whether t or *t implements iface.
+func hasMethod(t types.Type, iface *types.Interface) bool {
+	return types.Implements(t, iface) || types.Implements(types.NewPointer(t), iface)
 }

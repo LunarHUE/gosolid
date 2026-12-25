@@ -9,10 +9,10 @@
 //
 // Go types map to TypeScript like encoding/json encodes them: structs
 // become object types keyed by their JSON names, slices become arrays,
-// []byte becomes string, pointers become T | null, and maps with string
-// keys become Record<string, T>. Nil slices and maps encode as null, so
-// their types include null. A field promoted through an embedded pointer is
-// optional, since a nil pointer leaves it out. Exported structs become named interfaces, so a
+// []byte becomes string | null, pointers become T | null, and maps with
+// string keys become Record<string, T>. Nil slices and maps encode as null,
+// so their types include null. A field promoted through an embedded pointer
+// is optional, since a nil pointer leaves it out. Exported structs become named interfaces, so a
 // struct that contains itself refers to its own interface. An exported map,
 // slice or array type that contains itself without a struct in between,
 // such as type Dir map[string]Dir, becomes a named type alias the same way.
@@ -140,13 +140,21 @@ func (r *reflector) typ(t reflect.Type) (*Type, error) {
 	}
 	// Custom JSON encoders could produce anything; text marshalers produce
 	// strings.
-	if t.Implements(jsonMarshalerType) || reflect.PointerTo(t).Implements(jsonMarshalerType) {
+	if t != reflect.PointerTo(timeType) && has(t, jsonMarshalerType) {
 		out.Kind = TypeUnknown
 		return out, nil
 	}
-	if t.Kind() != reflect.String && (t.Implements(textMarshalerType) || reflect.PointerTo(t).Implements(textMarshalerType)) {
-		out.Kind = TypeString
-		return out, nil
+	if has(t, textMarshalerType) {
+		switch t.Kind() {
+		case reflect.String, reflect.Pointer:
+			// Both get their type below: a string encodes as one either
+			// way, and a nil pointer is null without a call to MarshalText.
+		case reflect.Interface:
+			return nullableString(out), nil
+		default:
+			out.Kind = TypeString
+			return out, nil
+		}
 	}
 	switch t.Kind() {
 	case reflect.Bool:
@@ -184,9 +192,8 @@ func (r *reflector) container(t reflect.Type, out *Type) (*Type, error) {
 	case reflect.Pointer:
 		out.Kind = TypePointer
 	case reflect.Slice:
-		if t.Elem().Kind() == reflect.Uint8 {
-			out.Kind = TypeString // base64
-			return out, nil
+		if e := t.Elem(); e.Kind() == reflect.Uint8 && !has(e, jsonMarshalerType) && !has(e, textMarshalerType) {
+			return nullableString(out), nil // base64
 		}
 		out.Kind = TypeSlice
 	case reflect.Array:
@@ -265,6 +272,11 @@ func structFields(t reflect.Type) []structField[reflect.Type] {
 		out = append(out, f)
 	}
 	return out
+}
+
+// has reports whether t or *t implements iface.
+func has(t, iface reflect.Type) bool {
+	return t.Implements(iface) || reflect.PointerTo(t).Implements(iface)
 }
 
 func isScalar(t reflect.Type) bool {

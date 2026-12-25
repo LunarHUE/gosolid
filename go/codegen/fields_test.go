@@ -3,10 +3,7 @@ package codegen_test
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"path/filepath"
-	"reflect"
-	"slices"
 	"strings"
 	"testing"
 
@@ -97,7 +94,7 @@ func checkSamples(t *testing.T, name string, typ *codegen.Type, samples []any) {
 		if err := dec.Decode(&got); err != nil {
 			t.Fatal(err)
 		}
-		if err := conforms(typ, got); err != nil {
+		if err := conformsIn(typ, got, true); err != nil {
 			t.Errorf("%s: %s does not fit the generated type: %v", name, data, err)
 		}
 		if obj, ok := got.(map[string]any); ok {
@@ -111,80 +108,4 @@ func checkSamples(t *testing.T, name string, typ *codegen.Type, samples []any) {
 			t.Errorf("%s: no sample encodes field %s", name, f.Name)
 		}
 	}
-}
-
-// conforms reports how the JSON value v differs from t.
-func conforms(t *codegen.Type, v any) error {
-	want := reflect.Invalid
-	switch t.Kind {
-	case codegen.TypeUnknown, codegen.TypeRef:
-		return nil
-	case codegen.TypeBoolean:
-		want = reflect.Bool
-	case codegen.TypeNumber:
-		want = reflect.Float64
-	case codegen.TypeString:
-		want = reflect.String
-	case codegen.TypePointer:
-		if v == nil {
-			return nil
-		}
-		return conforms(t.Elem, v)
-	case codegen.TypeSlice, codegen.TypeArray:
-		list, ok := v.([]any)
-		if !ok && (v != nil || t.Kind == codegen.TypeArray) {
-			return fmt.Errorf("%v is not an array", v)
-		}
-		for _, e := range list {
-			if err := conforms(t.Elem, e); err != nil {
-				return err
-			}
-		}
-		return nil
-	case codegen.TypeMap:
-		obj, ok := v.(map[string]any)
-		if !ok && v != nil {
-			return fmt.Errorf("%v is not a map", v)
-		}
-		for _, e := range obj {
-			if err := conforms(t.Elem, e); err != nil {
-				return err
-			}
-		}
-		return nil
-	case codegen.TypeObject:
-		obj, ok := v.(map[string]any)
-		if !ok {
-			return fmt.Errorf("%v is not an object", v)
-		}
-		for k := range obj {
-			if !slices.ContainsFunc(t.Fields, func(f codegen.Field) bool { return f.Name == k }) {
-				return fmt.Errorf("the type has no field %q", k)
-			}
-		}
-		for _, f := range t.Fields {
-			fv, ok := obj[f.Name]
-			if !ok {
-				if !f.Optional {
-					return fmt.Errorf("required field %q is missing", f.Name)
-				}
-				continue
-			}
-			ft := f.Type
-			if f.Quoted {
-				ft = &codegen.Type{Kind: codegen.TypeString}
-				if f.Type.Kind == codegen.TypePointer {
-					ft = &codegen.Type{Kind: codegen.TypePointer, Elem: ft}
-				}
-			}
-			if err := conforms(ft, fv); err != nil {
-				return fmt.Errorf("field %q: %w", f.Name, err)
-			}
-		}
-		return nil
-	}
-	if got := reflect.ValueOf(v).Kind(); got != want {
-		return fmt.Errorf("%v is a %s, not a %s", v, got, want)
-	}
-	return nil
 }
