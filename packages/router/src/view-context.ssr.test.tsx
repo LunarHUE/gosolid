@@ -59,6 +59,12 @@ describe("middleware context of secondary views on a cold load", () => {
     expect(shown(await render("/teams/a?p=/teams/a", "/teams/a", [a, a, {}]))).toEqual(["a A", "a A", "plain "]);
   });
 
+  it("shares data too with a view on the page's path", async () => {
+    const html = await render("/metered/a?p=/metered/a", "/metered/a", [a, a, {}]);
+    expect(shown(html)).toEqual(["a|A|loaded", "a|A|loaded", "plain "]);
+    await expect(html).toMatchFileSnapshot("./fixtures/view-context-shared.html");
+  });
+
   // The query's value, then the escaped path Go makes of it, then the id both decode.
   it.each([
     ["caf%C3%A9", "caf%C3%A9", "café"],

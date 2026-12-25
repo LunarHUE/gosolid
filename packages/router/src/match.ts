@@ -46,10 +46,8 @@ export function matchPattern(compiled: CompiledPattern, pathname: string): Recor
   const parts = split(pathname);
   const params: Record<string, string> = {};
   const { segments } = compiled;
-  for (let i = 0; i < segments.length; i += 1) {
-    const segment = segments[i];
+  for (const [i, segment] of segments.entries()) {
     const part = parts[i];
-    if (segment === undefined) break;
     switch (segment.kind) {
       case "splat":
         if (part === undefined && !segment.optional) return undefined;

@@ -47,6 +47,68 @@ describe("createSharedDataCache", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps query scopes distinct from real ids ending in encoded hashes", () => {
+    const { cache } = setup();
+    const hashes = cache.acquire("/items/x%23%23");
+    const plain = cache.acquire("/items/x", { fullPath: "/items/x##" });
+    expect(plain).not.toBe(hashes);
+    expect(plain.path).toBe("/items/x");
+  });
+
+  it("never serves a scoped seed to an encoded pathname", () => {
+    const { cache } = setup();
+    const fullPath = "/items/x##?tenant=a";
+    cache.seed("/items/x", { rows: "A" }, {}, undefined, fullPath);
+    const seeded = cache.acquire("/items/x", { fullPath });
+    expect(cache.acquire("/items/x%23%23?tenant=a")).not.toBe(seeded);
+  });
+
+  it("gives an entry seeded for one whole query to that query alone", () => {
+    const { cache, fetch, tick } = setup();
+    const layouts = [{ id: "root", keys: ["org"] }];
+    cache.seed("/m1?q=1", { "$layout[0].org": "A", rows: "A" }, {}, undefined, "/m1?q=1&tenant=a");
+    const a = cache.acquire("/m1?q=1", { layouts, fullPath: "/m1?q=1&tenant=a" });
+    expect(a.values.get("rows")).toBe("A");
+    expect(fetch).not.toHaveBeenCalled();
+
+    cache.prefetch("/m1?q=1", { layouts, fullPath: "/m1?q=1&tenant=b" });
+    const b = cache.acquire("/m1?q=1", { layouts, shown: a, keepValues: true, fullPath: "/m1?q=1&tenant=b" });
+    expect(b).not.toBe(a);
+    expect(b.client.createDataRead("rows").data()).toBeUndefined();
+    expect(b.client.createDataRead("$layout[0].org").data()).toBeUndefined();
+    expect(skipped(fetch.mock.lastCall?.[0])).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(cache.acquire("/m1?q=1")).toBe(b);
+
+    // It goes stale as any other, and the path's own entry takes its place.
+    cache.release(a);
+    tick(99);
+    expect(cache.acquire("/m1?q=1", { fullPath: "/m1?q=1&tenant=a" })).toBe(a);
+    cache.release(a);
+    tick(100);
+    expect(cache.acquire("/m1?q=1", { fullPath: "/m1?q=1&tenant=a" })).toBe(b);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("reloads such an entry in place only while a view holds it", () => {
+    const { cache, fetch, tick } = setup();
+    const [path, fullPath] = ["/m1?q=1", "/m1?q=1#?q=1&tenant=a"];
+    cache.seed(path, { rows: "A" }, {}, undefined, fullPath);
+    const a = cache.acquire(path, { fullPath });
+    cache.invalidate("/m1");
+    const again = cache.acquire(path, { fullPath, keepValues: true });
+    expect(again).not.toBe(a);
+    expect(again.client.createDataRead("rows").data()).toBe("A");
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    cache.release(again);
+    tick(100);
+    const own = cache.acquire(path, { fullPath, keepValues: true });
+    expect(own.client.createDataRead("rows").data()).toBeUndefined();
+    expect(cache.acquire(path)).toBe(own);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("loads again after the ttl", () => {
     const { cache, fetch, tick } = setup();
     cache.prefetch("/m1");

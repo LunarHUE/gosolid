@@ -8,11 +8,11 @@
 import { Hydration, isDev, NoHydration, renderToStream, type JSX } from "@solidjs/web";
 import { createComponent, type Component } from "solid-js";
 import { createSharedDataCache } from "./cache.js";
-import { DocumentContext, el, Head, headAssets, Scripts, unique, type ClientAssets, type DocumentProps, type DocumentState } from "./document.js";
+import { DocumentContext, el, Head, headAssets, Scripts, type ClientAssets, type DocumentProps, type DocumentState } from "./document.js";
 import { createMemoryHistory } from "./history.js";
 import type { HeadDescriptor, JsonValue, MiddlewareContextValue } from "./index.js";
 import { afterShell, DataLoadError, errorCode } from "./data-client.js";
-import { dataSearch, KEPT_FALLBACKS_ID, NOT_FOUND_CONTEXT_KEY, notFoundKey, routeData, type Descriptors } from "./internal.js";
+import { dataSearch, isRecord, KEPT_FALLBACKS_ID, NOT_FOUND_CONTEXT_KEY, notFoundKey, routeData, type Descriptors } from "./internal.js";
 import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type TrailingSlash } from "./match.js";
 import { pathKey, splitPath } from "./query.js";
 import { hideStackOverflow, preloadRoute, RouterProvider, RouterView, type ClientRoute, type RouteModuleSource, type ServerRoute } from "./router.js";
@@ -130,10 +130,8 @@ function DefaultDocument(props: DocumentProps): JSX.Element {
 const pathOf = (path: string): string => pathKey(splitPath(path).pathname);
 const hasMeta = (source: RouteModuleSource): boolean => {
   const meta = typeof source === "object" ? source.route?.meta : undefined;
-  return typeof meta === "object" && meta !== null && Object.keys(meta).length > 0;
+  return isRecord(meta) && Object.keys(meta).length > 0;
 };
-// Go answers with a JSON object, or null.
-const isContext = (value: JsonValue): value is MiddlewareContextValue => typeof value === "object" && value !== null && !Array.isArray(value);
 const dataOf = (source: RouteModuleSource | undefined): Descriptors | undefined => (typeof source === "object" ? source.route?.data : undefined);
 
 /** What Solid's renderer asks for when a `lazy()` component renders: the module's chunks, its own first, and its stylesheets. */
@@ -152,15 +150,13 @@ interface ModuleAssets {
 function moduleResolver(assets: ClientAssets, routes: readonly string[]): ((path: string) => ModuleAssets | null) | undefined {
   const { modules } = assets;
   if (modules === undefined) return undefined;
-  const linked = headAssets(assets, routes);
-  const css = new Set(linked.css);
-  const js = new Set(linked.modulepreload);
+  const { css, modulepreload } = headAssets(assets, routes);
   return (path) => {
     const found = modules[path];
     if (found === undefined) return null;
     return {
-      js: found.modulepreload.filter((href, index) => index === 0 || !js.has(href)),
-      css: found.css.filter((href) => !css.has(href)),
+      js: found.modulepreload.filter((href, index) => index === 0 || !modulepreload.includes(href)),
+      css: found.css.filter((href) => !css.includes(href)),
     };
   };
 }
@@ -210,9 +206,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
       const path = pathOf(view.path);
       return matchRoutes(routes, path)?.route ?? notFoundRoute(routes);
     });
-    for (const target of unique(targets.filter((t) => t !== undefined).map((t) => t.id))) {
-      routes = await preloadRoute(routes, target);
-    }
+    for (const target of new Set(targets)) if (target !== undefined) routes = await preloadRoute(routes, target.id);
 
     // The page's and its layouts' loaders all start at once. Each asks Go
     // for a view's data by key; Go binds the inputs. The cache key is the
@@ -227,30 +221,32 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
     // From the first late failure on, boundaries left to the client keep their
     // fallbacks, and the page says so once, for `hydrateApp` to clear them.
     let failedLate = false;
-    let kept = false;
+    let mark = `<template id="${KEPT_FALLBACKS_ID}"></template>`;
     const keepFallbacks = (chunk: string): string => {
       if (!failedLate) return chunk;
-      const mark = kept ? "" : `<template id="${KEPT_FALLBACKS_ID}"></template>`;
-      kept = true;
-      return mark + chunk.replace(LEFT_BOUNDARY, "");
+      const kept = mark + chunk.replace(LEFT_BOUNDARY, "");
+      mark = "";
+      return kept;
     };
     const load = (cacheKey: string, view: number, key: string, required = false): Promise<JsonValue> =>
       new Promise((resolve, reject) => {
         host["__goFetch"](view, key).then(resolve, (error: unknown) => {
           const code = errorCode(error);
+          const notFound = required && code === "not_found";
           if (shellSent) {
             // The client shows the not-found page, and needs its context by then.
-            const ready = required && code === "not_found" ? loadNotFoundContext(cacheKey, view) : Promise.resolve();
             const late = new DataLoadError(code);
             afterShell.add(late);
-            if (required) failedLate = true;
-            void ready.catch(() => {}).then(() => reject(late));
+            failedLate ||= required;
+            void Promise.resolve(notFound && loadNotFoundContext(cacheKey, view))
+              .catch(() => {})
+              .then(() => reject(late));
             return;
           }
           // The promise never settles: a render given up must not go on
           // without the value.
           cache.seed(cacheKey, {}, { [key]: code });
-          if (required && code === "not_found") preparing = preparing.then(() => showNotFound(cacheKey, view));
+          if (notFound) preparing = preparing.then(() => showNotFound(cacheKey, view));
           restart();
         });
       });
@@ -260,8 +256,8 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
     type NotFoundContext = MiddlewareContextValue | null | undefined;
     const notFoundContexts = new Map<string, Promise<NotFoundContext>>();
     function loadNotFoundContext(cacheKey: string, view: number): Promise<NotFoundContext> {
-      let found = notFoundContexts.get(cacheKey);
-      if (found === undefined) notFoundContexts.set(cacheKey, (found = fetchNotFoundContext(cacheKey, view)));
+      const found = notFoundContexts.get(cacheKey) ?? fetchNotFoundContext(cacheKey, view);
+      notFoundContexts.set(cacheKey, found);
       return found;
     }
     async function fetchNotFoundContext(cacheKey: string, view: number): Promise<NotFoundContext> {
@@ -270,7 +266,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
       const loaded = notFoundRoute(await preloadRoute(routes, target.id));
       if (loaded === undefined || ![...(loaded.layouts ?? []), loaded.page].some(hasMeta)) return undefined;
       const answer = await host["__goFetch"](view, NOT_FOUND_CONTEXT_KEY).catch(() => undefined);
-      const context = answer === null || (answer !== undefined && isContext(answer)) ? answer : undefined;
+      const context = answer === null || isRecord(answer) ? answer : undefined;
       cache.seed(cacheKey, {}, {}, context);
       return context;
     }
@@ -289,33 +285,13 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
     }
     let preparing: Promise<void> = Promise.resolve();
     function restart(): void {
-      pass += 1;
-      const mine = pass;
+      const mine = (pass += 1);
       preparing
         .then(() => {
           if (mine === pass) start();
         })
         .catch(fail);
     }
-    const streamed = new Set<string>();
-    let primaryKey: string | undefined;
-    for (const [index, view] of views.entries()) {
-      const route = lookup(targets[index]?.id);
-      if (route === undefined) continue;
-      const path = pathOf(view.path);
-      const search = view.search ?? (path === pathOf(req.url) ? splitPath(req.url).search : "");
-      const data = routeData(route.data ?? dataOf(route.page), (route.layouts ?? []).map(dataOf));
-      const cacheKey = path + dataSearch(data, search);
-      if (index === 0) primaryKey = cacheKey;
-      if (streamed.has(cacheKey)) continue;
-      streamed.add(cacheKey);
-      const fetches: Record<string, Promise<JsonValue>> = {};
-      for (const [key, descriptor] of Object.entries(data)) {
-        fetches[key] = load(cacheKey, index, key, descriptor.optional !== true);
-      }
-      cache.stream(cacheKey, fetches);
-    }
-
     // Each view renders the route Go matched for its path, not one the
     // router finds by matching again.
     const serverRoutes = new Map<string, ServerRoute>();
@@ -323,12 +299,22 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
     // search, so views on one path share a context. A view Go has none for gets
     // an empty one, not the page's.
     const serverContexts = req.contexts ? new Map<string, { readonly [name: string]: unknown }>() : undefined;
+    let primaryKey: string | undefined;
     for (const [index, view] of views.entries()) {
       const path = pathOf(view.path);
       const matched = req.routes?.[index];
       if (matched !== undefined) serverRoutes.set(path, matched);
       if (serverContexts?.has(path) === false) serverContexts.set(path, req.contexts?.[index] ?? {});
+      const route = lookup(targets[index]?.id);
+      if (route === undefined) continue;
+      const search = view.search ?? (path === pathOf(req.url) ? splitPath(req.url).search : "");
+      const data = routeData(route.data ?? dataOf(route.page), (route.layouts ?? []).map(dataOf));
+      const cacheKey = path + dataSearch(data, search);
+      if (index === 0) primaryKey = cacheKey;
+      if (cache.has(cacheKey)) continue;
+      cache.stream(cacheKey, Object.fromEntries(Object.entries(data).map(([key, { optional }]) => [key, load(cacheKey, index, key, optional !== true)])));
     }
+
     const primary = targets[0]?.id;
     const app = (): JSX.Element =>
       createComponent(Hydration, {
@@ -373,13 +359,15 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
                 return createComponent(Document, {
                   nonce: req.nonce,
                   get children() {
-                    const container = el("div", {
-                      id: "app",
-                      get children() {
-                        return app();
-                      },
-                    });
-                    return [container, createComponent(Scripts, {})];
+                    return [
+                      el("div", {
+                        id: "app",
+                        get children() {
+                          return app();
+                        },
+                      }),
+                      createComponent(Scripts, {}),
+                    ];
                   },
                 });
               },
@@ -419,9 +407,5 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
     start();
   }
 
-  const entry = (req: RenderRequest): void => {
-    render(req).catch(fail);
-  };
-  host["__render"] = entry;
-  return entry;
+  return (host["__render"] = (req) => void render(req).catch(fail));
 }
