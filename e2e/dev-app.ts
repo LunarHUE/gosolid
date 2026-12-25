@@ -53,6 +53,7 @@ export async function startDevApp(files: Readonly<Record<string, string | Uint8A
     mkdirSync(dirname(join(dir, "node_modules", name)), { recursive: true });
     symlinkSync(realpathSync(join(INSTALLED, name)), join(dir, "node_modules", name), "dir");
   }
+  symlinkSync(join(REPO, "packages", "intl"), join(dir, "node_modules", "@lunarhue", "gosolid-intl"), "dir");
   for (const file of ["package.json", "dist"]) {
     cpSync(join(REPO, "packages", "router", file), join(dir, "node_modules", "@lunarhue", "gosolid", file), { recursive: true });
   }
