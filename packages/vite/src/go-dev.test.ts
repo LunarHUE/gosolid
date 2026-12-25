@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "vite";
@@ -552,6 +552,46 @@ describe("installGoDev", () => {
 const hasGo = spawnSync("go", ["version"]).status === 0;
 
 describe.skipIf(!hasGo || process.platform === "win32")("installGoDev with go", () => {
+  it("rebuilds after an edit to a dependency in a folder named dist, not after build output", { timeout: 60_000 }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gosolid-go-dev-"));
+    vi.stubEnv("GOFLAGS", undefined);
+    vi.stubEnv("GOWORK", "off");
+    let server: Awaited<ReturnType<typeof createServer>> | undefined;
+    try {
+      mkdirSync(join(dir, "internal/dist"), { recursive: true });
+      mkdirSync(join(dir, "dist"));
+      writeFileSync(join(dir, "dist/ssr.js"), "1");
+      writeFileSync(join(dir, "go.mod"), "module example.com/app\n\ngo 1.26\n");
+      writeFileSync(join(dir, "main.go"), 'package main\n\nimport (\n\t"embed"\n\n\t"example.com/app/internal/dist"\n)\n\n//go:embed all:dist\nvar files embed.FS\n\nfunc main() { _, _ = files, dist.Value }\n');
+      writeFileSync(join(dir, "internal/dist/dist.go"), 'package dist\n\nconst Value = "v1"\n');
+      const errors: string[] = [];
+      const { started, deps: fake } = fakeDeps();
+      const real = nodeGoDeps({ info: () => undefined, warn: () => undefined, error: (line) => errors.push(line) });
+      const run = vi.fn<GoDevDeps["run"]>(real.run);
+      server = await createServer({ root: dir, configFile: false, logLevel: "silent", server: { port: 0, host: "127.0.0.1", ws: false } });
+      installGoDev(server, resolveGoOptions(dir, { gen: false }), { ...real, run, start: fake.start });
+      await server.listen();
+      // The first cycle's own go list has finished once it has run twice and settled.
+      const lists = () => run.mock.calls.filter(([cmd]) => cmd.args[0] === "list").length;
+      await vi.waitFor(() => expect(started).toHaveLength(1), { timeout: 50_000 });
+      await vi.waitFor(() => expect(lists()).toBeGreaterThanOrEqual(2), { timeout: 10_000 });
+      await Promise.all(run.mock.results.map((result) => result.value));
+      await new Promise((done) => setTimeout(done, 300));
+
+      writeFileSync(join(dir, "dist/ssr.js"), "2");
+      await new Promise((done) => setTimeout(done, 500));
+      expect(started).toHaveLength(1);
+
+      writeFileSync(join(dir, "internal/dist/dist.go"), 'package dist\n\nconst Value = "v2"\n');
+      await vi.waitFor(() => expect(started.length).toBeGreaterThanOrEqual(2), { timeout: 15_000 });
+      expect(errors).toEqual([]);
+    } finally {
+      await server?.close();
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("builds with the tags go env -w saved", { timeout: 60_000 }, async () => {
     const dir = mkdtempSync(join(tmpdir(), "gosolid-go-dev-"));
     vi.stubEnv("GOENV", join(dir, "goenv"));
