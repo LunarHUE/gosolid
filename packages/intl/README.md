@@ -36,7 +36,9 @@ export default defineConfig({
 
 `toLocaleDateString()` throws a `TypeError` for `timeStyle`, and `toLocaleTimeString()` for `dateStyle`, as in browsers. Uncaught during a server render, it fails the page with a 500. Use `toLocaleString()` for both styles.
 
-Only the Gregorian and ISO 8601 calendars are available. FormatJS formats any other `calendar` option or `-u-ca-` locale extension, such as `buddhist` or `hebrew`, as Gregorian dates, so the month, day and year can all differ from the browser's. Render those dates with `<ClientOnly>`.
+Only the Gregorian and ISO 8601 calendars are available. FormatJS formats any other `calendar` option or `-u-ca-` locale extension, such as `buddhist` or `hebrew`, as Gregorian dates, so the month, day and year can all differ from the browser's. It logs no warning.
+
+This also affects locales whose default calendar isn't Gregorian, with no option set. For July 1, 2026, `toLocaleDateString("th")` gives `1/7/2026` on the server and `1/7/2569` in a browser, and `fa` differs the same way. If you want Gregorian dates, ask for `th-u-ca-gregory` or `fa-u-ca-gregory`, and both sides use that calendar. Otherwise render the dates with `<ClientOnly>`.
 
 FormatJS and the browser can carry different CLDR versions, so a string may still differ in its spaces or punctuation, for example a narrow no-break space before `PM`. `Intl.DateTimeFormat.prototype.formatRange()` also differs when the options leave out the day or the month, such as `{ day: "numeric" }` or `{ month: "short", hour: "numeric" }`. Browsers add the missing date fields there and FormatJS doesn't, so ask for the fields you want to see.
 
@@ -57,6 +59,12 @@ When you bundle two scripts of a language, such as `sr` and `sr-Latn`, `sr-RS` s
 This package does not include `Intl.Collator`, so `localeCompare()` ignores its locale and options during SSR and compares strings in code-unit order: `Zoe`, `apple`, `Äpfel`. Browsers use the locale's order. Calls that pass a locale log one warning per QuickJS engine. Calls without one fall back silently.
 
 If a component sorts with `localeCompare()`, the server and the browser can disagree. The page can keep the server's order after hydration, and a click in a `<For>` list can select the wrong item. Sort in a Go loader and render the list in that order, without sorting it again in the client.
+
+## Changing case
+
+`toLocaleUpperCase()` and `toLocaleLowerCase()` ignore their locale during SSR and act like `toUpperCase()` and `toLowerCase()`. This package doesn't change them, and they log no warning. Turkish, Azerbaijani and Lithuanian have case rules of their own, so there the server's letters can be wrong: `"istanbul".toLocaleUpperCase("tr")` gives `ISTANBUL` where browsers give `İSTANBUL`. The page can keep the server's text after hydration.
+
+For those languages, change case in a Go loader with [`golang.org/x/text/cases`](https://pkg.go.dev/golang.org/x/text/cases), such as `cases.Upper(language.Turkish).String(name)`, and render the result.
 
 ## Memory and pool sizing
 
