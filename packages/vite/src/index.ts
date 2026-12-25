@@ -466,7 +466,7 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
           // Lazy in the browser, one chunk per module; static in the one-file
           // server bundle, which in dev may hold only the routes Go asked for.
           const routes = (scanned ??= scan()) ?? { routes: [] };
-          return routesModule(client ? routes : scopeRoutes(routes, devBundleRoutes(config)), modulePath, client);
+          return routesModule(client ? routes : scopeRoutes(routes, devBundleRoutes(config)), modulePath, client, routes);
         }
         case ASSETS_ID:
           // The dev server bundle's stylesheets are known once its chunk renders.

@@ -299,7 +299,7 @@ Go's dev mode (`GOSOLID_DEV=http://127.0.0.1:5173`) reads these from the Vite de
 
 Every change to a file Vite watches, apart from `generatedDir` and `outDir`, starts a new revision. Both GET endpoints send it as `X-GoSolid-SSR-Rev` and as the `ETag`, and answer 304 when `If-None-Match` names the current one. The bundle is built on the first request after a change, not on every save.
 
-Go builds one runtime per set of routes a page shows, from `ssr.js?route=`. The first render of `/machines/[id]` after a change builds a bundle with that route's page, its layouts and error modules, and `not-found.tsx`, and leaves the app's other routes out. Each set of routes is built once per revision, and requests for the same set share the build. On a 100-route app this halves the cold build and the rebuild after an edit, since both scale with the page's routes instead of the app's.
+Go builds one runtime per set of routes a page shows, from `ssr.js?route=`. The first render of `/machines/[id]` after a change builds a bundle with that route's page, its layouts and error modules, and `not-found.tsx`, and leaves the app's other routes out. The bundle still lists every route's path, without its modules, so `href()` and `<Link>` follow the trailing-slash policy for links to them. A custom server entry has to pass on the `routes` array itself for that, not a copy. Each set of routes is built once per revision, and requests for the same set share the build. On a 100-route app this halves the cold build and the rebuild after an edit, since both scale with the page's routes instead of the app's.
 
 ## The Go server in dev
 

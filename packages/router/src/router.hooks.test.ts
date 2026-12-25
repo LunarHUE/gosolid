@@ -193,6 +193,21 @@ describe("isLinkActive", () => {
     expect(isLinkActive("/machines", at("/machinesx"))).toBe(false);
   });
 
+  it("matches a static non-ASCII path however either side is escaped", () => {
+    for (const href of ["/café", "/caf%C3%A9", "/caf%c3%a9/"]) {
+      for (const path of ["/café", "/caf%C3%A9", "/caf%C3%A9/"]) {
+        expect(isLinkActive(href, at(path), { exact: true })).toBe(true);
+      }
+      expect(isLinkActive(href, at("/caf%C3%A9/menu"))).toBe(true);
+      expect(isLinkActive(href, at("/caf%C3%A9s"))).toBe(false);
+      expect(isLinkActive(href, at("/cafe"))).toBe(false);
+    }
+    // An escaped slash is part of its segment.
+    expect(isLinkActive("/tags/a", at("/tags/a%2Fb"))).toBe(false);
+    expect(isLinkActive("/tags/a%2Fb", at("/tags/a/b"))).toBe(false);
+    expect(isLinkActive("/bad%", at("/bad%"))).toBe(true);
+  });
+
   it("matches exactly with exact, and / as a prefix when exact is false", () => {
     expect(isLinkActive("/machines", at("/machines/m1"), { exact: true })).toBe(false);
     expect(isLinkActive("/machines", at("/machines/"), { exact: true })).toBe(true);
