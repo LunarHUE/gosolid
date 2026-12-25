@@ -27,9 +27,6 @@ function canonicalLocale(locale: string): string {
   }
 }
 
-// A locale's language and script, such as "zh-Hant" for "zh-TW".
-const written = (locale: string): string => `${new Intl.Locale(locale).language}-${likelyScript(locale)}`;
-
 // The file's data without the tag it registers, to tell whether two files differ.
 const localeDataBody = (file: string, tag: string): string => readFileSync(file, "utf8").replace(new RegExp(`(\\\\?"locale\\\\?":\\s*)\\\\?"${tag}\\\\?"`), "$1");
 
@@ -73,10 +70,10 @@ export function resolveIntlModules(options: GoSolidIntlOptions): ResolvedIntlMod
   if (options.locales.length === 0) {
     throw new Error("@lunarhue/gosolid-intl: options.locales must list at least one BCP 47 locale (e.g. ['en'])");
   }
-  const locales = [...new Set(options.locales.map(canonicalLocale))];
-  const defaultLocale = options.defaultLocale === undefined ? (locales[0] ?? "en") : canonicalLocale(options.defaultLocale);
-  // Constructors throw when the default locale has no data at all.
-  if (!locales.some((locale) => written(locale) === written(defaultLocale))) locales.push(defaultLocale);
+  const configured = options.locales.map(canonicalLocale);
+  const defaultLocale = options.defaultLocale === undefined ? (configured[0] ?? "en") : canonicalLocale(options.defaultLocale);
+  // Without its own data, a default of en-US would format as a bundled en-GB. Locales that share a file load it once.
+  const locales = [...new Set([...configured, defaultLocale])];
   const extras = [...new Set(options.extras ?? [])];
   const packages = [
     "@formatjs/intl-pluralrules",

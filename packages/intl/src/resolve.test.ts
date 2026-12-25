@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { resolveIntlModules } from "./resolve.js";
 
 // The locale data tags `locales` load from `pkg`, in order.
-const loaded = (locales: readonly string[], pkg = "intl-numberformat"): string[] =>
-  resolveIntlModules({ locales, timeZones: false, extras: ["ListFormat"] }).dataModules.flatMap((file) => {
+const loaded = (locales: readonly string[], pkg = "intl-numberformat", defaultLocale = locales[0]): string[] =>
+  resolveIntlModules({ locales, timeZones: false, extras: ["ListFormat"], ...(defaultLocale === undefined ? {} : { defaultLocale }) }).dataModules.flatMap((file) => {
     const [, found, tag] = /@formatjs[\\/](intl-\w+)[\\/]locale-data[\\/]([\w-]+)\.js$/.exec(file) ?? [];
     return found === pkg && tag !== undefined ? [tag] : [];
   });
@@ -91,14 +91,29 @@ describe("resolveIntlModules", () => {
     expect(loaded(["zh-TW", "zh"])).toEqual(["zh", "zh-Hant"]);
   });
 
-  it("bundles the default locale when no configured locale covers it", () => {
+  it("bundles the default locale's own data, once", () => {
+    expect(countWithDefault("en")).toBe(3);
+    // en-US has no file apart from en's.
     expect(countWithDefault("en-US")).toBe(3);
     expect(countWithDefault("de")).toBe(6);
+    // Plural rules have no en-GB file.
+    expect(countWithDefault("en-gb")).toBe(5);
+    expect(loaded(["en-GB"], "intl-numberformat", "en-US")).toEqual(["en-GB", "en"]);
+    expect(loaded(["de"], "intl-numberformat", "de-CH")).toEqual(["de", "de-CH"]);
+    expect(loaded(["de-CH"], "intl-numberformat", "de")).toEqual(["de-CH", "de"]);
+    expect(loaded(["zh-HK"], "intl-listformat", "zh-TW")).toEqual(["zh-Hant-HK", "zh-Hant"]);
+  });
+
+  it("loads root data for an undetermined language", () => {
+    for (const locale of ["und", "und-US", "und-Hant-TW", "und-u-nu-latn"]) expect(loaded([locale])).toEqual(["und"]);
+    expect(loaded(["en", "sr", "sr-Latn", "und"])).toEqual(["en", "und", "sr-Cyrl", "sr-Latn"]);
+    expect(resolveIntlModules({ locales: ["en"], defaultLocale: "und" }).defaultLocale).toBe("und");
   });
 
   it("rejects empty locales and unknown locale tags", () => {
     expect(() => resolveIntlModules({ locales: [] })).toThrow(/at least one/);
     expect(() => resolveIntlModules({ locales: ["zz-INVALID"] })).toThrow(/no CLDR locale data/);
     expect(() => resolveIntlModules({ locales: ["en_US"] })).toThrow(/"en_US" is not a valid BCP 47 locale/);
+    expect(() => resolveIntlModules({ locales: ["en"], defaultLocale: "en-" })).toThrow(/"en-" is not a valid BCP 47 locale/);
   });
 });

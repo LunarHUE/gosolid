@@ -57,9 +57,11 @@ function ssr(options: GoSolidIntlOptions, expressions: readonly string[]): unkno
 
 const day = "new Date(Date.UTC(2024, 2, 5, 12))";
 const september = "new Date(Date.UTC(2026, 8, 12, 12))";
+const march = "new Date(Date.UTC(2026, 2, 5, 12))";
+const region = (code: string): string => `new Intl.DisplayNames(undefined, { type: "region" }).of("${code}")`;
 const fullDate = (tag: string): string => `new Intl.DateTimeFormat("${tag}", { dateStyle: "full" }).format(${day})`;
 const numericDate = (tag: string): string =>
-  `new Intl.DateTimeFormat("${tag}", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(Date.UTC(2026, 2, 5, 12)))`;
+  `new Intl.DateTimeFormat("${tag}", { year: "numeric", month: "2-digit", day: "2-digit" }).format(${march})`;
 const month = (tag: string): string => `new Intl.DateTimeFormat("${tag}", { month: "long" }).format(${september})`;
 const compact = (tag: string, value: number, display = "short"): string =>
   `new Intl.NumberFormat("${tag}", { notation: "compact", compactDisplay: "${display}" }).format(${value})`;
@@ -150,6 +152,30 @@ describe("defaultLocale (#268)", () => {
         ]),
       ).toEqual(["de", "de", "de", "de", "de", "de", "a und b", "in 2 Tagen", "Vereinigte Staaten"]);
     }
+  });
+
+  // [locales, defaultLocale, expected], each pair both ways.
+  it.each([
+    ["en-GB", "en-US", ["3/5/26", "a, b, and c", "United States"]],
+    ["en-US", "en-GB", ["05/03/2026", "a, b and c", "United States"]],
+    ["de-CH", "de", ["1.234,5", "Vereinigte Staaten"]],
+    ["de", "de-CH", ["1'234.5", "Vereinigte Staaten"]],
+    ["zh-HK", "zh-TW", ["2026/3/5", "義大利"]],
+    ["zh-TW", "zh-HK", ["5/3/2026", "意大利"]],
+  ])("keeps its region beside %s: %s", (locale, defaultLocale, expected) => {
+    const calls = {
+      en: [`new Intl.DateTimeFormat(undefined, { dateStyle: "short" }).format(${march})`, `new Intl.ListFormat().format(["a", "b", "c"])`, region("US")],
+      de: ["new Intl.NumberFormat().format(1234.5)", region("US")],
+      zh: [`new Intl.DateTimeFormat(undefined, { dateStyle: "short" }).format(${march})`, region("IT")],
+    }[defaultLocale.slice(0, 2)];
+    expect(ssr({ locales: [locale], defaultLocale, extras: allExtras }, calls ?? [])).toEqual(expected);
+  });
+
+  it("formats with root data for und", () => {
+    expect(ssr({ locales: ["und"], extras: allExtras }, [`new Intl.NumberFormat("und").format(1234.5)`, ...defaults])).toEqual([
+      "1,234.5",
+      ...Array.from({ length: 6 }, () => "und"),
+    ]);
   });
 
   it("is what the extras use for a locale that isn't bundled", () => {
