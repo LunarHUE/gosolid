@@ -11,6 +11,7 @@ import (
 	"github.com/lunarhue/gosolid/go/codegen"
 	"github.com/lunarhue/gosolid/go/codegen/testdata/analyze/embedded"
 	"github.com/lunarhue/gosolid/go/codegen/testdata/analyze/recursive"
+	"github.com/lunarhue/gosolid/go/codegen/testdata/analyze/wire"
 	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
@@ -23,6 +24,7 @@ func TestSharedFixtures(t *testing.T) {
 	}{
 		{"embedded", embedded.Register},
 		{"recursive", recursive.Register},
+		{"wire", wire.Register},
 	}
 	for _, tt := range tests {
 		golden := filepath.Join("testdata", tt.pkg+".gen.ts")

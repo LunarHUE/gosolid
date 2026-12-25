@@ -434,7 +434,7 @@ func containsType(list []types.Type, t types.Type) bool {
 }
 
 func isInteger(b *types.Basic) bool {
-	return b.Info()&types.IsInteger != 0 && b.Kind() != types.Uintptr && b.Info()&types.IsUntyped == 0
+	return b.Info()&types.IsInteger != 0 && b.Info()&types.IsUntyped == 0
 }
 
 func isNumber(b *types.Basic) bool {

@@ -152,7 +152,7 @@ func (r *reflector) typ(t reflect.Type) (*Type, error) {
 	case reflect.Bool:
 		out.Kind = TypeBoolean
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
 		reflect.Float32, reflect.Float64:
 		out.Kind = TypeNumber
 	case reflect.String:
@@ -193,7 +193,7 @@ func (r *reflector) container(t reflect.Type, out *Type) (*Type, error) {
 		out.Kind = TypeArray
 	default:
 		k := t.Key().Kind()
-		if k != reflect.String && (k < reflect.Int || k > reflect.Uint64) && !t.Key().Implements(textMarshalerType) {
+		if k != reflect.String && (k < reflect.Int || k > reflect.Uintptr) && !t.Key().Implements(textMarshalerType) {
 			return nil, fmt.Errorf("map key type %s is not JSON-encodable", t.Key())
 		}
 		out.Kind = TypeMap
@@ -271,7 +271,7 @@ func isScalar(t reflect.Type) bool {
 	switch t.Kind() {
 	case reflect.Bool, reflect.String,
 		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
 		reflect.Float32, reflect.Float64:
 		return true
 	}
