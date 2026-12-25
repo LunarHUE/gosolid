@@ -72,6 +72,9 @@ describe("clientModuleMarker", () => {
   });
 });
 
+const withBrand = (rest: string): string | undefined =>
+  stripDocument(`import { brand } from "../lib/brand.server";\nexport function Document() { return <title>{brand}</title>; }\n${rest}\n`, "layout.tsx");
+
 describe("stripDocument", () => {
   const layout = [
     `import "./app.css";`,
@@ -105,6 +108,36 @@ describe("stripDocument", () => {
   it("keeps an import the rest of the module also uses", () => {
     const code = stripDocument(`import { Head } from "./head";\nexport function Document() { return Head(); }\nexport default () => Head();\n`, "layout.ts");
     expect(code).toContain(`import { Head } from "./head";`);
+  });
+
+  it.each([
+    `export default () => <div class="brand" />;`,
+    `// brand\nexport default () => null;`,
+    `export default () => <div>{/* brand */} brand</div>;`,
+    "export default () => `brand`;",
+    `export default (props) => <div data-x={props.brand} />;`,
+    `export default () => <Shell brand={{ brand: 1 }} />;`,
+    `export default () => <brand />;`,
+    `type Brand = typeof brand;\nexport default () => null;`,
+  ])("drops an import the rest only names without reading: %s (#301)", (rest) => {
+    const code = withBrand(rest);
+    expect(code).not.toContain("brand.server");
+    expect(code).toContain(rest);
+  });
+
+  it.each([
+    `export default () => <div class={brand} />;`,
+    `export default () => ({ brand });`,
+    `export default () => ({ [brand]: 1 });`,
+    `export default (props) => props[brand];`,
+    `export default () => <brand.Logo />;`,
+    `export default () => <p {...brand} />;`,
+    `export default () => (brand as string)!;`,
+    "export default () => `${brand}`;",
+    `export { brand };`,
+    `enum Names { A = brand }`,
+  ])("keeps an import the rest reads: %s (#301)", (rest) => {
+    expect(withBrand(rest)).toContain("brand.server");
   });
 
   it("returns undefined without a Document export", () => {
