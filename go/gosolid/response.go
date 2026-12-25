@@ -148,6 +148,8 @@ type renderControl struct {
 	mu       sync.Mutex
 	location string
 	failed   *loaderFailure
+	// sealed says the status went out, so no loader can change it.
+	sealed bool
 }
 
 // loaderFailure is a required key of the first view that failed.
@@ -155,6 +157,7 @@ type loaderFailure struct {
 	level  int // the layout's level, or math.MaxInt for the page
 	key    string
 	status int
+	err    error
 }
 
 // before reports whether f decides the page over other: the outermost level
@@ -173,21 +176,25 @@ func (f *loaderFailure) before(other *loaderFailure) bool {
 // observe records that the loader of d failed with err for the view at
 // index view. A redirect counts from any view and key, and the first one
 // wins. Any other failure counts only for a required key of the first view:
-// a status stop sets its status, and the rest is a 500.
-func (c *renderControl) observe(view int, d ResolvedData, err error) {
+// a status stop sets its status, and the rest is a 500. It reports whether err
+// is a redirect that came in time for the response to honor one.
+func (c *renderControl) observe(view int, d ResolvedData, err error) (redirected bool) {
 	var re *RedirectError
 	if errors.As(err, &re) && re.validate() == nil {
 		c.mu.Lock()
 		defer c.mu.Unlock()
+		if c.sealed {
+			return false
+		}
 		if c.location == "" {
 			c.location = re.Location
 		}
-		return
+		return true
 	}
 	if view != 0 || d.Optional {
-		return
+		return false
 	}
-	f := &loaderFailure{level: math.MaxInt, key: d.Key, status: http.StatusInternalServerError}
+	f := &loaderFailure{level: math.MaxInt, key: d.Key, status: http.StatusInternalServerError, err: err}
 	if level, _, keyErr := parseDataKey(d.Key); keyErr == nil && level >= 0 {
 		f.level = level
 	}
@@ -197,9 +204,29 @@ func (c *renderControl) observe(view int, d ResolvedData, err error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.failed == nil || f.before(c.failed) {
+	if !c.sealed && (c.failed == nil || f.before(c.failed)) {
 		c.failed = f
 	}
+	return false
+}
+
+// seal is get for the response that is about to go out. Loaders that fail
+// later no longer count.
+func (c *renderControl) seal() (status int, location string) {
+	c.mu.Lock()
+	c.sealed = true
+	c.mu.Unlock()
+	return c.get()
+}
+
+// cause returns the error of the loader that makes the page a 5xx, or nil.
+func (c *renderControl) cause() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.location != "" || c.failed == nil || c.failed.status < http.StatusInternalServerError {
+		return nil
+	}
+	return c.failed.err
 }
 
 // get returns what the page answers: a redirect, the status of the failure

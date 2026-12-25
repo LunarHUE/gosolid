@@ -388,7 +388,9 @@ func (w *worker) hostFetch(arg string) (string, error) {
 		}
 		if err != nil {
 			code := errorCode(err)
-			if code != gosolid.ErrCodeTimeout || ctx.Err() == nil {
+			// A redirect is the loader's answer, not a failure. The app sends it.
+			var redirect *gosolid.RedirectError
+			if !errors.As(err, &redirect) && (code != gosolid.ErrCodeTimeout || ctx.Err() == nil) {
 				log.ErrorContext(ctx, "quickjs: loader failed", "view", call.View, "key", call.Key, "code", code, "err", err)
 			}
 			res.payload = []byte(code)

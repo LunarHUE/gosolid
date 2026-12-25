@@ -655,7 +655,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.tracing() && traceFrom(r.Context()) == nil {
 		t, tw, tr := a.beginTrace(w, r)
-		defer a.endTrace(t, tw, tr)
+		defer a.finishTrace(t, tw, tr)
 		w, r = tw, tr
 	}
 	if a.hasRules() {

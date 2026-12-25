@@ -855,3 +855,25 @@ func TestLargeChunkSplit(t *testing.T) {
 		t.Errorf("%d flushes, want one per 4 KiB chunk", rec.flushes)
 	}
 }
+
+// The worker can tell a loader's redirect from a failure, so its engine
+// doesn't log one.
+func TestLoaderRedirectCrossesSocket(t *testing.T) {
+	path := socketPath(t)
+	got := make(chan error, 1)
+	startWorker(t, path, renderFunc(func(ctx context.Context, _ gosolid.RenderRequest, data gosolid.DataFunc, _ io.Writer) error {
+		_, err := data(ctx, 0, "k")
+		got <- err
+		return nil
+	}), ipc.ServerConfig{})
+	c := newClient(t, ipc.ClientConfig{Socket: path})
+	load := func(context.Context, int, string) (any, error) { return nil, gosolid.Redirect("/login") }
+	if err := c.Render(t.Context(), pageReq, load, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	err := <-got
+	var re *gosolid.RedirectError
+	if !errors.As(err, &re) || gosolid.LoaderErrorCode(err) != gosolid.ErrCodeLoaderFailed {
+		t.Errorf("worker got %v, want a redirect", err)
+	}
+}

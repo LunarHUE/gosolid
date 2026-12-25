@@ -66,6 +66,7 @@ const (
 	kindUndeclaredCapability = "undeclared_capability"
 	kindNotFound             = "not_found"
 	kindForbidden            = "forbidden"
+	kindRedirect             = "redirect"
 )
 
 // maxErrorMessage caps the message an error carries over the wire.
@@ -76,7 +77,10 @@ func encodeError(err error) *wireError {
 	if len(w.Message) > maxErrorMessage {
 		w.Message = w.Message[:maxErrorMessage] + "…"
 	}
+	var redirect *gosolid.RedirectError
 	switch {
+	case errors.As(err, &redirect):
+		w.Kind = kindRedirect
 	case errors.Is(err, gosolid.ErrUnknownCapability):
 		w.Kind = kindUnknownCapability
 	case errors.Is(err, gosolid.ErrUndeclaredCapability):
@@ -105,7 +109,9 @@ func encodeError(err error) *wireError {
 // context.Canceled, context.DeadlineExceeded,
 // [gosolid.ErrUnknownCapability], [gosolid.ErrUndeclaredCapability] and
 // [gosolid.ErrNotFound], or Status(403) for a 401 or 403 stop, and its Busy method reports a busy runtime, so a [gosolid.App] answers
-// 503 for a worker whose engines are all in use.
+// 503 for a worker whose engines are all in use. A loader's redirect matches
+// [gosolid.RedirectError] with errors.As, without its Location: only the app
+// sends it.
 type RemoteError struct {
 	// Message is the original error's message.
 	Message string
@@ -137,6 +143,8 @@ func (e *RemoteError) Unwrap() error {
 		return gosolid.ErrNotFound
 	case kindForbidden:
 		return gosolid.Status(http.StatusForbidden)
+	case kindRedirect:
+		return &gosolid.RedirectError{}
 	}
 	return nil
 }
