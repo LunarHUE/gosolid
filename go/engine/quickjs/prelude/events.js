@@ -13,8 +13,12 @@
     arraySlice,
     mapGet,
     mapSet,
+    mapHas,
     mapDelete,
+    mapForEach,
     weakRefDeref,
+    onReset,
+    raw,
     numberIsFinite,
     SafeMap,
     SafeWeakMap,
@@ -30,21 +34,62 @@
   const perfNow = P.perfNow;
   const weakMapGet = WeakMap.prototype.get;
   const weakMapSet = WeakMap.prototype.set;
-  const weakMapHas = WeakMap.prototype.has;
   const arraySplice = Array.prototype.splice;
   const SafeNumber = P.SafeNumber;
 
-  // Internal state maps keep Event/AbortSignal dispatch private without leaking
+  // An internal state map keeps Event dispatch private without leaking
   // mutable symbols on instances.
   const eventState = new SafeWeakMap();
-  const signalInternals = new SafeWeakMap();
   const internalToken = {};
+  const minSweep = 16;
 
   const getEventState = (obj) => apply(weakMapGet, eventState, [obj]);
   const setEventState = (obj, val) => apply(weakMapSet, eventState, [obj, val]);
-  const getSignalState = (obj) => apply(weakMapGet, signalInternals, [obj]);
-  const setSignalState = (obj, val) => apply(weakMapSet, signalInternals, [obj, val]);
-  const hasSignalState = (obj) => apply(weakMapHas, signalInternals, [obj]);
+  // Returns an AbortSignal's state, or undefined for anything else. The
+  // state is a private field, not a WeakMap value: a composite signal and its
+  // sources can point at each other, and QuickJS never collects a WeakMap
+  // entry whose value leads back to its key.
+  let getSignalState;
+
+  // An AbortSignal.any() signal and its sources share one link. Sources reach
+  // the signal only through link.ref, so an unused signal can be collected.
+  // While the signal has abort listeners or abort algorithms, link.strong
+  // keeps it alive for as long as a source is alive to abort it.
+  //
+  // A module-scope source outlives the render, so __hostReset drops the
+  // strong references that a render added. Otherwise each render would leave
+  // its signals and their listeners behind on the source.
+  let renderRefs = [];
+  onReset(() => {
+    const refs = renderRefs;
+    renderRefs = [];
+    for (let i = 0; i < refs.length; i++) {
+      const signal = apply(weakRefDeref, refs[i], []);
+      const link = signal ? getSignalState(signal).link : null;
+      if (link !== null) {
+        link.strong = null;
+        link.tracked = false;
+      }
+    }
+  });
+
+  // Call retain for each abort listener or algorithm a signal gains, and
+  // release for each one it loses. Both ignore signals that have no link:
+  // plain ones, and composites that have aborted.
+  const retain = (signal, state) => {
+    const link = state.link;
+    if (link === null) return;
+    link.holds++;
+    link.strong = signal;
+    if (!link.tracked && raw.InRender("") === "1") {
+      link.tracked = true;
+      apply(arrayPush, renderRefs, [link.ref]);
+    }
+  };
+  const release = (state) => {
+    const link = state.link;
+    if (link !== null && --link.holds === 0) link.strong = null;
+  };
 
   class Event {
     static NONE = 0;
@@ -213,11 +258,13 @@
       const capture = typeof options === "boolean" ? options : opts ? SafeBoolean(opts.capture) : false;
       const once = opts ? SafeBoolean(opts.once) : false;
       const signal = opts && opts.signal !== undefined ? opts.signal : null;
+      let signalState = null;
       if (signal !== null) {
-        if (!hasSignalState(signal)) {
+        signalState = getSignalState(signal);
+        if (!signalState) {
           throw new SafeTypeError("EventTarget.addEventListener: signal must be an AbortSignal");
         }
-        if (signal.aborted) return;
+        if (signalState.aborted) return;
       }
 
       let list = apply(mapGet, this.#listeners, [key]);
@@ -227,18 +274,23 @@
       }
       for (let i = 0; i < list.length; i++) {
         const entry = list[i];
-        if (!entry.removed && entry.listener === listener && entry.capture === capture) {
+        if (entry.listener === listener && entry.capture === capture) {
           return;
         }
       }
-      const entry = { listener, capture, once, removed: false, signal, abortHandler: null };
-      if (signal !== null) {
-        entry.abortHandler = () => {
-          this.removeEventListener(key, listener, capture);
-        };
-        signal.addEventListener("abort", entry.abortHandler, { once: true });
-      }
+      const entry = { listener, capture, once, removed: false, signalState };
       apply(arrayPush, list, [entry]);
+      if (key === "abort") {
+        const own = getSignalState(this);
+        if (own) retain(this, own);
+      }
+      // An abort algorithm, not an abort listener: every algorithm runs
+      // before the signal's first abort listener.
+      if (signalState !== null) {
+        if (signalState.algorithms === null) signalState.algorithms = new SafeMap();
+        apply(mapSet, signalState.algorithms, [entry, () => this.#remove(key, entry)]);
+        retain(signal, signalState);
+      }
     }
 
     removeEventListener(type, listener, options = undefined) {
@@ -249,17 +301,32 @@
       if (!list) return;
       for (let i = 0; i < list.length; i++) {
         const entry = list[i];
-        if (!entry.removed && entry.listener === listener && entry.capture === capture) {
-          entry.removed = true;
-          if (entry.signal && entry.abortHandler) {
-            entry.signal.removeEventListener("abort", entry.abortHandler);
-            entry.signal = null;
-            entry.abortHandler = null;
-          }
-          apply(arraySplice, list, [i, 1]);
-          if (list.length === 0) apply(mapDelete, this.#listeners, [key]);
+        if (entry.listener === listener && entry.capture === capture) {
+          this.#remove(key, entry);
           return;
         }
+      }
+    }
+
+    #remove(key, entry) {
+      if (entry.removed) return;
+      entry.removed = true;
+      const list = apply(mapGet, this.#listeners, [key]);
+      for (let i = 0; i < list.length; i++) {
+        if (list[i] === entry) {
+          apply(arraySplice, list, [i, 1]);
+          break;
+        }
+      }
+      if (list.length === 0) apply(mapDelete, this.#listeners, [key]);
+      if (key === "abort") {
+        const own = getSignalState(this);
+        if (own) release(own);
+      }
+      const { signalState } = entry;
+      if (signalState !== null) {
+        if (signalState.algorithms !== null) apply(mapDelete, signalState.algorithms, [entry]);
+        release(signalState);
       }
     }
 
@@ -281,7 +348,7 @@
           const entry = snapshot[i];
           if (entry.removed) continue;
           if (entry.once) {
-            this.removeEventListener(s.type, entry.listener, entry.capture);
+            this.#remove(s.type, entry);
           }
           try {
             if (typeof entry.listener === "function") {
@@ -307,26 +374,75 @@
 
   const defaultAbortReason = () => new SafeDOMException("This operation was aborted", "AbortError");
 
-  const triggerAbort = (signal, reason) => {
-    const state = getSignalState(signal);
-    if (!state || state.aborted) return;
-    state.aborted = true;
-    state.reason = reason === undefined ? defaultAbortReason() : reason;
-    const ev = new Event("abort");
-    signal.dispatchEvent(ev);
+  const { dispatchEvent } = EventTarget.prototype;
 
-    // Propagate to dependent AbortSignal.any() signals via WeakRefs and prune.
-    if (state.dependents !== null) {
-      const deps = state.dependents;
-      state.dependents = null;
-      for (let i = 0; i < deps.length; i++) {
-        const dep = apply(weakRefDeref, deps[i], []);
-        if (dep) triggerAbort(dep, state.reason);
-      }
+  const markAborted = (state, reason) => {
+    state.aborted = true;
+    state.reason = reason;
+    state.sources = null;
+    state.dependents = null;
+    if (state.link !== null) {
+      state.link.strong = null;
+      state.link = null;
     }
   };
 
+  const runAbortSteps = (signal) => {
+    const state = getSignalState(signal);
+    const algorithms = state.algorithms;
+    state.algorithms = null;
+    if (algorithms !== null) apply(mapForEach, algorithms, [(algorithm) => algorithm()]);
+    apply(dispatchEvent, signal, [new Event("abort")]);
+  };
+
+  // The DOM standard's "signal abort". Every dependent signal reads as
+  // aborted before the first listener runs, then each signal runs its
+  // algorithms and listeners, the source first.
+  const triggerAbort = (signal, reason) => {
+    const state = getSignalState(signal);
+    if (state.aborted) return;
+    const links = state.dependents;
+    markAborted(state, reason === undefined ? defaultAbortReason() : reason);
+    const toAbort = [signal];
+    if (links !== null) {
+      for (let i = 0; i < links.length; i++) {
+        const dep = apply(weakRefDeref, links[i].ref, []);
+        const depState = dep ? getSignalState(dep) : null;
+        if (depState === null || depState.aborted) continue;
+        markAborted(depState, state.reason);
+        apply(arrayPush, toAbort, [dep]);
+      }
+    }
+    for (let i = 0; i < toAbort.length; i++) runAbortSteps(toAbort[i]);
+  };
+
+  // Adds link to a source. Links of collected and aborted signals are swept
+  // whenever the list doubles, so a module-scope source doesn't grow by one
+  // dead link per render.
+  const addDependent = (state, link) => {
+    if (state.dependents === null) state.dependents = [];
+    if (state.dependents.length >= state.sweepAt) {
+      const live = [];
+      for (let i = 0; i < state.dependents.length; i++) {
+        const dep = apply(weakRefDeref, state.dependents[i].ref, []);
+        if (dep && !getSignalState(dep).aborted) apply(arrayPush, live, [state.dependents[i]]);
+      }
+      state.dependents = live;
+      state.sweepAt = P.max(minSweep, live.length * 2);
+    }
+    apply(arrayPush, state.dependents, [link]);
+  };
+
   class AbortSignal extends EventTarget {
+    #state = {
+      aborted: false,
+      reason: undefined,
+      algorithms: null, // listener entry -> function that removes it
+      dependents: null, // links of the AbortSignal.any() signals made from this one
+      sweepAt: minSweep,
+      sources: null, // of an AbortSignal.any() signal: the plain signals it follows
+      link: null,
+    };
     #onabort = null;
     #onabortWrapper = null;
 
@@ -335,12 +451,11 @@
         throw new SafeTypeError("Illegal constructor");
       }
       super();
-      setSignalState(this, {
-        aborted: false,
-        reason: undefined,
-        dependents: null,
-        sources: null,
-      });
+    }
+
+    static {
+      getSignalState = (obj) =>
+        obj !== null && typeof obj === "object" && #state in obj ? obj.#state : undefined;
     }
 
     get aborted() {
@@ -406,7 +521,7 @@
         const step = iter.next();
         if (step.done) break;
         const item = step.value;
-        if (!hasSignalState(item)) {
+        if (!getSignalState(item)) {
           throw new SafeTypeError("AbortSignal.any: every element must be an AbortSignal");
         }
         apply(arrayPush, list, [item]);
@@ -422,16 +537,24 @@
           return sig;
         }
       }
-      // Keep source signals alive while the composite signal exists, while
-      // sources only hold WeakRefs back to the composite signal so a
-      // module-scope signal cannot pin per-render signals.
-      outState.sources = list;
-      const ref = new SafeWeakRef(sig);
+      // Follow the plain signals behind a composite source, not the composite.
+      // It may be collected before they abort, and one pass over a source's
+      // dependents then reaches every nested signal.
+      const seen = new SafeMap();
+      const sources = [];
       for (let i = 0; i < list.length; i++) {
-        const srcState = getSignalState(list[i]);
-        if (srcState.dependents === null) srcState.dependents = [];
-        apply(arrayPush, srcState.dependents, [ref]);
+        const nested = getSignalState(list[i]).sources;
+        const from = nested === null ? [list[i]] : nested;
+        for (let j = 0; j < from.length; j++) {
+          if (apply(mapHas, seen, [from[j]])) continue;
+          apply(mapSet, seen, [from[j], true]);
+          apply(arrayPush, sources, [from[j]]);
+        }
       }
+      outState.sources = sources;
+      const link = { ref: new SafeWeakRef(sig), strong: null, holds: 0, tracked: false };
+      outState.link = link;
+      for (let i = 0; i < sources.length; i++) addDependent(getSignalState(sources[i]), link);
       return sig;
     }
 
