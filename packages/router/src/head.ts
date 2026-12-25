@@ -124,7 +124,9 @@ export function headTags(head: HeadDescriptor | undefined): Tag[] {
 }
 
 function signature(attributes: Attributes): string {
-  return JSON.stringify(Object.entries(attributes).filter(([name, value]) => name !== MANAGED_ATTR && value !== undefined));
+  // Sort a fresh key list so attribute order cannot change link identity. The target lacks toSorted.
+  // oxlint-disable-next-line unicorn/no-array-sort
+  return JSON.stringify(attributes, Object.keys(attributes).filter((name) => name !== MANAGED_ATTR).sort());
 }
 
 function create(doc: Document, tag: "meta" | "link", attributes: Attributes): Element {

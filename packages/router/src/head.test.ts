@@ -93,7 +93,7 @@ describe("mergeHeads", () => {
 
   it("drops a level's exact repeats of a link and all but its last canonical", () => {
     const icon = { rel: "icon", href: "/a.ico" };
-    expect(mergeHeads([{ links: [{ rel: "canonical", href: "/a" }, icon, { ...icon }, { rel: "canonical", href: "/b" }] }])?.links).toEqual([icon, { rel: "canonical", href: "/b" }]);
+    expect(mergeHeads([{ links: [{ rel: "canonical", href: "/a" }, icon, { href: icon.href, rel: icon.rel }, { rel: "canonical", href: "/b" }] }])?.links).toEqual([icon, { rel: "canonical", href: "/b" }]);
   });
 
   it("is undefined when no level has a head", () => {
@@ -138,8 +138,8 @@ describe("applyHead", () => {
     expect(doc.head.innerHTML).toBe('<meta name="theme-color" content="red" data-gosolid-head=""><link rel="stylesheet" href="/x.css" data-gosolid-head="">');
   });
 
-  it("keeps the server's link node when an attribute is undefined", () => {
-    const doc = new DOMParser().parseFromString('<head><link rel="stylesheet" href="/x.css" data-gosolid-head=""></head>', "text/html");
+  it("keeps the server's link node across reordered and undefined attributes", () => {
+    const doc = new DOMParser().parseFromString('<head><link href="/x.css" rel="stylesheet" data-gosolid-head=""></head>', "text/html");
     const link = doc.querySelector("link");
     applyHead(doc, head);
     applyHead(doc, head);
