@@ -79,7 +79,9 @@ func selectFields[T any](root T, fieldsOf func(T) []structField[T], same func(a,
 					}
 					continue
 				}
-				if !sf.exported {
+				// An embedded struct with a tag name is encoded even if its
+				// type is unexported.
+				if !sf.exported && !(sf.embedded && sf.isStruct) {
 					continue
 				}
 				f := selectedField[T]{structField: sf, json: tag, index: index, viaPointer: e.viaPointer}

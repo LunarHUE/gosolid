@@ -7,10 +7,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lunarhue/gosolid/go/codegen"
 	"github.com/lunarhue/gosolid/go/codegen/testdata/analyze/promoted"
+	"github.com/lunarhue/gosolid/go/codegen/testdata/analyze/tagembed"
 	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
@@ -23,6 +25,7 @@ func TestFieldFixtures(t *testing.T) {
 		samples  map[string][]any
 	}{
 		{"promoted", promoted.Register, promoted.Samples},
+		{"tagembed", tagembed.Register, tagembed.Samples},
 	}
 	for _, tt := range tests {
 		check := func(t *testing.T, s codegen.Schema) {
@@ -59,6 +62,19 @@ func TestFieldFixtures(t *testing.T) {
 			}
 			check(t, s)
 		})
+	}
+}
+
+// encoding/json fills a tagged unexported embed on input too.
+func TestTaggedEmbedInput(t *testing.T) {
+	var v tagembed.Value
+	dec := json.NewDecoder(strings.NewReader(`{"id":"1","meta":{"A":"sent"}}`))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&v); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := json.Marshal(v); err != nil || string(got) != `{"id":"1","meta":{"A":"sent"}}` {
+		t.Errorf("got %s, %v", got, err)
 	}
 }
 
