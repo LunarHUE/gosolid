@@ -1,5 +1,13 @@
 # @lunarhue/gosolid-cli
 
+## 0.3.5
+
+### Patch Changes
+
+- [#376](https://github.com/LunarHUE/gosolid/pull/376) [`d9db881`](https://github.com/LunarHUE/gosolid/commit/d9db881c3a146399fa662dec644b1d8ffd4c575e) Thanks [@tristendillon](https://github.com/tristendillon)! - On macOS and Linux, a `SIGINT`, `SIGTERM` or `SIGHUP` sent only to the npm wrapper now stops the `gosolid` binary it runs. `gosolid gen --watch` used to keep running after a script or supervisor stopped the wrapper's PID. The wrapper now also waits for the binary and exits with its code, so Ctrl-C on `gosolid gen --watch` exits 0 instead of ending the wrapper with `SIGINT`.
+
+- [#376](https://github.com/LunarHUE/gosolid/pull/376) [`d9db881`](https://github.com/LunarHUE/gosolid/commit/d9db881c3a146399fa662dec644b1d8ffd4c575e) Thanks [@tristendillon](https://github.com/tristendillon)! - `gosolid gen -h` now says which files `--watch` leaves out: `*_test.go` and anything in a folder named `.git`, `node_modules`, `.gosolid` or `dist`.
+
 ## 0.3.4
 
 ### Patch Changes
