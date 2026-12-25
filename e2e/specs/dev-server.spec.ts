@@ -1,5 +1,7 @@
 // The Vite dev server on apps written for each case, loaded cold: what Go
 // renders from the dev ssr.js has to hydrate in the browser.
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { startDevApp, type DevApp } from "../dev-app.ts";
 
@@ -17,6 +19,19 @@ function watch(page: Page): { readonly problems: string[]; readonly documents: s
     if (request.isNavigationRequest()) seen.documents.push(request.url());
   });
   return seen;
+}
+
+/** Keeps open-in-editor requests from Vite, so no editor starts, and lists the files they name. */
+async function interceptEditor(page: Page): Promise<(string | null)[]> {
+  const files: (string | null)[] = [];
+  await page.route(
+    (url) => url.pathname.endsWith("/__open-in-editor"),
+    async (route) => {
+      files.push(new URL(route.request().url()).searchParams.get("file"));
+      await route.fulfill({ status: 200, body: "" });
+    },
+  );
+  return files;
 }
 
 const counter = (body: string): string => `import { createSignal, For, Show } from "solid-js";
@@ -160,4 +175,59 @@ export default function Page() {
       expect(seen.problems.filter((line) => !line.includes("404"))).toEqual([]);
     });
   }
+});
+
+test.describe("files in the error overlay", () => {
+  let app: DevApp | undefined;
+
+  test.beforeAll(async () => {
+    test.setTimeout(90_000);
+    app = await startDevApp({
+      "src/util/explode.ts": `export function explode(): never {\n  throw new Error("boom");\n}\n`,
+      "src/routes/(site)/boom/page.tsx": `import { explode } from "../../../util/explode";\nexport default function Boom() {\n  return <p>{explode()}</p>;\n}\n`,
+      "src/util/label.ts": `export const label = "fine";\n`,
+      "src/routes/ok/page.tsx": `import { label } from "../../util/label";\nexport default () => <p>{label}</p>;\n`,
+    });
+  });
+
+  test.afterAll(async () => {
+    await app?.stop();
+  });
+
+  for (const front of ["vite", "go"] as const) {
+    test(`a failed server render's frames open by absolute path, from the ${front} port`, async ({ page }) => {
+      test.setTimeout(60_000);
+      const files = await interceptEditor(page);
+      const response = await page.goto(`${app?.[front] ?? ""}/boom`);
+      expect(response?.status()).toBe(500);
+
+      const helper = "src/util/explode.ts:2:13";
+      const route = "src/routes/(site)/boom/page.tsx:3:14";
+      const links = page.locator("vite-error-overlay .stack a.file-link");
+      const paths = [`${app?.dir ?? ""}/${helper}`, `${app?.dir ?? ""}/${route}`];
+      await links.filter({ hasText: helper }).click({ timeout: 10_000 });
+      await links.filter({ hasText: route }).first().click({ timeout: 10_000 });
+      await expect.poll(() => files).toEqual(paths);
+
+      // The page under the overlay and Go's log keep paths from the app root.
+      const shown = page.locator("main pre.stack");
+      await expect(shown).toContainText(`(${helper})`);
+      await expect(shown).toContainText(`(${route})`);
+      await expect(shown).not.toContainText(app?.dir ?? "");
+      expect(app?.goOutput()).toContain(`(${helper})`);
+      expect(app?.goOutput()).not.toContain(`${app?.dir ?? ""}/src`);
+    });
+  }
+
+  test("a compile error's file still opens by absolute path", async ({ page }) => {
+    test.setTimeout(60_000);
+    const files = await interceptEditor(page);
+    await page.goto(`${app?.vite ?? ""}/ok`);
+    await page.locator("html[data-hydrated=true]").waitFor({ state: "attached", timeout: 20_000 });
+    const file = join(app?.dir ?? "", "src/util/label.ts");
+    writeFileSync(file, `import "./gone";\nexport const label = "fine";\n`);
+    const link = page.locator("vite-error-overlay .file a.file-link");
+    await link.click({ timeout: 10_000 });
+    await expect.poll(() => files).toEqual([`${file}:1:7`]);
+  });
 });

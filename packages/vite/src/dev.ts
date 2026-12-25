@@ -30,6 +30,13 @@ export const SOURCE_CHANGED_EVENT = "gosolid:source-changed";
 export const VITE_PATH_PREFIXES: readonly string[] = ["/@vite/", "/@fs/", "/@id/", "/src/", "/node_modules/", "/_client/", "/__gosolid/"];
 
 /**
+ * Where Vite's error overlay asks for a file to be opened in the editor. Vite
+ * answers it, so this proxy leaves it to Vite. `/__gosolid/serves` claims it, and
+ * Go (`devOpenInEditorPath`) forwards it only then.
+ */
+export const OPEN_IN_EDITOR_PATH = "/__open-in-editor";
+
+/**
  * How long the proxy lets the connection to Go sit idle before the response
  * headers arrive, in milliseconds. After that it drops the request and Vite
  * answers 502. A response that has started may stay quiet for any length of
@@ -121,8 +128,8 @@ export async function loadDevAsset(server: ViteDevServer, id: string, onFile: (f
 
 /**
  * A `server.proxy` table that sends every path outside
- * {@link VITE_PATH_PREFIXES} to the Go server at `target`, so the app is
- * opened on Vite's port, unless `serves` says Vite has the file. Go asks the
+ * {@link VITE_PATH_PREFIXES} and {@link OPEN_IN_EDITOR_PATH} to the Go
+ * server at `target`, so the app is opened on Vite's port, unless `serves` says Vite has the file. Go asks the
  * same question of `/__gosolid/serves` before it forwards such a path, so a
  * request can't bounce between the servers. The Host header is kept, so Go
  * sees the address the browser used.
@@ -139,7 +146,7 @@ export async function loadDevAsset(server: ViteDevServer, id: string, onFile: (f
 export function goServerProxy(target: string, serves: (req: ModuleRequest) => boolean = () => false, timeout: number = GO_PROXY_TIMEOUT): Record<string, ProxyOptions> {
   const vite = VITE_PATH_PREFIXES.map((prefix) => prefix.slice(1).replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
   return {
-    [`^/(?!${vite})`]: {
+    [`^/(?!${vite}|${OPEN_IN_EDITOR_PATH.slice(1)}(?:\\?|$))`]: {
       target,
       changeOrigin: false,
       xfwd: true,
@@ -242,8 +249,8 @@ export interface DevEndpointsOptions {
   readonly inlined?: (file: string) => boolean;
   /** Whether Vite, not Go, answers a request for a file of the app. */
   readonly serves?: (req: ModuleRequest) => boolean;
-  /** Rewrites `ssr.js:L:C` frames in `stack` using the in-memory dev source map. */
-  readonly symbolicate?: (stack: string, routes?: readonly string[]) => string;
+  /** Rewrites `ssr.js:L:C` frames in `stack` using the in-memory dev source map, to paths from the app root unless `absolute`. */
+  readonly symbolicate?: (stack: string, routes?: readonly string[], absolute?: boolean) => string;
 }
 
 /** What `installDevEndpoints` returns. */
@@ -342,7 +349,8 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
  * - `POST /__gosolid/server-ready`: sends browsers the
  *   `gosolid:server-restarted` HMR event and answers 204.
  * - `GET /__gosolid/serves?url=<path and query>`: 204 when Vite serves the
- *   file at that URL as a module, 404 when the path is Go's.
+ *   file at that URL as a module or the path is {@link OPEN_IN_EDITOR_PATH},
+ *   404 when the path is Go's.
  * - `GET /__gosolid/serves?public=<path>`: 204 when `public/` has a file at
  *   that path, 404 when it doesn't.
  * - `GET /__gosolid/public/<path>`: that file, as Vite serves it. Go asks for
@@ -467,7 +475,7 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
         const shared = query.get("public");
         const found =
           shared === null
-            ? options.serves?.({ method: "GET", url: query.get("url") ?? "", headers: {} }) === true
+            ? query.get("url") === OPEN_IN_EDITOR_PATH || options.serves?.({ method: "GET", url: query.get("url") ?? "", headers: {} }) === true
             : publicFile(server.config.publicDir, shared) !== undefined;
         res.statusCode = found ? 204 : 404;
         res.setHeader("Cache-Control", "no-cache");
@@ -496,8 +504,9 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
         } catch {
           // Treat non-JSON bodies as plain stack text.
         }
-        const mapped = options.symbolicate ? options.symbolicate(stack, routesArg) : stack;
-        sendJson(res, 200, { stack: mapped });
+        const { symbolicate = (text: string) => text } = options;
+        // Vite's error overlay links only absolute paths.
+        sendJson(res, 200, { stack: symbolicate(stack, routesArg), overlay: symbolicate(stack, routesArg, true) });
         return true;
       }
       default:

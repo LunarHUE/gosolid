@@ -76,6 +76,13 @@ const routes = {
   "/request": (req) => { __hostWrite(JSON.stringify(req)); },
   "/console": () => { console.warn("careful", { a: 1 }); __hostWrite("ok"); },
   "/throw": () => { throw new Error("sync boom"); },
+  "/throw-async": async () => { throw new Error("later boom"); },
+  "/throw-type": async () => { null.x; },
+  "/read-window": async () => { window.innerWidth; },
+  "/read-process": async () => { process.pid; },
+  "/read-fetch": async () => { fetch("/"); },
+  "/read-unknown": async () => { notAGlobal; },
+  "/no-stack": async () => { const e = new ReferenceError("window is not defined"); e.stack = ""; throw e; },
   "/done-error": () => { __hostDone("async boom"); },
   "/stall": () => new Promise(() => {}),
   "/hang": async () => { __hostWrite("<p>before</p>"); await __goFetch(0, "block"); },
@@ -122,6 +129,32 @@ func render(t *testing.T, rt *quickjs.Runtime, url string, loader gosolid.DataFu
 		t.Fatalf("Render %s: %v", url, err)
 	}
 	return b.String()
+}
+
+func TestRenderErrorDiagnosis(t *testing.T) {
+	rt := newRuntime(t, quickjs.Config{PoolSize: 1})
+	for _, tt := range []struct{ url, message, code string }{
+		{"/read-window", "ReferenceError: window is not defined", "GS820"},
+		{"/read-process", "ReferenceError: process is not defined", "GS821"},
+		{"/read-fetch", "ReferenceError: fetch is not defined", "GS822"},
+		{"/no-stack", "ReferenceError: window is not defined", "GS820"},
+		{"/read-unknown", "ReferenceError: notAGlobal is not defined", ""},
+		{"/throw-async", "later boom", ""},
+		{"/throw-type", "cannot read property 'x' of null", ""},
+		{"/done-error", "async boom", ""},
+	} {
+		err := rt.Render(context.Background(), req(tt.url), noLoader, io.Discard)
+		if err == nil {
+			t.Errorf("%s: no error", tt.url)
+			continue
+		}
+		if first, _, _ := strings.Cut(err.Error(), "\n"); first != "quickjs: render failed: "+tt.message {
+			t.Errorf("%s: message = %q, want %q", tt.url, first, tt.message)
+		}
+		if d, _ := gosolid.DiagnoseRenderError(err); d.Code != tt.code {
+			t.Errorf("%s: code = %q, want %q", tt.url, d.Code, tt.code)
+		}
+	}
 }
 
 func TestNew(t *testing.T) {
