@@ -3,6 +3,7 @@ package codegen
 import (
 	"go/token"
 	"strings"
+	"unicode"
 
 	"github.com/lunarhue/gosolid/go/gosolid"
 )
@@ -133,11 +134,25 @@ func parseJSONTag(tag string) jsonTag {
 		return jsonTag{skip: true}
 	}
 	name, opts, _ := strings.Cut(tag, ",")
+	if !isValidTag(name) {
+		name = ""
+	}
 	return jsonTag{
 		name:     name,
 		optional: hasOpt(opts, "omitempty") || hasOpt(opts, "omitzero"),
 		quoted:   hasOpt(opts, "string"),
 	}
+}
+
+// isValidTag is encoding/json's rule for tag names. It ignores a name that
+// breaks the rule but keeps the tag's options.
+func isValidTag(s string) bool {
+	for _, c := range s {
+		if !strings.ContainsRune("!#$%&()*+-./:;<=>?@[]^_{|}~ ", c) && !unicode.IsLetter(c) && !unicode.IsDigit(c) {
+			return false
+		}
+	}
+	return s != ""
 }
 
 func hasOpt(opts, want string) bool {

@@ -13,6 +13,7 @@ import (
 	"github.com/lunarhue/gosolid/go/codegen"
 	"github.com/lunarhue/gosolid/go/codegen/testdata/analyze/promoted"
 	"github.com/lunarhue/gosolid/go/codegen/testdata/analyze/tagembed"
+	"github.com/lunarhue/gosolid/go/codegen/testdata/analyze/tagnames"
 	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
@@ -26,6 +27,7 @@ func TestFieldFixtures(t *testing.T) {
 	}{
 		{"promoted", promoted.Register, promoted.Samples},
 		{"tagembed", tagembed.Register, tagembed.Samples},
+		{"tagnames", tagnames.Register, tagnames.Samples},
 	}
 	for _, tt := range tests {
 		check := func(t *testing.T, s codegen.Schema) {
