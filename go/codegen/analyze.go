@@ -400,7 +400,10 @@ func (w *typeWalker) fields(t types.Type) ([]Field, error) {
 
 // structFields lists the fields struct t itself declares.
 func (w *typeWalker) structFields(t types.Type) []structField[types.Type] {
-	st := t.Underlying().(*types.Struct)
+	st, ok := t.Underlying().(*types.Struct)
+	if !ok {
+		return nil
+	}
 	var owner *types.TypeName
 	if named, ok := types.Unalias(t).(*types.Named); ok {
 		owner = named.Obj()
