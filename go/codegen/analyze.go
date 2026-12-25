@@ -325,7 +325,7 @@ func (w *typeWalker) typ(t types.Type) (*Type, error) {
 		}
 		return w.elem(out, TypeMap, u.Elem())
 	case *types.Struct:
-		if slices.ContainsFunc(w.seen, func(s types.Type) bool { return types.Identical(s, t) }) {
+		if containsType(w.seen, t) {
 			out.Kind = TypeRef // recursive type
 			return out, nil
 		}
@@ -335,7 +335,7 @@ func (w *typeWalker) typ(t types.Type) (*Type, error) {
 		if named, ok := t.(*types.Named); ok {
 			owner = named.Obj()
 		}
-		fields, err := w.fields(u, owner)
+		fields, err := w.fields(t, u, owner)
 		if err != nil {
 			return nil, err
 		}
@@ -356,9 +356,12 @@ func (w *typeWalker) elem(out *Type, kind TypeKind, elem types.Type) (*Type, err
 }
 
 // fields lists the fields encoding/json would encode for st, including
-// promoted fields of embedded structs.
-func (w *typeWalker) fields(st *types.Struct, owner *types.TypeName) ([]Field, error) {
+// promoted fields of embedded structs. st underlies t.
+func (w *typeWalker) fields(t types.Type, st *types.Struct, owner *types.TypeName) ([]Field, error) {
 	var list fieldList
+	// Like encoding/json, walk each struct once, so one that embeds itself
+	// ends. A second walk could only find names the list already has.
+	walked := []types.Type{t}
 	var walk func(st *types.Struct, owner *types.TypeName, depth int) error
 	walk = func(st *types.Struct, owner *types.TypeName, depth int) error {
 		for i := range st.NumFields() {
@@ -374,6 +377,10 @@ func (w *typeWalker) fields(st *types.Struct, owner *types.TypeName) ([]Field, e
 					inner = p.Elem()
 				}
 				if s, ok := inner.Underlying().(*types.Struct); ok {
+					if containsType(walked, inner) {
+						continue
+					}
+					walked = append(walked, inner)
 					var innerOwner *types.TypeName
 					if named, ok := types.Unalias(inner).(*types.Named); ok {
 						innerOwner = named.Obj()
@@ -410,6 +417,10 @@ func (w *typeWalker) fields(st *types.Struct, owner *types.TypeName) ([]Field, e
 		return nil, err
 	}
 	return list.fields, nil
+}
+
+func containsType(list []types.Type, t types.Type) bool {
+	return slices.ContainsFunc(list, func(s types.Type) bool { return types.Identical(s, t) })
 }
 
 func isInteger(b *types.Basic) bool {

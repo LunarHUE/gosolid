@@ -199,6 +199,9 @@ func (r *reflector) container(t reflect.Type, out *Type) (*Type, error) {
 // including promoted fields of embedded structs.
 func (r *reflector) fields(t reflect.Type) ([]Field, error) {
 	var list fieldList
+	// Like encoding/json, walk each struct once, so one that embeds itself
+	// ends. A second walk could only find names the list already has.
+	walked := map[reflect.Type]bool{t: true}
 	var walk func(t reflect.Type, depth int) error
 	walk = func(t reflect.Type, depth int) error {
 		for sf := range t.Fields() {
@@ -213,6 +216,10 @@ func (r *reflector) fields(t reflect.Type) ([]Field, error) {
 					st = st.Elem()
 				}
 				if st.Kind() == reflect.Struct {
+					if walked[st] {
+						continue
+					}
+					walked[st] = true
 					if err := walk(st, depth+1); err != nil {
 						return err
 					}
