@@ -162,3 +162,16 @@ func TestEmitRefByName(t *testing.T) {
 		t.Errorf("got %s", out)
 	}
 }
+
+func TestEmitFieldsWithoutType(t *testing.T) {
+	out := object("example.com/p", "Labels",
+		codegen.Field{Name: "quoted", Quoted: true},
+		codegen.Field{Name: "mode", Enum: []string{"on", "off"}},
+	)
+	got := string(codegen.EmitSchema(codegen.Schema{Capabilities: []codegen.CapabilitySchema{
+		{Name: "x", Kind: gosolid.KindLoader, Input: object("", ""), Output: out},
+	}}))
+	if !strings.Contains(got, "quoted: string;") || !strings.Contains(got, `mode: "on" | "off";`) {
+		t.Errorf("missing field types in %s", got)
+	}
+}

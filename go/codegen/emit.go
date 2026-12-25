@@ -291,11 +291,11 @@ func (e *emitter) object(fields []Field, indent int) string {
 
 func (e *emitter) field(f Field, indent int) string {
 	switch {
-	case f.Quoted && f.Type.Kind == TypePointer:
+	case f.Quoted && f.Type != nil && f.Type.Kind == TypePointer:
 		return "string | null"
 	case f.Quoted:
 		return "string"
-	case len(f.Enum) > 0 && f.Type.Kind == TypePointer:
+	case len(f.Enum) > 0 && f.Type != nil && f.Type.Kind == TypePointer:
 		return literals(f.Enum) + " | null"
 	case len(f.Enum) > 0:
 		return literals(f.Enum)

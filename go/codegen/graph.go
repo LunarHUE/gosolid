@@ -126,7 +126,7 @@ func (g *typeGraph) histories(asWritten bool) map[*Type][]string {
 			fmt.Fprintf(&b, "%s %s", labels[t], child(t.Elem))
 			for _, f := range t.Fields {
 				if asWritten && (f.Quoted || len(f.Enum) > 0) {
-					fmt.Fprintf(&b, " %t", f.Type.Kind == TypePointer)
+					fmt.Fprintf(&b, " %t", f.Type != nil && f.Type.Kind == TypePointer)
 				} else {
 					b.WriteString(" " + child(f.Type))
 				}
