@@ -3,6 +3,8 @@
 // `const Chart = clientOnly(() => import("./Chart.client"))` when the import
 // resolves to a `*.client.tsx` file. stripClientOnlyLoaders then drops the
 // loader from the server bundle, as it does for a loader written by hand.
+// In the browser build that call sits in a module of its own, one per
+// component, so every importer shares what one of them loaded.
 //
 // A module that only runs in the browser keeps its static import. TypeScript
 // can't tell the two apart, so there the component is wrapped to take
@@ -43,25 +45,28 @@ const nameOf = (node: { readonly type: string; readonly name?: string; readonly 
   node.type === "Literal" ? node.value : node.name;
 
 /**
- * Turns each default import in `code` for which `isBoundary` holds into the
- * component `importer` should get. In a universal module type imports go,
- * since only TypeScript reads them; what else a declaration imports stays.
+ * Turns each default import in `code` for which `boundaryOf` holds into the
+ * component `importer` should get. For a universal module `boundaryOf` may
+ * return the id of a module that default-exports the component, to import it
+ * from. In such a module type imports go, since only TypeScript reads them;
+ * what else a declaration imports stays.
  * The components are declared on the first line, where an import's hoisting
  * would put them, and what they replace goes, newlines kept, so
- * every line keeps its number. The helper's import goes last, so it runs
- * after the module's own imports.
+ * every line keeps its number. The imports this adds go last, so they run
+ * after the module's own.
  */
 export async function rewriteClientImports(
   code: string,
   file: string,
   importer: ClientImporter,
-  isBoundary: (source: string) => Promise<boolean>,
+  boundaryOf: (source: string) => Promise<boolean | string>,
 ): Promise<ClientImports> {
   const unsupported = new Map<string, UnsupportedClientImport>();
   if (!/\b(?:import|export)\b/.test(code)) return { code: undefined, unsupported };
   const { program } = parseSync(file.split("?")[0] ?? file, code);
   const edits: (readonly [start: number, end: number, text: string])[] = [];
   const declared: string[] = [];
+  const shared: string[] = [];
   const browser = importer === "browser";
   let count = 0;
   // The static import a browser module keeps, under a name of its own, with the component declared from it.
@@ -82,7 +87,7 @@ export async function rewriteClientImports(
       const values = statement.specifiers.filter((specifier) => specifier.exportKind !== "type");
       const components = values.filter((specifier) => nameOf(specifier.local) === "default");
       if (browser) {
-        if (components.length === 0 || !hasBoundaryTypes(source) || !(await isBoundary(source))) continue;
+        if (components.length === 0 || !hasBoundaryTypes(source) || (await boundaryOf(source)) === false) continue;
         const from = code.slice(statement.source.start, statement.source.end);
         const text = components.map(({ exported }) => {
           const local = `__gosolid_export${count}`;
@@ -113,15 +118,16 @@ export async function rewriteClientImports(
     const components = values.filter(
       (specifier) => specifier.type === "ImportDefaultSpecifier" || (specifier.type === "ImportSpecifier" && nameOf(specifier.imported) === "default"),
     );
-    const boundary = components.length > 0 && (await isBoundary(source));
-    const others = boundary ? values.filter((specifier) => !components.includes(specifier)) : values;
+    const boundary = components.length > 0 && (await boundaryOf(source));
+    const others = boundary !== false ? values.filter((specifier) => !components.includes(specifier)) : values;
     const isNamespace = others.some((specifier) => specifier.type === "ImportNamespaceSpecifier");
     if (others.length > 0 && namesClient(source)) unsupported.set(source, isNamespace ? "namespace" : "named");
-    if (!boundary) continue;
+    if (boundary === false) continue;
     const from = code.slice(statement.source.start, statement.source.end);
     const text: string[] = [];
     for (const { local } of components) {
       if (browser) text.push(keepImport(from, local.name));
+      else if (typeof boundary === "string") shared.push(`import ${local.name} from ${JSON.stringify(boundary)};`);
       else declared.push(`const ${local.name} = /*#__PURE__*/ ${LAZY}(() => import(${from}));`);
     }
     if (others.length > 0) {
@@ -133,9 +139,10 @@ export async function rewriteClientImports(
 
   if (edits.length === 0) return { code: undefined, unsupported };
   const rest = replaceRanges(code, edits);
-  if (declared.length === 0) return { code: rest, unsupported };
   const helper = browser ? `eagerClientComponent as ${EAGER}` : `clientOnly as ${LAZY}`;
-  return { code: `${declared.join(" ")} ${rest}\nimport { ${helper} } from "@lunarhue/gosolid";\n`, unsupported };
+  if (declared.length > 0) shared.push(`import { ${helper} } from "@lunarhue/gosolid";`);
+  if (shared.length === 0) return { code: rest, unsupported };
+  return { code: `${[...declared, rest].join(" ")}\n${shared.join(" ")}\n`, unsupported };
 }
 
 /** `code` with each range replaced by its text, on the range's first line, and the range's newlines after it. */

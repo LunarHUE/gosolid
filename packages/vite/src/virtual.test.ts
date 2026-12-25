@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { routesFromFiles } from "./routes.js";
 import {
   buildAssets,
+  clientComponentFile,
+  clientComponentId,
   devAssets,
   devAssetsModule,
   devStyles,
@@ -19,6 +21,19 @@ const scanned = routesFromFiles(
   "src/routes",
 );
 const path = (module: string): string => `/app/${module}`;
+
+describe("clientComponentId", () => {
+  it.each(["src/Chart.client.tsx", "../shared/ü b?#%.client.tsx"])("keeps %s through a URL", (file) => {
+    const id = clientComponentId(file);
+    const { pathname, search } = new URL(`http://x/@id/__x00__${id}`);
+    expect(decodeURI(pathname + search)).toBe(`/@id/__x00__${id}`);
+    expect(clientComponentFile(id)).toBe(file);
+  });
+
+  it("knows its own ids only", () => {
+    expect(clientComponentFile("virtual:gosolid/routes")).toBeUndefined();
+  });
+});
 
 describe("routesModule", () => {
   it("imports each module lazily for the browser, once", () => {

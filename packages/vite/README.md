@@ -219,6 +219,8 @@ const Chart = clientOnly(() => import("./Chart.client"));
 
 whenever the import resolves to a `*.client.tsx` file, through an alias or not. The server and the hydrating browser render `fallback`, or nothing without one. The browser then loads the component's chunk and swaps it in. A failed load throws to the nearest `error.tsx`. `Chart.preload()` starts the load early.
 
+Every module that imports the component this way shares it. Once one route has preloaded or shown `Chart`, the next route to render it skips `fallback`.
+
 ```tsx
 <div onPointerEnter={() => void Chart.preload()}>
   <Chart series={series()} fallback={<div class="h-64" />} />
@@ -234,7 +236,7 @@ What the plugin does with each import of a `*.client.tsx` file in such a module:
 | `import { helper } from`, `import * as chart from` | `GS101`. Move shared values to a module without `.client`.                                   |
 | `export { default as Chart } from`, `export * from` | `GS101`. In a barrel, write `import Chart from "./Chart.client"`, then `export { Chart }`.   |
 | `import "./Chart.client"`                          | `GS101`. Load it inside `if (!isServer) { … }`.                                              |
-| `clientOnly(() => import("./Chart.client"))`       | Works as written. Use it for a loader of your own, such as one that picks a named export.    |
+| `clientOnly(() => import("./Chart.client"))`       | Works as written. Use it for a loader of your own, such as one that picks a named export. Each call loads by itself. |
 
 In a `*.client` module and in `clientEntry`, which only run in the browser, the same import stays static: the component is in the importer's chunk and renders at once. It has the same type there, so `Chart.preload()` works and resolves at once, and `fallback` is accepted, never rendered and never passed on to the component. `export { default as Chart } from "./Chart.client"` works there too.
 

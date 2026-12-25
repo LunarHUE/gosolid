@@ -575,6 +575,30 @@ describe("client/server boundaries", () => {
     expect(readFileSync(join(dir, "src/Chart.d.client.ts"), "utf8")).toContain("ClientOnlyComponent");
   }, 60_000);
 
+  it("shares one boundary between the modules that import a component, however they name it", async () => {
+    const dir = boundaryApp(`import Chart from "./Chart.client";\nexport { Chart };\nexport const other = () => import("./other");\n`, {
+      "src/other.ts": `import Same from "chart";\nimport { default as Extended } from "./Chart.client.tsx";\nimport Map from "./Map.client";\nexport { Same, Extended, Map };\n`,
+      "src/Map.client.tsx": `export default () => "MAP_MARKER";\n`,
+      "src/entry-client.ts": `import * as view from "./view";\nObject.assign(globalThis, { __shared: view });\n`,
+    });
+    await build(dir, {}, { ...source, resolve: { alias: { chart: join(dir, "src/Chart.client.tsx") } } });
+    const assets = join(dir, "dist/client/assets");
+    const entry = readdirSync(assets).find((file) => /^entry-client.*\.js$/.test(file)) ?? "";
+    await import(/* @vite-ignore */ pathToFileURL(join(assets, entry)).href);
+    // The entry above set it.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    const { __shared: view } = globalThis as unknown as { __shared: { Chart: unknown; other: () => Promise<{ Same: unknown; Extended: unknown; Map: unknown }> } };
+    Reflect.deleteProperty(globalThis, "__shared");
+    const other = await view.other();
+    expect(other.Same).toBe(view.Chart);
+    expect(other.Extended).toBe(view.Chart);
+    expect(other.Map).not.toBe(view.Chart);
+    // Where the app is on this machine stays out of the build.
+    expect(clientJs(dir)).not.toContain(dir);
+    expect(readdirSync(assets).join()).not.toMatch(/gosolid|virtual/);
+    expect(readFileSync(join(dir, "dist/ssr.js"), "utf8")).not.toMatch(/CHART_LIB_MARKER|MAP_MARKER/);
+  }, 60_000);
+
   it("finds the component behind an alias, and through a barrel that exports the boundary", async () => {
     const dir = boundaryApp(`export { Chart } from "./barrel";\n`, {
       "src/barrel.ts": `import Chart from "chart";\nexport { Chart };\n`,

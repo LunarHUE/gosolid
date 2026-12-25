@@ -154,8 +154,11 @@ describe("dev endpoints", () => {
     const { client, ssr } = app.server.environments;
     if (ssr === undefined || !isRunnableDevEnvironment(ssr)) throw new Error("the ssr environment can't run modules");
     await expect(ssr.runner.import("/src/bad.ts")).rejects.toThrow(/GS101.*src\/Chart\.client\.tsx from src\/bad\.ts.*Only a default import/);
+    const view = await client?.transformRequest("/src/view.ts");
+    const shared = /\/@id\/__x00__(virtual:gosolid\/client-component[^"]+)/.exec(view?.code ?? "")?.[1] ?? "";
+    expect(shared).not.toBe("");
     // The boundary imports clientOnly, and @lunarhue/gosolid isn't installed in the temp folder.
-    await expect(client?.transformRequest("/src/view.ts")).rejects.toThrow('Failed to resolve import "@lunarhue/gosolid"');
+    await expect(client?.transformRequest(shared)).rejects.toThrow('Failed to resolve import "@lunarhue/gosolid"');
   });
 
   it("lists a route added while the server runs", async () => {
