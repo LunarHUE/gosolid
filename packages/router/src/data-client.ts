@@ -332,13 +332,10 @@ export function createReloadableDataClient(options: DataClientOptions = {}): Rel
           }
         }
       }
-      if (!current()) return superseded;
       throw new DataLoadError("stream_truncated");
     } catch (thrown) {
       if (!current() || isAbortError(thrown)) return superseded;
-      let error: DataLoadError;
-      if (thrown instanceof DataLoadError) error = thrown;
-      else error = new DataLoadError(thrown instanceof DataStreamError ? "bad_frame" : "network_error");
+      const error = thrown instanceof DataLoadError ? thrown : new DataLoadError(thrown instanceof DataStreamError ? "bad_frame" : "network_error");
       failUnanswered(error, keep?.key);
       return { kind: "failed", error };
     } finally {
