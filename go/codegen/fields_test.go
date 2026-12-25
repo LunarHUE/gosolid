@@ -12,6 +12,7 @@ import (
 
 	"github.com/lunarhue/gosolid/go/codegen"
 	"github.com/lunarhue/gosolid/go/codegen/testdata/analyze/promoted"
+	"github.com/lunarhue/gosolid/go/codegen/testdata/analyze/quoted"
 	"github.com/lunarhue/gosolid/go/codegen/testdata/analyze/tagembed"
 	"github.com/lunarhue/gosolid/go/codegen/testdata/analyze/tagnames"
 	"github.com/lunarhue/gosolid/go/gosolid"
@@ -26,6 +27,7 @@ func TestFieldFixtures(t *testing.T) {
 		samples  map[string][]any
 	}{
 		{"promoted", promoted.Register, promoted.Samples},
+		{"quoted", quoted.Register, quoted.Samples},
 		{"tagembed", tagembed.Register, tagembed.Samples},
 		{"tagnames", tagnames.Register, tagnames.Samples},
 	}

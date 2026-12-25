@@ -106,6 +106,7 @@ func SchemaOf(reg Registry) (Schema, error) {
 
 var (
 	rawMessageType    = reflect.TypeFor[json.RawMessage]()
+	numberType        = reflect.TypeFor[json.Number]()
 	timeType          = reflect.TypeFor[time.Time]()
 	jsonMarshalerType = reflect.TypeFor[json.Marshaler]()
 	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
@@ -129,6 +130,9 @@ func (r *reflector) typ(t reflect.Type) (*Type, error) {
 	switch t {
 	case rawMessageType:
 		out.Kind = TypeUnknown
+		return out, nil
+	case numberType:
+		out.Kind = TypeNumber
 		return out, nil
 	case timeType:
 		out.Kind = TypeString
@@ -228,12 +232,12 @@ func (r *reflector) fields(t reflect.Type) ([]Field, error) {
 	var out []Field
 	for _, sf := range selectFields(t, structFields, func(a, b reflect.Type) bool { return a == b }) {
 		f := sf.field()
-		f.Quoted = sf.json.quoted && isScalar(sf.typ)
 		typ, err := r.typ(sf.typ)
 		if err != nil {
 			return nil, fmt.Errorf("field %s: %w", f.Name, err)
 		}
 		f.Type = typ
+		f.Quoted = sf.json.quoted && quotable(typ) && isScalar(sf.base)
 		if err := applyGosolidTag(&f, sf.tag.Get("gosolid")); err != nil {
 			return nil, fmt.Errorf("field %s: %w", f.Name, err)
 		}

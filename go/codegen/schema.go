@@ -51,6 +51,7 @@ const (
 	// with their own MarshalJSON.
 	TypeUnknown TypeKind = iota
 	TypeBoolean
+	// TypeNumber includes json.Number.
 	TypeNumber
 	// TypeString includes []byte (base64), time.Time and types that
 	// implement encoding.TextMarshaler.
@@ -97,8 +98,9 @@ type Field struct {
 	// Optional is set by the omitempty and omitzero tag options, and on a
 	// field promoted through an embedded pointer, which may be nil.
 	Optional bool
-	// Quoted is set by the string tag option on a scalar field, which
-	// encodes the value as a JSON string.
+	// Quoted is set by the string tag option on a scalar field or a pointer
+	// to one, which encodes the value as a JSON string. A nil pointer is
+	// still null.
 	Quoted bool
 	Type   *Type
 	Doc    string

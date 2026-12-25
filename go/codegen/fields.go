@@ -117,6 +117,15 @@ func selectFields[T any](root T, fieldsOf func(T) []structField[T], same func(a,
 	return out
 }
 
+// quotable reports whether the string tag option can apply to a field of
+// type t. A scalar with its own MarshalJSON ignores it.
+func quotable(t *Type) bool {
+	if t.Kind == TypePointer {
+		t = t.Elem
+	}
+	return t.Kind != TypeUnknown
+}
+
 func btoi(b bool) int {
 	if b {
 		return 1

@@ -277,6 +277,9 @@ func (w *typeWalker) typ(t types.Type) (*Type, error) {
 		switch {
 		case out.PkgPath == "encoding/json" && out.Name == "RawMessage":
 			return out, nil // unknown
+		case out.PkgPath == "encoding/json" && out.Name == "Number":
+			out.Kind = TypeNumber
+			return out, nil
 		case out.PkgPath == "time" && out.Name == "Time":
 			out.Kind = TypeString
 			return out, nil
@@ -379,14 +382,14 @@ func (w *typeWalker) fields(t types.Type) ([]Field, error) {
 	var out []Field
 	for _, sf := range selectFields(t, w.structFields, types.Identical) {
 		f := sf.field()
-		if b, ok := sf.typ.Underlying().(*types.Basic); ok && sf.json.quoted {
-			f.Quoted = b.Kind() == types.Bool || b.Info()&types.IsString != 0 || isNumber(b)
-		}
 		typ, err := w.typ(sf.typ)
 		if err != nil {
 			return nil, fmt.Errorf("field %s: %w", f.Name, err)
 		}
 		f.Type = typ
+		b, ok := sf.base.Underlying().(*types.Basic)
+		f.Quoted = sf.json.quoted && quotable(typ) && ok &&
+			(b.Kind() == types.Bool || b.Info()&types.IsString != 0 || isNumber(b))
 		if err := applyGosolidTag(&f, sf.tag.Get("gosolid")); err != nil {
 			return nil, fmt.Errorf("field %s: %w", f.Name, err)
 		}

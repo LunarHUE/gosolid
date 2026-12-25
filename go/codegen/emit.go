@@ -362,6 +362,8 @@ func (e *emitter) object(fields []Field, indent int) string {
 
 func (e *emitter) field(f Field, indent int) string {
 	switch {
+	case f.Quoted && f.Type.Kind == TypePointer:
+		return "string | null"
 	case f.Quoted:
 		return "string"
 	case len(f.Enum) > 0:
@@ -387,7 +389,11 @@ func (e *emitter) middleware(m MiddlewareSchema) string {
 		var guaranteed []string
 		for _, f := range narrowed {
 			if slices.Contains(f.NonNullWhen.Values, v) {
-				guaranteed = append(guaranteed, propName(f.Name)+": "+e.nonNull(f.Type, 8))
+				typ := "string"
+				if !f.Quoted {
+					typ = e.nonNull(f.Type, 8)
+				}
+				guaranteed = append(guaranteed, propName(f.Name)+": "+typ)
 			}
 		}
 		c := ctx
