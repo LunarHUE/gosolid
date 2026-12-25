@@ -1,5 +1,45 @@
 # @lunarhue/gosolid
 
+## 0.3.3
+
+### Patch Changes
+
+- [#350](https://github.com/LunarHUE/gosolid/pull/350) [`59d959a`](https://github.com/LunarHUE/gosolid/commit/59d959ae4a39e4cc1467d8cb410990745765d148) Thanks [@tristendillon](https://github.com/tristendillon)! - The server now returns 500 and logs the cause when an uncaught null or undefined rejection ends the render, when the initial shell exceeds `MaxOutputBytes`, or when a stack overflow escapes to the route error boundary before streaming starts.
+  
+  An error handled by `error.tsx`, including a null rejection from QuickJS running out of memory, can still return 200 without a log. A stack overflow after a loader read inside `<Loading>` can leave that fragment empty until hydration. Once the shell goes out, the response status cannot change.
+
+- [#357](https://github.com/LunarHUE/gosolid/pull/357) [`d8c5492`](https://github.com/LunarHUE/gosolid/commit/d8c5492861c4cc8fdd814bd2387bcc18d1a171ee) Thanks [@tristendillon](https://github.com/tristendillon)! - The server now waits for loaders read by `head` before sending the first HTML, so titles, meta tags and links have their loaded values. This can delay the first response and skip the loading fallback for those values. Loaders `head` doesn't read still stream if they are slower.
+  
+  This can change a page's status. Any required loader of the page that fails during that wait now sets it to 404 or 500, or the status the loader returned, even if `head` doesn't read that loader. Before, the page could already be on its way with a 200. If `head` itself throws after waiting, for example on a missing `optional()` value, the page goes out without its head tags and the server logs the error.
+
+- [#353](https://github.com/LunarHUE/gosolid/pull/353) [`c321b5f`](https://github.com/LunarHUE/gosolid/commit/c321b5fc62bc3f8c64db64ba0f2c86f51f307fbf) Thanks [@tristendillon](https://github.com/tristendillon)! - On a page served through Go's `WithRewrite`, `<Link to=".">` and links with a `search` updater now point at the browser's URL once the page hydrates, instead of keeping the rewritten path. `aria-current`, `data-active`, `activeClass` and `inactiveClass` follow the browser's URL too. Links keep their own classes even when those names also appear in the active or inactive class.
+
+- [#348](https://github.com/LunarHUE/gosolid/pull/348) [`eb5b387`](https://github.com/LunarHUE/gosolid/commit/eb5b3875a2cfd767dd271a12c31a04913f7d2d34) Thanks [@tristendillon](https://github.com/tristendillon)! - Leave listeners no longer lose writes or put the URL on the wrong page. Two search param writes in a row both apply while a `useBeforeLeave` listener is registered. `useBeforeLeave(listener, { view })` works on a cold load when the layout renders that view after the page. A link clicked while an async prompt for Back is open returns the browser to the current page first, so the URL, the page and later Backs agree whatever the prompts answer. A refused Back to an entry whose `history.state` other code dropped is undone too.
+  
+  `RouterHistory` has a new optional method, `update`, which search param writes use. A wrapper such as `{ ...history, replace }` copies it, so those writes skip the wrapper's own `push` and `replace`. Wrap `update` too, or leave it out.
+
+- [#355](https://github.com/LunarHUE/gosolid/pull/355) [`47d06d9`](https://github.com/LunarHUE/gosolid/commit/47d06d98b4c5a07dbc0d2b23362c3df297dd6c61) Thanks [@tristendillon](https://github.com/tristendillon)! - `useLocation().state` and `.hash` now show in the page after a reload or a cold load. The rendered text, attributes and `<Show>` used to keep the server's empty values, while event handlers saw the real ones. A one-time read during setup or in `onSettled` can see the empty server values. Read the location in JSX, a memo, or the tracked first function of `createEffect` to receive the browser values after hydration. Effects tracking the location can run twice on these loads.
+
+- [#355](https://github.com/LunarHUE/gosolid/pull/355) [`47d06d9`](https://github.com/LunarHUE/gosolid/commit/47d06d98b4c5a07dbc0d2b23362c3df297dd6c61) Thanks [@tristendillon](https://github.com/tristendillon)! - Chunks that a `<Link>` preloads now carry the CSP nonce, so a `script-src 'nonce-...'` policy without `'strict-dynamic'` no longer blocks them. `<Head />` writes the nonce into `<meta property="csp-nonce">`, where Vite looks for it. If you added that tag to your own `Document`, you can remove it.
+
+- [#349](https://github.com/LunarHUE/gosolid/pull/349) [`5ba42a5`](https://github.com/LunarHUE/gosolid/commit/5ba42a50e8fc4a1b63b349e3eee95918e4df1ac1) Thanks [@tristendillon](https://github.com/tristendillon)! - The docs of `useRouter().revalidate(path)` now say how to spell the path. Spaces and non-ASCII characters work raw or percent-encoded, so `"/items/" + props.params.id` finds `/items/two%20words`. A param that can hold `/`, `?`, `#` or `%` has to be encoded, as `href()` does.
+
+- [#342](https://github.com/LunarHUE/gosolid/pull/342) [`a8d7fc2`](https://github.com/LunarHUE/gosolid/commit/a8d7fc2b4357d9997168fab361f8433196468466) Thanks [@tristendillon](https://github.com/tristendillon)! - Search params now read back what links, `navigate()` and `useSearchParam` setters write.
+  
+  - A `Date` is written as its ISO string instead of quoted JSON, and so is any other object whose JSON is a string, such as a `URL`. An invalid `Date` is left out.
+  - `{ ...prev, page: 2 }` keeps a transformed value's original text, so `?from=2026-01-15` stays as it is.
+  - `?tag=red` now works with an array schema such as `v.optional(v.array(v.string()), [])`, on direct loads too. The router tries the plain string first, so schemas that accept a string read the same as before.
+
+- [#345](https://github.com/LunarHUE/gosolid/pull/345) [`85d60d3`](https://github.com/LunarHUE/gosolid/commit/85d60d34778b944c1cdb9f3c03a2af02703b5e1f) Thanks [@tristendillon](https://github.com/tristendillon)! - A `<Link hash>` to another page scrolls to its target once that page renders. The scroll position survives a reload and Back to an entry from an earlier page load. Back also restores a list whose loader takes longer than a second, or that browser scroll anchoring moves while it renders.
+
+- [#351](https://github.com/LunarHUE/gosolid/pull/351) [`3e08367`](https://github.com/LunarHUE/gosolid/commit/3e083678e25a0a118bcb16fa897e9e2aa5dc6739) Thanks [@tristendillon](https://github.com/tristendillon)! - An optional attribute set to `undefined` in `route.head`, such as `media: undefined` on a stylesheet, is left out in the browser as it is on the server. It used to become `media="undefined"`, which turned the stylesheet off.
+
+- [#346](https://github.com/LunarHUE/gosolid/pull/346) [`cd50c1f`](https://github.com/LunarHUE/gosolid/commit/cd50c1fd87f942620e363db28de61af466d0a643) Thanks [@tristendillon](https://github.com/tristendillon)! - Clicking a link to a route whose chunk a deploy replaced now always loads the new build. Before, the old page stayed under the new URL when the chunk's 404 came before the `/_data` headers. A chunk that fails to load while the server still runs the same build is reported as an error, as before.
+
+- [#346](https://github.com/LunarHUE/gosolid/pull/346) [`cd50c1f`](https://github.com/LunarHUE/gosolid/commit/cd50c1fd87f942620e363db28de61af466d0a643) Thanks [@tristendillon](https://github.com/tristendillon)! - After a deploy, the full page load that picks up the new build keeps the URL's `#hash` and the query params no loader reads. An `onVersionSkew` handler passed to `createSharedDataCache` gets that whole URL too, instead of the `/_data` path. If the reloaded page still comes from the old build, as behind a cache with stale HTML, its data load fails instead of loading the page over and over. A reload that comes before the page has scrolled to its `#hash` target, such as this one, now ends at the target.
+  
+  If a deploy interrupts a Back or Forward prompt, the router returns to the displayed page before reloading so its state, hash and neighboring history entries survive.
+
 ## 0.3.2
 
 ### Patch Changes
