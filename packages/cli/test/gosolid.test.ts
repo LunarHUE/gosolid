@@ -13,8 +13,9 @@ import {
   missingBinaryMessage,
   platformPackage,
   resolveBinary,
-  run,
 } from "../lib/gosolid.js";
+import * as publicApi from "../lib/gosolid.js";
+import { run } from "../lib/internal.js";
 
 type Host = Parameters<typeof resolveBinary>[0];
 type Runtime = NonNullable<Parameters<typeof main>[1]>;
@@ -195,7 +196,16 @@ describe("main", () => {
   });
 });
 
+/** How many listeners this process has for each forwarded signal. */
+const signalListeners = () => ["SIGINT", "SIGTERM", "SIGHUP"].map((signal) => process.listenerCount(signal));
+
 describe("run", () => {
+  it("isn't part of the public API", () => {
+    expect(Object.keys(publicApi).toSorted()).toEqual(
+      ["BINARY_PATH_ENV", "PLATFORM_PACKAGES", "binaryName", "main", "missingBinaryMessage", "platformPackage", "resolveBinary"].toSorted(),
+    );
+  });
+
   it("waits for the binary and returns its exit code", async () => {
     const rt = { ...runtime(), spawn: () => Promise.resolve({ status: 3, signal: null }) };
     expect(await run([], rt)).toBe(3);
@@ -280,14 +290,67 @@ describe.skipIf(process.platform === "win32")("bin/gosolid.js", () => {
     expect(await closed).toEqual([null, "SIGHUP"]);
   });
 
-  it("reports a binary that can't start", () => {
+  it("passes on a signal that arrives as the binary starts", async () => {
+    // Signals the wrapper inside its spawn call, before any code after it runs.
+    const preload = `import cp from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+const { spawn } = cp;
+cp.spawn = (...args) => { const child = spawn(...args); process.kill(process.pid, "SIGTERM"); return child; };
+syncBuiltinESMExports();`;
+    // The binary may get the signal before it can listen, so only its end counts.
     dir = mkdtempSync(join(tmpdir(), "gosolid-cli-"));
     const fake = join(dir, "gosolid");
-    writeFileSync(fake, "#!/nonexistent/interpreter\n");
+    writeFileSync(fake, "#!/bin/sh\nexec sleep 30\n");
+    chmodSync(fake, 0o755);
+    const bin = fileURLToPath(new URL("../bin/gosolid.js", import.meta.url));
+    const wrapper = spawn(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(preload)}`, bin], {
+      detached: true,
+      stdio: ["ignore", "pipe", "inherit"],
+      env: { ...process.env, [BINARY_PATH_ENV]: fake },
+    });
+    const { pid } = wrapper;
+    if (pid === undefined) throw new Error("the wrapper has no PID");
+    wrapper.stdout.resume();
+    let closed = false;
+    wrapper.on("close", () => (closed = true));
+    try {
+      // close waits for the binary too, which holds the same stdout.
+      await vi.waitFor(() => expect(closed).toBe(true), { timeout: 4_000 });
+      expect(wrapper.signalCode).toBe("SIGTERM");
+    } finally {
+      if (!closed) process.kill(-pid, "SIGKILL");
+    }
+  });
+
+  it("removes its signal listeners when the binary can't start", async () => {
+    dir = mkdtempSync(join(tmpdir(), "gosolid-cli-"));
+    const fake = join(dir, "gosolid");
+    writeFileSync(fake, `#!${fileURLToPath(import.meta.url)}/sh\n`);
+    chmodSync(fake, 0o755);
+    vi.stubEnv(BINARY_PATH_ENV, fake);
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const before = signalListeners();
+    try {
+      expect(await run([])).toBe(1);
+      expect(stderr).toHaveBeenCalledWith(expect.stringMatching(/^gosolid: running .*ENOTDIR/));
+      expect(signalListeners()).toEqual(before);
+    } finally {
+      stderr.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    ["is missing", "/nonexistent/interpreter"],
+    ["is beneath a regular file", `${fileURLToPath(import.meta.url)}/sh`],
+  ])("reports a binary whose interpreter %s", (_name, interpreter) => {
+    dir = mkdtempSync(join(tmpdir(), "gosolid-cli-"));
+    const fake = join(dir, "gosolid");
+    writeFileSync(fake, `#!${interpreter}\n`);
     chmodSync(fake, 0o755);
     const bin = fileURLToPath(new URL("../bin/gosolid.js", import.meta.url));
     const result = spawnSync(process.execPath, [bin], { encoding: "utf8", env: { ...process.env, [BINARY_PATH_ENV]: fake } });
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain(`gosolid: running ${fake}: `);
+    expect(result.stderr).toMatch(/^gosolid: running .*: spawn .*\n$/);
   });
 });
