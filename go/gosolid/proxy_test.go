@@ -2,10 +2,13 @@ package gosolid_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -296,6 +299,77 @@ func TestProxyCancel(t *testing.T) {
 	}
 	if err := <-errc; !errors.Is(err, context.Canceled) {
 		t.Errorf("client err = %v", err)
+	}
+}
+
+func TestProxyObserverError(t *testing.T) {
+	dead := httptest.NewServer(http.NotFoundHandler())
+	deadURL := dead.URL
+	dead.Close()
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer bad.Close()
+
+	var rec recorder
+	var logs bytes.Buffer
+	app := mustNew(t,
+		gosolid.WithLogger(gosolid.LoggerConfig{Handler: slog.NewTextHandler(&logs, nil)}),
+		gosolid.WithRequestObserver(rec.observe),
+		gosolid.WithProxy("/down", deadURL),
+		gosolid.WithProxy("/bad", bad.URL),
+	)
+	res := serve(t, app, http.MethodGet, "/down")
+	if res.Code != http.StatusBadGateway || res.Body.String() != "Bad Gateway\n" {
+		t.Errorf("/down = %d %q", res.Code, res.Body.String())
+	}
+	ev := rec.only(t)
+	var opErr *net.OpError
+	if ev.Kind != gosolid.KindHTTP || ev.Status != http.StatusBadGateway || ev.Aborted || !errors.As(ev.Err, &opErr) || opErr.Op != "dial" {
+		t.Errorf("/down event = %+v, want http 502 with the dial error", ev)
+	}
+	logged := false
+	for line := range strings.Lines(logs.String()) {
+		if strings.Contains(line, "msg="+gosolid.RequestLogMessage+" ") {
+			logged = strings.Contains(line, " err=")
+		}
+	}
+	if !logged {
+		t.Errorf("request record has no err:\n%s", logs.String())
+	}
+
+	// A 502 the upstream sent isn't the App's error.
+	if res := serve(t, app, http.MethodGet, "/bad"); res.Code != http.StatusBadGateway {
+		t.Errorf("/bad = %d", res.Code)
+	}
+	if ev := rec.only(t); ev.Status != http.StatusBadGateway || ev.Err != nil {
+		t.Errorf("/bad event = %+v, want 502 and no error", ev)
+	}
+}
+
+func TestProxyObserverCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	up := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		cancel()
+		<-r.Context().Done()
+	}))
+	defer up.Close()
+
+	var rec recorder
+	var logs bytes.Buffer
+	app := mustNew(t,
+		gosolid.WithLogger(gosolid.LoggerConfig{Handler: slog.NewTextHandler(&logs, nil)}),
+		gosolid.WithRequestObserver(rec.observe),
+		gosolid.WithProxy("/slow", up.URL),
+	)
+	res := httptest.NewRecorder()
+	app.ServeHTTP(res, httptest.NewRequestWithContext(ctx, http.MethodGet, "/slow", http.NoBody))
+	if ev := rec.only(t); res.Code != http.StatusBadGateway || ev.Status != http.StatusBadGateway || !ev.Aborted || ev.Err != nil {
+		t.Errorf("canceled: code %d, event %+v, want an aborted 502 with no error", res.Code, ev)
+	}
+	if strings.Contains(logs.String(), "proxy upstream failed") {
+		t.Errorf("cancellation was logged as an upstream failure:\n%s", logs.String())
 	}
 }
 

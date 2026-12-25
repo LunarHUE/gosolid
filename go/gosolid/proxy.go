@@ -30,8 +30,9 @@ type ProxyConfig struct {
 	// [http.DefaultTransport].
 	Transport http.RoundTripper
 	// ErrorHandler answers when the upstream can't be reached or its
-	// response can't be copied. Nil logs the error and answers 502 Bad
-	// Gateway.
+	// response can't be copied. Nil logs the error, reports it as
+	// [RequestEvent.Err] and answers 502 Bad Gateway. When the client
+	// canceled the request, nil neither logs nor reports the error.
 	ErrorHandler func(http.ResponseWriter, *http.Request, error)
 	// FlushInterval is how often the response body is flushed to the
 	// client while it streams. Negative flushes after every write, which
@@ -169,6 +170,7 @@ func newProxy(a *App, prefix, rawTarget string, cfgs []ProxyConfig) (*proxyRule,
 		rp.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 			if !errors.Is(err, context.Canceled) {
 				a.logger.WarnContext(r.Context(), "gosolid: proxy upstream failed", "prefix", trimmed, "target", target.Redacted(), "path", r.URL.EscapedPath(), "err", err)
+				traceFrom(r.Context()).fail(err)
 			}
 			http.Error(w, http.StatusText(http.StatusBadGateway), http.StatusBadGateway)
 		}
