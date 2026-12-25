@@ -436,6 +436,118 @@ func TestEventsAbortStructuredCloneAndIntervals(t *testing.T) {
 	}
 }
 
+// structuredClone copies class instances to plain objects, as browsers do.
+func TestStructuredCloneClassInstances(t *testing.T) {
+	got := runWebScript(t, `
+		class Point { constructor(x, y) { this.x = x; this.y = y; } norm() { return 1; } }
+		class Secret { #hidden = 1; shown = 2; get hidden() { return this.#hidden; } }
+		class Node { constructor() { this.self = this; this.child = { parent: this }; } }
+		const plain = (o) => Object.getPrototypeOf(o) === Object.prototype;
+		const same = (o, want) => plain(o) && JSON.stringify(o) === JSON.stringify(want);
+		const inherit = (proto, own) => Object.assign(Object.create(proto), own);
+
+		const checks = {
+			instance: () => same(structuredClone(new Point(3, 4)), { x: 3, y: 4 }),
+			subclass: () => same(structuredClone(new (class extends Point { z = 5; })(3, 4)), { x: 3, y: 4, z: 5 }),
+			inObject: () => same(structuredClone({ p: new Point(3, 4) }).p, { x: 3, y: 4 }),
+			inArray: () => same(structuredClone([new Point(3, 4)])[0], { x: 3, y: 4 }),
+			inMap: () => same(structuredClone(new Map([["p", new Point(3, 4)]])).get("p"), { x: 3, y: 4 }),
+			inSet: () => same([...structuredClone(new Set([new Point(3, 4)]))][0], { x: 3, y: 4 }),
+			privateAndGetter: () => same(structuredClone(new Secret()), { shown: 2 }),
+			inheritedLeftOut: () => {
+				const c = structuredClone(inherit({ inherited: 1 }, { own: 2 }));
+				return same(c, { own: 2 }) && !("inherited" in c);
+			},
+			nullProto: () => same(structuredClone(inherit(null, { x: 1, y: 2 })), { x: 1, y: 2 }),
+			nonEnumerableAndSymbol: () => {
+				const v = new Point(3, 4);
+				Object.defineProperty(v, "secret", { value: 1 });
+				v[Symbol("s")] = 1;
+				return Reflect.ownKeys(structuredClone(v)).join() === "x,y";
+			},
+			ownGetter: () => {
+				const v = new Point(3, 4);
+				Object.defineProperty(v, "sum", { get() { return this.x + this.y; }, enumerable: true });
+				return Object.getOwnPropertyDescriptor(structuredClone(v), "sum").value === 7;
+			},
+			deletedByGetter: () => same(structuredClone({ get a() { delete this.b; return 1; }, b: 2 }), { a: 1 }),
+			protoKey: () => {
+				const c = structuredClone(JSON.parse('{"__proto__":{"evil":1}}'));
+				return plain(c) && c.evil === undefined && Object.hasOwn(c, "__proto__");
+			},
+			cycle: () => {
+				const n = new Node();
+				const c = structuredClone(n);
+				return plain(c) && c !== n && c.self === c && c.child.parent === c;
+			},
+			sharedReference: () => {
+				const p = new Point(3, 4);
+				const c = structuredClone([p, p]);
+				return c[0] === c[1] && c[0] !== p;
+			},
+			builtinSubclass: () => {
+				const c = structuredClone(new (class extends Map {})([[1, 2]]));
+				return Object.getPrototypeOf(c) === Map.prototype && c.get(1) === 2;
+			},
+			// No internal state, so these are ordinary objects despite what they inherit.
+			mapProto: () => same(structuredClone(inherit(Map.prototype, { a: 1 })), { a: 1 }),
+			promiseProto: () => same(structuredClone(inherit(Promise.prototype, { a: 1 })), { a: 1 }),
+			errorProto: () => same(structuredClone(inherit(Error.prototype, { a: 1 })), { a: 1 }),
+			iteratorSubclass: () => same(structuredClone(new (class extends Iterator { a = 1; })()), { a: 1 }),
+		};
+		const rejected = {
+			function: () => () => {},
+			class: () => Point,
+			symbol: () => Symbol("s"),
+			symbolObject: () => Object(Symbol("s")),
+			functionField: () => new (class { f = () => {}; })(),
+			nestedPromise: () => new (class { p = Promise.resolve(); })(),
+			promise: () => Promise.resolve(),
+			promiseSubclass: () => new (class extends Promise {})(() => {}),
+			promiseNullProto: () => Object.setPrototypeOf(Promise.resolve(), null),
+			promisePlainProto: () => Object.setPrototypeOf(Promise.resolve(), Object.prototype),
+			promiseTagged: () => Object.defineProperty(Promise.resolve(), Symbol.toStringTag, { value: "Object" }),
+			weakMap: () => new WeakMap(),
+			weakSet: () => new WeakSet(),
+			weakRef: () => new WeakRef({}),
+			finalizationRegistry: () => new FinalizationRegistry(() => {}),
+			generator: () => (function* () {})(),
+			arrayIterator: () => [][Symbol.iterator](),
+			arguments: () => (function () { return arguments; })(1),
+			proxy: () => new Proxy({ a: 1 }, {}),
+			proxyInstance: () => new Proxy(new Point(3, 4), {}),
+			proxyArray: () => new Proxy([1], {}),
+			proxyMap: () => new Proxy(new Map(), {}),
+			url: () => new URL("http://a.test/"),
+			urlSearchParams: () => new URLSearchParams("a=1"),
+			textEncoder: () => new TextEncoder(),
+			textDecoder: () => new TextDecoder(),
+			event: () => new Event("x"),
+			customEvent: () => new CustomEvent("x"),
+			eventTarget: () => new EventTarget(),
+			eventTargetSubclass: () => new (class extends EventTarget { a = 1; })(),
+			abortController: () => new AbortController(),
+			abortSignal: () => new AbortController().signal,
+		};
+
+		const failures = [];
+		for (const name of Object.keys(checks)) {
+			try { if (!checks[name]()) failures.push(name + ": wrong clone"); }
+			catch (e) { failures.push(name + ": " + e); }
+		}
+		for (const name of Object.keys(rejected)) {
+			try { structuredClone(rejected[name]()); failures.push(name + ": cloned"); }
+			catch (e) {
+				if (!(e instanceof DOMException) || e.name !== "DataCloneError") failures.push(name + ": " + e);
+			}
+		}
+		return failures;
+	`)
+	if got != "[]" {
+		t.Errorf("structuredClone failures: %s", got)
+	}
+}
+
 func TestBootTimeTimerIsIgnoredWithWarning(t *testing.T) {
 	const bundle = `
 		setTimeout(() => { throw new Error("should never fire"); }, 0);
