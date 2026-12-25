@@ -119,6 +119,9 @@ function collectPatternNames(pattern: unknown, out: Set<string>): void {
         }
       }
       return;
+    case "TSParameterProperty":
+      collectPatternNames(pattern.parameter, out);
+      return;
   }
 }
 
@@ -129,7 +132,10 @@ function collectBlockDeclarations(statements: readonly unknown[], out: Set<strin
       for (const decl of stmt.declarations) {
         if (isNode(decl)) collectPatternNames(decl.id, out);
       }
-    } else if ((stmt.type === "FunctionDeclaration" || stmt.type === "ClassDeclaration") && isNode(stmt.id)) {
+    } else if (
+      (stmt.type === "FunctionDeclaration" || stmt.type === "ClassDeclaration" || (stmt.type === "TSEnumDeclaration" && stmt.declare !== true)) &&
+      isNode(stmt.id)
+    ) {
       const n = identName(stmt.id);
       if (n !== undefined) out.add(n);
     } else if (stmt.type === "ExportNamedDeclaration" && isNode(stmt.declaration)) {
@@ -140,9 +146,72 @@ function collectBlockDeclarations(statements: readonly unknown[], out: Set<strin
   }
 }
 
-function unwrapParens(node: unknown): AstNode | undefined {
+/** Calls `visit` with every child node of `node`, in source order. */
+function eachChild(node: AstNode, visit: (child: AstNode) => void): void {
+  for (const key of Object.keys(node)) {
+    const val = node[key];
+    if (Array.isArray(val)) {
+      for (const item of val) if (isNode(item)) visit(item);
+    } else if (isNode(val)) {
+      visit(val);
+    }
+  }
+}
+
+/** Adds the names of `var` declarations at any depth under `node`, without entering functions or classes. */
+function collectVars(node: AstNode, out: Set<string>): void {
+  eachChild(node, (child) => {
+    if (/Function|Class|^TS/.test(child.type)) return;
+    if (child.type === "VariableDeclaration" && child.kind === "var") collectBlockDeclarations([child], out);
+    collectVars(child, out);
+  });
+}
+
+/** `scope` plus the names `node` itself introduces for the code inside it. */
+function scopeInside(node: AstNode, scope: ReadonlySet<string>): ReadonlySet<string> {
+  const names = new Set<string>();
+  switch (node.type) {
+    case "BlockStatement":
+    case "StaticBlock":
+      if (Array.isArray(node.body)) collectBlockDeclarations(node.body, names);
+      if (node.type === "StaticBlock") collectVars(node, names);
+      break;
+    case "ForStatement":
+      collectBlockDeclarations([node.init], names);
+      break;
+    case "ForInStatement":
+    case "ForOfStatement":
+      collectBlockDeclarations([node.left], names);
+      break;
+    case "SwitchStatement":
+      if (Array.isArray(node.cases)) {
+        for (const item of node.cases) if (isNode(item) && Array.isArray(item.consequent)) collectBlockDeclarations(item.consequent, names);
+      }
+      break;
+    case "CatchClause":
+      collectPatternNames(node.param, names);
+      break;
+    case "ClassExpression":
+      collectPatternNames(node.id, names);
+      break;
+    case "FunctionExpression":
+    case "FunctionDeclaration":
+    case "ArrowFunctionExpression":
+      if (node.type === "FunctionExpression") collectPatternNames(node.id, names);
+      if (Array.isArray(node.params)) for (const param of node.params) collectPatternNames(param, names);
+      if (isNode(node.body)) collectVars(node.body, names);
+      break;
+  }
+  return names.size === 0 ? scope : new Set([...scope, ...names]);
+}
+
+/** TypeScript syntax around a value that compiles to the value alone, such as `x as T` and `x!`. */
+const TS_VALUE_WRAPPERS = new Set(["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "TSTypeAssertion", "TSInstantiationExpression"]);
+
+/** The expression inside any parentheses, casts and non-null assertions. */
+function unwrap(node: unknown): AstNode | undefined {
   let cur = isNode(node) ? node : undefined;
-  while (cur !== undefined && cur.type === "ParenthesizedExpression" && isNode(cur.expression)) {
+  while (cur !== undefined && (cur.type === "ParenthesizedExpression" || TS_VALUE_WRAPPERS.has(cur.type)) && isNode(cur.expression)) {
     cur = cur.expression;
   }
   return cur;
@@ -154,7 +223,7 @@ function unwrapParens(node: unknown): AstNode | undefined {
  * - `"client-if-false"`: the false branch runs only in the browser (`isServer`, `typeof window === "undefined"`).
  */
 function classifyGuard(test: unknown, isServerNames: ReadonlySet<string>): "client-if-true" | "client-if-false" | undefined {
-  const expr = unwrapParens(test);
+  const expr = unwrap(test);
   if (expr === undefined) return undefined;
   if (expr.type === "Identifier" && typeof expr.name === "string" && isServerNames.has(expr.name)) {
     return "client-if-false";
@@ -170,11 +239,11 @@ function classifyGuard(test: unknown, isServerNames: ReadonlySet<string>): "clie
     const isEq = op === "===" || op === "==";
     const isNeq = op === "!==" || op === "!=";
     if (!isEq && !isNeq) return undefined;
-    const left = unwrapParens(expr.left);
-    const right = unwrapParens(expr.right);
+    const left = unwrap(expr.left);
+    const right = unwrap(expr.right);
     const isTypeofBrowser = (n: AstNode | undefined): boolean => {
       if (n === undefined || n.type !== "UnaryExpression" || n.operator !== "typeof") return false;
-      const arg = identName(unwrapParens(n.argument));
+      const arg = identName(unwrap(n.argument));
       return arg !== undefined && BROWSER_GLOBALS.has(arg);
     };
     const isUndefinedLit = (n: AstNode | undefined): boolean => stringVal(n) === "undefined";
@@ -182,10 +251,14 @@ function classifyGuard(test: unknown, isServerNames: ReadonlySet<string>): "clie
       return isNeq ? "client-if-true" : "client-if-false";
     }
   }
-  if (expr.type === "LogicalExpression" && expr.operator === "&&") {
-    if (classifyGuard(expr.left, isServerNames) === "client-if-true" || classifyGuard(expr.right, isServerNames) === "client-if-true") {
-      return "client-if-true";
-    }
+  if (expr.type === "LogicalExpression" && (expr.operator === "&&" || expr.operator === "||")) {
+    // A true `&&` means both sides are true, and a false `||` means both are
+    // false, so one side is enough. The other outcome needs both to agree.
+    const oneSide = expr.operator === "&&" ? "client-if-true" : "client-if-false";
+    const left = classifyGuard(expr.left, isServerNames);
+    const right = classifyGuard(expr.right, isServerNames);
+    if (left === oneSide || right === oneSide) return oneSide;
+    return left === right ? left : undefined;
   }
   return undefined;
 }
@@ -215,11 +288,11 @@ function hasClientSsrSource(call: AstNode): boolean {
   const args = call.arguments;
   if (!Array.isArray(args)) return false;
   for (const arg of args.slice(1)) {
-    const obj = unwrapParens(arg);
+    const obj = unwrap(arg);
     if (obj === undefined || obj.type !== "ObjectExpression" || !Array.isArray(obj.properties)) continue;
     for (const prop of obj.properties) {
       if (!isNode(prop) || prop.type !== "Property" || prop.computed === true) continue;
-      if (identName(prop.key) === "ssrSource" && stringVal(unwrapParens(prop.value)) === "client") {
+      if (identName(prop.key) === "ssrSource" && stringVal(unwrap(prop.value)) === "client") {
         return true;
       }
     }
@@ -275,6 +348,7 @@ export function findSsrGlobalReads(code: string, file: string): SsrGlobalFinding
     }
   }
   collectBlockDeclarations(program.body, topScope);
+  collectVars(program, topScope);
 
   const findings: SsrGlobalFinding[] = [];
   const reportedOffsets = new Set<number>();
@@ -290,11 +364,12 @@ export function findSsrGlobalReads(code: string, file: string): SsrGlobalFinding
     findings.push(primitive === undefined ? { code: "GS104", global, rule, line, column, message } : { code: "GS104", global, rule, primitive, line, column, message });
   };
 
-  const matchSolidPrimitive = (callee: unknown): "createEffect" | "createRenderEffect" | "createMemo" | undefined => {
+  const matchSolidPrimitive = (expression: unknown): "createEffect" | "createRenderEffect" | "createMemo" | undefined => {
+    const callee = unwrap(expression);
     const local = identName(callee);
     if (local !== undefined) return solidPrimitives.get(local);
-    if (isNode(callee) && callee.type === "MemberExpression" && callee.computed !== true) {
-      const obj = identName(callee.object);
+    if (callee?.type === "MemberExpression" && callee.computed !== true) {
+      const obj = identName(unwrap(callee.object));
       const prop = identName(callee.property);
       if (obj !== undefined && prop !== undefined && solidNamespaces.has(obj) && isServerPrimitive(prop)) {
         return prop;
@@ -312,6 +387,10 @@ export function findSsrGlobalReads(code: string, file: string): SsrGlobalFinding
     primitive?: "createEffect" | "createRenderEffect" | "createMemo",
   ): void => {
     if (!isNode(node)) return;
+    if (TS_VALUE_WRAPPERS.has(node.type)) {
+      scanActive(node.expression, scope, rule, primitive);
+      return;
+    }
     if (node.type.startsWith("TS")) return;
 
     switch (node.type) {
@@ -323,6 +402,13 @@ export function findSsrGlobalReads(code: string, file: string): SsrGlobalFinding
 
       case "ImportDeclaration":
       case "ExportAllDeclaration":
+      case "BreakStatement":
+      case "ContinueStatement":
+        return;
+
+      case "ExportNamedDeclaration":
+        // Specifiers name another module's exports or this module's own bindings, never a global.
+        scanActive(node.declaration, scope, rule, primitive);
         return;
 
       case "Identifier": {
@@ -363,7 +449,7 @@ export function findSsrGlobalReads(code: string, file: string): SsrGlobalFinding
 
       case "AssignmentExpression":
         // Ignore assignment to a local variable; scan RHS and computed/member LHS.
-        if (isNode(node.left) && node.left.type !== "Identifier") {
+        if (unwrap(node.left)?.type !== "Identifier") {
           scanActive(node.left, scope, rule, primitive);
         }
         scanActive(node.right, scope, rule, primitive);
@@ -394,10 +480,10 @@ export function findSsrGlobalReads(code: string, file: string): SsrGlobalFinding
         return;
       }
 
-      case "BlockStatement": {
+      case "BlockStatement":
+      case "StaticBlock": {
         if (!Array.isArray(node.body)) return;
-        const inner = new Set(scope);
-        collectBlockDeclarations(node.body, inner);
+        const inner = scopeInside(node, scope);
         for (const stmt of node.body) {
           if (isNode(stmt) && stmt.type === "IfStatement") {
             const guard = classifyGuard(stmt.test, isServerNames);
@@ -414,9 +500,14 @@ export function findSsrGlobalReads(code: string, file: string): SsrGlobalFinding
       }
 
       case "CatchClause": {
-        const inner = new Set(scope);
-        collectPatternNames(node.param, inner);
-        scanActive(node.body, inner, rule, primitive);
+        scanActive(node.body, scopeInside(node, scope), rule, primitive);
+        return;
+      }
+
+      case "SwitchStatement": {
+        scanActive(node.discriminant, scope, rule, primitive);
+        const inner = scopeInside(node, scope);
+        if (Array.isArray(node.cases)) for (const item of node.cases) scanActive(item, inner, rule, primitive);
         return;
       }
 
@@ -424,16 +515,10 @@ export function findSsrGlobalReads(code: string, file: string): SsrGlobalFinding
         scanActive(node.body, scope, rule, primitive);
         return;
 
-      default:
-        for (const key of Object.keys(node)) {
-          if (key === "type" || key === "start" || key === "end") continue;
-          const val = node[key];
-          if (Array.isArray(val)) {
-            for (const item of val) scanActive(item, scope, rule, primitive);
-          } else if (isNode(val)) {
-            scanActive(val, scope, rule, primitive);
-          }
-        }
+      default: {
+        const inner = scopeInside(node, scope);
+        eachChild(node, (child) => scanActive(child, inner, rule, primitive));
+      }
     }
   };
 
@@ -453,52 +538,25 @@ export function findSsrGlobalReads(code: string, file: string): SsrGlobalFinding
   // anywhere in the module and inspect its first callback's direct body.
   if (solidPrimitives.size > 0 || solidNamespaces.size > 0) {
     const walkAll = (node: unknown, scope: ReadonlySet<string>): void => {
-      if (!isNode(node) || node.type.startsWith("TS")) return;
+      if (!isNode(node)) return;
+      if (TS_VALUE_WRAPPERS.has(node.type)) {
+        walkAll(node.expression, scope);
+        return;
+      }
+      if (node.type.startsWith("TS")) return;
 
       if (node.type === "CallExpression") {
         const prim = matchSolidPrimitive(node.callee);
         if (prim !== undefined && !hasClientSsrSource(node) && Array.isArray(node.arguments) && node.arguments.length > 0) {
-          const first = unwrapParens(node.arguments[0]);
+          const first = unwrap(node.arguments[0]);
           if (first !== undefined && (first.type === "ArrowFunctionExpression" || first.type === "FunctionExpression")) {
-            const fnScope = new Set(scope);
-            if (Array.isArray(first.params)) {
-              for (const p of first.params) collectPatternNames(p, fnScope);
-            }
-            if (isNode(first.id)) {
-              const fnName = identName(first.id);
-              if (fnName !== undefined) fnScope.add(fnName);
-            }
-            scanActive(first.body, fnScope, "solid-compute", prim);
+            scanActive(first.body, scopeInside(first, scope), "solid-compute", prim);
           }
         }
       }
 
-      let nextScope = scope;
-      if (node.type === "BlockStatement" && Array.isArray(node.body)) {
-        const inner = new Set(scope);
-        collectBlockDeclarations(node.body, inner);
-        nextScope = inner;
-      } else if (node.type === "FunctionDeclaration" || node.type === "FunctionExpression" || node.type === "ArrowFunctionExpression") {
-        const inner = new Set(scope);
-        if (Array.isArray(node.params)) {
-          for (const p of node.params) collectPatternNames(p, inner);
-        }
-        nextScope = inner;
-      } else if (node.type === "CatchClause") {
-        const inner = new Set(scope);
-        collectPatternNames(node.param, inner);
-        nextScope = inner;
-      }
-
-      for (const key of Object.keys(node)) {
-        if (key === "type" || key === "start" || key === "end") continue;
-        const val = node[key];
-        if (Array.isArray(val)) {
-          for (const item of val) walkAll(item, nextScope);
-        } else if (isNode(val)) {
-          walkAll(val, nextScope);
-        }
-      }
+      const inner = scopeInside(node, scope);
+      eachChild(node, (child) => walkAll(child, inner));
     };
     walkAll(program, topScope);
   }
