@@ -3,6 +3,7 @@ import { getCanonicalLocales } from "@formatjs/intl-getcanonicallocales";
 import { Locale } from "@formatjs/intl-locale";
 import { NumberFormat } from "@formatjs/intl-numberformat";
 import { PluralRules } from "@formatjs/intl-pluralrules";
+import { installRangeYears } from "./date-time-range.js";
 
 interface MutableIntl {
   getCanonicalLocales?: unknown;
@@ -44,6 +45,7 @@ export function installCore(): void {
   intl.PluralRules = PluralRules;
   intl.NumberFormat = NumberFormat;
   intl.DateTimeFormat = DateTimeFormat;
+  installRangeYears();
   setDefaultTimeZone("UTC");
 }
 
