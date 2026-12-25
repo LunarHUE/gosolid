@@ -249,6 +249,12 @@ make("unused", shutdown.signal);
   any.removeEventListener("abort", fn);
 })();
 globalThis.__render = (req) => {
+  if (req.url === "/") {
+    const signal = refs.live.deref();
+    const temporary = () => log.push("temporary");
+    signal.addEventListener("abort", temporary);
+    signal.removeEventListener("abort", temporary);
+  }
   if (req.url === "/abort") shutdown.abort();
   __hostWrite(JSON.stringify({ alive: Object.keys(refs).filter((k) => refs[k].deref()), log }));
   __hostDone();

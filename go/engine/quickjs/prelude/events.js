@@ -80,6 +80,8 @@
     const link = state.link;
     if (link === null) return;
     link.holds++;
+    // A render must not release a hold established at module initialization.
+    if (link.strong !== null) return;
     link.strong = signal;
     if (!link.tracked && raw.InRender("") === "1") {
       link.tracked = true;
