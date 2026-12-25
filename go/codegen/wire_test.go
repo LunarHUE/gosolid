@@ -151,6 +151,7 @@ func TestWireOutput(t *testing.T) {
 	atPtr := &at
 	addr := netip.MustParseAddr("10.0.0.1")
 	role := wire.Role(1)
+	price := wire.Price{Price: wire.Money{Cents: 5}, Pair: [1]wire.Money{{Cents: 6}}}
 	data := []byte("hi")
 	tests := []struct {
 		cap  string
@@ -189,6 +190,15 @@ func TestWireOutput(t *testing.T) {
 			},
 			`{"data":"aGk=","blob":"aGk=","plain":"AQ==","chunks":["aGk=",null],"ptr":"aGk=","hash":[0,0],` +
 				`"roles":["admin","viewer"],"ptrRoles":["admin"],"pair":["viewer","viewer"]}`,
+		},
+		{"money", wire.Money{Cents: 5}, `{"Cents":5}`},
+		{"price", price, `{"price":{"Cents":5},"pair":[{"Cents":6}]}`},
+		{"pricePtr", &price, `{"price":"5","pair":["6"]}`},
+		{"prices", []wire.Price{price}, `[{"price":"5","pair":["6"]}]`},
+		{"priceMap", map[string]wire.Price{"a": price}, `{"a":{"price":{"Cents":5},"pair":[{"Cents":6}]}}`},
+		{
+			"embeds", wire.Embeds{Price: price, Tax: &wire.Tax{Tax: wire.Money{Cents: 1}}},
+			`{"price":{"Cents":5},"pair":[{"Cents":6}],"tax":"1"}`,
 		},
 		{"text", wire.Text{}, `{"any":null}`},
 		{"text", wire.Text{Any: role}, `{"any":"admin"}`},

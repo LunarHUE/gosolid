@@ -5,7 +5,9 @@ package wire
 import (
 	"context"
 	"encoding"
+	"net/http"
 	"net/netip"
+	"strconv"
 	"time"
 
 	"github.com/lunarhue/gosolid/go/gosolid"
@@ -93,6 +95,54 @@ type Text struct {
 	Any encoding.TextMarshaler `json:"any"`
 }
 
+// Money encodes as text only where encoding/json can take its address.
+type Money struct{ Cents int }
+
+func (m *Money) MarshalText() ([]byte, error) { return []byte(strconv.Itoa(m.Cents)), nil }
+
+func (m *Money) UnmarshalText(b []byte) (err error) {
+	m.Cents, err = strconv.Atoi(string(b))
+	return err
+}
+
+type Price struct {
+	Price Money    `json:"price"`
+	Pair  [1]Money `json:"pair"`
+}
+
+// Embeds promotes the fields of Price and Tax.
+type (
+	Embeds struct {
+		Price
+		*Tax
+	}
+	Tax struct {
+		Tax Money `json:"tax"`
+	}
+)
+
+// Cart holds itself both where it is addressable and where it isn't.
+type Cart struct {
+	Total Money           `json:"total"`
+	List  []Cart          `json:"list"`
+	ByKey map[string]Cart `json:"byKey"`
+}
+
+// Node has the same shape everywhere, so it needs one interface.
+type Node struct {
+	Name  string          `json:"name"`
+	List  []Node          `json:"list"`
+	ByKey map[string]Node `json:"byKey"`
+}
+
+type PriceCtx struct {
+	Price *Price `json:"price" gosolid:"nonnull=mode:on"`
+}
+
+type Rule struct {
+	Mode string `json:"mode" gosolid:"enum=on|off"`
+}
+
 // load returns a loader of T's zero value.
 func load[T any]() *gosolid.Loader[struct{}, T] {
 	return gosolid.NewLoaderNoInput(func(context.Context) (T, error) {
@@ -112,6 +162,18 @@ func Register(app *gosolid.App) {
 	app.Handle("bytes", echo[Bytes]())
 	app.Handle("flags", load[Flags]())
 	app.Handle("text", load[Text]())
+	app.Handle("money", load[Money]())
+	app.Handle("price", load[Price]())
+	app.Handle("pricePtr", load[*Price]())
+	app.Handle("prices", load[[]Price]())
+	app.Handle("priceMap", load[map[string]Price]())
+	app.Handle("embeds", load[Embeds]())
+	app.Handle("cart", load[Cart]())
+	app.Handle("cartPtr", load[*Cart]())
+	app.Handle("node", load[Node]())
+	app.Use("priced", gosolid.NewMiddleware(func(context.Context, *http.Request, Rule) (Price, PriceCtx, error) {
+		return Price{}, PriceCtx{}, nil
+	}))
 	app.Handle("uintptr", echo[uintptr]())
 	app.Handle("uintptrs", echo[Uintptrs]())
 }

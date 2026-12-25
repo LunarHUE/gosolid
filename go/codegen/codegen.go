@@ -12,12 +12,19 @@
 // []byte becomes string | null, pointers become T | null, and maps with
 // string keys become Record<string, T>. Nil slices and maps encode as null,
 // so their types include null. A field promoted through an embedded pointer
-// is optional, since a nil pointer leaves it out. Exported structs become named interfaces, so a
-// struct that contains itself refers to its own interface. An exported map,
-// slice or array type that contains itself without a struct in between,
-// such as type Dir map[string]Dir, becomes a named type alias the same way.
-// An unexported type gets no name, so where it contains itself the inner
-// value is unknown. A pointer type that points only to itself is an error.
+// is optional, since a nil pointer leaves it out.
+//
+// Exported structs become named interfaces, so a struct that contains itself
+// refers to its own interface. An exported map, slice or array type that
+// contains itself without a struct in between, such as type Dir
+// map[string]Dir, becomes a named type alias the same way. An unexported
+// type gets no name, so where it contains itself the inner value is unknown.
+// A pointer type that points only to itself is an error.
+//
+// A MarshalText method makes a type a string, but encoding/json only calls
+// one declared on the pointer when it can take the value's address. A struct
+// that holds such a value has two shapes, and gets two interfaces if the app
+// sends both.
 //
 // A gosolid struct tag adds what Go's types can't say. enum lists the
 // values a string field takes, and its type becomes a union of literals.
@@ -75,24 +82,24 @@ func Generate(reg Registry) ([]byte, error) {
 func SchemaOf(reg Registry) (Schema, error) {
 	var s Schema
 	for _, c := range reg.Capabilities() {
-		in, err := reflectType(c.Input)
+		in, err := reflectType(c.Input, true)
 		if err != nil {
 			return Schema{}, fmt.Errorf("capability %q input: %w", c.Name, err)
 		}
-		out, err := reflectType(c.Output)
+		out, err := reflectType(c.Output, false)
 		if err != nil {
 			return Schema{}, fmt.Errorf("capability %q output: %w", c.Name, err)
 		}
 		s.Capabilities = append(s.Capabilities, CapabilitySchema{Name: c.Name, Kind: c.Kind, Input: in, Output: out})
 	}
 	for _, m := range reg.Middlewares() {
-		rule, err := reflectType(m.Rule)
+		rule, err := reflectType(m.Rule, true)
 		if err != nil {
 			return Schema{}, fmt.Errorf("middleware %q rule: %w", m.Name, err)
 		}
 		var ctx *Type
 		if m.Client != nil {
-			if ctx, err = reflectType(m.Client); err != nil {
+			if ctx, err = reflectType(m.Client, false); err != nil {
 				return Schema{}, fmt.Errorf("middleware %q context: %w", m.Name, err)
 			}
 		}
@@ -112,21 +119,32 @@ var (
 	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
 )
 
-func reflectType(t reflect.Type) (*Type, error) {
-	return (&reflector{}).typ(t)
+func reflectType(t reflect.Type, addr bool) (*Type, error) {
+	return (&reflector{}).typ(t, addr)
 }
 
 type reflector struct {
 	// seen holds the structs, pointers, slices, arrays and maps on the
 	// current path, to stop recursion.
-	seen []reflect.Type
+	seen []seenType
 }
 
-func (r *reflector) typ(t reflect.Type) (*Type, error) {
+// seenType is a type and the variant of its JSON shape.
+type seenType struct {
+	reflect.Type
+	variant variant
+}
+
+// typ reduces t to its JSON shape. addr says whether encoding/json can take
+// the value's address, which it needs to call a MarshalText method declared
+// on *t. It can for what a pointer points to, for slice elements, and for
+// the fields and array elements of an addressable value. It can't for a map
+// value or a loader's output itself. Inputs are always decoded in place.
+func (r *reflector) typ(t reflect.Type, addr bool) (*Type, error) {
 	if t == nil {
 		return &Type{Kind: TypeUnknown}, nil
 	}
-	out := &Type{Name: t.Name(), PkgPath: t.PkgPath()}
+	out := &Type{Name: t.Name(), PkgPath: t.PkgPath(), variant: variantOf(t, addr)}
 	switch t {
 	case rawMessageType:
 		out.Kind = TypeUnknown
@@ -144,7 +162,7 @@ func (r *reflector) typ(t reflect.Type) (*Type, error) {
 		out.Kind = TypeUnknown
 		return out, nil
 	}
-	if has(t, textMarshalerType) {
+	if t.Implements(textMarshalerType) || addr && has(t, textMarshalerType) {
 		switch t.Kind() {
 		case reflect.String, reflect.Pointer:
 			// Both get their type below: a string encodes as one either
@@ -168,15 +186,16 @@ func (r *reflector) typ(t reflect.Type) (*Type, error) {
 	case reflect.Interface:
 		out.Kind = TypeUnknown
 	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
-		return r.container(t, out)
+		return r.container(t, addr, out)
 	case reflect.Struct:
-		if slices.Contains(r.seen, t) {
+		here := seenType{t, out.variant}
+		if slices.Contains(r.seen, here) {
 			out.Kind = TypeRef // recursive type
 			return out, nil
 		}
-		r.seen = append(r.seen, t)
+		r.seen = append(r.seen, here)
 		defer func() { r.seen = r.seen[:len(r.seen)-1] }()
-		fields, err := r.fields(t)
+		fields, err := r.fields(t, addr)
 		if err != nil {
 			return nil, err
 		}
@@ -187,15 +206,17 @@ func (r *reflector) typ(t reflect.Type) (*Type, error) {
 	return out, nil
 }
 
-func (r *reflector) container(t reflect.Type, out *Type) (*Type, error) {
+func (r *reflector) container(t reflect.Type, addr bool, out *Type) (*Type, error) {
 	switch t.Kind() {
 	case reflect.Pointer:
 		out.Kind = TypePointer
+		addr = true
 	case reflect.Slice:
 		if e := t.Elem(); e.Kind() == reflect.Uint8 && !has(e, jsonMarshalerType) && !has(e, textMarshalerType) {
 			return nullableString(out), nil // base64
 		}
 		out.Kind = TypeSlice
+		addr = true
 	case reflect.Array:
 		out.Kind = TypeArray
 	default:
@@ -204,6 +225,7 @@ func (r *reflector) container(t reflect.Type, out *Type) (*Type, error) {
 			return nil, fmt.Errorf("map key type %s is not JSON-encodable", t.Key())
 		}
 		out.Kind = TypeMap
+		addr = false
 	}
 	// Look back only as far as the enclosing struct: a cycle through a
 	// struct ends at the struct, which has an interface to refer to.
@@ -215,7 +237,7 @@ func (r *reflector) container(t reflect.Type, out *Type) (*Type, error) {
 		if s.Kind() != reflect.Pointer {
 			onlyPointers = false
 		}
-		if s == t && t.Name() != "" {
+		if t.Name() != "" && s.Type == t && s.variant == out.variant {
 			if onlyPointers {
 				return nil, fmt.Errorf("type %s points only to itself", t)
 			}
@@ -223,9 +245,9 @@ func (r *reflector) container(t reflect.Type, out *Type) (*Type, error) {
 			return out, nil
 		}
 	}
-	r.seen = append(r.seen, t)
+	r.seen = append(r.seen, seenType{t, out.variant})
 	defer func() { r.seen = r.seen[:len(r.seen)-1] }()
-	elem, err := r.typ(t.Elem())
+	elem, err := r.typ(t.Elem(), addr)
 	if err != nil {
 		return nil, err
 	}
@@ -234,12 +256,12 @@ func (r *reflector) container(t reflect.Type, out *Type) (*Type, error) {
 }
 
 // fields lists the fields encoding/json would encode for struct t,
-// including promoted fields of embedded structs.
-func (r *reflector) fields(t reflect.Type) ([]Field, error) {
+// including promoted fields of embedded structs. addr is as for typ.
+func (r *reflector) fields(t reflect.Type, addr bool) ([]Field, error) {
 	var out []Field
-	for _, sf := range selectFields(t, structFields, func(a, b reflect.Type) bool { return a == b }) {
+	for _, sf := range selectFields(t, structFields, sameType) {
 		f := sf.field()
-		typ, err := r.typ(sf.typ)
+		typ, err := r.typ(sf.typ, addr || sf.viaPointer)
 		if err != nil {
 			return nil, fmt.Errorf("field %s: %w", f.Name, err)
 		}
@@ -278,6 +300,38 @@ func structFields(t reflect.Type) []structField[reflect.Type] {
 func has(t, iface reflect.Type) bool {
 	return t.Implements(iface) || reflect.PointerTo(t).Implements(iface)
 }
+
+// variantOf returns the variant of t's shape for a value that is
+// addressable or not.
+func variantOf(t reflect.Type, addr bool) variant {
+	if !addr && needsAddr(t) {
+		return variantNoAddr
+	}
+	return variantDefault
+}
+
+// needsAddr reports whether t encodes differently when its address can't
+// be taken: t, or a value stored inside it, has MarshalText on its pointer
+// only.
+func needsAddr(t reflect.Type) bool {
+	if t == nil || has(t, jsonMarshalerType) || t.Implements(textMarshalerType) {
+		return false
+	}
+	if has(t, textMarshalerType) {
+		return t.Kind() != reflect.String
+	}
+	switch t.Kind() {
+	case reflect.Array:
+		return needsAddr(t.Elem())
+	case reflect.Struct:
+		return slices.ContainsFunc(selectFields(t, structFields, sameType), func(f selectedField[reflect.Type]) bool {
+			return !f.viaPointer && needsAddr(f.typ)
+		})
+	}
+	return false
+}
+
+func sameType(a, b reflect.Type) bool { return a == b }
 
 func isScalar(t reflect.Type) bool {
 	switch t.Kind() {

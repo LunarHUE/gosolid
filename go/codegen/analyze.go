@@ -134,7 +134,7 @@ func (a *analyzer) call(call *ast.CallExpr) {
 	// the endpoint argument.
 	ok = true
 	arg := func(i int, role string) *Type {
-		t, err := w.typ(targs.At(i))
+		t, err := w.typ(targs.At(i), role == "input" || role == "rule")
 		if err != nil {
 			a.errorf(args[1].Pos(), "%s %q %s: %v", what, name, role, err)
 			ok = false
@@ -261,12 +261,23 @@ type typeWalker struct {
 	docs *docIndex
 	// seen holds the structs, pointers, slices, arrays and maps on the
 	// current path, to stop recursion.
-	seen []types.Type
+	seen []seenGoType
 }
 
-func (w *typeWalker) typ(t types.Type) (*Type, error) {
+// seenGoType is a type and the variant of its JSON shape.
+type seenGoType struct {
+	types.Type
+	variant variant
+}
+
+func (s seenGoType) is(t types.Type, v variant) bool {
+	return s.variant == v && types.Identical(s.Type, t)
+}
+
+// typ reduces t to its JSON shape. addr is as for [reflector.typ].
+func (w *typeWalker) typ(t types.Type, addr bool) (*Type, error) {
 	t = types.Unalias(t)
-	out := &Type{}
+	out := &Type{variant: w.variantOf(t, addr)}
 	if named, ok := t.(*types.Named); ok {
 		obj := named.Obj()
 		out.Name = obj.Name()
@@ -292,7 +303,7 @@ func (w *typeWalker) typ(t types.Type) (*Type, error) {
 		return out, nil // unknown
 	}
 	under := t.Underlying()
-	if hasMethod(t, textMarshaler) {
+	if types.Implements(t, textMarshaler) || addr && hasMethod(t, textMarshaler) {
 		switch {
 		case isString(under), isPointer(under):
 			// Both get their type below: a string encodes as one either
@@ -319,28 +330,28 @@ func (w *typeWalker) typ(t types.Type) (*Type, error) {
 	case *types.Interface:
 		out.Kind = TypeUnknown
 	case *types.Pointer:
-		return w.elem(t, out, TypePointer, u.Elem())
+		return w.elem(t, out, TypePointer, u.Elem(), true)
 	case *types.Slice:
 		if isUint8(u.Elem()) && !hasMethod(u.Elem(), jsonMarshaler) && !hasMethod(u.Elem(), textMarshaler) {
 			return nullableString(out), nil // base64
 		}
-		return w.elem(t, out, TypeSlice, u.Elem())
+		return w.elem(t, out, TypeSlice, u.Elem(), true)
 	case *types.Array:
-		return w.elem(t, out, TypeArray, u.Elem())
+		return w.elem(t, out, TypeArray, u.Elem(), addr)
 	case *types.Map:
 		b, ok := u.Key().Underlying().(*types.Basic)
 		if (!ok || (b.Info()&types.IsString == 0 && !isInteger(b))) && !types.Implements(u.Key(), textMarshaler) {
 			return nil, fmt.Errorf("map key type %s is not JSON-encodable", u.Key())
 		}
-		return w.elem(t, out, TypeMap, u.Elem())
+		return w.elem(t, out, TypeMap, u.Elem(), false)
 	case *types.Struct:
-		if containsType(w.seen, t) {
+		if slices.ContainsFunc(w.seen, func(s seenGoType) bool { return s.is(t, out.variant) }) {
 			out.Kind = TypeRef // recursive type
 			return out, nil
 		}
-		w.seen = append(w.seen, t)
+		w.seen = append(w.seen, seenGoType{t, out.variant})
 		defer func() { w.seen = w.seen[:len(w.seen)-1] }()
-		fields, err := w.fields(t)
+		fields, err := w.fields(t, addr)
 		if err != nil {
 			return nil, err
 		}
@@ -352,7 +363,8 @@ func (w *typeWalker) typ(t types.Type) (*Type, error) {
 }
 
 // elem fills in out for t, a pointer, slice, array or map of elem.
-func (w *typeWalker) elem(t types.Type, out *Type, kind TypeKind, elem types.Type) (*Type, error) {
+// addr says whether elem is addressable.
+func (w *typeWalker) elem(t types.Type, out *Type, kind TypeKind, elem types.Type, addr bool) (*Type, error) {
 	// Look back only as far as the enclosing struct: a cycle through a
 	// struct ends at the struct, which has an interface to refer to.
 	onlyPointers := true
@@ -363,7 +375,7 @@ func (w *typeWalker) elem(t types.Type, out *Type, kind TypeKind, elem types.Typ
 		if _, ok := s.Underlying().(*types.Pointer); !ok {
 			onlyPointers = false
 		}
-		if out.Name != "" && types.Identical(s, t) {
+		if out.Name != "" && s.is(t, out.variant) {
 			if onlyPointers {
 				return nil, fmt.Errorf("type %s points only to itself", t)
 			}
@@ -371,9 +383,9 @@ func (w *typeWalker) elem(t types.Type, out *Type, kind TypeKind, elem types.Typ
 			return out, nil
 		}
 	}
-	w.seen = append(w.seen, t)
+	w.seen = append(w.seen, seenGoType{t, out.variant})
 	defer func() { w.seen = w.seen[:len(w.seen)-1] }()
-	e, err := w.typ(elem)
+	e, err := w.typ(elem, addr)
 	if err != nil {
 		return nil, err
 	}
@@ -382,12 +394,12 @@ func (w *typeWalker) elem(t types.Type, out *Type, kind TypeKind, elem types.Typ
 }
 
 // fields lists the fields encoding/json would encode for struct t,
-// including promoted fields of embedded structs.
-func (w *typeWalker) fields(t types.Type) ([]Field, error) {
+// including promoted fields of embedded structs. addr is as for typ.
+func (w *typeWalker) fields(t types.Type, addr bool) ([]Field, error) {
 	var out []Field
 	for _, sf := range selectFields(t, w.structFields, types.Identical) {
 		f := sf.field()
-		typ, err := w.typ(sf.typ)
+		typ, err := w.typ(sf.typ, addr || sf.viaPointer)
 		if err != nil {
 			return nil, fmt.Errorf("field %s: %w", f.Name, err)
 		}
@@ -432,10 +444,6 @@ func (w *typeWalker) structFields(t types.Type) []structField[types.Type] {
 		out[i] = f
 	}
 	return out
-}
-
-func containsType(list []types.Type, t types.Type) bool {
-	return slices.ContainsFunc(list, func(s types.Type) bool { return types.Identical(s, t) })
 }
 
 func isInteger(b *types.Basic) bool {
@@ -495,4 +503,31 @@ func oneMethod(name string, params, results []types.Type) *types.Interface {
 // hasMethod reports whether t or *t implements iface.
 func hasMethod(t types.Type, iface *types.Interface) bool {
 	return types.Implements(t, iface) || types.Implements(types.NewPointer(t), iface)
+}
+
+// variantOf is [variantOf] for a go/types type.
+func (w *typeWalker) variantOf(t types.Type, addr bool) variant {
+	if !addr && w.needsAddr(t) {
+		return variantNoAddr
+	}
+	return variantDefault
+}
+
+// needsAddr is [needsAddr] for a go/types type.
+func (w *typeWalker) needsAddr(t types.Type) bool {
+	if hasMethod(t, jsonMarshaler) || types.Implements(t, textMarshaler) {
+		return false
+	}
+	if hasMethod(t, textMarshaler) {
+		return !isString(t)
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Array:
+		return w.needsAddr(u.Elem())
+	case *types.Struct:
+		return slices.ContainsFunc(selectFields(t, w.structFields, types.Identical), func(f selectedField[types.Type]) bool {
+			return !f.viaPointer && w.needsAddr(f.typ)
+		})
+	}
+	return false
 }

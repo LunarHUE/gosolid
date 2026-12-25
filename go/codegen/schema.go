@@ -70,7 +70,8 @@ const (
 	TypeObject
 	// TypeRef is a type that contains itself: a struct, or a pointer,
 	// slice, array or map with no struct in between. It stands for the
-	// enclosing type with the same Name and PkgPath.
+	// nearest enclosing type with the same Name and PkgPath that has the
+	// same shape.
 	TypeRef
 )
 
@@ -90,7 +91,20 @@ type Type struct {
 	// Doc is the doc comment of a defined type, when the source is
 	// available.
 	Doc string
+
+	variant variant
 }
+
+// variant tells apart the JSON shapes one Go type can have. The emitter
+// gives the lowest variant of a type its plain name.
+type variant uint8
+
+const (
+	variantDefault variant = iota
+	// variantNoAddr is an output whose address encoding/json can't take,
+	// where that changes its shape.
+	variantNoAddr
+)
 
 // nullableString makes t a string or null.
 func nullableString(t *Type) *Type {

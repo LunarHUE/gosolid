@@ -26,9 +26,11 @@ const (
 //
 // Every exported Go struct with fields becomes an exported interface with
 // its Go doc comment, named after the Go type. An exported map, slice or
-// array type that contains itself becomes an exported type alias. When two such types share a
-// name, the later one in (name, package path) order takes its package name
-// as a prefix, then a number. GosolidCapabilities and GosolidMiddleware
+// array type that contains itself becomes an exported type alias. When two
+// such types share a name, the later one in (name, package path) order takes
+// its package name as a prefix, then a number. So does the second shape of
+// one Go type, such as a struct whose JSON depends on whether encoding/json
+// can take its address. GosolidCapabilities and GosolidMiddleware
 // list the endpoints, and a module augmentation makes ServerCapabilities
 // and ServerMiddleware in @lunarhue/gosolid extend them. The augmentation
 // refers only to those two names, so a Go type whose name matches
@@ -122,7 +124,7 @@ func newEmitter(s Schema) *emitter {
 		case TypeRef:
 			for i := len(stack) - 1; i >= 0; i-- {
 				f := stack[i]
-				if f.t.Name != t.Name || f.t.PkgPath != t.PkgPath || (f.t.Kind != TypeObject && t.Name == "") {
+				if f.t.Name != t.Name || f.t.PkgPath != t.PkgPath || f.t.variant != t.variant || (f.t.Kind != TypeObject && t.Name == "") {
 					continue
 				}
 				if f.t.Kind != TypeObject {
@@ -172,11 +174,13 @@ func newEmitter(s Schema) *emitter {
 	}
 
 	keys := make([]defKey, 0, len(occurrences))
-	for k := range occurrences {
+	lowest := map[defKey]variant{}
+	for k, ts := range occurrences {
 		keys = append(keys, k)
+		lowest[k] = slices.MinFunc(ts, func(a, b *Type) int { return cmp.Compare(a.variant, b.variant) }).variant
 	}
 	slices.SortFunc(keys, func(a, b defKey) int {
-		return cmp.Or(cmp.Compare(a.name, b.name), cmp.Compare(a.pkgPath, b.pkgPath), cmp.Compare(a.fp, b.fp))
+		return cmp.Or(cmp.Compare(a.name, b.name), cmp.Compare(a.pkgPath, b.pkgPath), cmp.Compare(lowest[a], lowest[b]), cmp.Compare(a.fp, b.fp))
 	})
 	taken := map[string]bool{"Record": true, capabilitiesIdent: true, middlewareIdent: true}
 	for _, k := range keys {

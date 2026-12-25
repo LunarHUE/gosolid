@@ -12,9 +12,43 @@ export interface Bytes {
   pair: string[];
 }
 
+export interface Cart {
+  total: string;
+  list: Cart[] | null;
+  byKey: Record<string, Cart2> | null;
+}
+
+export interface Cart2 {
+  total: Money;
+  list: Cart[] | null;
+  byKey: Record<string, Cart2> | null;
+}
+
+export interface Cart3 {
+  total: Money;
+  list: WireCart[] | null;
+  byKey: Record<string, Cart3> | null;
+}
+
+export interface Embeds {
+  price: Money;
+  pair: Money[];
+  tax?: string;
+}
+
 export interface Flags {
   flags: unknown[] | null;
   ptr: unknown;
+}
+
+export interface Money {
+  Cents: number;
+}
+
+export interface Node {
+  name: string;
+  list: Node[] | null;
+  byKey: Record<string, Node> | null;
 }
 
 export interface Pointers {
@@ -25,6 +59,19 @@ export interface Pointers {
   deep: string | null | null;
   addr: string | null;
   role: string | null;
+}
+
+export interface Price {
+  price: string;
+  pair: string[];
+}
+
+export interface PriceCtx {
+  price: Price | null;
+}
+
+export interface Rule {
+  mode: "on" | "off";
 }
 
 export interface Text {
@@ -40,21 +87,77 @@ export interface Uintptrs {
   quoted: string;
 }
 
+export interface WireCart {
+  total: string;
+  list: WireCart[] | null;
+  byKey: Record<string, Cart3> | null;
+}
+
+export interface WirePrice {
+  price: Money;
+  pair: Money[];
+}
+
 export interface GosolidCapabilities {
   "bytes": {
     kind: "loader";
     input: Bytes;
     output: Bytes;
   };
+  "cart": {
+    kind: "loader";
+    input: Record<string, never>;
+    output: Cart2;
+  };
+  "cartPtr": {
+    kind: "loader";
+    input: Record<string, never>;
+    output: WireCart | null;
+  };
+  "embeds": {
+    kind: "loader";
+    input: Record<string, never>;
+    output: Embeds;
+  };
   "flags": {
     kind: "loader";
     input: Record<string, never>;
     output: Flags;
   };
+  "money": {
+    kind: "loader";
+    input: Record<string, never>;
+    output: Money;
+  };
+  "node": {
+    kind: "loader";
+    input: Record<string, never>;
+    output: Node;
+  };
   "pointers": {
     kind: "loader";
     input: Pointers;
     output: Pointers;
+  };
+  "price": {
+    kind: "loader";
+    input: Record<string, never>;
+    output: WirePrice;
+  };
+  "priceMap": {
+    kind: "loader";
+    input: Record<string, never>;
+    output: Record<string, WirePrice> | null;
+  };
+  "pricePtr": {
+    kind: "loader";
+    input: Record<string, never>;
+    output: Price | null;
+  };
+  "prices": {
+    kind: "loader";
+    input: Record<string, never>;
+    output: Price[] | null;
   };
   "text": {
     kind: "loader";
@@ -79,6 +182,15 @@ export interface GosolidCapabilities {
 }
 
 export interface GosolidMiddleware {
+  "priced":
+    | {
+        rule: Rule & { mode: "on" };
+        context: PriceCtx & { price: Price };
+      }
+    | {
+        rule: Rule & { mode: "off" };
+        context: PriceCtx;
+      };
 }
 
 declare module "@lunarhue/gosolid" {
