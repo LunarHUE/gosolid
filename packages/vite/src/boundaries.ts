@@ -164,11 +164,54 @@ function blank(code: string, ranges: readonly (readonly [number, number])[]): st
 
 const mentions = (code: string, local: string): boolean => new RegExp(`(?<![\\w$])${local.replaceAll("$", "\\$")}(?![\\w$])`).test(code);
 
+// The TypeScript syntax that can hold a value. Everything else is a type, which the build erases.
+const tsValues = new Set([
+  "TSAsExpression",
+  "TSSatisfiesExpression",
+  "TSNonNullExpression",
+  "TSTypeAssertion",
+  "TSInstantiationExpression",
+  "TSEnumDeclaration",
+  "TSEnumBody",
+  "TSEnumMember",
+  "TSModuleDeclaration",
+  "TSModuleBlock",
+  "TSImportEqualsDeclaration",
+  "TSQualifiedName",
+  "TSExportAssignment",
+  "TSParameterProperty",
+]);
+
+/**
+ * Adds the names `node` may read as values. Strings, comments, JSX text,
+ * types, and the names of properties and JSX attributes don't count. A local
+ * binding's name does, even when it shadows an import, so an import is never
+ * dropped by mistake.
+ */
+function collectNames(node: Node, out: Set<string>): void {
+  if (node.type.startsWith("TS") && !tsValues.has(node.type)) return;
+  if ((node.type === "Identifier" || node.type === "JSXIdentifier") && typeof node.name === "string") out.add(node.name);
+  for (const key of Object.keys(node)) {
+    if (key === "property" && node.type === "MemberExpression" && node.computed !== true) continue;
+    if (key === "key" && node.computed !== true) continue;
+    if (key === "property" && node.type === "JSXMemberExpression") continue;
+    if (key === "name" && node.type === "JSXAttribute") continue;
+    const value = node[key];
+    // A lowercase tag such as <header> is an element, not a component.
+    if (key === "name" && isNode(value) && value.type === "JSXIdentifier" && /^[a-z]/.test(String(value.name))) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) if (isNode(item)) collectNames(item, out);
+    } else if (isNode(value)) {
+      collectNames(value, out);
+    }
+  }
+}
+
 /**
  * The root layout `code` without its `Document` export, written as
  * `export function Document` or `export const Document`, or undefined when
  * it has none. Import declarations whose every binding only `Document`
- * mentioned go too, so the browser build never loads
+ * uses go too, so the browser build never loads
  * `@lunarhue/gosolid/server` for it. What goes becomes spaces, newlines
  * kept, so the module needs no new source map. `file` picks the parser's
  * language by its extension. `files` has the stylesheets and assets `Document`
@@ -179,6 +222,7 @@ export function stripDocument(code: string, file: string, files: ReadonlyMap<str
   if (!code.includes("Document")) return undefined;
   const { program } = parseSync(file.split("?")[0] ?? file, code);
   const documents: (readonly [number, number])[] = [];
+  const used = new Set<string>();
   const imports: { readonly range: readonly [number, number]; readonly locals: readonly string[]; readonly source: string }[] = [];
   for (const statement of program.body) {
     if (statement.type === "ImportDeclaration") {
@@ -186,8 +230,7 @@ export function stripDocument(code: string, file: string, files: ReadonlyMap<str
       if (locals.length > 0) imports.push({ range: [statement.start, statement.end], locals, source: statement.source.value });
       continue;
     }
-    if (statement.type !== "ExportNamedDeclaration") continue;
-    const declaration = statement.declaration;
+    const declaration = statement.type === "ExportNamedDeclaration" ? statement.declaration : null;
     const named =
       declaration?.type === "FunctionDeclaration"
         ? declaration.id?.name === "Document"
@@ -195,11 +238,11 @@ export function stripDocument(code: string, file: string, files: ReadonlyMap<str
           declaration.declarations.length === 1 &&
           name(declaration.declarations[0]?.id) === "Document";
     if (named) documents.push([statement.start, statement.end]);
+    else if (isNode(statement)) collectNames(statement, used);
   }
   if (documents.length === 0) return undefined;
   const inDocument = documents.map(([start, end]) => code.slice(start, end)).join("\n");
-  const rest = blank(code, [...documents, ...imports.map((entry) => entry.range)]);
-  const unused = imports.filter(({ locals }) => locals.every((local) => mentions(inDocument, local) && !mentions(rest, local)));
+  const unused = imports.filter(({ locals }) => locals.every((local) => mentions(inDocument, local) && !used.has(local)));
   const stripped = blank(code, [...documents, ...unused.map((entry) => entry.range)]);
   let out = "";
   let at = 0;
