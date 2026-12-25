@@ -183,17 +183,16 @@ export type TrailingSlash = "redirect" | "always" | "preserve";
  */
 export function pagePath(routes: readonly MatchableRoute[], pathname: string, policy: TrailingSlash): string {
   if (policy === "preserve" || pathname === "/") return pathname;
-  const slashed = pathname.endsWith("/");
-  if (policy === "always") {
-    if (slashed) return pathname;
-    const to = matchRoutes(routes, `${pathname}/`)?.route;
-    const from = matchExact(routes, pathname)?.route;
-    return to === undefined || (from !== undefined && from !== to) ? pathname : `${pathname}/`;
-  }
-  if (!slashed) return pathname;
-  const bare = pathname.slice(0, -1);
-  const to = matchExact(routes, bare)?.route;
-  return to === undefined || to !== matchRoutes(routes, pathname)?.route ? pathname : bare;
+  const always = policy === "always";
+  if (pathname.endsWith("/") === always) return pathname;
+  const bare = always ? pathname : pathname.slice(0, -1);
+  const slashed = `${bare}/`;
+  const bareRoute = matchExact(routes, bare)?.route;
+  const slashedRoute = matchRoutes(routes, slashed)?.route;
+  // `/docs/{path...}` matches only with the slash, so `always` may add one that `redirect` can't drop.
+  const same = slashedRoute !== undefined && (bareRoute === slashedRoute || (always && bareRoute === undefined));
+  if (!same) return pathname;
+  return always ? slashed : bare;
 }
 
 /** The route `not-found.tsx` makes, if the table has one. */
