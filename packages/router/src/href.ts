@@ -6,7 +6,7 @@
 // Pure TypeScript: no Solid, no DOM, safe to run anywhere.
 import { canonicalPath } from "./canonical.js";
 import type { RouteRegistry } from "./index.js";
-import { formatQuery, type QueryPair } from "./query.js";
+import { searchFrom, type QueryPair } from "./query.js";
 
 /** The id of a route in RouteRegistry, such as `/machines/[id]`. */
 export type RouteId = Extract<keyof RouteRegistry, string>;
@@ -81,28 +81,15 @@ export function appendSearch(query: QueryPair[], key: string, value: unknown): v
 }
 
 function fillRoute(route: string, params: { readonly [name: string]: unknown }): string {
-  const parts = route.split("/");
-  const out: string[] = [];
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i] ?? "";
-    if (i === parts.length - 1 && part.startsWith("[[...") && part.endsWith("]]") && part.length > 7) {
-      const name = part.slice(5, -2);
-      const value = params[name];
-      if (value !== undefined && value !== "") out.push(encodeParam(route, name, value, true));
-      continue;
+  const out = route.split("/").flatMap((part, i, parts) => {
+    const optional = i === parts.length - 1 ? /^\[\[\.{3}(.+)\]\]$/s.exec(part)?.[1] : undefined;
+    if (optional !== undefined) {
+      const value = params[optional];
+      return value === undefined || value === "" ? [] : encodeParam(route, optional, value, true);
     }
-    if (part.startsWith("[...") && part.endsWith("]") && part.length > 5) {
-      const name = part.slice(4, -1);
-      out.push(encodeParam(route, name, params[name], true));
-      continue;
-    }
-    if (part.startsWith("[") && part.endsWith("]") && part.length > 2) {
-      const name = part.slice(1, -1);
-      out.push(encodeParam(route, name, params[name], false));
-      continue;
-    }
-    out.push(part);
-  }
+    const [, splat, name] = /^\[(\.{3})?(.+)\]$/s.exec(part) ?? [];
+    return name === undefined ? part : encodeParam(route, name, params[name], splat !== undefined);
+  });
   return out.join("/") || "/";
 }
 
@@ -118,8 +105,7 @@ export function buildHref(route: string, options: UntypedHrefOptions = {}): stri
 export function formatSearch(search: { readonly [name: string]: unknown } = {}): string {
   const query: QueryPair[] = [];
   for (const [key, value] of Object.entries(search)) appendSearch(query, key, value);
-  const text = formatQuery(query);
-  return text === "" ? "" : `?${text}`;
+  return searchFrom(query);
 }
 
 /** `hash` with its `#`, or empty. */

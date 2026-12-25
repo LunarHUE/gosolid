@@ -2,7 +2,7 @@
 // of any published entry.
 import type { HistoryLocation, RouterHistory } from "./history.js";
 import type { DataDescriptor, DataRead, JsonValue } from "./index.js";
-import { formatQuery, parseQuery } from "./query.js";
+import { parseQuery, searchFrom } from "./query.js";
 
 /** The `<meta name>` the server writes its build ID into, for the client's `/_data` skew check. */
 export const BUILD_ID_META = "gosolid-build-id";
@@ -107,12 +107,10 @@ export function routeData(page: Descriptors | undefined, layouts: readonly (Desc
 export function dataSearch(data: Descriptors, search: string): string {
   const names = new Set<string>();
   for (const descriptor of Object.values(data)) collectSearch(descriptor.input, names);
-  if (names.size === 0) return "";
   const pairs = parseQuery(search).filter(([name]) => names.has(name));
   // A copy of its own; toSorted is newer than the lib the package targets.
   // oxlint-disable-next-line unicorn/no-array-sort
-  const text = formatQuery(pairs.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
-  return text === "" ? "" : `?${text}`;
+  return searchFrom(pairs.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
 /** What the shared cache knows of one layout's data: an id for the values it loads, and its keys. */

@@ -8,13 +8,13 @@
 import { Hydration, isDev, NoHydration, renderToStream, type JSX } from "@solidjs/web";
 import { createComponent, type Component } from "solid-js";
 import { createSharedDataCache } from "./cache.js";
-import { DocumentContext, el, Head, headAssets, Scripts, type ClientAssets, type DocumentProps, type DocumentState } from "./document.js";
+import { DocumentContext, el, Head, headAssets, Scripts, unique, type ClientAssets, type DocumentProps, type DocumentState } from "./document.js";
 import { createMemoryHistory } from "./history.js";
 import type { HeadDescriptor, JsonValue, MiddlewareContextValue } from "./index.js";
 import { afterShell, DataLoadError, errorCode } from "./data-client.js";
 import { dataSearch, KEPT_FALLBACKS_ID, NOT_FOUND_CONTEXT_KEY, notFoundKey, routeData, type Descriptors } from "./internal.js";
 import { matchRoutes, NOT_FOUND_ROUTE_ID, notFoundRoute, type TrailingSlash } from "./match.js";
-import { pathKey } from "./query.js";
+import { pathKey, splitPath } from "./query.js";
 import { hideStackOverflow, preloadRoute, RouterProvider, RouterView, type ClientRoute, type RouteModuleSource, type ServerRoute } from "./router.js";
 import { applyTrailingSlash } from "./trailing-slash.js";
 
@@ -126,10 +126,8 @@ function DefaultDocument(props: DocumentProps): JSX.Element {
   });
 }
 
-const unique = (items: readonly string[]): string[] => [...new Set(items)];
 // The pathname, spelled as the router looks it up.
-const pathOf = (path: string): string => pathKey(path.replace(/[?#].*$/s, ""));
-const searchOf = (url: string): string => /^[^?#]*(\?[^#]*)?/s.exec(url)?.[1] ?? "";
+const pathOf = (path: string): string => pathKey(splitPath(path).pathname);
 const hasMeta = (source: RouteModuleSource): boolean => {
   const meta = typeof source === "object" ? source.route?.meta : undefined;
   return typeof meta === "object" && meta !== null && Object.keys(meta).length > 0;
@@ -205,13 +203,13 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
     // Go matched each view's path. Without its answer, as in a test with
     // no routes.json, match here.
     let routes = options.routes;
+    const lookup = (id: string | undefined): ClientRoute | undefined => routes.find((route) => route.id === id);
     const targets = views.map((view, index): ClientRoute | undefined => {
       const id = req.routes?.[index]?.id;
-      if (id !== undefined) return id === "" ? undefined : routes.find((route) => route.id === id);
+      if (id !== undefined) return lookup(id);
       const path = pathOf(view.path);
       return matchRoutes(routes, path)?.route ?? notFoundRoute(routes);
     });
-    const lookup = (id: string | undefined): ClientRoute | undefined => (id === undefined ? undefined : routes.find((r) => r.id === id));
     for (const target of unique(targets.filter((t) => t !== undefined).map((t) => t.id))) {
       routes = await preloadRoute(routes, target);
     }
@@ -305,7 +303,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
       const route = lookup(targets[index]?.id);
       if (route === undefined) continue;
       const path = pathOf(view.path);
-      const search = view.search ?? (path === pathOf(req.url) ? searchOf(req.url) : "");
+      const search = view.search ?? (path === pathOf(req.url) ? splitPath(req.url).search : "");
       const data = routeData(route.data ?? dataOf(route.page), (route.layouts ?? []).map(dataOf));
       const cacheKey = path + dataSearch(data, search);
       if (index === 0) primaryKey = cacheKey;
@@ -321,16 +319,14 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
     // Each view renders the route Go matched for its path, not one the
     // router finds by matching again.
     const serverRoutes = new Map<string, ServerRoute>();
-    for (const [index, view] of views.entries()) {
-      const matched = req.routes?.[index];
-      if (matched !== undefined) serverRoutes.set(pathOf(view.path), matched);
-    }
     // Go runs middleware on the path's route and params, not on the view's own
     // search, so views on one path share a context. A view Go has none for gets
     // an empty one, not the page's.
     const serverContexts = req.contexts ? new Map<string, { readonly [name: string]: unknown }>() : undefined;
     for (const [index, view] of views.entries()) {
       const path = pathOf(view.path);
+      const matched = req.routes?.[index];
+      if (matched !== undefined) serverRoutes.set(path, matched);
       if (serverContexts?.has(path) === false) serverContexts.set(path, req.contexts?.[index] ?? {});
     }
     const primary = targets[0]?.id;
@@ -360,7 +356,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
         nonce: req.nonce,
         buildId: req.buildId,
         assets: options.assets,
-        routes: [...(primary === undefined ? [] : [primary]), ...(primaryKey !== undefined && missing.has(primaryKey) ? [NOT_FOUND_ROUTE_ID] : [])],
+        routes: [primary, primaryKey !== undefined && missing.has(primaryKey) ? NOT_FOUND_ROUTE_ID : undefined].filter((id) => id !== undefined),
       };
       const manifest = moduleResolver(options.assets, doc.routes);
       let failure: { readonly error: unknown } | undefined;
