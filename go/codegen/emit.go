@@ -3,8 +3,6 @@ package codegen
 import (
 	"bytes"
 	"cmp"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"path"
@@ -26,9 +24,10 @@ const (
 //
 // Every exported Go struct with fields becomes an exported interface with
 // its Go doc comment, named after the Go type. An exported map, slice or
-// array type that contains itself becomes an exported type alias. When two such types share a
-// name, the later one in (name, package path) order takes its package name
-// as a prefix, then a number. GosolidCapabilities and GosolidMiddleware
+// array type that contains itself becomes an exported type alias. When two
+// such types share a name, the later one in (name, package path) order takes
+// its package name as a prefix, then a number. So does the second shape of
+// one Go type, such as a struct whose input and output JSON differ. GosolidCapabilities and GosolidMiddleware
 // list the endpoints, and a module augmentation makes ServerCapabilities
 // and ServerMiddleware in @lunarhue/gosolid extend them. The augmentation
 // refers only to those two names, so a Go type whose name matches
@@ -88,7 +87,6 @@ type emitter struct {
 	// are written as index signatures.
 	inAlias map[*Type]bool
 	defs    []def
-	fps     map[*Type]string
 }
 
 // def is one exported interface or type alias.
@@ -97,98 +95,26 @@ type def struct {
 	t     *Type
 }
 
-// defKey identifies one def. Instances of a generic Go type share a
-// name and package, so the fingerprint of the shape tells them apart.
-type defKey struct {
-	name, pkgPath, fp string
-}
-
 func newEmitter(s Schema) *emitter {
-	e := &emitter{names: map[*Type]string{}, refs: map[*Type]string{}, inAlias: map[*Type]bool{}, fps: map[*Type]string{}}
-	occurrences := map[defKey][]*Type{}
-	refsTo := map[defKey][]*Type{}
-	type frame struct {
-		t   *Type
-		key defKey
-		ok  bool
-	}
-	var stack []frame
-	var walk func(t *Type)
-	walk = func(t *Type) {
-		if t == nil {
-			return
+	e := &emitter{names: map[*Type]string{}, refs: map[*Type]string{}, inAlias: map[*Type]bool{}}
+	g := newTypeGraph(s)
+	for t, target := range g.targets {
+		if target.Kind == TypeObject {
+			continue
 		}
-		switch t.Kind {
-		case TypeRef:
-			for i := len(stack) - 1; i >= 0; i-- {
-				f := stack[i]
-				if f.t.Name != t.Name || f.t.PkgPath != t.PkgPath || (f.t.Kind != TypeObject && t.Name == "") {
-					continue
-				}
-				if f.t.Kind != TypeObject {
-					base := exportedBase(f.t)
-					if base == "" {
-						break
-					}
-					// Only a type that something refers to needs an alias.
-					f.key, f.ok = defKey{name: base, pkgPath: t.PkgPath, fp: e.fingerprint(f.t)}, true
-					occurrences[f.key] = append(occurrences[f.key], f.t)
-					for _, in := range stack[i:] {
-						e.inAlias[in.t] = in.t.Kind == TypeMap
-					}
-				}
-				if f.ok {
-					refsTo[f.key] = append(refsTo[f.key], t)
-				}
-				break
-			}
-			return
-		case TypeObject:
-			f := frame{t: t}
-			if base := interfaceBase(t); base != "" {
-				f.key, f.ok = defKey{name: base, pkgPath: t.PkgPath, fp: e.fingerprint(t)}, true
-				occurrences[f.key] = append(occurrences[f.key], t)
-			}
-			stack = append(stack, f)
-			for _, field := range t.Fields {
-				walk(field.Type)
-			}
-			stack = stack[:len(stack)-1]
-			return
-		}
-		if t.Elem != nil {
-			stack = append(stack, frame{t: t})
-			walk(t.Elem)
-			stack = stack[:len(stack)-1]
+		// Every type from the alias down to the reference is in the cycle.
+		for _, in := range g.cycles[t] {
+			e.inAlias[in] = in.Kind == TypeMap
 		}
 	}
-	for _, c := range s.Capabilities {
-		walk(c.Input)
-		walk(c.Output)
-	}
-	for _, m := range s.Middlewares {
-		walk(m.Rule)
-		walk(m.Context)
-	}
-
-	keys := make([]defKey, 0, len(occurrences))
-	for k := range occurrences {
-		keys = append(keys, k)
-	}
-	slices.SortFunc(keys, func(a, b defKey) int {
-		return cmp.Or(cmp.Compare(a.name, b.name), cmp.Compare(a.pkgPath, b.pkgPath), cmp.Compare(a.fp, b.fp))
-	})
-	taken := map[string]bool{"Record": true, capabilitiesIdent: true, middlewareIdent: true}
-	for _, k := range keys {
-		ident := pickIdent(k, taken)
-		taken[ident] = true
-		for _, t := range occurrences[k] {
-			e.names[t] = ident
+	for _, group := range nameShapes(g) {
+		for _, t := range group.types {
+			e.names[t] = group.ident
 		}
-		for _, t := range refsTo[k] {
-			e.refs[t] = ident
-		}
-		e.defs = append(e.defs, def{ident: ident, t: occurrences[k][0]})
+		e.defs = append(e.defs, def{ident: group.ident, t: group.types[0]})
+	}
+	for ref, target := range g.targets {
+		e.refs[ref] = e.names[target]
 	}
 	slices.SortFunc(e.defs, func(a, b def) int { return cmp.Compare(a.ident, b.ident) })
 	return e
@@ -214,18 +140,19 @@ func exportedBase(t *Type) string {
 	return name
 }
 
-func pickIdent(k defKey, taken map[string]bool) string {
-	cands := []string{k.name}
-	if p := pkgIdent(k.pkgPath); p != "" {
-		cands = append(cands, p+k.name)
+// pickIdent returns the first name for a type that is free.
+func pickIdent(name, pkgPath string, free func(string) bool) string {
+	cands := []string{name}
+	if p := pkgIdent(pkgPath); p != "" {
+		cands = append(cands, p+name)
 	}
 	for _, c := range cands {
-		if !taken[c] {
+		if free(c) {
 			return c
 		}
 	}
 	for n := 2; ; n++ {
-		if c := k.name + strconv.Itoa(n); !taken[c] {
+		if c := name + strconv.Itoa(n); free(c) {
 			return c
 		}
 	}
@@ -247,28 +174,28 @@ func pkgIdent(pkgPath string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
-// fingerprint hashes the JSON shape of t, so equal shapes get equal
-// fingerprints wherever they occur.
-func (e *emitter) fingerprint(t *Type) string {
+// fingerprints caches the hash that orders types with the same name. A
+// reference counts as its name only.
+type fingerprints map[*Type]string
+
+func (fps fingerprints) of(t *Type) string {
 	if t == nil {
 		return "nil"
 	}
-	if fp, ok := e.fps[t]; ok {
+	if fp, ok := fps[t]; ok {
 		return fp
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d %q %q %s;", t.Kind, t.PkgPath, t.Name, e.fingerprint(t.Elem))
+	fmt.Fprintf(&b, "%d %q %q %s;", t.Kind, t.PkgPath, t.Name, fps.of(t.Elem))
 	for _, f := range t.Fields {
 		fmt.Fprintf(&b, "%q %t %t %q", f.Name, f.Optional, f.Quoted, f.Enum)
 		if n := f.NonNullWhen; n != nil {
 			fmt.Fprintf(&b, " %q %q", n.RuleField, n.Values)
 		}
-		fmt.Fprintf(&b, " %s;", e.fingerprint(f.Type))
+		fmt.Fprintf(&b, " %s;", fps.of(f.Type))
 	}
-	sum := sha256.Sum256([]byte(b.String()))
-	fp := hex.EncodeToString(sum[:16])
-	e.fps[t] = fp
-	return fp
+	fps[t] = hash(b.String())
+	return fps[t]
 }
 
 // typ renders t as a TypeScript type. indent is the number of spaces
@@ -310,6 +237,8 @@ func (e *emitter) shape(t *Type, indent int) string {
 			return name
 		}
 		return "unknown"
+	case TypeNever:
+		return "never"
 	default:
 		return "unknown"
 	}
@@ -362,8 +291,12 @@ func (e *emitter) object(fields []Field, indent int) string {
 
 func (e *emitter) field(f Field, indent int) string {
 	switch {
+	case f.Quoted && f.Type != nil && f.Type.Kind == TypePointer:
+		return "string | null"
 	case f.Quoted:
 		return "string"
+	case len(f.Enum) > 0 && f.Type != nil && f.Type.Kind == TypePointer:
+		return literals(f.Enum) + " | null"
 	case len(f.Enum) > 0:
 		return literals(f.Enum)
 	default:
@@ -387,7 +320,11 @@ func (e *emitter) middleware(m MiddlewareSchema) string {
 		var guaranteed []string
 		for _, f := range narrowed {
 			if slices.Contains(f.NonNullWhen.Values, v) {
-				guaranteed = append(guaranteed, propName(f.Name)+": "+e.nonNull(f.Type, 8))
+				typ := "string"
+				if !f.Quoted {
+					typ = e.nonNull(f.Type, 8)
+				}
+				guaranteed = append(guaranteed, propName(f.Name)+": "+typ)
 			}
 		}
 		c := ctx

@@ -3,6 +3,7 @@ package codegen
 import (
 	"go/token"
 	"strings"
+	"unicode"
 
 	"github.com/lunarhue/gosolid/go/gosolid"
 )
@@ -44,17 +45,22 @@ type MiddlewareSchema struct {
 // TypeKind is the JSON shape of a [Type].
 type TypeKind uint8
 
-// Type kinds. Each matches what encoding/json produces for the Go type.
+// Type kinds. Each matches what encoding/json produces for the Go type, or
+// for an input or rule, what it accepts.
 const (
 	// TypeUnknown is any JSON value: interfaces, json.RawMessage and types
-	// with their own MarshalJSON.
+	// with their own MarshalJSON, or UnmarshalJSON in an input or rule.
 	TypeUnknown TypeKind = iota
 	TypeBoolean
+	// TypeNumber includes json.Number.
 	TypeNumber
-	// TypeString includes []byte (base64), time.Time and types that
-	// implement encoding.TextMarshaler.
+	// TypeString includes time.Time and types that implement
+	// encoding.TextMarshaler, or encoding.TextUnmarshaler in an input or
+	// rule.
 	TypeString
-	// TypePointer is Elem or null.
+	// TypePointer is Elem or null. Besides Go pointers, that covers
+	// []byte, which is a base64 string or null, and interfaces that
+	// include encoding.TextMarshaler. Both have a string Elem.
 	TypePointer
 	// TypeSlice is an array of Elem, or null for a nil slice.
 	TypeSlice
@@ -65,15 +71,19 @@ const (
 	// TypeObject is a struct with Fields.
 	TypeObject
 	// TypeRef is a type that contains itself: a struct, or a pointer,
-	// slice, array or map with no struct in between. It stands for the
-	// enclosing type with the same Name and PkgPath.
+	// slice, array or map with no struct in between. Up says which
+	// enclosing type it stands for.
 	TypeRef
+	// TypeNever is a field of an input or rule that the client must leave
+	// out, because encoding/json can't decode it. The field is Optional.
+	TypeNever
 )
 
 // Type is a Go type reduced to its JSON shape.
 type Type struct {
 	Kind TypeKind
-	// Elem is the element type of pointers, slices, arrays and maps.
+	// Elem is the element type of pointers, slices, arrays and maps. A
+	// []byte has a string Elem.
 	Elem *Type
 	// Fields are the members of an object, in encoding order, with
 	// promoted fields of embedded structs inlined.
@@ -85,6 +95,43 @@ type Type struct {
 	// Doc is the doc comment of a defined type, when the source is
 	// available.
 	Doc string
+	// Up is how many levels out the type a TypeRef stands for is, counting
+	// each enclosing Type through Elem and Fields. The Type directly around
+	// the reference is 1. If Up is 0, the reference stands for the nearest
+	// enclosing type with the same Name and PkgPath.
+	Up int
+	// Unaddressable is set on an output that encodes differently from other
+	// values of its Go type, because encoding/json can't take its address
+	// and so can't call a MarshalText method declared on the pointer.
+	Unaddressable bool
+	// Instance tells apart the Go types that share Name and PkgPath, such as
+	// the instances of a generic type. Its value has no other meaning. It is
+	// 0 if unknown.
+	Instance int
+	// Idents are the TypeScript names that gosolid 0.3.3 would give this Go
+	// type in the same app. [EmitSchema] gives the first to one shape of the
+	// type and gives none of them to another type.
+	Idents []string
+}
+
+// variant tells apart the JSON shapes one Go type can have.
+type variant uint8
+
+const (
+	variantDefault variant = iota
+	// variantNoAddr is an output whose address encoding/json can't take,
+	// where that changes its shape.
+	variantNoAddr
+	variantInput
+	// variantFields is an input whose Unmarshal methods encoding/json can't
+	// call.
+	variantFields
+)
+
+// nullableString makes t a string or null.
+func nullableString(t *Type) *Type {
+	t.Kind, t.Elem = TypePointer, &Type{Kind: TypeString}
+	return t
 }
 
 // Field is one encoded member of an object.
@@ -93,10 +140,12 @@ type Field struct {
 	Name string
 	// GoName is the Go field name.
 	GoName string
-	// Optional is set by the omitempty and omitzero tag options.
+	// Optional is set by the omitempty and omitzero tag options, and on a
+	// field promoted through an embedded pointer, which may be nil.
 	Optional bool
-	// Quoted is set by the string tag option on a scalar field, which
-	// encodes the value as a JSON string.
+	// Quoted is set by the string tag option on a scalar field or a pointer
+	// to one, which encodes the value as a JSON string and decodes it from
+	// one. A nil pointer is still null.
 	Quoted bool
 	Type   *Type
 	Doc    string
@@ -132,11 +181,25 @@ func parseJSONTag(tag string) jsonTag {
 		return jsonTag{skip: true}
 	}
 	name, opts, _ := strings.Cut(tag, ",")
+	if !isValidTag(name) {
+		name = ""
+	}
 	return jsonTag{
 		name:     name,
 		optional: hasOpt(opts, "omitempty") || hasOpt(opts, "omitzero"),
 		quoted:   hasOpt(opts, "string"),
 	}
+}
+
+// isValidTag is encoding/json's rule for tag names. It ignores a name that
+// breaks the rule but keeps the tag's options.
+func isValidTag(s string) bool {
+	for _, c := range s {
+		if !strings.ContainsRune("!#$%&()*+-./:;<=>?@[]^_{|}~ ", c) && !unicode.IsLetter(c) && !unicode.IsDigit(c) {
+			return false
+		}
+	}
+	return s != ""
 }
 
 func hasOpt(opts, want string) bool {
@@ -146,27 +209,4 @@ func hasOpt(opts, want string) bool {
 		}
 	}
 	return false
-}
-
-// fieldList collects the fields of a struct and the structs it embeds,
-// following encoding/json: a field of the outer struct wins over a
-// promoted one. encoding/json drops two promoted fields with the same
-// name; this keeps the first.
-type fieldList struct {
-	fields []Field
-	index  map[string]int
-}
-
-func (l *fieldList) add(f Field, depth int) {
-	if l.index == nil {
-		l.index = map[string]int{}
-	}
-	if i, ok := l.index[f.Name]; ok {
-		if depth == 0 {
-			l.fields[i] = f
-		}
-		return
-	}
-	l.index[f.Name] = len(l.fields)
-	l.fields = append(l.fields, f)
 }

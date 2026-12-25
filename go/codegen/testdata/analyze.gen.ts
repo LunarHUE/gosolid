@@ -36,7 +36,7 @@ export interface Machine {
   labels: Record<string, string> | null;
   owner: Viewer | null;
   raw: unknown;
-  blob: string;
+  blob: string | null;
   addr: string;
   children: Machine[] | null;
   grid: (number[] | null)[];

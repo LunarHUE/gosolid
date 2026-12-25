@@ -139,7 +139,7 @@ func TestAnalyzeSchema(t *testing.T) {
 	if f := field(t, out, "raw"); f.Type.Kind != codegen.TypeUnknown {
 		t.Errorf("raw = %+v", f.Type)
 	}
-	if f := field(t, out, "blob"); f.Type.Kind != codegen.TypeString {
+	if f := field(t, out, "blob"); f.Type.Kind != codegen.TypePointer || f.Type.Elem.Kind != codegen.TypeString {
 		t.Errorf("[]byte = %+v", f.Type)
 	}
 	if f := field(t, out, "addr"); f.Type.Kind != codegen.TypeString || f.Type.Name != "IP" {

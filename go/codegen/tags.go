@@ -8,12 +8,32 @@ import (
 	"strings"
 )
 
+// enumRule says which fields may have an enum besides those typed as
+// strings.
+type enumRule struct {
+	// json.Number accepts numeric strings on input but encodes as a number.
+	stringInput bool
+	// text says that the field's Go type is written as a string, so an enum
+	// may describe it even if its own UnmarshalJSON made it unknown, or if it
+	// is a string or null.
+	text bool
+	// null says that the Go type is a pointer.
+	null bool
+}
+
+// newEnumRule returns the rule for sf, whose Go type releases up to 0.3.3
+// gave the kind old. isString reports whether it is a string in Go.
+func newEnumRule[T any](sf selectedField[T], old TypeKind, isString, input bool) enumRule {
+	stringInput := input && isString
+	return enumRule{stringInput: stringInput, text: old == TypeString || stringInput, null: sf.pointer}
+}
+
 // applyGosolidTag reads a gosolid struct tag into f, whose Type and
 // Quoted are already set. The tag holds comma-separated options:
 //
 //	enum=a|b       the string field only takes the values a and b
 //	nonnull=k:a|b  the context field is set and not null when rule field k is a or b
-func applyGosolidTag(f *Field, tag string) error {
+func applyGosolidTag(f *Field, tag string, rule enumRule) error {
 	if tag == "" {
 		return nil
 	}
@@ -29,7 +49,17 @@ func applyGosolidTag(f *Field, tag string) error {
 		seen[key] = true
 		switch key {
 		case "enum":
-			if f.Type == nil || f.Type.Kind != TypeString || f.Quoted {
+			if f.Type != nil && ((rule.text && f.Type.Kind == TypeUnknown) || (rule.stringInput && f.Type.Kind == TypeNumber)) {
+				f.Type.Kind = TypeString
+				if rule.null {
+					nullableString(f.Type)
+				}
+			}
+			if f.Type != nil && f.Type.Unaddressable && !f.Quoted {
+				return errors.New("gosolid enum applies only to string fields; encoding/json can't take this value's address, so it skips a MarshalText method with a pointer receiver. Give the method a value receiver, or send a pointer to the struct")
+			}
+			nullable := rule.text && f.Type != nil && f.Type.Kind == TypePointer && f.Type.Elem.Kind == TypeString
+			if f.Type == nil || f.Type.Kind != TypeString && !nullable || f.Quoted {
 				return errors.New("gosolid enum applies only to string fields")
 			}
 			vals, err := tagValues(val)
@@ -38,15 +68,15 @@ func applyGosolidTag(f *Field, tag string) error {
 			}
 			f.Enum = vals
 		case "nonnull":
-			rule, list, ok := strings.Cut(val, ":")
-			if !ok || rule == "" {
+			ruleField, list, ok := strings.Cut(val, ":")
+			if !ok || ruleField == "" {
 				return fmt.Errorf("gosolid nonnull %q is not field:value|value", val)
 			}
 			vals, err := tagValues(list)
 			if err != nil {
 				return fmt.Errorf("gosolid nonnull: %w", err)
 			}
-			f.NonNullWhen = &Narrowing{RuleField: rule, Values: vals}
+			f.NonNullWhen = &Narrowing{RuleField: ruleField, Values: vals}
 		default:
 			return fmt.Errorf("unknown gosolid tag option %q", key)
 		}
@@ -121,10 +151,12 @@ func validate(s Schema) error {
 			switch {
 			case !ok:
 				bad("context field %s narrows on rule field %s, which the rule does not have", f.Name, n.RuleField)
+			case rf.Type != nil && rf.Type.Kind == TypeNever:
+				bad("context field %s narrows on rule field %s, which encoding/json can't decode through an embedded pointer to an unexported struct; export the struct or embed it by value", f.Name, n.RuleField)
 			case len(rf.Enum) == 0:
 				bad("context field %s narrows on rule field %s, which needs a gosolid enum tag", f.Name, n.RuleField)
 			case rf.Optional:
-				bad("context field %s narrows on rule field %s, which must not be omitempty", f.Name, n.RuleField)
+				bad("context field %s narrows on rule field %s, which must not be omitempty or promoted through an embedded pointer", f.Name, n.RuleField)
 			default:
 				for _, v := range n.Values {
 					if !slices.Contains(rf.Enum, v) {

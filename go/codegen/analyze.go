@@ -46,6 +46,12 @@ func analyze(fset *token.FileSet, files []*ast.File, info *types.Info, source so
 		capsAt: map[string]token.Position{},
 		mwsAt:  map[string]token.Position{},
 	}
+	a.names = &namer[types.Type]{goTypes: goTypes[types.Type]{
+		oldShape: goOldShape,
+		fields:   (&typeWalker{docs: a.docs}).structFields,
+		same:     types.Identical,
+		isScalar: isGoScalar,
+	}}
 	a.docs.add("", files...)
 	for _, f := range files {
 		ast.Inspect(f, func(n ast.Node) bool {
@@ -58,6 +64,7 @@ func analyze(fset *token.FileSet, files []*ast.File, info *types.Info, source so
 	if len(a.errs) > 0 {
 		return Schema{}, errors.Join(a.errs...)
 	}
+	a.names.finish()
 	slices.SortFunc(a.schema.Capabilities, func(x, y CapabilitySchema) int { return strings.Compare(x.Name, y.Name) })
 	slices.SortFunc(a.schema.Middlewares, func(x, y MiddlewareSchema) int { return strings.Compare(x.Name, y.Name) })
 	if err := validate(a.schema); err != nil {
@@ -70,6 +77,7 @@ type analyzer struct {
 	fset   *token.FileSet
 	info   *types.Info
 	docs   *docIndex
+	names  *namer[types.Type]
 	schema Schema
 	errs   []error
 	capsAt map[string]token.Position
@@ -129,16 +137,19 @@ func (a *analyzer) call(call *ast.CallExpr) {
 		return
 	}
 	targs := named.TypeArgs()
-	w := &typeWalker{docs: a.docs}
 	// arg converts the i'th type argument, reporting failures against
 	// the endpoint argument.
 	ok = true
 	arg := func(i int, role string) *Type {
-		t, err := w.typ(targs.At(i))
+		input := role == "input" || role == "rule"
+		w := &typeWalker{docs: a.docs, names: a.names, input: input}
+		t, err := w.typ(targs.At(i), input)
 		if err != nil {
 			a.errorf(args[1].Pos(), "%s %q %s: %v", what, name, role, err)
 			ok = false
+			return nil
 		}
+		a.names.root(targs.At(i))
 		return t
 	}
 	switch named.Obj().Name() {
@@ -258,15 +269,30 @@ func isGosolid(obj types.Object, name string) bool {
 // typeWalker reduces go/types types to [Type], mirroring the reflection
 // rules in codegen.go.
 type typeWalker struct {
-	docs *docIndex
+	docs  *docIndex
+	names *namer[types.Type]
+	// input is as for reflector.
+	input bool
 	// seen holds the structs, pointers, slices, arrays and maps on the
 	// current path, to stop recursion.
-	seen []types.Type
+	seen []seenGoType
 }
 
-func (w *typeWalker) typ(t types.Type) (*Type, error) {
+// seenGoType is a type and the variant of its JSON shape.
+type seenGoType struct {
+	types.Type
+	variant variant
+}
+
+func (s seenGoType) is(t seenGoType) bool {
+	return s.variant == t.variant && types.Identical(s.Type, t.Type)
+}
+
+// typ reduces t to its JSON shape. addr is as for [reflector.typ].
+func (w *typeWalker) typ(t types.Type, addr bool) (*Type, error) {
 	t = types.Unalias(t)
-	out := &Type{}
+	here := seenGoType{t, w.variantOf(t, addr)}
+	out := &Type{Unaddressable: here.variant == variantNoAddr}
 	if named, ok := t.(*types.Named); ok {
 		obj := named.Obj()
 		out.Name = obj.Name()
@@ -274,9 +300,13 @@ func (w *typeWalker) typ(t types.Type) (*Type, error) {
 			out.PkgPath = obj.Pkg().Path()
 		}
 		out.Doc = w.docs.typeDoc(obj)
+		w.names.add(t, out)
 		switch {
 		case out.PkgPath == "encoding/json" && out.Name == "RawMessage":
 			return out, nil // unknown
+		case out.PkgPath == "encoding/json" && out.Name == "Number":
+			out.Kind = TypeNumber
+			return out, nil
 		case out.PkgPath == "time" && out.Name == "Time":
 			out.Kind = TypeString
 			return out, nil
@@ -285,12 +315,19 @@ func (w *typeWalker) typ(t types.Type) (*Type, error) {
 	if _, ok := t.(*types.TypeParam); ok {
 		return nil, fmt.Errorf("type parameter %s has no static type", t)
 	}
-	if implements(t, "MarshalJSON", true) {
+	customJSON, customText := w.methods(t, addr)
+	if customJSON && !isTimePointer(t) {
 		return out, nil // unknown
 	}
 	under := t.Underlying()
-	if b, ok := under.(*types.Basic); !ok || b.Info()&types.IsString == 0 {
-		if implements(t, "MarshalText", true) {
+	if customText {
+		switch {
+		case isString(under), isPointer(under):
+			// Both get their type below: a string encodes as one either
+			// way, and a nil pointer is null without a call to the method.
+		case types.IsInterface(t):
+			return nullableString(out), nil
+		default:
 			out.Kind = TypeString
 			return out, nil
 		}
@@ -310,66 +347,78 @@ func (w *typeWalker) typ(t types.Type) (*Type, error) {
 	case *types.Interface:
 		out.Kind = TypeUnknown
 	case *types.Pointer:
-		return w.elem(t, out, TypePointer, u.Elem())
+		return w.elem(here, out, TypePointer, u.Elem(), true)
 	case *types.Slice:
-		if b, ok := u.Elem().Underlying().(*types.Basic); ok && b.Kind() == types.Uint8 {
-			out.Kind = TypeString // base64
-			return out, nil
+		if isUint8(u.Elem()) {
+			if customJSON, customText := w.methods(types.Unalias(u.Elem()), true); !customJSON && !customText {
+				return nullableString(out), nil // base64
+			}
 		}
-		return w.elem(t, out, TypeSlice, u.Elem())
+		return w.elem(here, out, TypeSlice, u.Elem(), true)
 	case *types.Array:
-		return w.elem(t, out, TypeArray, u.Elem())
+		return w.elem(here, out, TypeArray, u.Elem(), addr)
 	case *types.Map:
 		b, ok := u.Key().Underlying().(*types.Basic)
-		if (!ok || (b.Info()&types.IsString == 0 && !isInteger(b))) && !implements(u.Key(), "MarshalText", false) {
-			return nil, fmt.Errorf("map key type %s is not JSON-encodable", u.Key())
+		if !ok || b.Info()&types.IsString == 0 && !isInteger(b) {
+			if w.input && !types.Implements(types.NewPointer(u.Key()), textUnmarshaler) {
+				return nil, fmt.Errorf("map key type %s is not JSON-decodable; it needs an UnmarshalText method", u.Key())
+			}
+			if !w.input && !types.Implements(u.Key(), textMarshaler) {
+				return nil, fmt.Errorf("map key type %s is not JSON-encodable", u.Key())
+			}
 		}
-		return w.elem(t, out, TypeMap, u.Elem())
+		return w.elem(here, out, TypeMap, u.Elem(), false)
 	case *types.Struct:
-		if containsType(w.seen, t) {
-			out.Kind = TypeRef // recursive type
-			return out, nil
-		}
-		w.seen = append(w.seen, t)
-		defer func() { w.seen = w.seen[:len(w.seen)-1] }()
-		var owner *types.TypeName
-		if named, ok := t.(*types.Named); ok {
-			owner = named.Obj()
-		}
-		fields, err := w.fields(t, u, owner)
-		if err != nil {
-			return nil, err
-		}
-		out.Kind, out.Fields = TypeObject, fields
+		return w.object(here, addr, out)
 	default:
 		return nil, fmt.Errorf("type %s is not JSON-encodable", t)
 	}
 	return out, nil
 }
 
+// object fills in out for the struct t.
+func (w *typeWalker) object(t seenGoType, addr bool, out *Type) (*Type, error) {
+	if i := slices.IndexFunc(w.seen, t.is); i >= 0 {
+		out.Kind, out.Up = TypeRef, len(w.seen)-i // recursive type
+		return out, nil
+	}
+	w.seen = append(w.seen, t)
+	defer func() { w.seen = w.seen[:len(w.seen)-1] }()
+	fields, err := w.fields(t.Type, addr)
+	if err != nil {
+		return nil, err
+	}
+	out.Kind, out.Fields = TypeObject, fields
+	return out, nil
+}
+
 // elem fills in out for t, a pointer, slice, array or map of elem.
-func (w *typeWalker) elem(t types.Type, out *Type, kind TypeKind, elem types.Type) (*Type, error) {
+// addr says whether elem is addressable.
+func (w *typeWalker) elem(t seenGoType, out *Type, kind TypeKind, elem types.Type, addr bool) (*Type, error) {
 	// Look back only as far as the enclosing struct: a cycle through a
 	// struct ends at the struct, which has an interface to refer to.
 	onlyPointers := true
-	for _, s := range slices.Backward(w.seen) {
+	for i, s := range slices.Backward(w.seen) {
 		if _, ok := s.Underlying().(*types.Struct); ok {
 			break
 		}
 		if _, ok := s.Underlying().(*types.Pointer); !ok {
 			onlyPointers = false
 		}
-		if out.Name != "" && types.Identical(s, t) {
+		if out.Name != "" && s.is(t) {
 			if onlyPointers {
-				return nil, fmt.Errorf("type %s points only to itself", t)
+				return nil, fmt.Errorf("type %s points only to itself", t.Type)
 			}
-			out.Kind = TypeRef
+			out.Kind, out.Up = TypeRef, len(w.seen)-i
 			return out, nil
 		}
 	}
 	w.seen = append(w.seen, t)
 	defer func() { w.seen = w.seen[:len(w.seen)-1] }()
-	e, err := w.typ(elem)
+	if w.input {
+		addr = kind == TypePointer
+	}
+	e, err := w.typ(elem, addr)
 	if err != nil {
 		return nil, err
 	}
@@ -377,106 +426,232 @@ func (w *typeWalker) elem(t types.Type, out *Type, kind TypeKind, elem types.Typ
 	return out, nil
 }
 
-// fields lists the fields encoding/json would encode for st, including
-// promoted fields of embedded structs. st underlies t.
-func (w *typeWalker) fields(t types.Type, st *types.Struct, owner *types.TypeName) ([]Field, error) {
-	var list fieldList
-	// Like encoding/json, walk each struct once, so one that embeds itself
-	// ends. A second walk could only find names the list already has.
-	walked := []types.Type{t}
-	var walk func(st *types.Struct, owner *types.TypeName, depth int) error
-	walk = func(st *types.Struct, owner *types.TypeName, depth int) error {
-		for i := range st.NumFields() {
-			v := st.Field(i)
-			tag := parseJSONTag(reflect.StructTag(st.Tag(i)).Get("json"))
-			if tag.skip {
-				continue
-			}
-			ft := v.Type()
-			if v.Embedded() && tag.name == "" {
-				inner := ft
-				if p, ok := types.Unalias(inner).(*types.Pointer); ok {
-					inner = p.Elem()
-				}
-				if s, ok := inner.Underlying().(*types.Struct); ok {
-					if containsType(walked, inner) {
-						continue
-					}
-					walked = append(walked, inner)
-					var innerOwner *types.TypeName
-					if named, ok := types.Unalias(inner).(*types.Named); ok {
-						innerOwner = named.Obj()
-					}
-					if err := walk(s, innerOwner, depth+1); err != nil {
-						return err
-					}
-					continue
-				}
-			}
-			if !v.Exported() {
-				continue
-			}
-			f := Field{Name: tag.name, GoName: v.Name(), Optional: tag.optional, Doc: w.docs.fieldDoc(v, owner)}
-			if f.Name == "" {
-				f.Name = v.Name()
-			}
-			if b, ok := ft.Underlying().(*types.Basic); ok && tag.quoted {
-				f.Quoted = b.Kind() == types.Bool || b.Info()&types.IsString != 0 || isNumber(b)
-			}
-			typ, err := w.typ(ft)
-			if err != nil {
-				return fmt.Errorf("field %s: %w", f.Name, err)
-			}
-			f.Type = typ
-			if err := applyGosolidTag(&f, reflect.StructTag(st.Tag(i)).Get("gosolid")); err != nil {
-				return fmt.Errorf("field %s: %w", f.Name, err)
-			}
-			list.add(f, depth)
+// fields lists the fields encoding/json would encode for struct t,
+// including promoted fields of embedded structs. addr is as for typ.
+func (w *typeWalker) fields(t types.Type, addr bool) ([]Field, error) {
+	var out []Field
+	for _, sf := range selectFields(t, w.structFields, types.Identical) {
+		if w.input && sf.undecodable {
+			out = append(out, sf.neverField())
+			continue
 		}
-		return nil
+		f := sf.field()
+		typ, err := w.fieldType(sf, addr)
+		if err != nil {
+			return nil, fmt.Errorf("field %s: %w", f.Name, err)
+		}
+		f.Type = typ
+		setQuoted(&f, sf, isGoScalar(sf.base), w.input)
+		if err := applyGosolidTag(&f, sf.tag.Get("gosolid"), newEnumRule(sf, goOldShape(sf.typ).kind, isString(sf.typ), w.input)); err != nil {
+			return nil, fmt.Errorf("field %s: %w", f.Name, err)
+		}
+		out = append(out, f)
 	}
-	if err := walk(st, owner, 0); err != nil {
-		return nil, err
-	}
-	return list.fields, nil
+	return out, nil
 }
 
-func containsType(list []types.Type, t types.Type) bool {
-	return slices.ContainsFunc(list, func(s types.Type) bool { return types.Identical(s, t) })
+// fieldType is [reflector.fieldType] for a go/types type.
+func (w *typeWalker) fieldType(sf selectedField[types.Type], addr bool) (*Type, error) {
+	if !w.input {
+		return w.typ(sf.typ, addr || sf.viaPointer)
+	}
+	if sf.embedded && !sf.exported {
+		t, out := types.Unalias(sf.typ), &Type{}
+		if named, ok := t.(*types.Named); ok {
+			out.Name, out.PkgPath = named.Obj().Name(), named.Obj().Pkg().Path()
+			out.Doc = w.docs.typeDoc(named.Obj())
+			w.names.add(t, out)
+		}
+		return w.object(seenGoType{t, variantFields}, false, out)
+	}
+	return w.typ(sf.typ, false)
+}
+
+// structFields lists the fields struct t itself declares.
+func (w *typeWalker) structFields(t types.Type) []structField[types.Type] {
+	st, ok := t.Underlying().(*types.Struct)
+	if !ok {
+		return nil
+	}
+	var owner *types.TypeName
+	if named, ok := types.Unalias(t).(*types.Named); ok {
+		owner = named.Obj()
+	}
+	out := make([]structField[types.Type], st.NumFields())
+	for i := range out {
+		v := st.Field(i)
+		f := structField[types.Type]{
+			name:     v.Name(),
+			tag:      reflect.StructTag(st.Tag(i)),
+			typ:      v.Type(),
+			doc:      w.docs.fieldDoc(v, owner),
+			exported: v.Exported(),
+			embedded: v.Embedded(),
+			base:     v.Type(),
+		}
+		if p, ok := types.Unalias(f.typ).(*types.Pointer); ok {
+			f.base, f.pointer = p.Elem(), true
+		}
+		_, f.isStruct = f.base.Underlying().(*types.Struct)
+		out[i] = f
+	}
+	return out
 }
 
 func isInteger(b *types.Basic) bool {
-	return b.Info()&types.IsInteger != 0 && b.Kind() != types.Uintptr && b.Info()&types.IsUntyped == 0
+	return b.Info()&types.IsInteger != 0 && b.Info()&types.IsUntyped == 0
 }
 
 func isNumber(b *types.Basic) bool {
 	return isInteger(b) || b.Kind() == types.Float32 || b.Kind() == types.Float64
 }
 
-// implements reports whether t (or *t, if withPtr) has a method name with
-// the signature of MarshalJSON and MarshalText: func() ([]byte, error).
-func implements(t types.Type, name string, withPtr bool) bool {
-	check := []types.Type{t}
-	if withPtr {
-		check = append(check, types.NewPointer(t))
+func isUint8(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Kind() == types.Uint8
+}
+
+func isString(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsString != 0
+}
+
+func isPointer(t types.Type) bool {
+	_, ok := t.Underlying().(*types.Pointer)
+	return ok
+}
+
+// isTimePointer reports whether t is *time.Time.
+func isTimePointer(t types.Type) bool {
+	p, ok := t.(*types.Pointer)
+	if !ok {
+		return false
 	}
-	for _, c := range check {
-		sel := types.NewMethodSet(c).Lookup(nil, name)
-		if sel == nil {
-			continue
+	named, ok := types.Unalias(p.Elem()).(*types.Named)
+	return ok && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "time" && named.Obj().Name() == "Time"
+}
+
+// The interfaces encoding/json looks for. They are built here because the
+// analyzed package need not import the packages that declare them.
+var (
+	bytesType       = types.NewSlice(types.Typ[types.Uint8])
+	errorType       = types.Universe.Lookup("error").Type()
+	jsonMarshaler   = oneMethod("MarshalJSON", nil, []types.Type{bytesType, errorType})
+	textMarshaler   = oneMethod("MarshalText", nil, []types.Type{bytesType, errorType})
+	jsonUnmarshaler = oneMethod("UnmarshalJSON", []types.Type{bytesType}, []types.Type{errorType})
+	textUnmarshaler = oneMethod("UnmarshalText", []types.Type{bytesType}, []types.Type{errorType})
+)
+
+func oneMethod(name string, params, results []types.Type) *types.Interface {
+	tuple := func(list []types.Type) *types.Tuple {
+		vars := make([]*types.Var, len(list))
+		for i, t := range list {
+			vars[i] = types.NewParam(token.NoPos, nil, "", t)
 		}
-		sig, ok := sel.Type().(*types.Signature)
-		if !ok || sig.Params().Len() != 0 || sig.Results().Len() != 2 {
-			continue
-		}
-		s, ok := sig.Results().At(0).Type().Underlying().(*types.Slice)
-		if !ok {
-			continue
-		}
-		if b, ok := s.Elem().Underlying().(*types.Basic); ok && b.Kind() == types.Uint8 &&
-			types.Identical(sig.Results().At(1).Type(), types.Universe.Lookup("error").Type()) {
-			return true
-		}
+		return types.NewTuple(vars...)
+	}
+	sig := types.NewSignatureType(nil, nil, nil, tuple(params), tuple(results), false)
+	return types.NewInterfaceType([]*types.Func{types.NewFunc(token.NoPos, nil, name, sig)}, nil).Complete()
+}
+
+// hasMethod reports whether t or *t implements iface.
+func hasMethod(t types.Type, iface *types.Interface) bool {
+	return types.Implements(t, iface) || types.Implements(types.NewPointer(t), iface)
+}
+
+// methods is [reflector.methods] for a go/types type.
+func (w *typeWalker) methods(t types.Type, addr bool) (customJSON, customText bool) {
+	if !w.input {
+		return hasMethod(t, jsonMarshaler), types.Implements(t, textMarshaler) || addr && hasMethod(t, textMarshaler)
+	}
+	_, named := t.(*types.Named)
+	if types.IsInterface(t) || !isPointer(t) && !named && !addr {
+		return false, false
+	}
+	return hasMethod(t, jsonUnmarshaler), hasMethod(t, textUnmarshaler)
+}
+
+// variantOf is [reflector.variantOf] for a go/types type.
+func (w *typeWalker) variantOf(t types.Type, addr bool) variant {
+	if w.input {
+		return variantInput
+	}
+	if !addr && w.needsAddr(t) {
+		return variantNoAddr
+	}
+	return variantDefault
+}
+
+// needsAddr is [needsAddr] for a go/types type.
+func (w *typeWalker) needsAddr(t types.Type) bool {
+	if hasMethod(t, jsonMarshaler) || types.Implements(t, textMarshaler) {
+		return false
+	}
+	if hasMethod(t, textMarshaler) {
+		return !isString(t)
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Array:
+		return w.needsAddr(u.Elem())
+	case *types.Struct:
+		return slices.ContainsFunc(selectFields(t, w.structFields, types.Identical), func(f selectedField[types.Type]) bool {
+			return !f.viaPointer && w.needsAddr(f.typ)
+		})
 	}
 	return false
+}
+
+func isGoScalar(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && (b.Kind() == types.Bool || b.Info()&types.IsString != 0 || isNumber(b))
+}
+
+// goOldShape is reflectOldShape for a go/types type.
+func goOldShape(t types.Type) oldShape[types.Type] {
+	t = types.Unalias(t)
+	var out oldShape[types.Type]
+	if named, ok := t.(*types.Named); ok {
+		out.name = named.Obj().Name()
+		if named.Obj().Pkg() != nil {
+			out.pkgPath = named.Obj().Pkg().Path()
+		}
+	}
+	switch {
+	case out.pkgPath == "encoding/json" && out.name == "RawMessage":
+		return out
+	case out.pkgPath == "time" && out.name == "Time":
+		out.kind = TypeString
+		return out
+	case hasMethod(t, jsonMarshaler):
+		return out
+	case hasMethod(t, textMarshaler):
+		out.kind = TypeString
+		return out
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		switch {
+		case u.Kind() == types.Bool:
+			out.kind = TypeBoolean
+		case isString(u):
+			out.kind = TypeString
+		case isNumber(u):
+			out.kind = TypeNumber
+		}
+	case *types.Pointer:
+		out.kind, out.elem = TypePointer, u.Elem()
+	case *types.Slice:
+		if isUint8(u.Elem()) {
+			out.kind = TypeString
+		} else {
+			out.kind, out.elem = TypeSlice, u.Elem()
+		}
+	case *types.Array:
+		out.kind, out.elem = TypeArray, u.Elem()
+	case *types.Map:
+		out.kind, out.elem = TypeMap, u.Elem()
+	case *types.Struct:
+		out.kind = TypeObject
+	}
+	return out
 }
