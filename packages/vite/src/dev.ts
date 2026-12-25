@@ -248,8 +248,8 @@ export interface DevEndpointsOptions {
   readonly inlined?: (file: string) => boolean;
   /** Whether Vite, not Go, answers a request for a file of the app. */
   readonly serves?: (req: ModuleRequest) => boolean;
-  /** Rewrites `ssr.js:L:C` frames in `stack` using the in-memory dev source map. */
-  readonly symbolicate?: (stack: string, routes?: readonly string[]) => string;
+  /** Rewrites `ssr.js:L:C` frames in `stack` using the in-memory dev source map, to paths from the app root unless `absolute`. */
+  readonly symbolicate?: (stack: string, routes?: readonly string[], absolute?: boolean) => string;
 }
 
 /** What `installDevEndpoints` returns. */
@@ -502,8 +502,9 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
         } catch {
           // Treat non-JSON bodies as plain stack text.
         }
-        const mapped = options.symbolicate ? options.symbolicate(stack, routesArg) : stack;
-        sendJson(res, 200, { stack: mapped });
+        const { symbolicate = (text: string) => text } = options;
+        // Vite's error overlay links only absolute paths.
+        sendJson(res, 200, { stack: symbolicate(stack, routesArg), overlay: symbolicate(stack, routesArg, true) });
         return true;
       }
       default:

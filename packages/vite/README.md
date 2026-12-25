@@ -295,7 +295,7 @@ Go's dev mode (`GOSOLID_DEV=http://127.0.0.1:5173`) reads these from the Vite de
 | `GET /__gosolid/serves?public=`   | Answers 204 when `public/` has a file at that path and 404 when it doesn't.                                |
 | `GET /__gosolid/public/<path>`    | The file at that path in `public/`. Go asks for it once its own rules have run.                            |
 | `POST /__gosolid/server-ready`    | Sends browsers the `gosolid:server-restarted` HMR event, with `{ timestamp }`, and answers 204.            |
-| `POST /__gosolid/symbolicate`     | Rewrites QuickJS `ssr.js:L:C` stack frames to original source paths using the dev bundle's in-memory source map. |
+| `POST /__gosolid/symbolicate`     | Rewrites QuickJS `ssr.js:L:C` stack frames to original source paths using the dev bundle's in-memory source map. `stack` has paths from the app root, `overlay` absolute ones for Vite's error overlay. |
 
 Every change to a file Vite watches, apart from `generatedDir` and `outDir`, starts a new revision. Both GET endpoints send it as `X-GoSolid-SSR-Rev` and as the `ETag`, and answer 304 when `If-None-Match` names the current one. The bundle is built on the first request after a change, not on every save.
 

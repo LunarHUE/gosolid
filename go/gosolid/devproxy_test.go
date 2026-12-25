@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -536,6 +537,49 @@ func TestDevRenderErrorPage(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "render failed") {
 		t.Errorf("server log misses the error: %s", log.String())
+	}
+}
+
+// The page and the log show paths from the app root. Only Vite's overlay,
+// which can't link those, gets absolute ones.
+func TestDevRenderErrorOverlayStack(t *testing.T) {
+	const shown, absolute = "at render (src/routes/page.tsx:10:2)", "at render (/work/app/src/routes/page.tsx:10:2)"
+	for _, tt := range []struct{ name, frame, overlay, want string }{
+		{"absolute paths", shown, absolute, absolute},
+		{"a dev server without them", shown, "", shown},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			devSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case gosolid.DevRoutesPath:
+					_, _ = io.WriteString(w, ssrRoutes)
+				case gosolid.DevSymbolicatePath:
+					out := map[string]string{"stack": "quickjs: Error: bad\n    " + tt.frame}
+					if tt.overlay != "" {
+						out["overlay"] = "quickjs: Error: bad\n    " + tt.overlay
+					}
+					_ = json.NewEncoder(w).Encode(out)
+				default:
+					w.WriteHeader(http.StatusNoContent)
+				}
+			}))
+			defer devSrv.Close()
+			var log strings.Builder
+			body := serve(t, newErrApp(t, &log, gosolid.WithDevProxy(devSrv.URL)), http.MethodGet, "/plain").Body.String()
+			page, script, ok := strings.Cut(body, "<script")
+			if !ok {
+				t.Fatalf("no script:\n%s", body)
+			}
+			if !strings.Contains(page, tt.frame) || strings.Contains(page, "/work/app") {
+				t.Errorf("page shows the wrong paths:\n%s", page)
+			}
+			if !strings.Contains(script, `"stack":"    `+tt.want+`"`) {
+				t.Errorf("overlay misses %q:\n%s", tt.want, script)
+			}
+			if !strings.Contains(log.String(), tt.frame) || strings.Contains(log.String(), "/work/app") {
+				t.Errorf("log shows the wrong paths: %s", log.String())
+			}
+		})
 	}
 }
 

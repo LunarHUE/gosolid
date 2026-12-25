@@ -269,6 +269,7 @@ describe("vite build", () => {
       return `at f (ssr.js:${line + 1}:${(lines[line] ?? "").indexOf("throw") + 1})`;
     };
     expect(bundler.symbolicate(frame(`Error("boom")`))).toBe("at f (lib/explode.ts:2:3)");
+    expect(bundler.symbolicate(frame(`Error("boom")`), undefined, true)).toBe(`at f (${config.root}/lib/explode.ts:2:3)`);
     expect(bundler.symbolicate(frame(`Error("dep")`))).toBe("at f (node_modules/throwing-lib/index.js:2:3)");
   });
 

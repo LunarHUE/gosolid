@@ -316,8 +316,8 @@ export interface SsrBundler {
    * not-found route, so the build reads only their modules.
    */
   readonly bundle: (routes?: readonly string[]) => Promise<string>;
-  /** Rewrites `ssr.js:L:C` frames in `stack` using the latest in-memory dev source map. */
-  readonly symbolicate: (stack: string, routes?: readonly string[]) => string;
+  /** Rewrites `ssr.js:L:C` frames in `stack` using the latest in-memory dev source map, to paths from the app root unless `absolute`. */
+  readonly symbolicate: (stack: string, routes?: readonly string[], absolute?: boolean) => string;
 }
 
 const scopeKey = (routes: readonly string[] | undefined): string => (routes === undefined ? "*" : JSON.stringify(routes));
@@ -410,9 +410,9 @@ export function createSsrBundler(config: ResolvedConfig, loadAsset?: (id: string
       queue = next.catch(() => undefined);
       return next;
     },
-    symbolicate(stack, routes) {
+    symbolicate(stack, routes, absolute) {
       const map = (routes === undefined ? undefined : maps.get(scopeKey(routes))) ?? lastMap;
-      return symbolicateStack(stack, map, config.root, outDir);
+      return symbolicateStack(stack, map, config.root, outDir, absolute);
     },
   };
 }

@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -265,9 +266,11 @@ func (d *devServer) url(path string) string {
 	return strings.TrimSuffix(d.target.String(), "/") + path
 }
 
+// symbolicatedError is a runtime error whose JS frames name source files.
 type symbolicatedError struct {
-	orig error
-	msg  string
+	orig    error
+	msg     string // with paths from the app root
+	overlay string // msg with absolute paths, or "" when Vite sent none
 }
 
 func (e *symbolicatedError) Error() string { return e.msg }
@@ -282,7 +285,7 @@ func (a *App) symbolicateError(ctx context.Context, err error, routeIDs []string
 		return err
 	}
 	raw := err.Error()
-	if !strings.Contains(raw, "ssr.js:") {
+	if _, done := errors.AsType[*symbolicatedError](err); done || !strings.Contains(raw, "ssr.js:") {
 		return err
 	}
 	payload, mErr := json.Marshal(struct {
@@ -308,17 +311,18 @@ func (a *App) symbolicateError(ctx context.Context, err error, routeIDs []string
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 		return err
 	}
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 128<<10))
 	if readErr != nil {
 		return err
 	}
 	var out struct {
-		Stack string `json:"stack"`
+		Stack   string `json:"stack"`
+		Overlay string `json:"overlay"`
 	}
 	if json.Unmarshal(body, &out) != nil || out.Stack == "" || out.Stack == raw {
 		return err
 	}
-	return &symbolicatedError{orig: err, msg: out.Stack}
+	return &symbolicatedError{orig: err, msg: out.Stack, overlay: out.Overlay}
 }
 
 // timedDevSync runs devSync and records how long it took as the request's
