@@ -3,6 +3,9 @@ export function baseLocale(tag: string): string {
   return new Intl.Locale(tag).baseName;
 }
 
+// The first subtag. `Intl.Locale` has no language for "und", undefined or "" depending on the engine.
+const languageOf = (tag: string): string => baseLocale(tag).split("-", 1)[0] ?? "und";
+
 /** The script `tag` is written in, from the tag or CLDR's likely subtags: `Hant` for `zh-TW`. */
 export function likelyScript(tag: string): string | undefined {
   return new Intl.Locale(tag).maximize().script;
@@ -11,10 +14,13 @@ export function likelyScript(tag: string): string | undefined {
 /**
  * The tags whose CLDR data can stand in for `tag`, best first. `zh-HK` gives
  * `zh-HK`, `zh-Hant-HK`, `zh-Hant`, then `zh`. The bare language comes last
- * unless it is written in the same script.
+ * unless it is written in the same script. An undetermined language has root
+ * data only, so `und-US` gives `und-US`, then `und`.
  */
 export function localeCandidates(tag: string): string[] {
-  const { baseName, language, region } = new Intl.Locale(tag);
+  const { baseName, region } = new Intl.Locale(tag);
+  const language = languageOf(tag);
+  if (language === "und") return [...new Set([baseName, language])];
   const script = likelyScript(tag);
   const candidates = [baseName];
   if (region !== undefined) {
@@ -41,7 +47,7 @@ export function orderLocaleData(tags: Iterable<string>, exists: (tag: string) =>
   // `files` grows while this runs, so added files are checked as well.
   for (const file of files) {
     const { language, region = "" } = new Intl.Locale(file).maximize();
-    const written = [...files].filter((other) => new Intl.Locale(other).language === language);
+    const written = [...files].filter((other) => languageOf(other) === language);
     for (const alias of [language, `${language}-${region}`]) {
       const script = likelyScript(alias);
       if (script === likelyScript(file) || !written.some((other) => likelyScript(other) === script)) continue;
