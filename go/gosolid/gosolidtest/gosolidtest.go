@@ -61,7 +61,7 @@ func (r *Recorder) SSR(t testing.TB, app *gosolid.App, paths ...string) {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, p, http.NoBody)
 		rec := httptest.NewRecorder()
 		app.ServeHTTP(rec, req)
-		recordedErr := r.takeError(req.URL.Path)
+		recordedErr := r.takeError(req.URL.EscapedPath())
 
 		if rec.Code >= http.StatusInternalServerError || recordedErr != nil {
 			var b strings.Builder
