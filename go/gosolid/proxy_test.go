@@ -138,6 +138,15 @@ func TestProxyStripPrefix(t *testing.T) {
 		{"/api", "/v2/", true, "/api/users", "/v2/users"},
 		{"/api", "/v2", false, "/api/users", "/v2/api/users"},
 		{"/api/", "/v2", true, "/api/a%2Fb", "/v2/a%2Fb"},
+		{"/api", "/v2", true, "/api", "/v2"},
+		{"/api/", "/v2", true, "/api", "/v2"},
+		{"/api", "/v2", true, "/api/", "/v2/"},
+		{"/api", "/v2/", true, "/api", "/v2/"},
+		{"/api", "/v2/", true, "/api/", "/v2/"},
+		{"/api", "/", true, "/api", "/"},
+		{"/api", "/v2%2Fx", true, "/api", "/v2%2Fx"},
+		{"/api", "/v2%2Fx", true, "/api/a%2Fb", "/v2%2Fx/a%2Fb"},
+		{"/api", "/v2", false, "/api", "/v2/api"},
 		{"/", "/v2", true, "/users", "/v2/users"},
 	} {
 		app := mustNew(t, gosolid.WithProxy(tt.prefix, up.URL+tt.target, gosolid.ProxyConfig{StripPrefix: tt.strip}))
@@ -146,10 +155,18 @@ func TestProxyStripPrefix(t *testing.T) {
 			t.Errorf("prefix %q target %q strip %v: %s went to %q?%s, want %q?q=1", tt.prefix, tt.target, tt.strip, tt.req, got.RawPath, got.Query, tt.want)
 		}
 	}
+	// No query on the request leaves none on the upstream's.
+	bare := mustNew(t, gosolid.WithProxy("/api", up.URL+"/v2", gosolid.ProxyConfig{StripPrefix: true}))
+	if _, got := doProxy(t, bare, http.MethodGet, "/api", "", nil); got.RawPath != "/v2" || got.Query != "" {
+		t.Errorf("exact prefix: %q?%s, want /v2", got.RawPath, got.Query)
+	}
 	// The target's own query is kept alongside the request's.
 	app := mustNew(t, gosolid.WithProxy("/api", up.URL+"/v2?key=k", gosolid.ProxyConfig{StripPrefix: true}))
 	if _, got := doProxy(t, app, http.MethodGet, "/api/x?q=1", "", nil); got.Path != "/v2/x" || got.Query != "key=k&q=1" {
 		t.Errorf("target query: %q?%s", got.Path, got.Query)
+	}
+	if _, got := doProxy(t, app, http.MethodGet, "/api?q=1", "", nil); got.Path != "/v2" || got.Query != "key=k&q=1" {
+		t.Errorf("target query, exact prefix: %q?%s", got.Path, got.Query)
 	}
 }
 

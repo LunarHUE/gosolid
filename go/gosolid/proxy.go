@@ -18,7 +18,8 @@ type ProxyConfig struct {
 	// StripPrefix removes the rule's prefix from the path before it is
 	// joined to the target's: with prefix "/api" and target
 	// "http://upstream/v2", /api/users goes to /v2/users. Without it the
-	// request goes to /v2/api/users.
+	// request goes to /v2/api/users. A request for exactly the prefix goes
+	// to the target's path as written: /api to /v2, and /api/ to /v2/.
 	StripPrefix bool
 	// ModifyRequest runs after the App has set the outbound URL, Host and
 	// X-Forwarded-* headers, so it can change any of them: add an
@@ -140,17 +141,21 @@ func newProxy(a *App, prefix, rawTarget string, cfgs []ProxyConfig) (*proxyRule,
 	modify := cfg.ModifyRequest
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
+			exact := false
 			if strip {
 				rest := strings.TrimPrefix(pr.In.URL.EscapedPath(), trimmed)
-				if rest == "" {
-					rest = "/"
-				}
+				exact = rest == ""
 				dec, err := url.PathUnescape(rest)
 				if err == nil {
 					pr.Out.URL.Path, pr.Out.URL.RawPath = dec, rest
 				}
 			}
 			pr.SetURL(target)
+			if exact && target.Path != "" {
+				// SetURL joins an empty path with a slash the client
+				// didn't send.
+				pr.Out.URL.Path, pr.Out.URL.RawPath = target.Path, target.RawPath
+			}
 			pr.SetXForwarded()
 			if modify != nil {
 				modify(pr)
