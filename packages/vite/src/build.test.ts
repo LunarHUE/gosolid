@@ -109,6 +109,12 @@ async function build(dir: string, options: GoSolidPluginOptions = {}, config: In
   await builder.buildApp();
 }
 
+const brandLayout = (rest: string): Record<string, string> => ({
+  "src/lib/brand.server.ts": `export const brand = "SECRET";\n`,
+  "src/routes/layout.ts": `import { brand } from "../lib/brand.server";\nexport function Document() { return brand; }\n${rest}\n`,
+  "src/routes/page.ts": `export default () => "home";\n`,
+});
+
 // A route module that takes ms to load.
 const slow = (ms: number, role: string): string =>
   `await new Promise((done) => setTimeout(done, ${ms}));\nexport const route = { meta: { auth: { role: "${role}" } } };\nexport default () => null;\n`;
@@ -467,6 +473,50 @@ describe("client/server boundaries", () => {
     expect(client).toContain("LAYOUT_MARKER");
     expect(client).not.toContain("SECRET");
     expect(client).not.toContain("createServerEntry");
+  }, 60_000);
+
+  it("drops a .server import only Document reads when a string and a comment repeat its name (#301)", async () => {
+    const dir = app(brandLayout(`// brand\nexport default (props: { children: unknown }) => ["brand", props.children];`), true);
+    await build(dir, {}, source);
+    expect(readFileSync(join(dir, "dist/ssr.js"), "utf8")).toContain("SECRET");
+    expect(clientJs(dir)).not.toContain("SECRET");
+  }, 60_000);
+
+  it("fails when the root layout itself reads Document's .server import (#301)", async () => {
+    const dir = app(brandLayout(`export default (props: { children: unknown }) => [brand, props.children];`), true);
+    await expect(build(dir, {}, source)).rejects.toThrow("gosolid[GS102]: the browser build imports the server-only module src/lib/brand.server.ts from src/routes/layout.ts.");
+  }, 60_000);
+
+  const globalsApp = (page: string): string =>
+    app(
+      {
+        "src/geo.ts": `export const location = "Pier 4";\n`,
+        "src/barrel.ts": `export { location } from "./geo";\n`,
+        "src/routes/page.ts": page,
+      },
+      true,
+    );
+
+  it.each(["(window as unknown as { name: string }).name", "window!.name"])("fails on %s in a memo with ssrGlobals: error (#296)", async (read) => {
+    const dir = globalsApp(`import { createMemo } from "solid-js";\nexport default () => createMemo(() => ${read});\n`);
+    await expect(build(dir, { ssrGlobals: "error" }, source)).rejects.toThrow('browser global "window" is read inside the first function of createMemo()');
+  }, 60_000);
+
+  it("builds re-exports, loop bindings and isServer || guards with ssrGlobals: error (#298)", async () => {
+    const dir = globalsApp(
+      [
+        `import { isServer } from "@solidjs/web";`,
+        `import { location as place } from "../barrel";`,
+        `const names: string[] = [];`,
+        `for (const location of [place]) names.push(location);`,
+        `const compact = names.length > 1;`,
+        `const width = isServer || compact ? "server" : String(window.innerWidth);`,
+        `export default () => [names, width];`,
+        "",
+      ].join("\n"),
+    );
+    await build(dir, { ssrGlobals: "error" }, source);
+    expect(readFileSync(join(dir, "dist/ssr.js"), "utf8")).toContain("Pier 4");
   }, 60_000);
 
   it("lets import type cross either way", async () => {

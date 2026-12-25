@@ -435,8 +435,8 @@ Fix: Rebuild so `routes.json` matches the route folders.
 Source: go/gosolid/router.go
 
 ## GS817 middleware failed
-Cause: A middleware returned an error that isn't `gosolid.Redirect` or `gosolid.Status`.
-Fix: Return `gosolid.Redirect(...)` or `gosolid.Status(...)` to control the response, or fix the error the middleware wraps.
+Cause: A middleware returned an error that isn't `gosolid.Redirect` or `gosolid.Status`, or it returned `gosolid.ExternalRedirect` on a client navigation. `/_data` can't redirect to another origin, so that request ends with status 500.
+Fix: Return `gosolid.Redirect(...)` or `gosolid.Status(...)` to control the response, or fix the error the middleware wraps. For an external redirect, link to the route with a plain `<a>` instead of `<Link>`, or return `gosolid.Redirect` to a page on the same app that links out.
 Source: go/gosolid/capability.go
 
 ## GS818 dev mode not compiled in

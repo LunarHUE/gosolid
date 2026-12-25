@@ -10,7 +10,8 @@ import (
 var ErrBadStatus = errors.New("gosolid[GS906]: bad status code")
 
 // RedirectError stops a request and sends the client to Location with 302
-// Found (or a redirect control frame on /_data). Make one with [Redirect]
+// Found. On /_data, a same-origin one becomes a redirect control frame and
+// an external one fails (see [ExternalRedirect]). Make one with [Redirect]
 // or [ExternalRedirect], which check the target; [App.RunMiddleware] checks
 // it again, so a hand-built RedirectError can't open a redirect.
 type RedirectError struct {
@@ -70,6 +71,16 @@ func Redirect(path string) error {
 // OAuth identity provider. rawURL must be an absolute http or https URL
 // with a host, no userinfo and no control characters; anything else gets an
 // error wrapping [ErrBadRedirect], as with [Redirect].
+//
+// Use a full page load and return the redirect before the server sends the
+// shell. Return it from middleware or read the loader key outside <Loading>
+// or in route.head. Client navigations with <Link> or navigate() cannot
+// follow it. A redirect frame on /_data holds
+// only same-origin paths, so there an ExternalRedirect from middleware
+// becomes status 500 and one from a loader fails its key with
+// [ErrCodeLoaderFailed]. Link to such a route with a plain <a>. To guard
+// routes that people reach by <Link>, return [Redirect] to a sign-in page on
+// this App and put a plain <a> to the identity provider there.
 func ExternalRedirect(rawURL string) error {
 	if err := validateExternalRedirect(rawURL); err != nil {
 		return err
