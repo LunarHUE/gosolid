@@ -348,6 +348,8 @@ export function createSsrBundler(config: ResolvedConfig, loadAsset?: (id: string
   };
   const maps = new Map<string, RawSourceMap>();
   let lastMap: RawSourceMap | undefined;
+  // Nothing is written there, but the maps' sources are relative to it.
+  let outDir = config.root;
 
   const build = async (routes: readonly string[] | undefined): Promise<string> => {
     const existingSsr = config.inlineConfig.environments?.ssr;
@@ -378,6 +380,7 @@ export function createSsrBundler(config: ResolvedConfig, loadAsset?: (id: string
     const environment = ready.environments.ssr;
     if (environment === undefined) throw new Error("gosolid[GS402]: the app has no ssr environment to bundle.");
     scope.routes = routes;
+    outDir = resolve(environment.config.root, environment.config.build.outDir);
     const result = await ready.build(environment);
     const outputs = Array.isArray(result) ? result : [result];
     for (const output of outputs) {
@@ -409,7 +412,7 @@ export function createSsrBundler(config: ResolvedConfig, loadAsset?: (id: string
     },
     symbolicate(stack, routes) {
       const map = (routes === undefined ? undefined : maps.get(scopeKey(routes))) ?? lastMap;
-      return symbolicateStack(stack, map, config.root);
+      return symbolicateStack(stack, map, config.root, outDir);
     },
   };
 }

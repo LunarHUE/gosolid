@@ -83,14 +83,14 @@ function decodeMappings(mappings: string): Segment[][] {
   return lines;
 }
 
-function formatSourcePath(source: string, root: string, sourceRoot?: string): string {
+function formatSourcePath(source: string, root: string, mapDir: string, sourceRoot?: string): string {
   const joined = sourceRoot !== undefined && sourceRoot !== "" && !isAbsolute(source) ? `${sourceRoot.replace(/\/$/, "")}/${source}` : source;
   const clean = joined.split("?")[0] ?? joined;
   if (clean.startsWith("\0") || clean.startsWith("virtual:")) return clean;
-  const abs = isAbsolute(clean) ? clean : resolve(root, clean);
+  const abs = resolve(mapDir, clean);
   const rel = relative(root, abs).replaceAll("\\", "/");
   if (rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)) return rel;
-  return clean.replaceAll("\\", "/");
+  return abs.replaceAll("\\", "/");
 }
 
 const ssrFramePattern = /\bssr\.js:(\d+):(\d+)\b/g;
@@ -99,8 +99,10 @@ const ssrFramePattern = /\bssr\.js:(\d+):(\d+)\b/g;
  * Rewrites `ssr.js:<line>:<col>` locations in `stack` using `map`, returning
  * paths relative to `root` where possible so Vite's error overlay and Go's
  * `DiagnoseRenderError` can identify app files and `node_modules/<pkg>/`.
+ * A file outside `root` gets its absolute path. `mapDir` is the folder the
+ * map's relative sources start from, the one its bundle is written to.
  */
-export function symbolicateStack(stack: string, map: RawSourceMap | undefined, root: string): string {
+export function symbolicateStack(stack: string, map: RawSourceMap | undefined, root: string, mapDir: string = root): string {
   if (map === undefined || !stack.includes("ssr.js:")) return stack;
   const decoded = decodeMappings(map.mappings);
   return stack.replaceAll(ssrFramePattern, (match, lineStr: string, colStr: string) => {
@@ -127,7 +129,7 @@ export function symbolicateStack(stack: string, map: RawSourceMap | undefined, r
     if (best === undefined) return match;
     const src = map.sources[best.sourceIdx];
     if (src === undefined || src === null) return match;
-    const path = formatSourcePath(src, root, map.sourceRoot);
+    const path = formatSourcePath(src, root, mapDir, map.sourceRoot);
     return `${path}:${best.origLine + 1}:${best.origCol + 1}`;
   });
 }
