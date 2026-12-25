@@ -539,6 +539,87 @@ func TestIntlDelegationAndLock(t *testing.T) {
 	}
 }
 
+// stubIntl formats as "locale|options", so a test sees what the prelude's
+// delegates pass on. Like the real DateTimeFormat, it rejects null options
+// and invalid dates.
+const stubIntl = `
+	const fields = ["weekday", "year", "month", "day", "dayPeriod", "hour", "minute", "second",
+		"fractionalSecondDigits", "dateStyle", "timeStyle", "timeZone", "hour12", "style"];
+	class Format {
+		constructor(locale, options = {}) {
+			if (options === null) throw new TypeError("null options");
+			this.text = locale + "|" + fields.filter((f) => options[f] !== undefined).map((f) => f + "=" + options[f]).join(",");
+		}
+	}
+	globalThis.Intl = {
+		NumberFormat: class extends Format { format(n) { return n + "@" + this.text; } },
+		DateTimeFormat: class extends Format {
+			format(d) {
+				if (Number.isNaN(Number(d))) throw new RangeError("Invalid time");
+				return this.text;
+			}
+		},
+	};
+	const attempt = (fn) => { try { return fn(); } catch (e) { return e.name; } };
+`
+
+func TestDateToLocaleDefaults(t *testing.T) {
+	const (
+		date = "year=numeric,month=numeric,day=numeric"
+		clk  = "hour=numeric,minute=numeric,second=numeric"
+	)
+	tests := []struct {
+		options                string // a JS expression, or "" for none
+		both, dateOnly, timeIs string // for toLocaleString, toLocaleDateString, toLocaleTimeString
+	}{
+		{"", date + "," + clk, date, clk},
+		{"undefined", date + "," + clk, date, clk},
+		{"{}", date + "," + clk, date, clk},
+		{"{hour: undefined, dateStyle: undefined}", date + "," + clk, date, clk},
+		{"{timeZone: 'UTC'}", date + "," + clk + ",timeZone=UTC", date + ",timeZone=UTC", clk + ",timeZone=UTC"},
+		{"{hour12: false}", date + "," + clk + ",hour12=false", date + ",hour12=false", clk + ",hour12=false"},
+		{"Object.freeze({year: undefined})", date + "," + clk, date, clk},
+		{"{month: 'long'}", "month=long", "month=long", "month=long," + clk},
+		{"{weekday: 'long'}", "weekday=long", "weekday=long", "weekday=long," + clk},
+		{"{minute: '2-digit'}", "minute=2-digit", date + ",minute=2-digit", "minute=2-digit"},
+		{"{dayPeriod: 'short'}", "dayPeriod=short", date + ",dayPeriod=short", "dayPeriod=short"},
+		{"{fractionalSecondDigits: 3}", "fractionalSecondDigits=3", date + ",fractionalSecondDigits=3", "fractionalSecondDigits=3"},
+		{"{dateStyle: 'short'}", "dateStyle=short", "dateStyle=short", ""},
+		{"{timeStyle: 'short'}", "timeStyle=short", "", "timeStyle=short"},
+		{"{dateStyle: 'short', timeStyle: 'short'}", "dateStyle=short,timeStyle=short", "", ""},
+		{"null", "", "", ""},
+	}
+	var body strings.Builder
+	body.WriteString(stubIntl + "const d = new Date(0); return [")
+	for _, tt := range tests {
+		args := "'de'"
+		if tt.options != "" {
+			args += ", " + tt.options
+		}
+		for _, method := range []string{"toLocaleString", "toLocaleDateString", "toLocaleTimeString"} {
+			body.WriteString("attempt(() => d." + method + "(" + args + ")),")
+		}
+	}
+	body.WriteString("];")
+
+	var got []string
+	if err := json.Unmarshal([]byte(runWebScript(t, body.String())), &got); err != nil {
+		t.Fatal(err)
+	}
+	for i, tt := range tests {
+		for j, want := range []string{tt.both, tt.dateOnly, tt.timeIs} {
+			if want == "" {
+				want = "TypeError"
+			} else {
+				want = "de|" + want
+			}
+			if g := got[3*i+j]; g != want {
+				t.Errorf("options %s, method %d: got %q, want %q", tt.options, j, g, want)
+			}
+		}
+	}
+}
+
 func BenchmarkBoot(b *testing.B) {
 	const bundle = `globalThis.__render = () => { __hostWrite("ok"); __hostDone(); };`
 	code, err := Compile([]byte(bundle))

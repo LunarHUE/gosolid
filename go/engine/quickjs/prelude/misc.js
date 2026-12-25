@@ -363,36 +363,47 @@
     });
   }
 
-  const dateLocaleDelegate = (methodName, nativeFn, defaults) =>
+  // ECMA-402's defaults: each method fills in the date or time fields it needs
+  // when the options name none of them. DateTimeFormat alone defaults to a date.
+  const hasDateField = (o) =>
+    o.weekday !== undefined || o.year !== undefined || o.month !== undefined || o.day !== undefined;
+  const hasTimeField = (o) =>
+    o.dayPeriod !== undefined ||
+    o.hour !== undefined ||
+    o.minute !== undefined ||
+    o.second !== undefined ||
+    o.fractionalSecondDigits !== undefined;
+  const withDate = (o) => ({ __proto__: o, year: "numeric", month: "numeric", day: "numeric" });
+  const withTime = (o) => ({ __proto__: o, hour: "numeric", minute: "numeric", second: "numeric" });
+
+  const dateTimeOptions = (o) =>
+    o.dateStyle !== undefined || o.timeStyle !== undefined || hasDateField(o) || hasTimeField(o)
+      ? o
+      : withTime(withDate(o));
+  const dateOptions = (o) => {
+    if (o.timeStyle !== undefined) throw new SafeTypeError("Invalid option : timeStyle");
+    return o.dateStyle !== undefined || hasDateField(o) ? o : withDate(o);
+  };
+  const timeOptions = (o) => {
+    if (o.dateStyle !== undefined) throw new SafeTypeError("Invalid option : dateStyle");
+    return o.timeStyle !== undefined || hasTimeField(o) ? o : withTime(o);
+  };
+
+  const dateLocaleDelegate = (methodName, nativeFn, fillOptions) =>
     function toLocale(locales, options) {
       const intl = g.Intl;
       if (intl && typeof intl.DateTimeFormat === "function") {
-        const opts = options === undefined ? defaults : options;
+        // DateTimeFormat throws the TypeError for null.
+        const opts = options === null ? null : fillOptions(options === undefined ? { __proto__: null } : options);
         return new intl.DateTimeFormat(locales, opts).format(this);
       }
       warnMissingIntl(methodName, locales);
       return apply(nativeFn, this, arguments);
     };
 
-  patchProto(Date.prototype, "toLocaleString", dateLocaleDelegate("Date.prototype.toLocaleString", nativeDateToLocale, undefined));
-  patchProto(
-    Date.prototype,
-    "toLocaleDateString",
-    dateLocaleDelegate("Date.prototype.toLocaleDateString", nativeDateToLocaleDate, {
-      year: "numeric",
-      month: "numeric",
-      day: "numeric",
-    }),
-  );
-  patchProto(
-    Date.prototype,
-    "toLocaleTimeString",
-    dateLocaleDelegate("Date.prototype.toLocaleTimeString", nativeDateToLocaleTime, {
-      hour: "numeric",
-      minute: "numeric",
-      second: "numeric",
-    }),
-  );
+  patchProto(Date.prototype, "toLocaleString", dateLocaleDelegate("Date.prototype.toLocaleString", nativeDateToLocale, dateTimeOptions));
+  patchProto(Date.prototype, "toLocaleDateString", dateLocaleDelegate("Date.prototype.toLocaleDateString", nativeDateToLocaleDate, dateOptions));
+  patchProto(Date.prototype, "toLocaleTimeString", dateLocaleDelegate("Date.prototype.toLocaleTimeString", nativeDateToLocaleTime, timeOptions));
 
   patchProto(Array.prototype, "toLocaleString", function toLocaleString(locales, options) {
     const intl = g.Intl;
