@@ -2,10 +2,13 @@ package gosolid_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -138,6 +141,15 @@ func TestProxyStripPrefix(t *testing.T) {
 		{"/api", "/v2/", true, "/api/users", "/v2/users"},
 		{"/api", "/v2", false, "/api/users", "/v2/api/users"},
 		{"/api/", "/v2", true, "/api/a%2Fb", "/v2/a%2Fb"},
+		{"/api", "/v2", true, "/api", "/v2"},
+		{"/api/", "/v2", true, "/api", "/v2"},
+		{"/api", "/v2", true, "/api/", "/v2/"},
+		{"/api", "/v2/", true, "/api", "/v2/"},
+		{"/api", "/v2/", true, "/api/", "/v2/"},
+		{"/api", "/", true, "/api", "/"},
+		{"/api", "/v2%2Fx", true, "/api", "/v2%2Fx"},
+		{"/api", "/v2%2Fx", true, "/api/a%2Fb", "/v2%2Fx/a%2Fb"},
+		{"/api", "/v2", false, "/api", "/v2/api"},
 		{"/", "/v2", true, "/users", "/v2/users"},
 	} {
 		app := mustNew(t, gosolid.WithProxy(tt.prefix, up.URL+tt.target, gosolid.ProxyConfig{StripPrefix: tt.strip}))
@@ -146,10 +158,18 @@ func TestProxyStripPrefix(t *testing.T) {
 			t.Errorf("prefix %q target %q strip %v: %s went to %q?%s, want %q?q=1", tt.prefix, tt.target, tt.strip, tt.req, got.RawPath, got.Query, tt.want)
 		}
 	}
+	// No query on the request leaves none on the upstream's.
+	bare := mustNew(t, gosolid.WithProxy("/api", up.URL+"/v2", gosolid.ProxyConfig{StripPrefix: true}))
+	if _, got := doProxy(t, bare, http.MethodGet, "/api", "", nil); got.RawPath != "/v2" || got.Query != "" {
+		t.Errorf("exact prefix: %q?%s, want /v2", got.RawPath, got.Query)
+	}
 	// The target's own query is kept alongside the request's.
 	app := mustNew(t, gosolid.WithProxy("/api", up.URL+"/v2?key=k", gosolid.ProxyConfig{StripPrefix: true}))
 	if _, got := doProxy(t, app, http.MethodGet, "/api/x?q=1", "", nil); got.Path != "/v2/x" || got.Query != "key=k&q=1" {
 		t.Errorf("target query: %q?%s", got.Path, got.Query)
+	}
+	if _, got := doProxy(t, app, http.MethodGet, "/api?q=1", "", nil); got.Path != "/v2" || got.Query != "key=k&q=1" {
+		t.Errorf("target query, exact prefix: %q?%s", got.Path, got.Query)
 	}
 }
 
@@ -282,6 +302,77 @@ func TestProxyCancel(t *testing.T) {
 	}
 }
 
+func TestProxyObserverError(t *testing.T) {
+	dead := httptest.NewServer(http.NotFoundHandler())
+	deadURL := dead.URL
+	dead.Close()
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer bad.Close()
+
+	var rec recorder
+	var logs bytes.Buffer
+	app := mustNew(t,
+		gosolid.WithLogger(gosolid.LoggerConfig{Handler: slog.NewTextHandler(&logs, nil)}),
+		gosolid.WithRequestObserver(rec.observe),
+		gosolid.WithProxy("/down", deadURL),
+		gosolid.WithProxy("/bad", bad.URL),
+	)
+	res := serve(t, app, http.MethodGet, "/down")
+	if res.Code != http.StatusBadGateway || res.Body.String() != "Bad Gateway\n" {
+		t.Errorf("/down = %d %q", res.Code, res.Body.String())
+	}
+	ev := rec.only(t)
+	var opErr *net.OpError
+	if ev.Kind != gosolid.KindHTTP || ev.Status != http.StatusBadGateway || ev.Aborted || !errors.As(ev.Err, &opErr) || opErr.Op != "dial" {
+		t.Errorf("/down event = %+v, want http 502 with the dial error", ev)
+	}
+	logged := false
+	for line := range strings.Lines(logs.String()) {
+		if strings.Contains(line, "msg="+gosolid.RequestLogMessage+" ") {
+			logged = strings.Contains(line, " err=")
+		}
+	}
+	if !logged {
+		t.Errorf("request record has no err:\n%s", logs.String())
+	}
+
+	// A 502 the upstream sent isn't the App's error.
+	if res := serve(t, app, http.MethodGet, "/bad"); res.Code != http.StatusBadGateway {
+		t.Errorf("/bad = %d", res.Code)
+	}
+	if ev := rec.only(t); ev.Status != http.StatusBadGateway || ev.Err != nil {
+		t.Errorf("/bad event = %+v, want 502 and no error", ev)
+	}
+}
+
+func TestProxyObserverCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	up := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		cancel()
+		<-r.Context().Done()
+	}))
+	defer up.Close()
+
+	var rec recorder
+	var logs bytes.Buffer
+	app := mustNew(t,
+		gosolid.WithLogger(gosolid.LoggerConfig{Handler: slog.NewTextHandler(&logs, nil)}),
+		gosolid.WithRequestObserver(rec.observe),
+		gosolid.WithProxy("/slow", up.URL),
+	)
+	res := httptest.NewRecorder()
+	app.ServeHTTP(res, httptest.NewRequestWithContext(ctx, http.MethodGet, "/slow", http.NoBody))
+	if ev := rec.only(t); res.Code != http.StatusBadGateway || ev.Status != http.StatusBadGateway || !ev.Aborted || ev.Err != nil {
+		t.Errorf("canceled: code %d, event %+v, want an aborted 502 with no error", res.Code, ev)
+	}
+	if strings.Contains(logs.String(), "proxy upstream failed") {
+		t.Errorf("cancellation was logged as an upstream failure:\n%s", logs.String())
+	}
+}
+
 func TestProxyReservedPaths(t *testing.T) {
 	up, hits := newEcho(t)
 	webFS := fstest.MapFS{"client/client.js": {Data: []byte("js")}}
@@ -370,5 +461,21 @@ func TestRulePrecedence(t *testing.T) {
 	}
 	if hits.Load() != before {
 		t.Error("an unsafe path reached the upstream")
+	}
+}
+
+func TestProxyObserverTransportCancellation(t *testing.T) {
+	var rec recorder
+	app := mustNew(t,
+		gosolid.WithRequestObserver(rec.observe),
+		gosolid.WithProxy("/api", "http://upstream.test", gosolid.ProxyConfig{
+			Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return nil, context.Canceled
+			}),
+		}),
+	)
+	serve(t, app, http.MethodGet, "/api")
+	if ev := rec.only(t); ev.Status != http.StatusBadGateway || ev.Aborted || !errors.Is(ev.Err, context.Canceled) {
+		t.Errorf("transport canceled a live request: event %+v, want 502 with the transport error", ev)
 	}
 }
