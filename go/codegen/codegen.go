@@ -95,30 +95,32 @@ func Generate(reg Registry) ([]byte, error) {
 // SchemaOf builds a [Schema] from reg's reflected types.
 func SchemaOf(reg Registry) (Schema, error) {
 	var s Schema
+	names := &namer[reflect.Type]{goTypes: reflectTypes}
 	for _, c := range reg.Capabilities() {
-		in, err := reflectType(c.Input, true)
+		in, err := reflectType(names, c.Input, true)
 		if err != nil {
 			return Schema{}, fmt.Errorf("capability %q input: %w", c.Name, err)
 		}
-		out, err := reflectType(c.Output, false)
+		out, err := reflectType(names, c.Output, false)
 		if err != nil {
 			return Schema{}, fmt.Errorf("capability %q output: %w", c.Name, err)
 		}
 		s.Capabilities = append(s.Capabilities, CapabilitySchema{Name: c.Name, Kind: c.Kind, Input: in, Output: out})
 	}
 	for _, m := range reg.Middlewares() {
-		rule, err := reflectType(m.Rule, true)
+		rule, err := reflectType(names, m.Rule, true)
 		if err != nil {
 			return Schema{}, fmt.Errorf("middleware %q rule: %w", m.Name, err)
 		}
 		var ctx *Type
 		if m.Client != nil {
-			if ctx, err = reflectType(m.Client, false); err != nil {
+			if ctx, err = reflectType(names, m.Client, false); err != nil {
 				return Schema{}, fmt.Errorf("middleware %q context: %w", m.Name, err)
 			}
 		}
 		s.Middlewares = append(s.Middlewares, MiddlewareSchema{Name: m.Name, Rule: rule, Context: ctx})
 	}
+	names.finish()
 	if err := validate(s); err != nil {
 		return Schema{}, err
 	}
@@ -138,11 +140,16 @@ var (
 
 // reflectType reduces t, which the client sends if input is set and Go sends
 // otherwise.
-func reflectType(t reflect.Type, input bool) (*Type, error) {
-	return (&reflector{input: input}).typ(t, input)
+func reflectType(names *namer[reflect.Type], t reflect.Type, input bool) (*Type, error) {
+	out, err := (&reflector{names: names, input: input}).typ(t, input)
+	if err == nil {
+		names.root(t)
+	}
+	return out, err
 }
 
 type reflector struct {
+	names *namer[reflect.Type]
 	// input is set for types that json.Unmarshal reads, not json.Marshal
 	// writes.
 	input bool
@@ -172,6 +179,7 @@ func (r *reflector) typ(t reflect.Type, addr bool) (*Type, error) {
 	}
 	here := seenType{t, r.variantOf(t, addr)}
 	out := &Type{Name: t.Name(), PkgPath: t.PkgPath(), Unaddressable: here.variant == variantNoAddr}
+	r.names.add(t, out)
 	switch t {
 	case rawMessageType:
 		out.Kind = TypeUnknown
@@ -314,7 +322,7 @@ func (r *reflector) fields(t reflect.Type, addr bool) ([]Field, error) {
 		}
 		f.Type = typ
 		setQuoted(&f, sf, isScalar(sf.base), r.input)
-		if err := applyGosolidTag(&f, sf.tag.Get("gosolid"), r.input && sf.typ.Kind() == reflect.String); err != nil {
+		if err := applyGosolidTag(&f, sf.tag.Get("gosolid"), newEnumRule(sf, reflectOldShape(sf.typ).kind, sf.typ.Kind() == reflect.String, r.input)); err != nil {
 			return nil, fmt.Errorf("field %s: %w", f.Name, err)
 		}
 		out = append(out, f)
@@ -332,6 +340,7 @@ func (r *reflector) fieldType(sf selectedField[reflect.Type], addr bool) (*Type,
 		// encoding/json can't call the Unmarshal methods of an unexported
 		// embedded struct, so it decodes the fields.
 		out := &Type{Name: sf.typ.Name(), PkgPath: sf.typ.PkgPath()}
+		r.names.add(sf.typ, out)
 		return r.object(seenType{sf.typ, variantFields}, false, out)
 	}
 	return r.typ(sf.typ, false)
@@ -420,4 +429,55 @@ func isScalar(t reflect.Type) bool {
 		return true
 	}
 	return false
+}
+
+var reflectTypes = goTypes[reflect.Type]{
+	oldShape: reflectOldShape,
+	fields:   structFields,
+	same:     sameType,
+	isScalar: isScalar,
+}
+
+func reflectOldShape(t reflect.Type) oldShape[reflect.Type] {
+	if t == nil {
+		return oldShape[reflect.Type]{}
+	}
+	out := oldShape[reflect.Type]{name: t.Name(), pkgPath: t.PkgPath()}
+	switch {
+	case t == rawMessageType:
+		return out
+	case t == timeType:
+		out.kind = TypeString
+		return out
+	case has(t, jsonMarshalerType):
+		return out
+	case has(t, textMarshalerType):
+		out.kind = TypeString
+		return out
+	}
+	switch t.Kind() {
+	case reflect.Bool:
+		out.kind = TypeBoolean
+	case reflect.String:
+		out.kind = TypeString
+	case reflect.Pointer:
+		out.kind, out.elem = TypePointer, t.Elem()
+	case reflect.Slice:
+		if t.Elem().Kind() == reflect.Uint8 {
+			out.kind = TypeString
+		} else {
+			out.kind, out.elem = TypeSlice, t.Elem()
+		}
+	case reflect.Array:
+		out.kind, out.elem = TypeArray, t.Elem()
+	case reflect.Map:
+		out.kind, out.elem = TypeMap, t.Elem()
+	case reflect.Struct:
+		out.kind = TypeObject
+	default:
+		if isScalar(t) {
+			out.kind = TypeNumber
+		}
+	}
+	return out
 }

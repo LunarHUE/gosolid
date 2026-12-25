@@ -1,12 +1,14 @@
 package codegen
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 )
 
 // typeGraph links every type of a schema to the types its references stand
-// for, and groups the types that have the same JSON shape.
+// for, and compares their JSON shapes.
 type typeGraph struct {
 	// types lists every type in the schema, in schema order.
 	types []*Type
@@ -18,10 +20,6 @@ type typeGraph struct {
 	cycles map[*Type][]*Type
 	// output holds the types Go sends.
 	output map[*Type]bool
-	// classes numbers the shapes. Two types share a number if they have the
-	// same Go name and nothing in their JSON differs, however far their
-	// references are followed.
-	classes map[*Type]int
 }
 
 func newTypeGraph(s Schema) *typeGraph {
@@ -38,7 +36,6 @@ func newTypeGraph(s Schema) *typeGraph {
 		g.walk(m.Rule, nil, false)
 		g.walk(m.Context, nil, true)
 	}
-	g.classify()
 	return g
 }
 
@@ -81,53 +78,73 @@ func refIndex(ref *Type, outer []*Type) int {
 	return -1
 }
 
-// classify fills in classes. It starts with one class per description of a
-// type on its own, then splits classes whose members contain types of
-// different classes until nothing splits.
-func (g *typeGraph) classify() {
-	g.classes = make(map[*Type]int, len(g.types))
+// named lists the types that get an interface or an alias.
+func (g *typeGraph) named() []*Type {
+	aliased := map[*Type]bool{}
+	for _, target := range g.targets {
+		aliased[target] = true
+	}
+	var out []*Type
+	for _, t := range g.types {
+		// Only a map, slice or array that something refers to needs an alias.
+		if interfaceBase(t) != "" || t.Kind != TypeObject && aliased[t] {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// histories hashes the shape of every type. Entry i of a history covers the
+// types up to i levels in, following references, so it depends on nothing
+// else in the schema. Two types whose last entries are equal have the same Go
+// name and the same JSON at every depth. If asWritten is set, the type of a
+// quoted or enum field counts only for whether it can be null, since that is
+// all TypeScript shows of it.
+func (g *typeGraph) histories(asWritten bool) map[*Type][]string {
+	hist := make(map[*Type][]string, len(g.types))
 	labels := make(map[*Type]string, len(g.types))
 	for _, t := range g.types {
 		labels[t] = shapeLabel(t)
 	}
-	for count := 0; ; {
-		ids := map[string]int{}
-		next := make(map[*Type]int, len(g.types))
+	for round, count := 0, 0; ; round++ {
+		// Every round hashes only what the one before found.
+		child := func(t *Type) string {
+			if target := g.targets[t]; target != nil {
+				t = target
+			}
+			if t == nil || round == 0 {
+				return ""
+			}
+			return hist[t][round-1]
+		}
+		distinct := map[string]bool{}
 		for _, t := range g.types {
-			if g.targets[t] != nil {
+			if g.targets[t] != nil || len(hist[t]) > round {
 				continue
 			}
 			var b strings.Builder
-			fmt.Fprintf(&b, "%d %d", g.classes[t], g.class(t.Elem))
+			fmt.Fprintf(&b, "%s %s", labels[t], child(t.Elem))
 			for _, f := range t.Fields {
-				if f.Quoted {
-					// A string or null, whatever is inside.
+				if asWritten && (f.Quoted || len(f.Enum) > 0) {
 					fmt.Fprintf(&b, " %t", f.Type.Kind == TypePointer)
-					continue
+				} else {
+					b.WriteString(" " + child(f.Type))
 				}
-				fmt.Fprintf(&b, " %d", g.class(f.Type))
 			}
-			b.WriteString(" " + labels[t])
-			key := b.String()
-			if _, ok := ids[key]; !ok {
-				ids[key] = len(ids) + 1
-			}
-			next[t] = ids[key]
+			h := hash(b.String())
+			hist[t] = append(hist[t], h)
+			distinct[h] = true
 		}
-		g.classes = next
-		if len(ids) == count {
-			return
+		if len(distinct) == count {
+			return hist
 		}
-		count = len(ids)
+		count = len(distinct)
 	}
 }
 
-// class returns the class of t, or of the type t stands for.
-func (g *typeGraph) class(t *Type) int {
-	if target := g.targets[t]; target != nil {
-		t = target
-	}
-	return g.classes[t]
+func hash(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:16])
 }
 
 // rank orders the shapes of one Go type for naming.

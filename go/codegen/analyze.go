@@ -46,6 +46,12 @@ func analyze(fset *token.FileSet, files []*ast.File, info *types.Info, source so
 		capsAt: map[string]token.Position{},
 		mwsAt:  map[string]token.Position{},
 	}
+	a.names = &namer[types.Type]{goTypes: goTypes[types.Type]{
+		oldShape: goOldShape,
+		fields:   (&typeWalker{docs: a.docs}).structFields,
+		same:     types.Identical,
+		isScalar: isGoScalar,
+	}}
 	a.docs.add("", files...)
 	for _, f := range files {
 		ast.Inspect(f, func(n ast.Node) bool {
@@ -58,6 +64,7 @@ func analyze(fset *token.FileSet, files []*ast.File, info *types.Info, source so
 	if len(a.errs) > 0 {
 		return Schema{}, errors.Join(a.errs...)
 	}
+	a.names.finish()
 	slices.SortFunc(a.schema.Capabilities, func(x, y CapabilitySchema) int { return strings.Compare(x.Name, y.Name) })
 	slices.SortFunc(a.schema.Middlewares, func(x, y MiddlewareSchema) int { return strings.Compare(x.Name, y.Name) })
 	if err := validate(a.schema); err != nil {
@@ -70,6 +77,7 @@ type analyzer struct {
 	fset   *token.FileSet
 	info   *types.Info
 	docs   *docIndex
+	names  *namer[types.Type]
 	schema Schema
 	errs   []error
 	capsAt map[string]token.Position
@@ -134,12 +142,14 @@ func (a *analyzer) call(call *ast.CallExpr) {
 	ok = true
 	arg := func(i int, role string) *Type {
 		input := role == "input" || role == "rule"
-		w := &typeWalker{docs: a.docs, input: input}
+		w := &typeWalker{docs: a.docs, names: a.names, input: input}
 		t, err := w.typ(targs.At(i), input)
 		if err != nil {
 			a.errorf(args[1].Pos(), "%s %q %s: %v", what, name, role, err)
 			ok = false
+			return nil
 		}
+		a.names.root(targs.At(i))
 		return t
 	}
 	switch named.Obj().Name() {
@@ -259,7 +269,8 @@ func isGosolid(obj types.Object, name string) bool {
 // typeWalker reduces go/types types to [Type], mirroring the reflection
 // rules in codegen.go.
 type typeWalker struct {
-	docs *docIndex
+	docs  *docIndex
+	names *namer[types.Type]
 	// input is as for reflector.
 	input bool
 	// seen holds the structs, pointers, slices, arrays and maps on the
@@ -289,6 +300,7 @@ func (w *typeWalker) typ(t types.Type, addr bool) (*Type, error) {
 			out.PkgPath = obj.Pkg().Path()
 		}
 		out.Doc = w.docs.typeDoc(obj)
+		w.names.add(t, out)
 		switch {
 		case out.PkgPath == "encoding/json" && out.Name == "RawMessage":
 			return out, nil // unknown
@@ -429,10 +441,8 @@ func (w *typeWalker) fields(t types.Type, addr bool) ([]Field, error) {
 			return nil, fmt.Errorf("field %s: %w", f.Name, err)
 		}
 		f.Type = typ
-		b, ok := sf.base.Underlying().(*types.Basic)
-		scalar := ok && (b.Kind() == types.Bool || b.Info()&types.IsString != 0 || isNumber(b))
-		setQuoted(&f, sf, scalar, w.input)
-		if err := applyGosolidTag(&f, sf.tag.Get("gosolid"), w.input && isString(sf.typ)); err != nil {
+		setQuoted(&f, sf, isGoScalar(sf.base), w.input)
+		if err := applyGosolidTag(&f, sf.tag.Get("gosolid"), newEnumRule(sf, goOldShape(sf.typ).kind, isString(sf.typ), w.input)); err != nil {
 			return nil, fmt.Errorf("field %s: %w", f.Name, err)
 		}
 		out = append(out, f)
@@ -450,6 +460,7 @@ func (w *typeWalker) fieldType(sf selectedField[types.Type], addr bool) (*Type, 
 		if named, ok := t.(*types.Named); ok {
 			out.Name, out.PkgPath = named.Obj().Name(), named.Obj().Pkg().Path()
 			out.Doc = w.docs.typeDoc(named.Obj())
+			w.names.add(t, out)
 		}
 		return w.object(seenGoType{t, variantFields}, false, out)
 	}
@@ -588,4 +599,59 @@ func (w *typeWalker) needsAddr(t types.Type) bool {
 		})
 	}
 	return false
+}
+
+func isGoScalar(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && (b.Kind() == types.Bool || b.Info()&types.IsString != 0 || isNumber(b))
+}
+
+// goOldShape is reflectOldShape for a go/types type.
+func goOldShape(t types.Type) oldShape[types.Type] {
+	t = types.Unalias(t)
+	var out oldShape[types.Type]
+	if named, ok := t.(*types.Named); ok {
+		out.name = named.Obj().Name()
+		if named.Obj().Pkg() != nil {
+			out.pkgPath = named.Obj().Pkg().Path()
+		}
+	}
+	switch {
+	case out.pkgPath == "encoding/json" && out.name == "RawMessage":
+		return out
+	case out.pkgPath == "time" && out.name == "Time":
+		out.kind = TypeString
+		return out
+	case hasMethod(t, jsonMarshaler):
+		return out
+	case hasMethod(t, textMarshaler):
+		out.kind = TypeString
+		return out
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		switch {
+		case u.Kind() == types.Bool:
+			out.kind = TypeBoolean
+		case isString(u):
+			out.kind = TypeString
+		case isNumber(u):
+			out.kind = TypeNumber
+		}
+	case *types.Pointer:
+		out.kind, out.elem = TypePointer, u.Elem()
+	case *types.Slice:
+		if isUint8(u.Elem()) {
+			out.kind = TypeString
+		} else {
+			out.kind, out.elem = TypeSlice, u.Elem()
+		}
+	case *types.Array:
+		out.kind, out.elem = TypeArray, u.Elem()
+	case *types.Map:
+		out.kind, out.elem = TypeMap, u.Elem()
+	case *types.Struct:
+		out.kind = TypeObject
+	}
+	return out
 }

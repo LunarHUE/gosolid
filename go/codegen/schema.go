@@ -104,6 +104,14 @@ type Type struct {
 	// values of its Go type, because encoding/json can't take its address
 	// and so can't call a MarshalText method declared on the pointer.
 	Unaddressable bool
+	// Instance tells apart the Go types that share Name and PkgPath, such as
+	// the instances of a generic type. Its value has no other meaning. It is
+	// 0 if unknown.
+	Instance int
+	// Idents are the TypeScript names that gosolid 0.3.3 would give this Go
+	// type in the same app. [EmitSchema] gives the first to one shape of the
+	// type and gives none of them to another type.
+	Idents []string
 }
 
 // variant tells apart the JSON shapes one Go type can have.
@@ -137,8 +145,7 @@ type Field struct {
 	Optional bool
 	// Quoted is set by the string tag option on a scalar field or a pointer
 	// to one, which encodes the value as a JSON string and decodes it from
-	// one. A nil pointer is
-	// still null.
+	// one. A nil pointer is still null.
 	Quoted bool
 	Type   *Type
 	Doc    string
