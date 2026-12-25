@@ -1,5 +1,15 @@
 # @lunarhue/gosolid
 
+## 0.3.4
+
+### Patch Changes
+
+- [#364](https://github.com/LunarHUE/gosolid/pull/364) [`cfd05ba`](https://github.com/LunarHUE/gosolid/commit/cfd05bacb1472e4cdd37862c50011a40735331b4) Thanks [@tristendillon](https://github.com/tristendillon)! - A loader input, capability input or middleware rule that makes the JSON decoder panic now fails with `gosolid.ErrBadInput`. `encoding/json` panics when it fills a tagged embedded pointer to an unexported struct, and a custom `UnmarshalJSON` can panic too. The error leaves out the panic's value. Panics in your own loaders and middlewares are unchanged.
+
+- [#368](https://github.com/LunarHUE/gosolid/pull/368) [`e166d89`](https://github.com/LunarHUE/gosolid/commit/e166d8911142a1a9994e46389ce548b0a0ab5244) Thanks [@tristendillon](https://github.com/tristendillon)! - `new URL()` now maps internationalized hosts during SSR as browsers do, so fullwidth, decomposed and soft-hyphen hosts and hosts split with `。` no longer give links to another domain. The Go module now requires `golang.org/x/net` and `golang.org/x/text`. `go get github.com/lunarhue/gosolid/go@latest` adds both to your `go.mod` and `go.sum`.
+  
+  When Go 1.26 builds the app, `new URL()` throws a `TypeError` during SSR for a host with U+1806 (Mongolian todo soft hyphen) or a character added in Unicode 15.1 or later, though browsers accept it. Go 1.27 has the Unicode 17 tables and accepts these hosts.
+
 ## 0.3.3
 
 ### Patch Changes
