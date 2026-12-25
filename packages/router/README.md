@@ -598,7 +598,7 @@ export const route = defineRoute({
 
 `HeadMeta` is one of the real `<meta>` shapes: `{ name, content }`, `{ property, content }`, `{ "http-equiv", content }` or `{ charset }`. Common names such as `description`, `og:title` and `twitter:card` autocomplete, and any other string still passes. A `{ name: "description" }` without `content` fails to compile. `HeadLink` autocompletes `rel` values and takes a fixed set of attributes (`as`, `type`, `sizes`, `media`, `crossorigin`, `hreflang`, `integrity` and a few more), so a misspelled one is a compile error.
 
-Meta tags and links add up from the outermost layout in. A deeper tag replaces one with the same `name`, `property` or `http-equiv`, and a deeper canonical link replaces the outer one.
+Meta tags and links add up from the outermost layout in. A deeper tag replaces every outer one with the same `name`, `property` or `http-equiv`, and a deeper canonical link replaces the outer one. Any other deeper link replaces an outer one with the same `rel`, `href` and `hreflang`. Meta tags in the same `head` never replace each other, so a page can list several `og:image` tags, or a `theme-color` for each `media`. A page that sets one `og:image` drops all of its layout's.
 
 ### Title templates
 
