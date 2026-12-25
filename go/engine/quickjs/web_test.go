@@ -646,6 +646,30 @@ func TestInvalidDateToLocale(t *testing.T) {
 	}
 }
 
+func TestTypedArrayToLocale(t *testing.T) {
+	got := runWebScript(t, stubIntl+`
+		const detached = new Uint8Array(2);
+		structuredClone(detached.buffer, { transfer: [detached.buffer] });
+		return [
+			new Float64Array([1234.5, 0.25]).toLocaleString("de"),
+			new Int32Array([7]).toLocaleString("en", { style: "currency" }),
+			new BigInt64Array([5n]).toLocaleString("pl"),
+			new Uint8Array(0).toLocaleString("de"),
+			Object.keys(new Uint8Array(1)).join(),
+			attempt(() => Uint8Array.prototype.toLocaleString.call([1])),
+			attempt(() => detached.toLocaleString("de")),
+		];`)
+	const want = `["1234.5@de|,0.25@de|","7@en|style=currency","5@pl|","","0","TypeError","TypeError"]`
+	if got != want {
+		t.Errorf("with Intl: got %s, want %s", got, want)
+	}
+
+	got = runWebScript(t, `return [new Int32Array([7, 8]).toLocaleString("de"), new Uint8Array(0).toLocaleString()];`)
+	if got != `["7,8",""]` {
+		t.Errorf("without Intl: got %s", got)
+	}
+}
+
 func BenchmarkBoot(b *testing.B) {
 	const bundle = `globalThis.__render = () => { __hostWrite("ok"); __hostDone(); };`
 	code, err := Compile([]byte(bundle))

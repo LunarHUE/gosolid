@@ -18,6 +18,8 @@
     arrayBufferIsView,
     arrayBufferSlice,
     arrayBufferTransfer,
+    getOwnPropertyDescriptor,
+    typedArrayProto,
     typedArrayBufferGet,
     typedArrayByteOffsetGet,
     typedArrayByteLengthGet,
@@ -337,6 +339,8 @@
   const nativeDateToLocaleDate = Date.prototype.toLocaleDateString;
   const nativeDateToLocaleTime = Date.prototype.toLocaleTimeString;
   const nativeArrayToLocale = Array.prototype.toLocaleString;
+  const nativeTypedArrayToLocale = typedArrayProto.toLocaleString;
+  const typedArrayLengthGet = getOwnPropertyDescriptor(typedArrayProto, "length").get;
   const nativeLocaleCompare = String.prototype.localeCompare;
 
   const patchProto = (proto, name, fn) => {
@@ -424,6 +428,27 @@
     }
     warnMissingIntl("Array.prototype.toLocaleString", locales);
     return apply(nativeArrayToLocale, this, arguments);
+  });
+
+  // Every typed array class inherits this one. The native method drops the
+  // arguments instead of passing them to each element.
+  patchProto(typedArrayProto, "toLocaleString", function toLocaleString(locales, options) {
+    const intl = g.Intl;
+    if (intl && typeof intl.NumberFormat === "function") {
+      const len = apply(typedArrayLengthGet, this, []);
+      // The native method throws for a detached buffer, whose length reads 0.
+      if (len === 0) return apply(nativeTypedArrayToLocale, this, []);
+      let out = "";
+      for (let i = 0; i < len; i++) {
+        if (i > 0) out += ",";
+        const el = this[i];
+        // Formatting an element can shrink the buffer under the array.
+        if (el !== undefined) out += el.toLocaleString(locales, options);
+      }
+      return out;
+    }
+    warnMissingIntl("TypedArray.prototype.toLocaleString", locales);
+    return apply(nativeTypedArrayToLocale, this, arguments);
   });
 
   patchProto(String.prototype, "localeCompare", function localeCompare(that, locales, options) {
