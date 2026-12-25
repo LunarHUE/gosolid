@@ -82,12 +82,12 @@ export function appendSearch(query: QueryPair[], key: string, value: unknown): v
 
 function fillRoute(route: string, params: { readonly [name: string]: unknown }): string {
   const out = route.split("/").flatMap((part, i, parts) => {
-    const optional = i === parts.length - 1 ? /^\[\[\.{3}(.+)\]\]$/.exec(part)?.[1] : undefined;
+    const optional = i === parts.length - 1 ? /^\[\[\.{3}(.+)\]\]$/s.exec(part)?.[1] : undefined;
     if (optional !== undefined) {
       const value = params[optional];
       return value === undefined || value === "" ? [] : encodeParam(route, optional, value, true);
     }
-    const [, splat, name] = /^\[(\.{3})?(.+)\]$/.exec(part) ?? [];
+    const [, splat, name] = /^\[(\.{3})?(.+)\]$/s.exec(part) ?? [];
     return name === undefined ? part : encodeParam(route, name, params[name], splat !== undefined);
   });
   return out.join("/") || "/";
