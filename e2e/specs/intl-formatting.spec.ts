@@ -48,26 +48,36 @@ const typedArrays = [
   `new BigInt64Array([1234567n]).toLocaleString("pl")`,
   `new Uint8Array(0).toLocaleString("de")`,
 ];
-const ranges = ["en", "de", "ja", "pl"].flatMap((locale) =>
-  [
-    `{ month: "short", day: "numeric", timeZone: "UTC" }`,
-    `{ month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }`,
-  ].flatMap((options) =>
-    ["2027, 1, 3", "2027, 6, 1", "2026, 8, 3"].flatMap((end) => {
-      const args = `(Date.UTC(2026, 6, 1), Date.UTC(${end}))`;
-      const format = `new Intl.DateTimeFormat("${locale}", ${options})`;
-      return [`${format}.formatRange${args}`, `${format}.formatRangeToParts${args}.filter((p) => p.type === "year").map((p) => p.source + p.value).join()`];
-    }),
-  ),
-);
+const YEARLESS = `month: "short", day: "numeric", timeZone: "UTC"`;
+const TIME = `hour: "numeric", minute: "2-digit"`;
+const ends = { crossYear: "2027, 1, 3", yearLater: "2027, 6, 1", sameYear: "2026, 8, 3" };
+/** The text and the year parts of a range from July 1, 2026. */
+const rangesOf = (locale: string, options: string, until: readonly string[]): string[] =>
+  until.flatMap((end) => {
+    const args = `(Date.UTC(2026, 6, 1), Date.UTC(${end}))`;
+    const format = `new Intl.DateTimeFormat("${locale}", { ${options} })`;
+    return [`${format}.formatRange${args}`, `${format}.formatRangeToParts${args}.filter((p) => p.type === "year").map((p) => p.source + p.value).join()`];
+  });
+const ranges = (locale: string): string[] => [
+  ...[YEARLESS, `${YEARLESS}, year: "numeric"`].flatMap((options) => rangesOf(locale, options, Object.values(ends))),
+  ...[
+    // These gain years.
+    TIME,
+    `${TIME}, timeZoneName: "short"`,
+    // These don't.
+    `${TIME}, second: "2-digit"`,
+    `${TIME}, second: "2-digit", fractionalSecondDigits: 3`,
+    // Without an hour, FormatJS has another Japanese pattern than Chromium.
+    ...(locale === "ja" ? [] : [`timeZoneName: "short"`]),
+  ].flatMap((options) => rangesOf(locale, `${YEARLESS}, ${options}`, [ends.crossYear, ends.sameYear])),
+];
 // One page each, since a render that makes this many formatters is slow.
 const groups: Readonly<Record<string, readonly string[]>> = {
   "dates-en": dates.filter((code) => code.includes("en-US")),
   "dates-de": dates.filter((code) => code.includes("de-DE")),
   "invalid-dates": [...invalidDates, `new Intl.DateTimeFormat("en").format(new Date(NaN))`],
   "typed-arrays": typedArrays,
-  "ranges-europe": ranges.filter((code) => /"(?:en|de|pl)"/.test(code)),
-  "ranges-japan": ranges.filter((code) => code.includes(`"ja"`)),
+  ...Object.fromEntries(["en", "de", "pl", "ja"].map((locale) => [`ranges-${locale}`, ranges(locale)])),
 };
 
 /** A page that prints a JSON list of what each expression gives, or the name of the error it throws. */
@@ -111,6 +121,27 @@ const native = async (page: Page, expressions: readonly string[]): Promise<strin
       ),
     ),
   );
+
+/**
+ * What of a Japanese range Firefox agrees on. Its patterns differ: 2026年7月1日
+ * where Chromium, WebKit and FormatJS have 2026/07/01. It also writes the year
+ * once when both ends share it. So this keeps the numbers in the text, in order,
+ * and each end's year, and drops only the repeat of a year both ends share.
+ */
+const firefoxJapanese = (code: string, value: string): string => {
+  const sharesYear = code.includes(`year: "numeric"`) && code.includes(ends.sameYear);
+  if (code.includes(".formatRangeToParts(")) return sharesYear ? value.replace(/^(?:shared2026|startRange2026,endRange2026)$/, "2026") : value;
+  const numbers = (value.match(/\d+/g) ?? []).map(Number).join(" ");
+  return sharesYear ? numbers.replace(/^(2026 .*) 2026 /, "$1 ") : numbers;
+};
+
+/** Expects the server's values to equal the browser's, exactly but for `firefoxJapanese`. */
+async function expectNative(page: Page, name: string, expressions: readonly string[], values: readonly string[], browser: string): Promise<void> {
+  const loose = browser === "firefox" && name === "ranges-ja";
+  const compared = (all: readonly string[]): string[] =>
+    label(expressions, loose ? all.map((value, i) => firefoxJapanese(expressions[i] ?? "", value)) : all);
+  expect(compared(values)).toEqual(compared(await native(page, expressions)));
+}
 
 const label = (expressions: readonly string[], values: readonly string[]): string[] => expressions.map((code, i) => `${code} = ${values[i]}`);
 
@@ -202,15 +233,17 @@ test.describe("toLocale*String and date ranges", () => {
   });
 
   for (const [name, expressions] of Object.entries(groups)) {
-    test(`match the browser in production: ${name}`, async ({ page }) => {
+    test(`match the browser in production: ${name}`, async ({ page, browserName }) => {
+      // Firefox can take most of the default 30 s to open its first page.
+      test.setTimeout(60_000);
       const values = await rendered(page, `${intl?.url ?? ""}/${name}`);
-      expect(label(expressions, values)).toEqual(label(expressions, await native(page, expressions)));
+      await expectNative(page, name, expressions, values, browserName);
     });
 
-    test(`match the browser in dev: ${name}`, async ({ page }) => {
+    test(`match the browser in dev: ${name}`, async ({ page, browserName }) => {
       test.setTimeout(60_000);
       const values = await rendered(page, `${dev?.vite ?? ""}/${name}`);
-      expect(label(expressions, values)).toEqual(label(expressions, await native(page, expressions)));
+      await expectNative(page, name, expressions, values, browserName);
     });
   }
 
