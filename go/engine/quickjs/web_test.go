@@ -471,6 +471,11 @@ func TestStructuredCloneClassInstances(t *testing.T) {
 				return Object.getOwnPropertyDescriptor(structuredClone(v), "sum").value === 7;
 			},
 			deletedByGetter: () => same(structuredClone({ get a() { delete this.b; return 1; }, b: 2 }), { a: 1 }),
+			arrayOwnMethod: () => {
+				const a = Object.defineProperty([], "map", { value: 42, enumerable: true });
+				const c = structuredClone(a);
+				return Array.isArray(c) && Object.hasOwn(c, "map") && c.map === 42;
+			},
 			protoKey: () => {
 				const c = structuredClone(JSON.parse('{"__proto__":{"evil":1}}'));
 				return plain(c) && c.evil === undefined && Object.hasOwn(c, "__proto__");

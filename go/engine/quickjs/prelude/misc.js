@@ -176,12 +176,7 @@
         const k = ks[i];
         if (!hasOwn(v, k)) continue;
         const value = clone(v[k]);
-        if (k === "__proto__") {
-          // Assignment would set the prototype.
-          defineProperty(out, k, { value, writable: true, enumerable: true, configurable: true });
-        } else {
-          out[k] = value;
-        }
+        defineProperty(out, k, { value, writable: true, enumerable: true, configurable: true });
       }
       return out;
     };
