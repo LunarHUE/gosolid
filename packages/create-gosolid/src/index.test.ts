@@ -290,7 +290,7 @@ describe("monorepo", () => {
     expect(read("mono/apps/api/main.go")).toContain('webui "example.com/mono/apps/web"');
     const printed = out.lines.join("\n");
     expect(printed).toContain("Created mono (monorepo, all-in-one)");
-    expect(printed).toContain("\n  go get github.com/lunarhue/gosolid/go/...@latest\n");
+    expect(printed).toContain("\n  go get github.com/lunarhue/gosolid/go@latest\n");
     expect(printed).not.toContain("cd apps/web");
     expect(printed).toContain("pnpm install");
     expect(printed).toContain("pnpm run dev");

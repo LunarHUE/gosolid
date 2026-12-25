@@ -110,8 +110,8 @@ jobs:
 
   # Every create-gosolid template, topology and add-on combination, created
   # side by side and checked with gosolid gen, vite build, tsc, oxlint, go
-  # vet, go build and go test. Offline: the apps link this checkout's
-  # node_modules and go/.
+  # vet, go build and go test. The apps link this checkout's node_modules and
+  # go/, and run offline once the SDK's Go modules are in the module cache.
   templates:
     runs-on: ubuntu-latest
     timeout-minutes: 15

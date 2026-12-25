@@ -412,6 +412,7 @@ gosolid/
 │
 ├── go/
 │   ├── go.mod                 # module github.com/lunarhue/gosolid/go (package gosolid has no external deps, engine/quickjs needs golang.org/x/net; Go tags: go/vX.Y.Z)
+│   ├── doc.go                 # Empty root package, so `go get .../go@latest` adds the engine's go.sum entries
 │   ├── .golangci.yml          # golangci-lint v2
 │   ├── cmd/gosolid/           # CLI (`gosolid gen`, `gosolid stop`)
 │   ├── cmd/gosolid-ssr/       # SSR worker process for CGO_ENABLED=0 app servers (needs cgo)

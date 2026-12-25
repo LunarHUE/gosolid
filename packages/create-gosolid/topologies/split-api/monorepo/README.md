@@ -8,7 +8,7 @@ Shared Solid components live in `packages/ui`.
 ## Develop
 
 ```sh
-go get github.com/lunarhue/gosolid/go/...@latest
+go get github.com/lunarhue/gosolid/go@latest
 bun install
 bun run dev
 ```

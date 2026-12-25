@@ -54,8 +54,11 @@ try {
       const text = readFileSync(path, "utf8");
       writeFileSync(path, text.replace(/"(@lunarhue\/gosolid(?:-vite)?)": "[^"]+"/g, (_, dep: string) => `"${dep}": "${tarballs[dep]}"`));
     }
-    run("go", ["mod", "edit", "-require=github.com/lunarhue/gosolid/go@v0.0.0", `-replace=github.com/lunarhue/gosolid/go=${join(repo, "go")}`], root);
-    run("go", ["get", "github.com/lunarhue/gosolid/go/..."], root);
+    // The `go get` the CLI prints, at a version the replace serves from go/, so
+    // it never looks up a released one. It must leave go.mod and go.sum ready
+    // to build, without a go mod tidy.
+    run("go", ["mod", "edit", `-replace=github.com/lunarhue/gosolid/go=${join(repo, "go")}`], root);
+    run("go", ["get", "github.com/lunarhue/gosolid/go@v0.0.0"], root);
     run("bun", ["install"], root);
     run("bun", ["run", "build"], root);
     run("bun", ["run", "typecheck"], root);
