@@ -24,32 +24,37 @@ function applyTemplate(template: TitleTemplate | undefined, title: string): stri
 
 // A tag nested deeper replaces the ones with the same key.
 function metaKey(meta: Attributes): string | undefined {
-  const name = meta["name"] ?? meta["property"] ?? meta["http-equiv"];
-  if (name !== undefined) return `n:${name}`;
-  return meta["charset"] === undefined ? undefined : "charset";
+  // The space keeps it apart from a tag named "charset".
+  return meta["name"] ?? meta["property"] ?? meta["http-equiv"] ?? (meta["charset"] && " charset");
 }
 
 function linkKey(link: HeadLink): string {
   return link.rel === "canonical" ? "canonical" : JSON.stringify([link.rel, link.href, link.hreflang]);
 }
 
-// Adds a level's tags after the outer ones, less those it replaces. Tags of
-// one level never replace each other: a page can have several `og:image`s.
-function addLevel<T>(outer: readonly T[], level: readonly T[], key: (item: T) => string | undefined): T[] {
-  const replaced = new Set(level.map(key));
-  replaced.delete(undefined);
-  return [...outer.filter((item) => !replaced.has(key(item))), ...level];
+// The same within one level, where `property` tags repeat, as `og:image` does,
+// and a `theme-color` can have one tag for each `media`.
+function ownMetaKey(meta: Attributes): string | undefined {
+  const key = metaKey(meta);
+  return key === undefined || meta["property"] !== undefined ? undefined : `${key} ${meta["media"]}`;
 }
 
-// One level's links, less exact repeats and all but the last canonical.
-function ownLinks(links: readonly HeadLink[]): HeadLink[] {
-  const out = new Map<string, HeadLink>();
-  for (const link of links) {
-    const key = link.rel === "canonical" ? "canonical" : signature(link);
-    out.delete(key);
-    out.set(key, link);
+function ownLinkKey(link: HeadLink): string {
+  return link.rel === "canonical" ? "canonical" : signature(link);
+}
+
+// Adds a level's tags after the outer ones, less those with a `key` of the
+// level's. In the level itself, the last tag with an `ownKey` wins.
+function addLevel<T>(outer: readonly T[], level: readonly T[], key: (item: T) => string | undefined, ownKey: (item: T) => string | undefined): T[] {
+  const replaced = new Set(level.map(key));
+  replaced.delete(undefined);
+  const own = new Map<unknown, T>();
+  for (const item of level) {
+    const k = ownKey(item) ?? {};
+    own.delete(k);
+    own.set(k, item);
   }
-  return [...out.values()];
+  return [...outer.filter((item) => !replaced.has(key(item))), ...own.values()];
 }
 
 /**
@@ -62,7 +67,9 @@ function ownLinks(links: readonly HeadLink[]): HeadLink[] {
  * `undefined`. Meta and links add up; a deeper tag replaces every outer
  * one with the same `name`, `property` or `http-equiv`, a deeper canonical
  * link replaces the outer, and any other deeper link replaces one with the
- * same `rel`, `href` and `hreflang`. Undefined when no level has a head.
+ * same `rel`, `href` and `hreflang`. Within one level, the last tag with the
+ * same `name` and `media`, or the same `http-equiv`, wins, and `property` tags
+ * all stay. Undefined when no level has a head.
  */
 export function mergeHeads(heads: readonly (HeadDescriptor | undefined)[]): HeadDescriptor | undefined {
   let title: string | undefined;
@@ -84,8 +91,8 @@ export function mergeHeads(heads: readonly (HeadDescriptor | undefined)[]): Head
       template = head.titleTemplate;
       titled = head.title !== undefined;
     }
-    meta = addLevel(meta, head.meta ?? [], metaKey);
-    links = addLevel(links, ownLinks(head.links ?? []), linkKey);
+    meta = addLevel(meta, head.meta ?? [], metaKey, ownMetaKey);
+    links = addLevel(links, head.links ?? [], linkKey, ownLinkKey);
   }
   if (!any) return undefined;
   if (!titled && typeof template === "function") title = template(undefined);

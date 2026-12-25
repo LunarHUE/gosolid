@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { applyHead, headTags, mergeHeads } from "./head.js";
-import type { HeadDescriptor } from "./index.js";
+import type { HeadDescriptor, HeadMeta } from "./index.js";
 
 describe("mergeHeads", () => {
   it("wraps the innermost title in the nearest template above it", () => {
@@ -77,6 +77,34 @@ describe("mergeHeads", () => {
     expect(mergeHeads([head])).toEqual(head);
     expect(mergeHeads([head, {}])).toEqual(head);
     expect(mergeHeads([{ meta: [{ property: "og:image", content: "/0.png" }] }, head])).toEqual(head);
+  });
+
+  it.each([
+    [{ name: "description", content: "default" }, { name: "description", content: "page" }],
+    [{ name: "robots", content: "index" }, { name: "robots", content: "noindex" }],
+    [{ name: "viewport", content: "width=device-width" }, { name: "viewport", content: "width=1024" }],
+    [{ name: "theme-color", content: "white", media: "print" }, { name: "theme-color", content: "black", media: "print" }],
+    [{ "http-equiv": "refresh", content: "5" }, { "http-equiv": "refresh", content: "9" }],
+    [{ "http-equiv": "content-security-policy", content: "default-src 'none'" }, { "http-equiv": "content-security-policy", content: "default-src 'self'" }],
+    [{ charset: "latin1" }, { charset: "utf-8" }],
+  ])("lets the last of one level win over a spread default: %o", (preset, own) => {
+    const defaults: readonly HeadMeta[] = [preset, { name: "author", content: "Acme" }];
+    const expected = [{ name: "author", content: "Acme" }, own];
+    expect(mergeHeads([{ meta: [...defaults, own] }])?.meta).toEqual(expected);
+    expect(mergeHeads([{ meta: [preset] }, { meta: [...defaults, own] }])?.meta).toEqual(expected);
+  });
+
+  it("replaces an outer theme-color for every media", () => {
+    const colors = ["light", "dark"].map((scheme) => ({ name: "theme-color", content: scheme, media: `(prefers-color-scheme: ${scheme})` }));
+    const red = { name: "theme-color", content: "red" };
+    expect(mergeHeads([{ meta: colors }, { meta: [red] }])?.meta).toEqual([red]);
+    expect(mergeHeads([{ meta: [red] }, { meta: colors }])?.meta).toEqual(colors);
+  });
+
+  it("keeps an outer og:image:width when a deeper level sets only og:image", () => {
+    const width = { property: "og:image:width", content: "1200" };
+    const image = { property: "og:image", content: "/page.png" };
+    expect(mergeHeads([{ meta: [{ property: "og:image", content: "/layout.png" }, width] }, { meta: [image] }])?.meta).toEqual([width, image]);
   });
 
   it("replaces every outer tag with a deeper one's key", () => {
