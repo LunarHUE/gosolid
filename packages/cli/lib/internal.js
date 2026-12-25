@@ -103,8 +103,12 @@ function findOnPath(host) {
   // Windows spells it Path; process.env ignores case there, a plain object doesn't.
   const value = host.env["PATH"] ?? host.env["Path"] ?? "";
   for (const dir of value.split(windows ? ";" : ":")) {
-    if (dir === "" || /node_modules[\\/]\.bin[\\/]?$/.test(dir)) continue;
-    const file = `${dir.replace(/[\\/]+$/, "")}${windows ? "\\" : "/"}${binaryName(host.platform)}`;
+    if (dir === "") continue;
+    let end = dir.length;
+    while (end > 0 && (dir[end - 1] === "/" || dir[end - 1] === "\\")) end--;
+    const base = dir.slice(0, end);
+    if (/node_modules[\\/]\.bin$/.test(base)) continue;
+    const file = `${base}${windows ? "\\" : "/"}${binaryName(host.platform)}`;
     if (host.isExecutable(file)) return file;
   }
   return undefined;

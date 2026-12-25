@@ -113,12 +113,22 @@ describe("resolveBinary", () => {
     expect(found).toEqual({ path: "/home/me/go/bin/gosolid", source: "path" });
   });
 
+  it("trims repeated separators before skipping shims and preserves root entries", () => {
+    const found = resolveBinary(
+      host({
+        env: { PATH: ":/app/node_modules/.bin///:////" },
+        isExecutable: () => true,
+      }),
+    );
+    expect(found).toEqual({ path: "/gosolid", source: "path" });
+  });
+
   it("reads Path with semicolons on Windows", () => {
     const found = resolveBinary(
       host({
         platform: "win32",
         arch: "ia32",
-        env: { Path: "C:\\Windows;C:\\Users\\me\\go\\bin\\" },
+        env: { Path: "C:\\Windows;C:\\Users\\me\\go\\bin\\/\\" },
         isExecutable: (file) => file === "C:\\Users\\me\\go\\bin\\gosolid.exe",
       }),
     );
