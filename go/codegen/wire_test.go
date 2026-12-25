@@ -118,6 +118,9 @@ func conformsIn(outer []*codegen.Type, typ *codegen.Type, v any, anyOK bool) err
 					ft = &codegen.Type{Kind: codegen.TypePointer, Elem: ft}
 				}
 			}
+			if str, ok := e.(string); ok && len(f.Enum) > 0 && !slices.Contains(f.Enum, str) {
+				return fmt.Errorf("%s: %q is not in the enum", f.Name, str)
+			}
 			if err := conformsIn(outer, ft, e, anyOK); err != nil {
 				return fmt.Errorf("%s: %w", f.Name, err)
 			}

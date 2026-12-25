@@ -5,6 +5,7 @@ package integrated
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	"github.com/lunarhue/gosolid/go/gosolid"
 )
@@ -42,6 +43,27 @@ type (
 	}
 )
 
+// Mode checks its own values, so only the enum tag says what they are.
+type Mode string
+
+func (m *Mode) UnmarshalJSON(b []byte) error {
+	switch string(b) {
+	case `"on"`, `"off"`:
+		*m = Mode(b[1 : len(b)-1])
+		return nil
+	}
+	return errors.New("unknown mode")
+}
+
+type (
+	ModeRule struct {
+		Mode Mode `json:"mode" gosolid:"enum=on|off"`
+	}
+	ModeCtx struct {
+		User *string `json:"user" gosolid:"nonnull=mode:on"`
+	}
+)
+
 // echo returns a loader that sends its input back.
 func echo[T any]() *gosolid.Loader[T, T] {
 	return gosolid.NewLoader(func(_ context.Context, in T) (T, error) { return in, nil })
@@ -52,4 +74,8 @@ func Register(app *gosolid.App) {
 	app.Handle("child", echo[*Child]())
 	app.Handle("team", echo[Team]())
 	app.Handle("member", echo[Member]())
+	app.Handle("mode", echo[ModeRule]())
+	app.Use("mode", gosolid.NewMiddleware(func(context.Context, *http.Request, ModeRule) (string, ModeCtx, error) {
+		return "", ModeCtx{}, nil
+	}))
 }

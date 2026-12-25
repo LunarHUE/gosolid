@@ -9,11 +9,13 @@ import (
 )
 
 // applyGosolidTag reads a gosolid struct tag into f, whose Type and
-// Quoted are already set. The tag holds comma-separated options:
+// Quoted are already set. enumOK says that f is a string in Go whose own
+// UnmarshalJSON made its type unknown, so an enum can still say what it
+// takes. The tag holds comma-separated options:
 //
 //	enum=a|b       the string field only takes the values a and b
 //	nonnull=k:a|b  the context field is set and not null when rule field k is a or b
-func applyGosolidTag(f *Field, tag string) error {
+func applyGosolidTag(f *Field, tag string, enumOK bool) error {
 	if tag == "" {
 		return nil
 	}
@@ -29,6 +31,12 @@ func applyGosolidTag(f *Field, tag string) error {
 		seen[key] = true
 		switch key {
 		case "enum":
+			if enumOK && f.Type.Kind == TypeUnknown {
+				f.Type.Kind = TypeString
+			}
+			if f.Type != nil && f.Type.Unaddressable && !f.Quoted {
+				return errors.New("gosolid enum applies only to string fields; encoding/json can't take this value's address, so it skips a MarshalText method with a pointer receiver. Give the method a value receiver, or send a pointer to the struct")
+			}
 			if f.Type == nil || f.Type.Kind != TypeString || f.Quoted {
 				return errors.New("gosolid enum applies only to string fields")
 			}

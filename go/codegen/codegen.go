@@ -45,8 +45,13 @@
 //
 // The auth entry of ServerMiddleware then has one member per session
 // value, and only the required one types context.viewer as Viewer instead
-// of Viewer | null. The rule field must have an enum and no omitempty, and
-// every nonnull field of one context must name the same rule field.
+// of Viewer | null. The rule field must have an enum, and every nonnull
+// field of one context must name the same rule field. The rule field must
+// also always be present: it can't have omitempty or omitzero, and it can't
+// be promoted through an embedded pointer. Embed the struct by value instead.
+//
+// An enum may go on an input or rule field whose string type has its own
+// UnmarshalJSON, such as one that rejects other values.
 //
 // [WriteFileIfChanged] writes the output only when it differs from what
 // is on disk, so file watchers don't fire on edits that change nothing.
@@ -290,7 +295,7 @@ func (r *reflector) fields(t reflect.Type, addr bool) ([]Field, error) {
 		}
 		f.Type = typ
 		f.Quoted = sf.json.quoted && quotable(typ) && isScalar(sf.base)
-		if err := applyGosolidTag(&f, sf.tag.Get("gosolid")); err != nil {
+		if err := applyGosolidTag(&f, sf.tag.Get("gosolid"), r.input && sf.typ.Kind() == reflect.String); err != nil {
 			return nil, fmt.Errorf("field %s: %w", f.Name, err)
 		}
 		out = append(out, f)

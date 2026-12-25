@@ -17,6 +17,14 @@ export interface Member {
   team: Team | null;
 }
 
+export interface ModeCtx {
+  user: string | null;
+}
+
+export interface ModeRule {
+  mode: "on" | "off";
+}
+
 export interface Parent {
   color: number;
   child: Child | null;
@@ -37,6 +45,11 @@ export interface GosolidCapabilities {
     input: Member;
     output: Member;
   };
+  "mode": {
+    kind: "loader";
+    input: ModeRule;
+    output: ModeRule;
+  };
   "parent": {
     kind: "loader";
     input: IntegratedParent;
@@ -50,6 +63,15 @@ export interface GosolidCapabilities {
 }
 
 export interface GosolidMiddleware {
+  "mode":
+    | {
+        rule: ModeRule & { mode: "on" };
+        context: ModeCtx & { user: string };
+      }
+    | {
+        rule: ModeRule & { mode: "off" };
+        context: ModeCtx;
+      };
 }
 
 declare module "@lunarhue/gosolid" {

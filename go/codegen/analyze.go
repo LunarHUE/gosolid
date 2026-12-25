@@ -418,7 +418,7 @@ func (w *typeWalker) fields(t types.Type, addr bool) ([]Field, error) {
 		b, ok := sf.base.Underlying().(*types.Basic)
 		f.Quoted = sf.json.quoted && quotable(typ) && ok &&
 			(b.Kind() == types.Bool || b.Info()&types.IsString != 0 || isNumber(b))
-		if err := applyGosolidTag(&f, sf.tag.Get("gosolid")); err != nil {
+		if err := applyGosolidTag(&f, sf.tag.Get("gosolid"), w.input && isString(sf.typ)); err != nil {
 			return nil, fmt.Errorf("field %s: %w", f.Name, err)
 		}
 		out = append(out, f)
