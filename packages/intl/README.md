@@ -36,7 +36,9 @@ export default defineConfig({
 
 `toLocaleDateString()` throws a `TypeError` for `timeStyle`, and `toLocaleTimeString()` for `dateStyle`, as in browsers. Uncaught during a server render, it fails the page with a 500. Use `toLocaleString()` for both styles.
 
-Only the Gregorian and ISO 8601 calendars are available. FormatJS formats any other `calendar` option or `-u-ca-` locale extension, such as `buddhist` or `hebrew`, as Gregorian dates, so the month, day and year can all differ from the browser's. Render those dates with `<ClientOnly>`.
+Only the Gregorian and ISO 8601 calendars are available. FormatJS formats any other `calendar` option or `-u-ca-` locale extension, such as `buddhist` or `hebrew`, as Gregorian dates, so the month, day and year can all differ from the browser's. It logs no warning.
+
+This also affects locales whose default calendar isn't Gregorian, with no option set. For July 1, 2026, `toLocaleDateString("th")` gives `1/7/2026` on the server and `1/7/2569` in a browser, and `fa` differs the same way. If you want Gregorian dates, ask for `th-u-ca-gregory` or `fa-u-ca-gregory`, and both sides use that calendar. Otherwise render the dates with `<ClientOnly>`.
 
 FormatJS and the browser can carry different CLDR versions, so a string may still differ in its spaces or punctuation, for example a narrow no-break space before `PM`. `Intl.DateTimeFormat.prototype.formatRange()` also differs when the options leave out the day or the month, such as `{ day: "numeric" }` or `{ month: "short", hour: "numeric" }`. Browsers add the missing date fields there and FormatJS doesn't, so ask for the fields you want to see.
 
