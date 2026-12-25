@@ -3,7 +3,9 @@ package codegen_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -45,6 +47,14 @@ func TestIntegratedOutput(t *testing.T) {
 	}{
 		{"parent", parent, `{"color":1,"child":{"parent":{"color":2,"child":null}}}`},
 		{"child", parent.Child, `{"parent":{"color":2,"child":null}}`},
+		{"tagged", integrated.Tagged{}, `{"id":"","meta":null}`},
+		{"tagged", integrated.NewTagged("1", "x"), `{"id":"1","meta":{"a":"x"}}`},
+		{"promoted", integrated.Promoted{}, `{"id":""}`},
+		{"promoted", integrated.NewPromoted("1", "x"), `{"id":"1","a":"x"}`},
+		{
+			"nested", integrated.Nested{List: []integrated.Tagged{{}}, ByKey: map[string]integrated.Promoted{"k": integrated.NewPromoted("1", "x")}},
+			`{"list":[{"id":"","meta":null}],"byKey":{"k":{"id":"1","a":"x"}}}`,
+		},
 	}
 	schemas := integratedSchemas(t)
 	for _, tt := range tests {
@@ -76,11 +86,22 @@ func TestIntegratedInput(t *testing.T) {
 		{"mode", `{"mode":"on"}`, true},
 		{"mode", `{"mode":"never"}`, false},
 		{"mode", `{"mode":1}`, false},
+		{"tagged", `{"id":"1"}`, true},
+		{"tagged", `{"id":"1","meta":null}`, false},
+		{"tagged", `{"id":"1","meta":{"a":"x"}}`, false},
+		{"promoted", `{"id":"1"}`, true},
+		{"promoted", `{"id":"1","a":"x"}`, false},
+		{"nested", `{"list":[{"id":"1"}],"byKey":{"k":{"id":"1"}}}`, true},
+		{"nested", `{"list":[{"id":"1","meta":null}],"byKey":null}`, false},
+		{"nested", `{"list":null,"byKey":{"k":{"id":"1","a":"x"}}}`, false},
+		{"settable", `{"meta":{"a":"x"}}`, true},
+		{"points", `{"point":{"p":{"x":1}}}`, true},
+		{"points", `{"point":{"p":"1"}}`, false},
 	}
 	app := integratedApp(t)
 	schemas := integratedSchemas(t)
 	for _, tt := range tests {
-		_, err := app.Call(context.Background(), tt.cap, json.RawMessage(tt.input))
+		err := call(app, tt.cap, tt.input)
 		if (err == nil) != tt.ok {
 			t.Errorf("%s: Go decodes %s with error %v, want ok = %t", tt.cap, tt.input, err, tt.ok)
 		}
@@ -89,6 +110,62 @@ func TestIntegratedInput(t *testing.T) {
 			if (err == nil) != tt.ok {
 				t.Errorf("%s %s: %s: type check says %v, want ok = %t", name, tt.cap, tt.input, err, tt.ok)
 			}
+		}
+	}
+}
+
+// call returns the error or panic from a call to a loader.
+func call(app *gosolid.App, name, input string) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("panic: %v", p)
+		}
+	}()
+	_, err = app.Call(context.Background(), name, json.RawMessage(input))
+	return err
+}
+
+// Rules follow the rules for inputs, and contexts those for outputs.
+func TestIntegratedMiddleware(t *testing.T) {
+	for name, s := range integratedSchemas(t) {
+		i := slices.IndexFunc(s.Middlewares, func(m codegen.MiddlewareSchema) bool { return m.Name == "embed" })
+		m := s.Middlewares[i]
+		if f := field(t, m.Rule, "meta"); f.Type.Kind != codegen.TypeNever || !f.Optional {
+			t.Errorf("%s: rule meta = %+v", name, f)
+		}
+		if f := field(t, m.Context, "meta"); f.Type.Kind != codegen.TypePointer || f.Optional {
+			t.Errorf("%s: context meta = %+v", name, f)
+		}
+	}
+}
+
+type (
+	ruleBase struct {
+		Mode string `json:"mode" gosolid:"enum=on|off"`
+	}
+	RuleBase    ruleBase
+	hiddenRule  struct{ *ruleBase }
+	pointerRule struct{ *RuleBase }
+	narrowedCtx struct {
+		User *string `json:"user" gosolid:"nonnull=mode:on"`
+	}
+)
+
+// A nonnull tag needs a rule field that clients can and must send.
+func TestNonNullOnPromotedRule(t *testing.T) {
+	tests := []struct {
+		rule reflect.Type
+		want string
+	}{
+		{reflect.TypeFor[ruleBase](), ""},
+		{reflect.TypeFor[struct{ RuleBase }](), ""},
+		{reflect.TypeFor[pointerRule](), "must not be omitempty or promoted through an embedded pointer"},
+		{reflect.TypeFor[hiddenRule](), "export the struct or embed it by value"},
+	}
+	for _, tt := range tests {
+		_, err := codegen.Generate(fakeRegistry{mws: []gosolid.MiddlewareInfo{{Name: "m", Rule: tt.rule, Client: reflect.TypeFor[narrowedCtx]()}}})
+		if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+			t.Errorf("%s: err = %v, want %q", tt.rule, err, tt.want)
 		}
 	}
 }

@@ -129,6 +129,8 @@ func validate(s Schema) error {
 			switch {
 			case !ok:
 				bad("context field %s narrows on rule field %s, which the rule does not have", f.Name, n.RuleField)
+			case rf.Type != nil && rf.Type.Kind == TypeNever:
+				bad("context field %s narrows on rule field %s, which encoding/json can't decode through an embedded pointer to an unexported struct; export the struct or embed it by value", f.Name, n.RuleField)
 			case len(rf.Enum) == 0:
 				bad("context field %s narrows on rule field %s, which needs a gosolid enum tag", f.Name, n.RuleField)
 			case rf.Optional:

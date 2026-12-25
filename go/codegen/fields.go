@@ -32,6 +32,10 @@ type selectedField[T any] struct {
 	// viaPointer is set if the path goes through an embedded pointer.
 	// encoding/json leaves the field out when that pointer is nil.
 	viaPointer bool
+	// undecodable is set if the field is, or is reached through, an embedded
+	// pointer to an unexported struct. encoding/json can't allocate one, so
+	// sending the field makes json.Unmarshal fail or panic.
+	undecodable bool
 }
 
 func (f selectedField[T]) jsonName() string {
@@ -43,15 +47,24 @@ func (f selectedField[T]) field() Field {
 	return Field{Name: f.jsonName(), GoName: f.name, Optional: f.json.optional || f.viaPointer, Doc: f.doc}
 }
 
+// neverField returns the schema field for f in an input or rule if f is
+// undecodable. Go would reject any value, so TypeScript should too.
+func (f selectedField[T]) neverField() Field {
+	out := f.field()
+	out.Optional, out.Type = true, &Type{Kind: TypeNever}
+	return out
+}
+
 // selectFields returns the fields encoding/json encodes for the struct
 // root, in encoding order. It follows typeFields in encoding/json: walk
 // embedded structs breadth first, each type once, then keep the dominant
 // field of each name. fieldsOf lists a struct's own fields.
 func selectFields[T any](root T, fieldsOf func(T) []structField[T], same func(a, b T) bool) []selectedField[T] {
 	type embed struct {
-		typ        T
-		index      []int
-		viaPointer bool
+		typ         T
+		index       []int
+		viaPointer  bool
+		undecodable bool
 		// repeated is set if the same level embeds typ more than once, so
 		// its fields conflict with themselves.
 		repeated bool
@@ -71,11 +84,12 @@ func selectFields[T any](root T, fieldsOf func(T) []structField[T], same func(a,
 					continue
 				}
 				index := append(slices.Clip(e.index), i)
+				undecodable := e.undecodable || sf.embedded && sf.pointer && !sf.exported
 				if sf.embedded && sf.isStruct && tag.name == "" {
 					if j := slices.IndexFunc(next, func(n embed) bool { return same(n.typ, sf.base) }); j >= 0 {
 						next[j].repeated = true
 					} else {
-						next = append(next, embed{typ: sf.base, index: index, viaPointer: e.viaPointer || sf.pointer})
+						next = append(next, embed{typ: sf.base, index: index, viaPointer: e.viaPointer || sf.pointer, undecodable: undecodable})
 					}
 					continue
 				}
@@ -84,7 +98,7 @@ func selectFields[T any](root T, fieldsOf func(T) []structField[T], same func(a,
 				if !sf.exported && (!sf.embedded || !sf.isStruct) {
 					continue
 				}
-				f := selectedField[T]{structField: sf, json: tag, index: index, viaPointer: e.viaPointer}
+				f := selectedField[T]{structField: sf, json: tag, index: index, viaPointer: e.viaPointer, undecodable: undecodable}
 				found = append(found, f)
 				if e.repeated {
 					found = append(found, f)

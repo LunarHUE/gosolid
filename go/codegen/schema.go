@@ -74,6 +74,9 @@ const (
 	// slice, array or map with no struct in between. Up says which
 	// enclosing type it stands for.
 	TypeRef
+	// TypeNever is a field of an input or rule that the client must leave
+	// out, because encoding/json can't decode it. The field is Optional.
+	TypeNever
 )
 
 // Type is a Go type reduced to its JSON shape.
@@ -112,6 +115,9 @@ const (
 	// where that changes its shape.
 	variantNoAddr
 	variantInput
+	// variantFields is an input whose Unmarshal methods encoding/json can't
+	// call.
+	variantFields
 )
 
 // nullableString makes t a string or null.

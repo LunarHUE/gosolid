@@ -30,6 +30,11 @@
 // there UnmarshalText makes a type a string and MarshalText has no effect. A
 // struct whose input and output shapes differ gets an interface for each.
 //
+// encoding/json can't decode into a nil embedded pointer to an unexported
+// struct. Inputs and rules type that field, or the fields it promotes, as an
+// optional never, so clients have to leave them out. Export the struct or
+// embed it by value to accept them. Outputs aren't affected.
+//
 // A gosolid struct tag adds what Go's types can't say. enum lists the
 // values a string field takes, and its type becomes a union of literals.
 // nonnull marks a field of a middleware context that the middleware always
@@ -211,20 +216,26 @@ func (r *reflector) typ(t reflect.Type, addr bool) (*Type, error) {
 	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
 		return r.container(here, addr, out)
 	case reflect.Struct:
-		if i := slices.Index(r.seen, here); i >= 0 {
-			out.Kind, out.Up = TypeRef, len(r.seen)-i // recursive type
-			return out, nil
-		}
-		r.seen = append(r.seen, here)
-		defer func() { r.seen = r.seen[:len(r.seen)-1] }()
-		fields, err := r.fields(t, addr)
-		if err != nil {
-			return nil, err
-		}
-		out.Kind, out.Fields = TypeObject, fields
+		return r.object(here, addr, out)
 	default:
 		return nil, fmt.Errorf("type %s is not JSON-encodable", t)
 	}
+	return out, nil
+}
+
+// object fills in out for the struct t.
+func (r *reflector) object(t seenType, addr bool, out *Type) (*Type, error) {
+	if i := slices.Index(r.seen, t); i >= 0 {
+		out.Kind, out.Up = TypeRef, len(r.seen)-i // recursive type
+		return out, nil
+	}
+	r.seen = append(r.seen, t)
+	defer func() { r.seen = r.seen[:len(r.seen)-1] }()
+	fields, err := r.fields(t.Type, addr)
+	if err != nil {
+		return nil, err
+	}
+	out.Kind, out.Fields = TypeObject, fields
 	return out, nil
 }
 
@@ -288,8 +299,12 @@ func (r *reflector) container(t seenType, addr bool, out *Type) (*Type, error) {
 func (r *reflector) fields(t reflect.Type, addr bool) ([]Field, error) {
 	var out []Field
 	for _, sf := range selectFields(t, structFields, sameType) {
+		if r.input && sf.undecodable {
+			out = append(out, sf.neverField())
+			continue
+		}
 		f := sf.field()
-		typ, err := r.typ(sf.typ, !r.input && (addr || sf.viaPointer))
+		typ, err := r.fieldType(sf, addr)
 		if err != nil {
 			return nil, fmt.Errorf("field %s: %w", f.Name, err)
 		}
@@ -301,6 +316,21 @@ func (r *reflector) fields(t reflect.Type, addr bool) ([]Field, error) {
 		out = append(out, f)
 	}
 	return out, nil
+}
+
+// fieldType reduces the type of sf, a field of a struct with the given
+// addr.
+func (r *reflector) fieldType(sf selectedField[reflect.Type], addr bool) (*Type, error) {
+	if !r.input {
+		return r.typ(sf.typ, addr || sf.viaPointer)
+	}
+	if sf.embedded && !sf.exported {
+		// encoding/json can't call the Unmarshal methods of an unexported
+		// embedded struct, so it decodes the fields.
+		out := &Type{Name: sf.typ.Name(), PkgPath: sf.typ.PkgPath()}
+		return r.object(seenType{sf.typ, variantFields}, false, out)
+	}
+	return r.typ(sf.typ, false)
 }
 
 // structFields lists the fields struct t itself declares.

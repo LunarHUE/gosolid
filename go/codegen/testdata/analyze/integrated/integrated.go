@@ -64,6 +64,52 @@ type (
 	}
 )
 
+type inner struct {
+	A string `json:"a"`
+}
+
+// point has a method that encoding/json can't call on an unexported embed.
+type point struct {
+	X int `json:"x"`
+}
+
+func (p *point) UnmarshalText([]byte) error { return errors.New("not called") }
+
+// Go can encode all of these, but can't decode into a nil *inner.
+type (
+	Tagged struct {
+		ID     string `json:"id"`
+		*inner `json:"meta"`
+	}
+	Promoted struct {
+		ID string `json:"id"`
+		*inner
+	}
+	Nested struct {
+		List  []Tagged            `json:"list"`
+		ByKey map[string]Promoted `json:"byKey"`
+	}
+	Settable struct {
+		inner `json:"meta"`
+	}
+	Points struct {
+		Point struct {
+			point `json:"p"`
+		} `json:"point"`
+	}
+	EmbedRule struct {
+		Mode   string `json:"mode" gosolid:"enum=on|off"`
+		*inner `json:"meta"`
+	}
+	EmbedCtx struct {
+		*inner `json:"meta" gosolid:"nonnull=mode:on"`
+	}
+)
+
+// NewTagged and NewPromoted set the embedded pointer.
+func NewTagged(id, a string) Tagged     { return Tagged{ID: id, inner: &inner{A: a}} }
+func NewPromoted(id, a string) Promoted { return Promoted{ID: id, inner: &inner{A: a}} }
+
 // echo returns a loader that sends its input back.
 func echo[T any]() *gosolid.Loader[T, T] {
 	return gosolid.NewLoader(func(_ context.Context, in T) (T, error) { return in, nil })
@@ -75,6 +121,14 @@ func Register(app *gosolid.App) {
 	app.Handle("team", echo[Team]())
 	app.Handle("member", echo[Member]())
 	app.Handle("mode", echo[ModeRule]())
+	app.Handle("tagged", echo[Tagged]())
+	app.Handle("promoted", echo[Promoted]())
+	app.Handle("nested", echo[Nested]())
+	app.Handle("settable", echo[Settable]())
+	app.Handle("points", echo[Points]())
+	app.Use("embed", gosolid.NewMiddleware(func(context.Context, *http.Request, EmbedRule) (string, EmbedCtx, error) {
+		return "", EmbedCtx{}, nil
+	}))
 	app.Use("mode", gosolid.NewMiddleware(func(context.Context, *http.Request, ModeRule) (string, ModeCtx, error) {
 		return "", ModeCtx{}, nil
 	}))

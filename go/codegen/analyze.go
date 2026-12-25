@@ -353,20 +353,26 @@ func (w *typeWalker) typ(t types.Type, addr bool) (*Type, error) {
 		}
 		return w.elem(here, out, TypeMap, u.Elem(), false)
 	case *types.Struct:
-		if i := slices.IndexFunc(w.seen, here.is); i >= 0 {
-			out.Kind, out.Up = TypeRef, len(w.seen)-i // recursive type
-			return out, nil
-		}
-		w.seen = append(w.seen, here)
-		defer func() { w.seen = w.seen[:len(w.seen)-1] }()
-		fields, err := w.fields(t, addr)
-		if err != nil {
-			return nil, err
-		}
-		out.Kind, out.Fields = TypeObject, fields
+		return w.object(here, addr, out)
 	default:
 		return nil, fmt.Errorf("type %s is not JSON-encodable", t)
 	}
+	return out, nil
+}
+
+// object fills in out for the struct t.
+func (w *typeWalker) object(t seenGoType, addr bool, out *Type) (*Type, error) {
+	if i := slices.IndexFunc(w.seen, t.is); i >= 0 {
+		out.Kind, out.Up = TypeRef, len(w.seen)-i // recursive type
+		return out, nil
+	}
+	w.seen = append(w.seen, t)
+	defer func() { w.seen = w.seen[:len(w.seen)-1] }()
+	fields, err := w.fields(t.Type, addr)
+	if err != nil {
+		return nil, err
+	}
+	out.Kind, out.Fields = TypeObject, fields
 	return out, nil
 }
 
@@ -409,8 +415,12 @@ func (w *typeWalker) elem(t seenGoType, out *Type, kind TypeKind, elem types.Typ
 func (w *typeWalker) fields(t types.Type, addr bool) ([]Field, error) {
 	var out []Field
 	for _, sf := range selectFields(t, w.structFields, types.Identical) {
+		if w.input && sf.undecodable {
+			out = append(out, sf.neverField())
+			continue
+		}
 		f := sf.field()
-		typ, err := w.typ(sf.typ, !w.input && (addr || sf.viaPointer))
+		typ, err := w.fieldType(sf, addr)
 		if err != nil {
 			return nil, fmt.Errorf("field %s: %w", f.Name, err)
 		}
@@ -424,6 +434,22 @@ func (w *typeWalker) fields(t types.Type, addr bool) ([]Field, error) {
 		out = append(out, f)
 	}
 	return out, nil
+}
+
+// fieldType is [reflector.fieldType] for a go/types type.
+func (w *typeWalker) fieldType(sf selectedField[types.Type], addr bool) (*Type, error) {
+	if !w.input {
+		return w.typ(sf.typ, addr || sf.viaPointer)
+	}
+	if sf.embedded && !sf.exported {
+		t, out := types.Unalias(sf.typ), &Type{}
+		if named, ok := t.(*types.Named); ok {
+			out.Name, out.PkgPath = named.Obj().Name(), named.Obj().Pkg().Path()
+			out.Doc = w.docs.typeDoc(named.Obj())
+		}
+		return w.object(seenGoType{t, variantFields}, false, out)
+	}
+	return w.typ(sf.typ, false)
 }
 
 // structFields lists the fields struct t itself declares.

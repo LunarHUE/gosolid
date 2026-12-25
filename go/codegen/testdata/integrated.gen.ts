@@ -4,13 +4,39 @@ export interface Child {
   parent: Parent | null;
 }
 
+export interface EmbedCtx {
+  meta: {
+    a: string;
+  } | null;
+}
+
+export interface EmbedRule {
+  mode: "on" | "off";
+  meta?: never;
+}
+
 export interface IntegratedChild {
   parent: IntegratedParent | null;
+}
+
+export interface IntegratedNested {
+  list: IntegratedTagged[] | null;
+  byKey: Record<string, IntegratedPromoted> | null;
 }
 
 export interface IntegratedParent {
   color: string;
   child: IntegratedChild | null;
+}
+
+export interface IntegratedPromoted {
+  id: string;
+  a?: never;
+}
+
+export interface IntegratedTagged {
+  id: string;
+  meta?: never;
 }
 
 export interface Member {
@@ -25,9 +51,40 @@ export interface ModeRule {
   mode: "on" | "off";
 }
 
+export interface Nested {
+  list: Tagged[] | null;
+  byKey: Record<string, Promoted> | null;
+}
+
 export interface Parent {
   color: number;
   child: Child | null;
+}
+
+export interface Points {
+  point: {
+    p: {
+      x: number;
+    };
+  };
+}
+
+export interface Promoted {
+  id: string;
+  a?: string;
+}
+
+export interface Settable {
+  meta: {
+    a: string;
+  };
+}
+
+export interface Tagged {
+  id: string;
+  meta: {
+    a: string;
+  } | null;
 }
 
 export interface Team {
@@ -50,10 +107,35 @@ export interface GosolidCapabilities {
     input: ModeRule;
     output: ModeRule;
   };
+  "nested": {
+    kind: "loader";
+    input: IntegratedNested;
+    output: Nested;
+  };
   "parent": {
     kind: "loader";
     input: IntegratedParent;
     output: Parent;
+  };
+  "points": {
+    kind: "loader";
+    input: Points;
+    output: Points;
+  };
+  "promoted": {
+    kind: "loader";
+    input: IntegratedPromoted;
+    output: Promoted;
+  };
+  "settable": {
+    kind: "loader";
+    input: Settable;
+    output: Settable;
+  };
+  "tagged": {
+    kind: "loader";
+    input: IntegratedTagged;
+    output: Tagged;
   };
   "team": {
     kind: "loader";
@@ -63,6 +145,17 @@ export interface GosolidCapabilities {
 }
 
 export interface GosolidMiddleware {
+  "embed":
+    | {
+        rule: EmbedRule & { mode: "on" };
+        context: EmbedCtx & { meta: {
+          a: string;
+        } };
+      }
+    | {
+        rule: EmbedRule & { mode: "off" };
+        context: EmbedCtx;
+      };
   "mode":
     | {
         rule: ModeRule & { mode: "on" };

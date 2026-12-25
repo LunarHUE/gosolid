@@ -287,6 +287,8 @@ func (e *emitter) shape(t *Type, indent int) string {
 			return name
 		}
 		return "unknown"
+	case TypeNever:
+		return "never"
 	default:
 		return "unknown"
 	}
