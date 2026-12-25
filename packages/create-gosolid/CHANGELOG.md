@@ -1,5 +1,11 @@
 # @lunarhue/create-gosolid
 
+## 0.3.4
+
+### Patch Changes
+
+- [#368](https://github.com/LunarHUE/gosolid/pull/368) [`e166d89`](https://github.com/LunarHUE/gosolid/commit/e166d8911142a1a9994e46389ce548b0a0ab5244) Thanks [@tristendillon](https://github.com/tristendillon)! - New apps declare Go 1.26.0 and leave dependency versions and checksums to the GoSolid release you install. Run `go get github.com/lunarhue/gosolid/go@latest` as before.
+
 ## 0.3.3
 
 No changes in this release.

@@ -1,5 +1,24 @@
 # @lunarhue/gosolid-intl
 
+## 0.3.4
+
+### Patch Changes
+
+- [#365](https://github.com/LunarHUE/gosolid/pull/365) [`e682d46`](https://github.com/LunarHUE/gosolid/commit/e682d465323c87a01bec992d1937cca50c853b38) Thanks [@tristendillon](https://github.com/tristendillon)! - Server-rendered `Intl` output now matches the browser for more locales:
+  
+  - `zh-TW`, `zh-HK`, `pa-PK`, `sr-ME` and other regions load data in their own script instead of rendering English or the wrong script. Plural rules follow.
+  - `locales` and `defaultLocale` accept any valid BCP 47 spelling, so `en-gb` and `de-CH-u-nu-latn` load `en-GB` and `de-CH`. An invalid tag, such as `en_US` or `en-`, now always fails the build. Some used to load the base language.
+  - `ListFormat`, `RelativeTimeFormat` and `DisplayNames` use `defaultLocale` instead of the first entry in `locales`. The default locale's own data is always bundled, so `en-US` no longer formats as a bundled `en-GB`.
+  - Bundling `sr-Latn` beside `sr` no longer turns `sr-RS` Latin. The same goes for `bs`, `uz` and `az`.
+
+- [#366](https://github.com/LunarHUE/gosolid/pull/366) [`2b812be`](https://github.com/LunarHUE/gosolid/commit/2b812befa8b811eea056af2a6414bc3bd0aa8304) Thanks [@tristendillon](https://github.com/tristendillon)! - `Intl.DateTimeFormat`'s `formatRange()` and `formatRangeToParts()` show both years when a range of a month and day crosses a year boundary, as browsers do. "Jul 1, 2026 – Feb 3, 2027" used to render as "Jul 1 – Feb 3" on the server.
+  
+  Upgrade the Go module too. QuickJS now fills in the default date and time fields for `Date.toLocaleString()` and its date-only and time-only variants. Invalid dates return `"Invalid Date"`. Typed arrays pass the locale and formatting options to each element.
+
+- [#363](https://github.com/LunarHUE/gosolid/pull/363) [`44d3a2c`](https://github.com/LunarHUE/gosolid/commit/44d3a2cf133635a69d974a3e9e7d3f2f59811e6e) Thanks [@tristendillon](https://github.com/tristendillon)! - The READMEs now say that `@lunarhue/gosolid-intl` does not include `Intl.Collator`, so `localeCompare()` sorts in code-unit order during SSR. That can differ from the browser's order and make clicks in a hydrated list select the wrong item. Sort in a Go loader and render that order in the client.
+  
+  Upgrade the Go module too. Its `localeCompare()` warning now explains this instead of telling you to enable `@lunarhue/gosolid-intl`.
+
 ## 0.3.3
 
 No changes in this release.
