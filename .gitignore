@@ -44,6 +44,7 @@ e2e/test-results
 .e2e-late-loaders-*
 .e2e-production-css-*
 .e2e-data-cache-*
+.e2e-preload-*
 .typegen-tsc-*
 .build-boundaries-*
 .build-css-*

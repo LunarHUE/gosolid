@@ -1,0 +1,243 @@
+// What a preload loaded serves the navigation after it: the data of a route
+// whose chunk wasn't in yet, and a .client.tsx component another route
+// imports too. Runs a small app in production and under Vite.
+import { execFile } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { promisify } from "node:util";
+import { expect, test, type Page } from "@playwright/test";
+import { startDevApp, type DevApp } from "../dev-app.ts";
+import { freePort, hasMark, hydrated, markWindow, startBinary, type StartedServer } from "../support.ts";
+
+const EXAMPLE = join(import.meta.dirname, "..", "..", "examples", "tailwind");
+const run = promisify(execFile);
+
+const main = `package main
+
+import (
+	"context"
+	"embed"
+	"flag"
+	"log"
+	"net/http"
+	"os"
+
+	"github.com/lunarhue/gosolid/go/engine/quickjs"
+	"github.com/lunarhue/gosolid/go/gosolid"
+)
+
+//go:embed all:dist
+var dist embed.FS
+
+type listInput struct {
+	Sort   string \`json:"sort"\`
+	Status string \`json:"status"\`
+}
+
+func main() {
+	addr := flag.String("addr", "", "")
+	flag.Parse()
+	app, err := gosolid.New(
+		gosolid.WithDist(dist),
+		gosolid.WithDevProxy(os.Getenv("GOSOLID_DEV")),
+		gosolid.WithRuntimeFactory(quickjs.Factory(quickjs.Config{})),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	app.Handle("shipment.list", gosolid.NewLoader(func(_ context.Context, in listInput) (string, error) {
+		return in.Status + " by " + in.Sort, nil
+	}))
+	log.Fatal(http.ListenAndServe(*addr, app))
+}
+`;
+
+const links = {
+  unsorted: `{ status: "booked", sort: "weight" }`,
+  sorted: `{ sort: "weight", status: "booked" }`,
+  "client-only": `{ sort: "weight", status: "booked", view: "compact" }`,
+};
+
+const widget = (word: string): string => `export default function Widget(props: { readonly name: string }) {
+  return <b class="widget">${word} {props.name} {document.documentElement.tagName}</b>;
+}
+`;
+
+// Counts the fallbacks it creates, since one can come and go within a frame.
+const widgetPage = (name: string, path: string): string => `import Widget from "${path}/components/widget.client";
+import { createSignal } from "solid-js";
+function Fallback() {
+  if (typeof window !== "undefined") window.__fallbacks = (window.__fallbacks ?? 0) + 1;
+  return <i class="fallback">waiting</i>;
+}
+export default function WidgetPage() {
+  const [shown, setShown] = createSignal(${name === "dest"});
+  return (
+    <section>
+      <h1>${name}</h1>
+      <button type="button" id="load" onClick={() => void Widget.preload().then(() => (document.body.dataset.loaded = "true"))}>load</button>
+      <button type="button" id="show" onClick={() => setShown(true)}>show</button>
+      {shown() ? <Widget name="${name}" fallback={<Fallback />} /> : null}
+    </section>
+  );
+}
+`;
+
+const files: Readonly<Record<string, string>> = {
+  "src/routes/layout.tsx": `import { Link } from "@lunarhue/gosolid/router";
+export default function RootLayout(props) {
+  return (
+    <>
+      <nav>
+        <Link to="/" id="home" preload={false}>home</Link>
+        <Link to="/dest" id="dest" preload={false}>dest</Link>
+        ${Object.entries(links)
+          .map(([id, search]) => `<Link to="/shipments" id="${id}" search={${search}}>${id}</Link>`)
+          .join("\n        ")}
+      </nav>
+      <main>{props.children}</main>
+    </>
+  );
+}
+`,
+  "src/routes/page.tsx": widgetPage("home", ".."),
+  "src/routes/dest/page.tsx": widgetPage("dest", "../.."),
+  "src/routes/shipments/page.tsx": `import { cap, defineRoute, query } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { list: cap("shipment.list", { sort: query("sort"), status: query("status") }) } });
+export default (props) => <h1>{props.data.list.data()}</h1>;
+`,
+  "src/components/widget.client.tsx": widget("first"),
+};
+
+/** Opens the home page and lists the `/_data` paths it asks for from then on. */
+const open = async (page: Page, url: string): Promise<string[]> => {
+  const requests: string[] = [];
+  await page.goto(url);
+  await hydrated(page);
+  page.on("request", (request) => {
+    const { pathname, searchParams } = new URL(request.url());
+    if (pathname === "/_data") requests.push(searchParams.get("path") ?? "");
+  });
+  return requests;
+};
+const fallbacks = (page: Page): Promise<unknown> => page.evaluate(() => Reflect.get(window, "__fallbacks") ?? 0);
+
+test.describe("what a preload loaded serves the next page", () => {
+  // One worker, so the app builds once, and edits don't run beside other tests.
+  test.describe.configure({ mode: "default" });
+
+  let work = "";
+  let production: StartedServer | undefined;
+  let dev: DevApp | undefined;
+
+  test.beforeAll(async () => {
+    test.setTimeout(180_000);
+    // Inside the example, so packages and the Go module resolve from it.
+    work = mkdtempSync(join(EXAMPLE, ".e2e-preload-"));
+    cpSync(join(EXAMPLE, "package.json"), join(work, "package.json"));
+    const sources = {
+      ...files,
+      "main.go": main,
+      "tsconfig.json": JSON.stringify({ extends: "../tsconfig.json" }),
+      "vite.config.ts": `import solid from "@solidjs/vite-plugin";
+import { gosolid } from "@lunarhue/gosolid-vite";
+export default { plugins: [gosolid(), solid({ ssr: true })] };
+`,
+    };
+    for (const [file, text] of Object.entries(sources)) {
+      mkdirSync(dirname(join(work, file)), { recursive: true });
+      writeFileSync(join(work, file), text);
+    }
+    await run(join(EXAMPLE, "node_modules", ".bin", "vite"), ["build"], { cwd: work });
+    const binary = (name: string): string => join(work, "bin", process.platform === "win32" ? `${name}.exe` : name);
+    await run("go", ["build", "-o", binary("server"), `./${basename(work)}`], { cwd: EXAMPLE });
+    await run("go", ["build", "-tags", "gosolid_dev", "-o", binary("dev"), `./${basename(work)}`], { cwd: EXAMPLE });
+    production = await startBinary(binary("server"), await freePort(), "/");
+    dev = await startDevApp(files, { binary: binary("dev") });
+  });
+
+  test.afterAll(async () => {
+    await Promise.all([production?.stop(), dev?.stop()]);
+    if (work !== "") rmSync(work, { recursive: true, force: true });
+  });
+
+  for (const [mode, url] of [
+    ["production", () => production?.url ?? ""],
+    ["dev", () => dev?.vite ?? ""],
+  ] as const) {
+    for (const id of Object.keys(links)) {
+      for (const loaded of [false, true]) {
+        test(`${mode}: a click on the ${id} link reuses the hover's data with the chunk ${loaded ? "loaded" : "not loaded"}`, async ({ page }) => {
+          const requests = await open(page, url());
+          await markWindow(page);
+          if (loaded) {
+            // Another query, so its data is no use to the link.
+            await page.evaluate(() => {
+              history.pushState(null, "", "/shipments?sort=x&status=y");
+              dispatchEvent(new PopStateEvent("popstate"));
+            });
+            await expect(page.locator("h1")).toHaveText("y by x");
+            await page.locator("#home").click();
+            await expect(page.locator("h1")).toHaveText("home");
+            requests.length = 0;
+          }
+          const answered = page.waitForResponse((response) => new URL(response.url()).pathname === "/_data");
+          await page.locator(`#${id}`).hover();
+          await (await answered).finished();
+          await page.waitForLoadState("networkidle");
+          expect(requests).toHaveLength(1);
+          await page.locator(`#${id}`).click();
+          await expect(page.locator("h1")).toHaveText("booked by weight");
+          await page.waitForLoadState("networkidle");
+          expect(requests).toHaveLength(1);
+          expect(await hasMark(page)).toBe(true);
+          expect(new URL(page.url()).searchParams.get("view")).toBe(id === "client-only" ? "compact" : null);
+        });
+      }
+    }
+
+    test(`${mode}: a component one page preloaded shows at once on another that imports it`, async ({ page }) => {
+      await open(page, url());
+      await page.locator("#load").click();
+      await expect(page.locator("body")).toHaveAttribute("data-loaded", "true");
+      await page.locator("#dest").click();
+      await expect(page.locator("main .widget")).toHaveText("first dest HTML");
+      expect(await fallbacks(page)).toBe(0);
+    });
+
+    test(`${mode}: a component that mounted on one page shows at once on another`, async ({ page }) => {
+      await open(page, url());
+      await page.locator("#show").click();
+      await expect(page.locator("main .widget")).toHaveText("first home HTML");
+      expect(await fallbacks(page)).toBe(1);
+      await page.locator("#dest").click();
+      await expect(page.locator("main .widget")).toHaveText("first dest HTML");
+      expect(await fallbacks(page)).toBe(1);
+    });
+
+    test(`${mode}: a component nothing loaded yet still shows its fallback`, async ({ page }) => {
+      await open(page, url());
+      await page.locator("#dest").click();
+      await expect(page.locator("main .widget")).toHaveText("first dest HTML");
+      expect(await fallbacks(page)).toBe(1);
+    });
+  }
+
+  test("dev: a page opened after an edit gets the new component", async ({ page }) => {
+    await open(page, dev?.vite ?? "");
+    await markWindow(page);
+    await page.locator("#show").click();
+    await expect(page.locator("main .widget")).toHaveText("first home HTML");
+    const file = join(dev?.dir ?? "", "src/components/widget.client.tsx");
+    writeFileSync(file, widget("second"));
+    await expect(page.locator("main .widget")).toHaveText("second home HTML");
+    await page.locator("#dest").click();
+    await expect(page.locator("main .widget")).toHaveText("second dest HTML");
+    // A module that exports more than components can't take its own update, so the pages that import it do.
+    writeFileSync(file, `export const version = Math.random();\n${widget("third")}`);
+    await expect(page.locator("main .widget")).toHaveText("third dest HTML");
+    await page.locator("#home").click();
+    await page.locator("#show").click();
+    await expect(page.locator("main .widget")).toHaveText("third home HTML");
+  });
+});
