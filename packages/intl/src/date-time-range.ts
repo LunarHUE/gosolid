@@ -18,13 +18,16 @@ function yearFormat(format: DateTimeFormat): DateTimeFormat | null {
   let wider = withYear.get(format);
   if (wider === undefined) {
     const { locale, hour12: _, ...options } = format.resolvedOptions();
-    // Browsers leave the year out next to an era or a time zone name.
+    // Browsers leave the year out next to an era or seconds, and next to a time
+    // zone name unless the format has an hour.
     const gainsYear =
       options.month !== undefined &&
       options.day !== undefined &&
       options.year === undefined &&
       options.era === undefined &&
-      options.timeZoneName === undefined;
+      options.second === undefined &&
+      options.fractionalSecondDigits === undefined &&
+      (options.timeZoneName === undefined || options.hour !== undefined);
     wider = gainsYear ? widen(locale, { ...options, year: "numeric" }) : null;
     withYear.set(format, wider);
   }

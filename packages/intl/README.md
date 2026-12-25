@@ -32,7 +32,11 @@ export default defineConfig({
 
 ## Differences from browsers
 
-`toLocaleString()`, `toLocaleDateString()` and `toLocaleTimeString()` fill in the same default fields as a browser and return `"Invalid Date"` for an invalid date. Typed arrays pass their locale and options to each element. A `formatRange()` of a month and day shows both years when it crosses a year boundary.
+`toLocaleString()`, `toLocaleDateString()` and `toLocaleTimeString()` fill in the same default fields as a browser and return `"Invalid Date"` for an invalid date. Typed arrays pass their locale and options to each element. A `formatRange()` of a month and day shows both years when it crosses a year boundary. As in browsers, the years stay out if the options also ask for seconds, an era, or a time zone name without an hour.
+
+`toLocaleDateString()` throws a `TypeError` for `timeStyle`, and `toLocaleTimeString()` for `dateStyle`, as in browsers. Uncaught during a server render, it fails the page with a 500. Use `toLocaleString()` for both styles.
+
+Only the Gregorian and ISO 8601 calendars are available. FormatJS formats any other `calendar` option or `-u-ca-` locale extension, such as `buddhist` or `hebrew`, as Gregorian dates, so the month, day and year can all differ from the browser's. Render those dates with `<ClientOnly>`.
 
 FormatJS and the browser can carry different CLDR versions, so a string may still differ in its spaces or punctuation, for example a narrow no-break space before `PM`. `Intl.DateTimeFormat.prototype.formatRange()` also differs when the options leave out the day or the month, such as `{ day: "numeric" }` or `{ month: "short", hour: "numeric" }`. Browsers add the missing date fields there and FormatJS doesn't, so ask for the fields you want to see.
 

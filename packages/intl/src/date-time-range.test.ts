@@ -29,6 +29,13 @@ function range(locale: string, options: Intl.DateTimeFormatOptions, start: Date 
   return plain(text);
 }
 
+/** The years `en` shows for July 2026 to February 2027, and the end each belongs to. */
+const years = (options: Intl.DateTimeFormatOptions): string[] =>
+  new Intl.DateTimeFormat("en", options)
+    .formatRangeToParts(july, february)
+    .filter((part) => part.type === "year")
+    .map((part) => `${part.source} ${part.value}`);
+
 describe("ranges across a year boundary", () => {
   // Chromium's output.
   it.each([
@@ -66,11 +73,39 @@ describe("ranges across a year boundary", () => {
   });
 });
 
+describe("ranges with a time across a year boundary", () => {
+  const minute = { ...monthDay, hour: "numeric", minute: "2-digit" } as const;
+  const second = { ...minute, second: "2-digit" } as const;
+
+  // Chromium's output.
+  it.each<[string, Intl.DateTimeFormatOptions, string]>([
+    ["minutes", minute, "Jul 1, 2026, 12:00 AM – Feb 3, 2027, 12:00 AM"],
+    ["an hour and a time zone name", { ...monthDay, hour: "numeric", timeZoneName: "short" }, "Jul 1, 2026, 12 AM UTC – Feb 3, 2027, 12 AM UTC"],
+    ["minutes and a time zone name", { ...minute, timeZoneName: "short" }, "Jul 1, 2026, 12:00 AM UTC – Feb 3, 2027, 12:00 AM UTC"],
+  ])("shows both years with %s", (_, options, want) => {
+    expect(range("en", options, july, february)).toBe(want);
+    expect(years(options)).toEqual(["startRange 2026", "endRange 2027"]);
+  });
+
+  it.each<[string, Intl.DateTimeFormatOptions, string]>([
+    ["seconds", second, "Jul 1, 12:00:00 AM – Feb 3, 12:00:00 AM"],
+    ["fractional seconds", { ...second, fractionalSecondDigits: 3 }, "Jul 1, 12:00:00.000 AM – Feb 3, 12:00:00.000 AM"],
+    ["seconds and a time zone name", { ...second, timeZoneName: "short" }, "Jul 1, 12:00:00 AM UTC – Feb 3, 12:00:00 AM UTC"],
+    ["a time zone name alone", { ...monthDay, timeZoneName: "short" }, "Jul 1, UTC – Feb 3, UTC"],
+  ])("leaves the years out with %s", (_, options, want) => {
+    expect(range("en", options, july, february)).toBe(want);
+    expect(years(options)).toEqual([]);
+  });
+
+  it("leaves the years out with fractional seconds and no seconds", () => {
+    expect(years({ ...monthDay, fractionalSecondDigits: 3 })).toEqual([]);
+  });
+});
+
 describe("other ranges", () => {
   it("leaves the year out where browsers do", () => {
     expect(range("en", monthDay, july, september)).toBe("Jul 1 – Sep 3");
     expect(range("en", { month: "long", timeZone: "UTC" }, july, february)).toBe("July – February");
-    expect(range("en", { ...monthDay, timeZoneName: "short" }, july, february)).toBe("Jul 1, UTC – Feb 3, UTC");
   });
 
   it("keeps a requested year and date styles", () => {
