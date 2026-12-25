@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -292,6 +293,74 @@ func TestRenderSearch(t *testing.T) {
 	rec = serve(t, app, http.MethodGet, "/orgs/o1/members?page=3&p="+url.QueryEscape("/orgs/o2/members"))
 	if want := `list="o1 page 3";1/list="o2 page ";`; rec.Code != http.StatusOK || rec.Body.String() != want {
 		t.Errorf("peek = %d %q, want %q", rec.Code, rec.Body.String(), want)
+	}
+}
+
+// A cold load and the /_data request revalidate() sends for the same URL bind
+// the same input. Each value is what URLSearchParams gives for the first "page".
+func TestSearchSemicolon(t *testing.T) {
+	rt := &scriptRuntime{calls: []string{"list", "1/list"}}
+	app := mustNew(t,
+		gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(layoutRoutes)}}),
+		gosolid.WithRuntime(rt),
+		gosolid.WithRewrite("/promo", "/orgs/o1/members?ref=promo"),
+	)
+	app.Handle("org.get", gosolid.NewLoader(func(_ context.Context, in orgInput) (string, error) { return in.ID, nil }))
+	app.Handle("members.list", gosolid.NewLoader(func(_ context.Context, in membersInput) (string, error) { return in.Page, nil }))
+	app.Use("auth", gosolid.NewMiddleware(func(context.Context, *http.Request, authRule) (struct{}, gosolid.NoClient, error) {
+		return struct{}{}, gosolid.NoClient{}, nil
+	}))
+	// The second view shows the same query through ViewRequest.Search.
+	app.ResolveViews(func(r *http.Request) []gosolid.ViewRequest {
+		return []gosolid.ViewRequest{
+			{Name: "page", Path: r.URL.EscapedPath()},
+			{Name: "peek", Path: "/orgs/o2/members", Search: &r.URL.RawQuery},
+		}
+	})
+
+	const path = "/orgs/o1/members"
+	for _, tt := range []struct{ query, value string }{
+		{"page=plain", "plain"},
+		{"page=a;b", "a;b"},
+		{"page=a%3Bb", "a;b"},
+		{"page=a;b&page=second", "a;b"},
+		{"page=ok&x=a;b", "ok"},
+		{"x=1;page=2", ""},
+		{";page=1&page=2", "2"},
+		{"page=a+b;c%3Dd;", "a b;c=d;"},
+	} {
+		want := fmt.Sprintf("list=%q;1/list=%q;", tt.value, tt.value)
+		for _, page := range []string{path, "/promo"} {
+			rec := serve(t, app, http.MethodGet, page+"?"+tt.query)
+			if rec.Code != http.StatusOK || rec.Body.String() != want {
+				t.Errorf("render %s?%s = %d %q, want %q", page, tt.query, rec.Code, rec.Body.String(), want)
+			}
+		}
+		// The router sends the parsed value, encoded again. A hand-written
+		// request may send the query as it is.
+		for _, query := range []string{url.Values{"page": {tt.value}}.Encode(), tt.query} {
+			rec := dataGet(t, app, path+"?"+query, nil)
+			frames, err := gosolid.ParseDataStream(strings.NewReader(rec.Body.String()))
+			if err != nil {
+				t.Errorf("/_data %s = %d %v", query, rec.Code, err)
+				continue
+			}
+			var got string
+			if f := dataByKey(frames)["list"]; json.Unmarshal(f.Data, &got) != nil || got != tt.value {
+				t.Errorf("/_data %s = %+v, want %q", query, f, tt.value)
+			}
+		}
+	}
+
+	// A bad percent escape still drops its pair on a cold load, and /_data
+	// still refuses it.
+	for _, query := range []string{"page=100%", "page=a;b%zz", "page=%;41"} {
+		if rec := serve(t, app, http.MethodGet, path+"?"+query); rec.Code != http.StatusOK || rec.Body.String() != `list="";1/list="";` {
+			t.Errorf("render ?%s = %d %q", query, rec.Code, rec.Body.String())
+		}
+		if rec := dataGet(t, app, path+"?"+query, nil); rec.Code != http.StatusBadRequest {
+			t.Errorf("/_data ?%s = %d, want 400", query, rec.Code)
+		}
 	}
 }
 

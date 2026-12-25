@@ -222,7 +222,7 @@ func (a *App) targetQuery(rawQuery string) (url.Values, error) {
 	if strings.Contains(rawQuery, "#") || hasControl(rawQuery) || tooManyParams(rawQuery, a.limits.MaxQueryParams) {
 		return nil, fmt.Errorf("%w: unsafe query %q", ErrBadPath, rawQuery)
 	}
-	return url.ParseQuery(rawQuery)
+	return parseQuery(rawQuery)
 }
 
 func hasControl(s string) bool {

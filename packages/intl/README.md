@@ -30,6 +30,12 @@ export default defineConfig({
 });
 ```
 
+## Sorting strings
+
+This package does not include `Intl.Collator`, so `localeCompare()` ignores its locale and options during SSR and compares strings in code-unit order: `Zoe`, `apple`, `Äpfel`. Browsers use the locale's order. Calls that pass a locale log one warning per QuickJS engine. Calls without one fall back silently.
+
+If a component sorts with `localeCompare()`, the server and the browser can disagree. The page can keep the server's order after hydration, and a click in a `<For>` list can select the wrong item. Sort in a Go loader and render the list in that order, without sorting it again in the client.
+
 ## Memory and pool sizing
 
 FormatJS CLDR locale tables live on the QuickJS heap per pooled engine:

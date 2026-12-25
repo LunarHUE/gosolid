@@ -50,6 +50,7 @@ func (r *Runtime) boot() (*worker, error) {
 		{"__qjsTimer", w.hostTimer},
 		{"__qjsClearTimer", w.hostClearTimer},
 		{"__qjsLog", w.hostLog},
+		{"__qjsInRender", w.hostInRender},
 		{"__qjsRandom", r.hostRandom},
 		{"__qjsDigest", func(arg string) (string, error) {
 			ctx, cancel := w.callContext()
@@ -452,6 +453,14 @@ func (w *worker) hostClearTimer(arg string) (string, error) {
 		delete(st.timers, id)
 	}
 	return "", nil
+}
+
+// hostInRender returns "1" during a render and "" at module scope.
+func (w *worker) hostInRender(string) (string, error) {
+	if w.st == nil {
+		return "", nil
+	}
+	return "1", nil
 }
 
 // hostLog logs a console call with the render's context, so a handler

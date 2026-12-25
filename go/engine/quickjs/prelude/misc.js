@@ -12,7 +12,6 @@
     stringify,
     apply,
     objectKeys,
-    getPrototypeOf,
     isArray,
     arrayPush,
     arrayBufferIsView,
@@ -66,7 +65,9 @@
     SafeBigUint64Array,
     toStringTag,
     iteratorSym,
+    sealedClasses,
   } = P;
+  const { hasOwn } = Object;
 
   // --- structuredClone ---
   const typedArrayCtors = [
@@ -105,7 +106,22 @@
   };
 
   const dataCloneError = (msg) => new SafeDOMException(msg, "DataCloneError");
-  const ObjectProto = Object.prototype;
+
+  // Objects to compare internal classes with. QuickJS gives instances of
+  // Iterator subclasses their own class, though they hold no internal state.
+  const plainObject = {};
+  const plainIterator = new (class extends Iterator {})();
+  const plainProxy = new Proxy({}, {});
+  const isOrdinary = (v) => raw.SameClass(v, plainObject) || raw.SameClass(v, plainIterator);
+
+  // The prelude's own Web classes (URL, EventTarget, ...) are ordinary objects
+  // to QuickJS, but platform objects in a browser, as are their subclasses.
+  const isPlatformObject = (v) => {
+    for (let i = 0; i < sealedClasses.length; i++) {
+      if (v instanceof sealedClasses[i][0]) return true;
+    }
+    return false;
+  };
 
   const structuredClone = (value, options = undefined) => {
     const transferSet = new SafeSet();
@@ -152,6 +168,19 @@
       return copy;
     };
 
+    // Copies own enumerable string-keyed properties, leaving out any that an
+    // earlier getter deleted.
+    const copyOwn = (v, out) => {
+      const ks = objectKeys(v);
+      for (let i = 0; i < ks.length; i++) {
+        const k = ks[i];
+        if (!hasOwn(v, k)) continue;
+        const value = clone(v[k]);
+        defineProperty(out, k, { value, writable: true, enumerable: true, configurable: true });
+      }
+      return out;
+    };
+
     const clone = (v) => {
       if (v === null || v === undefined) return v;
       const t = typeof v;
@@ -162,6 +191,17 @@
 
       const cached = apply(mapGet, seen, [v]);
       if (cached !== undefined) return cached;
+
+      // Class instances become plain objects with their own properties,
+      // whatever they inherit from.
+      if (isOrdinary(v)) {
+        if (isPlatformObject(v)) throw dataCloneError("structuredClone: object could not be cloned");
+        const out = {};
+        apply(mapSet, seen, [v, out]);
+        return copyOwn(v, out);
+      }
+      // Browsers reject every proxy, even one around a cloneable object.
+      if (raw.SameClass(v, plainProxy)) throw dataCloneError("structuredClone: a Proxy could not be cloned");
 
       if (v instanceof SafeDate) {
         const out = new SafeDate(apply(dateGetTime, v, []));
@@ -204,9 +244,9 @@
       const ErrCtor = findErrorCtor(v);
       if (ErrCtor) {
         const out = new ErrCtor(v.message);
+        apply(mapSet, seen, [v, out]);
         if (v.name !== out.name) out.name = v.name;
         if ("cause" in v) out.cause = clone(v.cause);
-        apply(mapSet, seen, [v, out]);
         return out;
       }
       if (v instanceof SafeBoolean) {
@@ -247,28 +287,12 @@
       if (isArray(v)) {
         const out = new P.SafeArray(v.length);
         apply(mapSet, seen, [v, out]);
-        const ks = objectKeys(v);
-        for (let i = 0; i < ks.length; i++) {
-          const k = ks[i];
-          out[k] = clone(v[k]);
-        }
-        return out;
+        return copyOwn(v, out);
       }
 
-      // Reject non-plain platform/builtin objects (Promises, WeakMaps, EventTargets, etc.).
-      const proto = getPrototypeOf(v);
-      if (proto !== ObjectProto && proto !== null) {
-        throw dataCloneError("structuredClone: object could not be cloned");
-      }
-
-      const out = proto === null ? P.create(null) : {};
-      apply(mapSet, seen, [v, out]);
-      const ks = objectKeys(v);
-      for (let i = 0; i < ks.length; i++) {
-        const k = ks[i];
-        out[k] = clone(v[k]);
-      }
-      return out;
+      // What is left has internal state that can't be cloned: promises, weak
+      // collections, iterators, generators and so on.
+      throw dataCloneError("structuredClone: object could not be cloned");
     };
 
     const result = clone(value);
@@ -327,6 +351,19 @@
       stringify({
         level: "warn",
         msg: `${method} called with locales, but Intl is not installed in QuickJS; enable gosolid({ intl: { locales: [...] } }) with @lunarhue/gosolid-intl`,
+      }),
+    );
+  };
+  // gosolid-intl has no Collator, so localeCompare can't suggest enabling it.
+  // The separate flag keeps an earlier toLocaleString warning from hiding this one.
+  let warnedNoCollator = false;
+  const warnMissingCollator = (locales) => {
+    if (locales === undefined || warnedNoCollator) return;
+    warnedNoCollator = true;
+    raw.Log(
+      stringify({
+        level: "warn",
+        msg: "String.prototype.localeCompare called with locales, but QuickJS has no Intl.Collator (@lunarhue/gosolid-intl does not add one), so strings compare in code-unit order. A list sorted this way can differ from the browser's order, and after hydration it can keep the server's order while clicks select the wrong item. Sort in a Go loader and render that order in the client without sorting again",
       }),
     );
   };
@@ -417,7 +454,7 @@
     if (intl && typeof intl.Collator === "function") {
       return new intl.Collator(locales, options).compare(this, that);
     }
-    warnMissingIntl("String.prototype.localeCompare", locales);
+    warnMissingCollator(locales);
     return apply(nativeLocaleCompare, this, arguments);
   });
 })();
