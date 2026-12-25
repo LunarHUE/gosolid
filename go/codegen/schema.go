@@ -93,7 +93,8 @@ type Field struct {
 	Name string
 	// GoName is the Go field name.
 	GoName string
-	// Optional is set by the omitempty and omitzero tag options.
+	// Optional is set by the omitempty and omitzero tag options, and on a
+	// field promoted through an embedded pointer, which may be nil.
 	Optional bool
 	// Quoted is set by the string tag option on a scalar field, which
 	// encodes the value as a JSON string.
@@ -146,27 +147,4 @@ func hasOpt(opts, want string) bool {
 		}
 	}
 	return false
-}
-
-// fieldList collects the fields of a struct and the structs it embeds,
-// following encoding/json: a field of the outer struct wins over a
-// promoted one. encoding/json drops two promoted fields with the same
-// name; this keeps the first.
-type fieldList struct {
-	fields []Field
-	index  map[string]int
-}
-
-func (l *fieldList) add(f Field, depth int) {
-	if l.index == nil {
-		l.index = map[string]int{}
-	}
-	if i, ok := l.index[f.Name]; ok {
-		if depth == 0 {
-			l.fields[i] = f
-		}
-		return
-	}
-	l.index[f.Name] = len(l.fields)
-	l.fields = append(l.fields, f)
 }

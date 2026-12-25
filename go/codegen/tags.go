@@ -124,7 +124,7 @@ func validate(s Schema) error {
 			case len(rf.Enum) == 0:
 				bad("context field %s narrows on rule field %s, which needs a gosolid enum tag", f.Name, n.RuleField)
 			case rf.Optional:
-				bad("context field %s narrows on rule field %s, which must not be omitempty", f.Name, n.RuleField)
+				bad("context field %s narrows on rule field %s, which must not be omitempty or promoted through an embedded pointer", f.Name, n.RuleField)
 			default:
 				for _, v := range n.Values {
 					if !slices.Contains(rf.Enum, v) {

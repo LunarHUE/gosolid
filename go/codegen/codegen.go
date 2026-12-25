@@ -11,7 +11,8 @@
 // become object types keyed by their JSON names, slices become arrays,
 // []byte becomes string, pointers become T | null, and maps with string
 // keys become Record<string, T>. Nil slices and maps encode as null, so
-// their types include null. Exported structs become named interfaces, so a
+// their types include null. A field promoted through an embedded pointer is
+// optional, since a nil pointer leaves it out. Exported structs become named interfaces, so a
 // struct that contains itself refers to its own interface. An exported map,
 // slice or array type that contains itself without a struct in between,
 // such as type Dir map[string]Dir, becomes a named type alias the same way.
@@ -224,57 +225,42 @@ func (r *reflector) container(t reflect.Type, out *Type) (*Type, error) {
 // fields lists the fields encoding/json would encode for struct t,
 // including promoted fields of embedded structs.
 func (r *reflector) fields(t reflect.Type) ([]Field, error) {
-	var list fieldList
-	// Like encoding/json, walk each struct once, so one that embeds itself
-	// ends. A second walk could only find names the list already has.
-	walked := map[reflect.Type]bool{t: true}
-	var walk func(t reflect.Type, depth int) error
-	walk = func(t reflect.Type, depth int) error {
-		for sf := range t.Fields() {
-			tag := parseJSONTag(sf.Tag.Get("json"))
-			if tag.skip {
-				continue
-			}
-			ft := sf.Type
-			if sf.Anonymous && tag.name == "" {
-				st := ft
-				if st.Kind() == reflect.Pointer {
-					st = st.Elem()
-				}
-				if st.Kind() == reflect.Struct {
-					if walked[st] {
-						continue
-					}
-					walked[st] = true
-					if err := walk(st, depth+1); err != nil {
-						return err
-					}
-					continue
-				}
-			}
-			if !sf.IsExported() {
-				continue
-			}
-			f := Field{Name: tag.name, GoName: sf.Name, Optional: tag.optional, Quoted: tag.quoted && isScalar(ft)}
-			if f.Name == "" {
-				f.Name = sf.Name
-			}
-			typ, err := r.typ(ft)
-			if err != nil {
-				return fmt.Errorf("field %s: %w", f.Name, err)
-			}
-			f.Type = typ
-			if err := applyGosolidTag(&f, sf.Tag.Get("gosolid")); err != nil {
-				return fmt.Errorf("field %s: %w", f.Name, err)
-			}
-			list.add(f, depth)
+	var out []Field
+	for _, sf := range selectFields(t, structFields, func(a, b reflect.Type) bool { return a == b }) {
+		f := sf.field()
+		f.Quoted = sf.json.quoted && isScalar(sf.typ)
+		typ, err := r.typ(sf.typ)
+		if err != nil {
+			return nil, fmt.Errorf("field %s: %w", f.Name, err)
 		}
-		return nil
+		f.Type = typ
+		if err := applyGosolidTag(&f, sf.tag.Get("gosolid")); err != nil {
+			return nil, fmt.Errorf("field %s: %w", f.Name, err)
+		}
+		out = append(out, f)
 	}
-	if err := walk(t, 0); err != nil {
-		return nil, err
+	return out, nil
+}
+
+// structFields lists the fields struct t itself declares.
+func structFields(t reflect.Type) []structField[reflect.Type] {
+	out := make([]structField[reflect.Type], 0, t.NumField())
+	for sf := range t.Fields() {
+		f := structField[reflect.Type]{
+			name:     sf.Name,
+			tag:      sf.Tag,
+			typ:      sf.Type,
+			exported: sf.IsExported(),
+			embedded: sf.Anonymous,
+			base:     sf.Type,
+		}
+		if sf.Type.Name() == "" && sf.Type.Kind() == reflect.Pointer {
+			f.base, f.pointer = sf.Type.Elem(), true
+		}
+		f.isStruct = f.base.Kind() == reflect.Struct
+		out = append(out, f)
 	}
-	return list.fields, nil
+	return out
 }
 
 func isScalar(t reflect.Type) bool {

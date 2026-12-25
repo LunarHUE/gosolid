@@ -332,11 +332,7 @@ func (w *typeWalker) typ(t types.Type) (*Type, error) {
 		}
 		w.seen = append(w.seen, t)
 		defer func() { w.seen = w.seen[:len(w.seen)-1] }()
-		var owner *types.TypeName
-		if named, ok := t.(*types.Named); ok {
-			owner = named.Obj()
-		}
-		fields, err := w.fields(t, u, owner)
+		fields, err := w.fields(t)
 		if err != nil {
 			return nil, err
 		}
@@ -377,68 +373,54 @@ func (w *typeWalker) elem(t types.Type, out *Type, kind TypeKind, elem types.Typ
 	return out, nil
 }
 
-// fields lists the fields encoding/json would encode for st, including
-// promoted fields of embedded structs. st underlies t.
-func (w *typeWalker) fields(t types.Type, st *types.Struct, owner *types.TypeName) ([]Field, error) {
-	var list fieldList
-	// Like encoding/json, walk each struct once, so one that embeds itself
-	// ends. A second walk could only find names the list already has.
-	walked := []types.Type{t}
-	var walk func(st *types.Struct, owner *types.TypeName, depth int) error
-	walk = func(st *types.Struct, owner *types.TypeName, depth int) error {
-		for i := range st.NumFields() {
-			v := st.Field(i)
-			tag := parseJSONTag(reflect.StructTag(st.Tag(i)).Get("json"))
-			if tag.skip {
-				continue
-			}
-			ft := v.Type()
-			if v.Embedded() && tag.name == "" {
-				inner := ft
-				if p, ok := types.Unalias(inner).(*types.Pointer); ok {
-					inner = p.Elem()
-				}
-				if s, ok := inner.Underlying().(*types.Struct); ok {
-					if containsType(walked, inner) {
-						continue
-					}
-					walked = append(walked, inner)
-					var innerOwner *types.TypeName
-					if named, ok := types.Unalias(inner).(*types.Named); ok {
-						innerOwner = named.Obj()
-					}
-					if err := walk(s, innerOwner, depth+1); err != nil {
-						return err
-					}
-					continue
-				}
-			}
-			if !v.Exported() {
-				continue
-			}
-			f := Field{Name: tag.name, GoName: v.Name(), Optional: tag.optional, Doc: w.docs.fieldDoc(v, owner)}
-			if f.Name == "" {
-				f.Name = v.Name()
-			}
-			if b, ok := ft.Underlying().(*types.Basic); ok && tag.quoted {
-				f.Quoted = b.Kind() == types.Bool || b.Info()&types.IsString != 0 || isNumber(b)
-			}
-			typ, err := w.typ(ft)
-			if err != nil {
-				return fmt.Errorf("field %s: %w", f.Name, err)
-			}
-			f.Type = typ
-			if err := applyGosolidTag(&f, reflect.StructTag(st.Tag(i)).Get("gosolid")); err != nil {
-				return fmt.Errorf("field %s: %w", f.Name, err)
-			}
-			list.add(f, depth)
+// fields lists the fields encoding/json would encode for struct t,
+// including promoted fields of embedded structs.
+func (w *typeWalker) fields(t types.Type) ([]Field, error) {
+	var out []Field
+	for _, sf := range selectFields(t, w.structFields, types.Identical) {
+		f := sf.field()
+		if b, ok := sf.typ.Underlying().(*types.Basic); ok && sf.json.quoted {
+			f.Quoted = b.Kind() == types.Bool || b.Info()&types.IsString != 0 || isNumber(b)
 		}
-		return nil
+		typ, err := w.typ(sf.typ)
+		if err != nil {
+			return nil, fmt.Errorf("field %s: %w", f.Name, err)
+		}
+		f.Type = typ
+		if err := applyGosolidTag(&f, sf.tag.Get("gosolid")); err != nil {
+			return nil, fmt.Errorf("field %s: %w", f.Name, err)
+		}
+		out = append(out, f)
 	}
-	if err := walk(st, owner, 0); err != nil {
-		return nil, err
+	return out, nil
+}
+
+// structFields lists the fields struct t itself declares.
+func (w *typeWalker) structFields(t types.Type) []structField[types.Type] {
+	st := t.Underlying().(*types.Struct)
+	var owner *types.TypeName
+	if named, ok := types.Unalias(t).(*types.Named); ok {
+		owner = named.Obj()
 	}
-	return list.fields, nil
+	out := make([]structField[types.Type], st.NumFields())
+	for i := range out {
+		v := st.Field(i)
+		f := structField[types.Type]{
+			name:     v.Name(),
+			tag:      reflect.StructTag(st.Tag(i)),
+			typ:      v.Type(),
+			doc:      w.docs.fieldDoc(v, owner),
+			exported: v.Exported(),
+			embedded: v.Embedded(),
+			base:     v.Type(),
+		}
+		if p, ok := types.Unalias(f.typ).(*types.Pointer); ok {
+			f.base, f.pointer = p.Elem(), true
+		}
+		_, f.isStruct = f.base.Underlying().(*types.Struct)
+		out[i] = f
+	}
+	return out
 }
 
 func containsType(list []types.Type, t types.Type) bool {
