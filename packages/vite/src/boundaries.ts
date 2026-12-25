@@ -16,7 +16,7 @@
 //
 // `import type` is erased before Vite resolves anything, so it crosses
 // either boundary freely.
-import { parseSync } from "vite";
+import { type AstNode, eachChild, identName, isNode, parseModule, TS_VALUE_WRAPPERS } from "./ast.js";
 import type { UnsupportedClientImport } from "./client-imports.js";
 
 /** Where a module may run, by its file name: `*.client.ts(x)` or `*.server.ts(x)`. */
@@ -81,30 +81,12 @@ export function clientModulesIn(code: string): string[] {
 /** The modules `clientOnly` is imported from. */
 const CLIENT_ONLY_SOURCES: readonly string[] = ["@lunarhue/gosolid"];
 
-interface Node {
-  readonly type: string;
-  readonly start: number;
-  readonly end: number;
-  readonly [key: string]: unknown;
+function walk(node: object, visit: (node: AstNode) => void): void {
+  eachChild(node, (child) => {
+    visit(child);
+    walk(child, visit);
+  });
 }
-
-const isNode = (value: unknown): value is Node =>
-  typeof value === "object" && value !== null && typeof (value as { type?: unknown }).type === "string";
-
-function walk(node: Node, visit: (node: Node) => void): void {
-  visit(node);
-  for (const key of Object.keys(node)) {
-    const value = node[key];
-    if (Array.isArray(value)) {
-      for (const item of value) if (isNode(item)) walk(item, visit);
-    } else if (isNode(value)) {
-      walk(value, visit);
-    }
-  }
-}
-
-const name = (node: unknown): string | undefined =>
-  isNode(node) && node.type === "Identifier" && typeof node.name === "string" ? node.name : undefined;
 
 /**
  * `code` with the arguments of every `clientOnly(...)` call blanked out, or
@@ -116,27 +98,26 @@ const name = (node: unknown): string | undefined =>
  */
 export function stripClientOnlyLoaders(code: string, file: string): string | undefined {
   if (!code.includes("clientOnly")) return undefined;
-  const { program } = parseSync(file.split("?")[0] ?? file, code);
+  const program = parseModule(code, file);
   const locals = new Set<string>();
   const namespaces = new Set<string>();
   for (const statement of program.body) {
     if (statement.type !== "ImportDeclaration" || !CLIENT_ONLY_SOURCES.includes(statement.source.value)) continue;
     for (const specifier of statement.specifiers) {
       if (specifier.type === "ImportNamespaceSpecifier") namespaces.add(specifier.local.name);
-      else if (specifier.type === "ImportSpecifier" && name(specifier.imported) === "clientOnly") locals.add(specifier.local.name);
+      else if (specifier.type === "ImportSpecifier" && identName(specifier.imported) === "clientOnly") locals.add(specifier.local.name);
     }
   }
   if (locals.size === 0 && namespaces.size === 0) return undefined;
 
   const isClientOnly = (callee: unknown): boolean => {
-    const local = name(callee);
+    const local = identName(callee);
     if (local !== undefined) return locals.has(local);
     if (!isNode(callee) || callee.type !== "MemberExpression" || callee.computed === true) return false;
-    const object = name(callee.object);
-    return object !== undefined && namespaces.has(object) && name(callee.property) === "clientOnly";
+    const object = identName(callee.object);
+    return object !== undefined && namespaces.has(object) && identName(callee.property) === "clientOnly";
   };
   const ranges: (readonly [number, number])[] = [];
-  if (!isNode(program)) return undefined;
   walk(program, (node) => {
     const args = node.arguments;
     if (node.type !== "CallExpression" || !Array.isArray(args) || args.length === 0 || !isClientOnly(node.callee)) return;
@@ -166,11 +147,7 @@ const mentions = (code: string, local: string): boolean => new RegExp(`(?<![\\w$
 
 // The TypeScript syntax that can hold a value. Everything else is a type, which the build erases.
 const tsValues = new Set([
-  "TSAsExpression",
-  "TSSatisfiesExpression",
-  "TSNonNullExpression",
-  "TSTypeAssertion",
-  "TSInstantiationExpression",
+  ...TS_VALUE_WRAPPERS,
   "TSEnumDeclaration",
   "TSEnumBody",
   "TSEnumMember",
@@ -188,23 +165,16 @@ const tsValues = new Set([
  * binding's name does, even when it shadows an import, so an import is never
  * dropped by mistake.
  */
-function collectNames(node: Node, out: Set<string>): void {
+function collectNames(node: AstNode, out: Set<string>): void {
   if (node.type.startsWith("TS") && !tsValues.has(node.type)) return;
   if ((node.type === "Identifier" || node.type === "JSXIdentifier") && typeof node.name === "string") out.add(node.name);
-  for (const key of Object.keys(node)) {
-    if (key === "property" && node.type === "MemberExpression" && node.computed !== true) continue;
-    if (key === "key" && node.computed !== true) continue;
-    if (key === "property" && node.type === "JSXMemberExpression") continue;
-    if (key === "name" && node.type === "JSXAttribute") continue;
-    const value = node[key];
+  eachChild(node, (child, key) => {
+    if (key === "property" && (node.type === "JSXMemberExpression" || (node.type === "MemberExpression" && node.computed !== true))) return;
+    if (key === "key" && node.computed !== true) return;
     // A lowercase tag such as <header> is an element, not a component.
-    if (key === "name" && isNode(value) && value.type === "JSXIdentifier" && /^[a-z]/.test(String(value.name))) continue;
-    if (Array.isArray(value)) {
-      for (const item of value) if (isNode(item)) collectNames(item, out);
-    } else if (isNode(value)) {
-      collectNames(value, out);
-    }
-  }
+    if (key === "name" && (node.type === "JSXAttribute" || (child.type === "JSXIdentifier" && /^[a-z]/.test(String(child.name))))) return;
+    collectNames(child, out);
+  });
 }
 
 /**
@@ -220,7 +190,7 @@ function collectNames(node: Node, out: Set<string>): void {
  */
 export function stripDocument(code: string, file: string, files: ReadonlyMap<string, readonly string[]> = new Map()): string | undefined {
   if (!code.includes("Document")) return undefined;
-  const { program } = parseSync(file.split("?")[0] ?? file, code);
+  const program = parseModule(code, file);
   const documents: (readonly [number, number])[] = [];
   const used = new Set<string>();
   const imports: { readonly range: readonly [number, number]; readonly locals: readonly string[]; readonly source: string }[] = [];
@@ -236,7 +206,7 @@ export function stripDocument(code: string, file: string, files: ReadonlyMap<str
         ? declaration.id?.name === "Document"
         : declaration?.type === "VariableDeclaration" &&
           declaration.declarations.length === 1 &&
-          name(declaration.declarations[0]?.id) === "Document";
+          identName(declaration.declarations[0]?.id) === "Document";
     if (named) documents.push([statement.start, statement.end]);
     else if (isNode(statement)) collectNames(statement, used);
   }
