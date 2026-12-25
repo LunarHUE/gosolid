@@ -1,5 +1,13 @@
 # @lunarhue/gosolid-intl
 
+## 0.3.5
+
+### Patch Changes
+
+- [#373](https://github.com/LunarHUE/gosolid/pull/373) [`26c81e0`](https://github.com/LunarHUE/gosolid/commit/26c81e07c526b248223855611ef931974b9dcc98) Thanks [@tristendillon](https://github.com/tristendillon)! - The README now says that Thai and Persian dates render in the Gregorian calendar during SSR even when no `calendar` is set, while browsers use the Buddhist and Persian calendars. Pass `th-u-ca-gregory` or `fa-u-ca-gregory` to get Gregorian dates on both sides, or render the dates with `<ClientOnly>`.
+
+- [#373](https://github.com/LunarHUE/gosolid/pull/373) [`26c81e0`](https://github.com/LunarHUE/gosolid/commit/26c81e07c526b248223855611ef931974b9dcc98) Thanks [@tristendillon](https://github.com/tristendillon)! - The README now says that `toLocaleUpperCase()` and `toLocaleLowerCase()` ignore their locale during SSR, which gives wrong letters in Turkish, Azerbaijani and Lithuanian. Change case in a Go loader for those languages.
+
 ## 0.3.4
 
 ### Patch Changes
