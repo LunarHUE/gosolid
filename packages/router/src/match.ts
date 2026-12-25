@@ -4,6 +4,7 @@
 // scanner already rejects patterns that conflict, so when two match, the one
 // with a literal segment where the other has a param is the more specific, as
 // in Go.
+import { decode } from "./query.js";
 
 /** A route pattern, split once. */
 export interface CompiledPattern {
@@ -35,14 +36,6 @@ export function compilePattern(pattern: string, optionalSplat = false): Compiled
     return param[2] === undefined ? { kind: "param", name: param[1] } : { kind: "splat", name: param[1], optional: optionalSplat };
   });
   return { pattern, segments };
-}
-
-function decode(part: string): string {
-  try {
-    return decodeURIComponent(part);
-  } catch {
-    return part;
-  }
 }
 
 /**

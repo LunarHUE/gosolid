@@ -6,7 +6,7 @@
 // Pure TypeScript: no Solid, no DOM, safe to run anywhere.
 import { canonicalPath } from "./canonical.js";
 import type { RouteRegistry } from "./index.js";
-import { formatQuery, type QueryPair } from "./query.js";
+import { searchFrom, type QueryPair } from "./query.js";
 
 /** The id of a route in RouteRegistry, such as `/machines/[id]`. */
 export type RouteId = Extract<keyof RouteRegistry, string>;
@@ -118,8 +118,7 @@ export function buildHref(route: string, options: UntypedHrefOptions = {}): stri
 export function formatSearch(search: { readonly [name: string]: unknown } = {}): string {
   const query: QueryPair[] = [];
   for (const [key, value] of Object.entries(search)) appendSearch(query, key, value);
-  const text = formatQuery(query);
-  return text === "" ? "" : `?${text}`;
+  return searchFrom(query);
 }
 
 /** `hash` with its `#`, or empty. */
