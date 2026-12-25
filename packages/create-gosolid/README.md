@@ -94,7 +94,7 @@ The templates are real projects in [`templates/`](templates), both
 `vite build` and `tsc` on them. They use `gosolid-app` as the app's name,
 `workspace:*` and `catalog:` ranges, and a `replace` in `go.mod` that points
 at the repo's `go/`. The build copies them to `dist/templates/` with real
-version ranges and without the `replace`, and the CLI renames `gosolid-app`
+version ranges and without `go.sum`, the `replace` or any `require`, and the CLI renames `gosolid-app`
 to the app's name and module path.
 
 `split-api` starts from the same template. The files that differ live in
@@ -117,9 +117,9 @@ command line refuses it. The build copies `topologies/` and `addons/` to
 template, topology and add-on combination that changes the output, side by
 side in a temp folder, and runs `gosolid gen`, `vite build`, `tsc`, `oxlint`,
 `go vet`, `go build` and `go test` on each. It links this checkout's
-`node_modules` and `go/` instead of downloading anything, and takes about
-half a minute. `bun run smoke` installs a few of them from packed tarballs,
-the way a user would.
+`node_modules` and `go/`, and downloads only the SDK's Go modules, when the
+module cache lacks them. `bun run smoke` installs a few of them from packed
+tarballs, the way a user would.
 
 The programmatic API (`createApp`, `templateFiles`, `parseArgs`,
 `layoutFor`, `detectPackageManager`) is what the CLI uses.

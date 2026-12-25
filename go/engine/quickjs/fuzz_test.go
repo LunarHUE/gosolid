@@ -186,6 +186,7 @@ func FuzzURLParse(f *testing.F) {
 		{"http://[::1]:8080/", ""},
 		{"http://0x7f.1/", ""},
 		{"https://bücher.example/path", ""},
+		{"https://ｅx\u00adample。com/", ""},
 		{"file:///C:/Users/test", ""},
 		{"mailto:a@b.com?s=1", ""},
 		{"not a valid url", ""},

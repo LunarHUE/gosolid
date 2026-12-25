@@ -178,7 +178,7 @@ describe("base", () => {
     expect(pkg.scripts?.["build"]).toContain("gosolid gen && vite build");
     expect(read("my-app/tsconfig.json")).not.toContain("customConditions");
 
-    expect(read("my-app/go.mod")).toBe("module my-app\n\ngo 1.26\n");
+    expect(read("my-app/go.mod")).toBe("module my-app\n\ngo 1.26.0\n");
     const mainGo = read("my-app/main.go");
     for (const want of [
       "gosolid.WithDist(dist)",
@@ -232,7 +232,7 @@ describe("base", () => {
 
   it("uses --module in go.mod only", async () => {
     expect(await run(["web", "--module", "example.com/acme/web"])).toBe(0);
-    expect(read("web/go.mod")).toBe("module example.com/acme/web\n\ngo 1.26\n");
+    expect(read("web/go.mod")).toBe("module example.com/acme/web\n\ngo 1.26.0\n");
     expect(read("web/app.go")).toContain('Name: "web"');
   });
 });
@@ -285,7 +285,7 @@ describe("monorepo", () => {
   it("puts one go.mod at the root and imports apps/web by the module path", async () => {
     const out = quiet();
     expect(await run(["mono", "--template", "monorepo", "--pm", "pnpm", "--module", "example.com/mono"], out)).toBe(0);
-    expect(read("mono/go.mod")).toBe("module example.com/mono\n\ngo 1.26\n");
+    expect(read("mono/go.mod")).toBe("module example.com/mono\n\ngo 1.26.0\n");
     expect(tree(join(cwd, "mono")).filter((path) => path.endsWith("go.mod") || path.endsWith("go.work"))).toEqual(["go.mod"]);
     expect(read("mono/apps/api/main.go")).toContain('webui "example.com/mono/apps/web"');
     const printed = out.lines.join("\n");
@@ -579,7 +579,7 @@ describe("prompts", () => {
       "Go module path",
       "Add-ons",
     ]);
-    expect(read("asked/go.mod")).toBe("module example.com/asked\n\ngo 1.26\n");
+    expect(read("asked/go.mod")).toBe("module example.com/asked\n\ngo 1.26.0\n");
     expect(read("asked/apps/web/app.css")).toContain("@source");
     expect(manifest(join(cwd, "asked/apps/web/package.json")).dependencies?.["@asked/ui"]).toBe("*");
   });
@@ -653,8 +653,8 @@ describe("files", () => {
       '{ "@lunarhue/gosolid": "^1.0.0", "@x/ui": "workspace:*", "vite": "^8.0.0" }',
     );
     expect(() => prepareFile("package.json", '{ "react": "catalog:" }', ranges)).toThrow("no version for react");
-    expect(prepareFile("go.mod", "module x\n\ngo 1.26\n\nrequire github.com/lunarhue/gosolid/go v0.0.0\n\nreplace github.com/lunarhue/gosolid/go => ../../go\n", ranges)).toBe(
-      "module x\n\ngo 1.26\n",
+    expect(prepareFile("go.mod", "module x\n\ngo 1.26.0\n\nrequire github.com/lunarhue/gosolid/go v0.0.0\n\nrequire (\n\tgolang.org/x/net v0.65.0 // indirect\n)\n\nreplace github.com/lunarhue/gosolid/go => ../../go\n", ranges)).toBe(
+      "module x\n\ngo 1.26.0\n",
     );
     expect(prepareFile("tsconfig.json", '{\n  "a": 1,\n  "customConditions": ["@lunarhue/source"],\n  "b": 2\n}\n', ranges)).toBe('{\n  "a": 1,\n  "b": 2\n}\n');
     expect(prepareFile("main.go", "workspace:* catalog:", ranges)).toBe("workspace:* catalog:");
@@ -664,6 +664,7 @@ describe("files", () => {
     const kept = ["go.mod", "dist/.gitkeep", "dist/client/.gitkeep", "src/routes/page.tsx", "apps/web/dist/.gitkeep"];
     const dropped = [
       "node_modules/x/index.js",
+      "go.sum",
       "dist/ssr.js",
       "dist/client/assets/a.js",
       ".gosolid/types/$types.d.ts",

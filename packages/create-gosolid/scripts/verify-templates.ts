@@ -1,7 +1,8 @@
 // Creates one app for each template, topology and add-on combination that
 // changes the output, all at once, and checks each the way CI checks the
 // examples: gosolid gen, vite build, tsc, oxlint, go vet, go build and go
-// test. Nothing is downloaded. Each app links its npm dependencies to the
+// test. Only the first step, which builds the SDK, may download Go modules, and
+// only those the module cache lacks. Each app links its npm dependencies to the
 // copies this checkout installed, and go.mod points at its go/ folder, so a
 // broken template or add-on fails here before a release.
 //
@@ -115,6 +116,8 @@ function stepsFor(root: string, variant: (typeof variants)[number], gosolid: str
   const layout = layoutFor(template, variant.srcDir ?? true, topology);
   const app = join(root, layout.appDir);
   const steps: Step[] = [
+    // The command the CLI prints, at the version go.mod replaces. It adds go.sum.
+    { name: "go get", command: "go", args: ["get", "github.com/lunarhue/gosolid/go@v0.0.0"], cwd: root },
     { name: "gosolid gen", command: gosolid, args: ["gen"], cwd: app },
     { name: "vite build", command: bin("vite"), args: ["build", "--logLevel", "warn"], cwd: app },
     { name: "tsc", command: bin("tsc"), args: ["-p", "tsconfig.json"], cwd: app },
@@ -142,6 +145,10 @@ function stepsFor(root: string, variant: (typeof variants)[number], gosolid: str
   return steps;
 }
 
+// The apps' go commands use the module cache the SDK build filled. go/go.sum
+// already vouches for what is in it, so the checksum database isn't needed.
+const offline = { GOPROXY: "off", GOSUMDB: "off" };
+
 interface Outcome {
   readonly name: string;
   readonly results: readonly StepResult[];
@@ -154,10 +161,10 @@ async function check(work: string, variant: (typeof variants)[number], gosolid: 
   const root = join(work, name);
   const monorepo = variant.template === "monorepo";
   linkModules(root, monorepo ? ["apps/web", "packages/ui"] : ["."]);
-  appendFileSync(join(root, "go.mod"), `\nrequire github.com/lunarhue/gosolid/go v0.0.0\n\nreplace github.com/lunarhue/gosolid/go => ${join(repo, "go")}\n`);
+  appendFileSync(join(root, "go.mod"), `\nreplace github.com/lunarhue/gosolid/go => ${join(repo, "go")}\n`);
   const results: StepResult[] = [];
   for (const step of stepsFor(root, variant, gosolid)) {
-    const result = await runStep(step);
+    const result = await runStep({ ...step, env: { ...offline, ...step.env } });
     results.push(result);
     if (result.code !== 0) return { name, results, ok: false };
   }

@@ -57,6 +57,7 @@ func (r *Runtime) boot() (*worker, error) {
 			defer cancel()
 			return r.hostDigest(ctx, arg)
 		}},
+		{"__qjsDomainToASCII", hostDomainToASCII},
 		{"__qjsExt", func(arg string) (string, error) { return r.hostExt(w, arg) }},
 	}
 	// prelude/clock.js wraps Date only when __qjsNow exists, so without a

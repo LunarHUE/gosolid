@@ -78,6 +78,8 @@ export function skipped(path: string): boolean {
   const parts = path.split("/");
   const base = parts.at(-1) ?? "";
   if (parts.some((part) => skippedDirs.has(part))) return true;
+  // `go get` writes go.sum for the release the app installs.
+  if (base === "go.sum") return true;
   if (base.endsWith(".tsbuildinfo") || base === "capabilities.gen.ts" || base.endsWith(".d.client.ts")) return true;
   // dist/ holds a build. Only the .gitkeep files that let go:embed compile stay.
   return parts.slice(0, -1).includes("dist") && base !== ".gitkeep";
@@ -105,7 +107,8 @@ const basename = (path: string): string => path.slice(path.lastIndexOf("/") + 1)
 /**
  * Turns one template file into what a new app gets. In package.json,
  * `workspace:*` on our packages and every `catalog:` become version ranges.
- * go.mod loses the require and replace that point at this repo's go/. And
+ * go.mod loses its requirements and the replace that points at this repo's
+ * go/, since `go get` adds the ones of the release it installs. And
  * tsconfig.json loses the condition that resolves our packages to source.
  */
 export function prepareFile(path: string, content: string, ranges: Versions): string {
@@ -119,6 +122,7 @@ export function prepareFile(path: string, content: string, ranges: Versions): st
       });
     case "go.mod":
       return `${content
+        .replace(/^require \([^)]*\)\n/gm, "")
         .replace(/^(require|replace) github\.com\/lunarhue\/gosolid\/go\b.*\n/gm, "")
         .replace(/\n{3,}/g, "\n\n")
         .trimEnd()}\n`;

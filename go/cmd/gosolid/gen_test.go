@@ -215,7 +215,7 @@ func TestGenWatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := t.TempDir()
-	writeFile(t, filepath.Join(app, "go.mod"), "module example.com/watchapp\n\ngo 1.26\n\n"+
+	writeFile(t, filepath.Join(app, "go.mod"), "module example.com/watchapp\n\ngo 1.26.0\n\n"+
 		"require github.com/lunarhue/gosolid/go v0.0.0\n\n"+
 		"replace github.com/lunarhue/gosolid/go => "+filepath.ToSlash(root)+"\n")
 	mainGo := filepath.Join(app, "main.go")

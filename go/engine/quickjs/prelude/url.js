@@ -1,9 +1,11 @@
-// WHATWG URL Standard: URL and URLSearchParams (pure JS, interruptible).
+// WHATWG URL Standard: URL and URLSearchParams in interruptible JS,
+// except that Go maps internationalized hosts (via __qjsDomainToASCII).
 (() => {
   "use strict";
   const g = globalThis;
   const P = g.__qjsPrelude;
   const {
+    raw,
     defineWeb,
     registerClass,
     apply,
@@ -22,7 +24,6 @@
     stringStartsWith,
     stringSplit,
     stringPadStart,
-    floor,
     SafeArray,
     SafeMap,
     SafeWeakMap,
@@ -141,79 +142,6 @@
   };
 
   const percentDecodeString = (str, plusAsSpace = false) => decoder.decode(percentDecodeBytes(str, plusAsSpace));
-
-  // Minimal RFC 3492 Punycode encoder for non-ASCII domain labels.
-  const punycodeEncode = (input) => {
-    const cps = [];
-    for (let i = 0; i < input.length; i++) {
-      const cp = apply(stringCodePointAt, input, [i]);
-      apply(arrayPush, cps, [cp]);
-      if (cp > 0xffff) i++;
-    }
-    const base = 36;
-    const tMin = 1;
-    const tMax = 26;
-    const skew = 38;
-    const damp = 700;
-    const initialBias = 72;
-    const initialN = 128;
-    const encodeDigit = (d) => (d < 26 ? d + 97 : d - 26 + 48);
-    const adapt = (delta, numPoints, firstTime) => {
-      delta = firstTime ? floor(delta / damp) : delta >> 1;
-      delta += floor(delta / numPoints);
-      let k = 0;
-      while (delta > ((base - tMin) * tMax) >> 1) {
-        delta = floor(delta / (base - tMin));
-        k += base;
-      }
-      return floor(k + ((base - tMin + 1) * delta) / (delta + skew));
-    };
-
-    let output = "";
-    let basicCount = 0;
-    for (let i = 0; i < cps.length; i++) {
-      if (cps[i] < 0x80) {
-        output += fromCharCode(cps[i]);
-        basicCount++;
-      }
-    }
-    let h = basicCount;
-    if (basicCount > 0) output += "-";
-    let n = initialN;
-    let delta = 0;
-    let bias = initialBias;
-    while (h < cps.length) {
-      let m = 0x110000;
-      for (let i = 0; i < cps.length; i++) {
-        if (cps[i] >= n && cps[i] < m) m = cps[i];
-      }
-      if (m - n > floor((0x7fffffff - delta) / (h + 1))) return null;
-      delta += (m - n) * (h + 1);
-      n = m;
-      for (let i = 0; i < cps.length; i++) {
-        const c = cps[i];
-        if (c < n) {
-          delta++;
-          if (delta > 0x7fffffff) return null;
-        } else if (c === n) {
-          let q = delta;
-          for (let k = base; ; k += base) {
-            const t = k <= bias ? tMin : k >= bias + tMax ? tMax : k - bias;
-            if (q < t) break;
-            output += fromCharCode(encodeDigit(t + ((q - t) % (base - t))));
-            q = floor((q - t) / (base - t));
-          }
-          output += fromCharCode(encodeDigit(q));
-          bias = adapt(delta, h + 1, h === basicCount);
-          delta = 0;
-          h++;
-        }
-      }
-      delta++;
-      n++;
-    }
-    return output;
-  };
 
   const isForbiddenHostCodePoint = (c) =>
     c <= 0x20 ||
@@ -424,27 +352,14 @@
     return out + "]";
   };
 
+  // An ASCII host is only lowercased, as browsers do, even when it holds an
+  // invalid "xn--" label. Go maps the rest with UTS #46 and returns "" for a
+  // host that isn't valid.
   const domainToAscii = (domain) => {
-    const labels = apply(stringSplit, domain, ["."]);
-    const out = [];
-    for (let i = 0; i < labels.length; i++) {
-      const label = apply(stringToLowerCase, labels[i], []);
-      let nonAscii = false;
-      for (let j = 0; j < label.length; j++) {
-        if (apply(stringCharCodeAt, label, [j]) >= 0x80) {
-          nonAscii = true;
-          break;
-        }
-      }
-      if (!nonAscii) {
-        apply(arrayPush, out, [label]);
-      } else {
-        const enc = punycodeEncode(label);
-        if (enc === null) return null;
-        apply(arrayPush, out, ["xn--" + enc]);
-      }
+    for (let i = 0; i < domain.length; i++) {
+      if (apply(stringCharCodeAt, domain, [i]) >= 0x80) return raw.DomainToASCII(domain);
     }
-    return apply(arrayJoin, out, ["."]);
+    return apply(stringToLowerCase, domain, []);
   };
 
   const parseHost = (input, isOpaque) => {
@@ -462,7 +377,7 @@
     }
     const decoded = percentDecodeString(input);
     const ascii = domainToAscii(decoded);
-    if (ascii === null || ascii.length === 0) return null;
+    if (ascii.length === 0) return null;
     for (let i = 0; i < ascii.length; i++) {
       if (isForbiddenDomainCodePoint(apply(stringCharCodeAt, ascii, [i]))) return null;
     }
