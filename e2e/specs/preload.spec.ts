@@ -66,6 +66,16 @@ func main() {
 		name, _ := tenant.FromContext(ctx)
 		return "rows " + in.Q + " of " + name, nil
 	}))
+	// Sends the client no context, so only its loaders show what it saw.
+	account := gosolid.NewMiddleware(func(_ context.Context, r *http.Request, _ struct{}) (string, gosolid.NoClient, error) {
+		return "account " + r.URL.Query().Get("tenant"), gosolid.NoClient{}, nil
+	})
+	app.Use("account", account)
+	app.Handle("account.get", gosolid.NewLoaderNoInput(func(ctx context.Context) (string, error) {
+		name, _ := account.FromContext(ctx)
+		return name, nil
+	}))
+	app.AllowClientMeta("frame")
 	// The drawer at ?p=. Its middleware sees the page's query, not its own.
 	app.ResolveViews(func(r *http.Request) []gosolid.ViewRequest {
 		views := []gosolid.ViewRequest{{Name: gosolid.DefaultView, Path: r.URL.EscapedPath()}}
@@ -128,6 +138,8 @@ export default function RootLayout(props) {
         ${["a", "b"].map((name) => `<Link to="/rows" id="tenant-${name}" search={{ q: "1", tenant: "${name}" }}>${name}</Link>`).join("\n        ")}
         <Link to="/rows" id="rows-b" search={{ q: "1", tenant: "b" }} preload={false}>rows b</Link>
         <Link to="/metered/[id]" params={{ id: "a" }} id="metered-b" search={{ tenant: "b" }} preload={false}>metered b</Link>
+        <Link to="/account" id="account-b" search={{ tenant: "b" }} preload={false}>account b</Link>
+        <Link to="/framed" id="framed-b" search={{ tenant: "b" }} preload={false}>framed b</Link>
         <Link to="/metered/[id]" params={{ id: "x" }} id="metered-x" preload={false}>metered x</Link>
       </nav>
       <main>{props.children}</main>
@@ -149,6 +161,14 @@ export default (props) => <h1>{props.data.rows.data()}, {props.context.tenant}</
   "src/routes/metered/[id]/page.tsx": `import { cap, defineRoute, param } from "@lunarhue/gosolid";
 export const route = defineRoute({ meta: { tenant: {} }, data: { rows: cap("rows.list", { q: param("id") }) } });
 export default (props) => <h1>{props.data.rows.data()}, {props.context.tenant}</h1>;
+`,
+  "src/routes/account/page.tsx": `import { cap, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ meta: { account: {}, frame: "wide" }, data: { name: cap("account.get", {}) } });
+export default (props) => <h1>{props.data.name.data()}</h1>;
+`,
+  "src/routes/framed/page.tsx": `import { cap, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ meta: { frame: "wide" }, data: { list: cap("shipment.list", { sort: "a", status: "b" }) } });
+export default (props) => <h1>{props.data.list.data()}</h1>;
 `,
   "src/components/widget.client.tsx": widget("first"),
 };
@@ -297,6 +317,27 @@ export default { plugins: [gosolid(), solid({ ssr: true })] };
       }
       for (const path of requests) if (path !== "/") expect(path).toMatch(/^\/rows\?q=1(&tenant=[ab])?$/);
       expect(await hasMark(page)).toBe(true);
+    });
+
+    test(`${mode}: a middleware that sends no context keeps the server's data to its query, and client-only meta doesn't`, async ({ page }) => {
+      for (const { path, before, after, asked } of [
+        { path: "account", before: "account a", after: /^account b?$/, asked: 1 },
+        { path: "framed", before: "b by a", after: "b by a", asked: 0 },
+      ]) {
+        for (const from of [`/${path}?tenant=a`, `/?tenant=a&p=/${path}`]) {
+          await page.goto(new URL(from, url()).href);
+          await hydrated(page);
+          await expect(page.locator(from.startsWith("/?") ? "aside h1" : "main h1")).toHaveText(before);
+          await page.waitForLoadState("networkidle");
+          const requests = dataRequests(page);
+          await page.locator(`#${path}-b`).click();
+          await expect(page).toHaveURL(new URL(`/${path}?tenant=b`, url()).href);
+          await expect(page.locator("main h1")).toHaveText(after);
+          await page.waitForLoadState("networkidle");
+          expect(requests).toHaveLength(asked);
+          page.removeAllListeners("request");
+        }
+      }
     });
 
     test(`${mode}: an id ending in encoded hashes stays distinct from a query scope`, async ({ page }) => {

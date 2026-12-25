@@ -399,13 +399,15 @@ export function useView(): ViewHandle | null {
 // <RouterProvider>
 // ---------------------------------------------------------------------------
 
-/** Props of `<RouterProvider>`. */
 /** A route Go matched: its id and params. */
 export interface ServerRoute {
   readonly id: string;
   readonly params: { readonly [name: string]: string };
+  /** No middleware runs for the route's `meta`, or for the not-found page in its place. Without it, some may. */
+  readonly clientMetaOnly?: boolean;
 }
 
+/** Props of `<RouterProvider>`. */
 export interface RouterProviderProps {
   /**
    * Every route, as `virtual:gosolid/routes` exports them. A route with the id
@@ -512,6 +514,8 @@ interface Handoff {
   readonly late?: ErrorCodes;
   /** The entry's `notFoundContext`, if it has one. */
   readonly notFoundContext?: MiddlewareContextValue | null;
+  /** Whether no middleware had a part in it, though the route has `meta`. */
+  readonly clientMetaOnly?: boolean;
 }
 
 const isLoader = (source: RouteModuleSource): source is () => Promise<RouteModule> => typeof source === "function";
@@ -712,6 +716,7 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
     history: untrack(() => props.history),
     context: () => props.context ?? hydratedContext ?? {},
     rendered,
+    serverRoutes,
     contextAt: (entry, pathname, beside) => {
       const at = pathnameKey(entry?.path ?? pathname);
       const found = viewContexts?.get(at);
@@ -725,7 +730,7 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
       const matched = serverRoutes?.get(pathKey(pathname));
       if (matched === undefined) return matchRoutes(routes, pathname);
       const route = matched.id === NOT_FOUND_ROUTE_ID ? undefined : routes.find((r) => r.id === matched.id);
-      return route === undefined ? undefined : { route, params: { ...matched.params } };
+      return route && { route, params: { ...matched.params } };
     },
     layoutParams: (route, params) => layoutParams(route, routes, params),
     notFound,
@@ -848,6 +853,8 @@ interface InternalRouter extends Router {
   loadNotFound(): RouteModule | Promise<RouteModule> | undefined;
   /** What the server rendered, which views add as they hydrate: see where RouterProvider makes it. */
   readonly rendered: Map<string, Handoff>;
+  /** The provider's `serverRoutes`, by pathKey. */
+  readonly serverRoutes: ReadonlyMap<string, ServerRoute> | undefined;
   /**
    * The middleware context a view renders `entry`, or `pathname` without one,
    * with: what `/_data` sent, else what the server rendered the pathname with,
@@ -1473,6 +1480,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         ...(Object.keys(errors).length > 0 ? { errors } : {}),
         ...(Object.keys(late).length > 0 ? { late } : {}),
         ...(notFoundContext === undefined ? {} : { notFoundContext }),
+        ...(router.serverRoutes?.get(pathKey(state.location.pathname))?.clientMetaOnly ? { clientMetaOnly: true } : {}),
       };
     };
     if (missing.length === 0) {
@@ -1583,10 +1591,10 @@ export function RouterView(props: RouterViewProps): JSX.Element {
         const handoff = dataKey(path);
         const taken = renderedValue(takeHydrationValue<Handoff>(handoff)) ?? (isHydrating() && !rendered.has(fullPath) ? rendered.get(handoff) : undefined);
         if (taken !== undefined) {
-          const { values, errors: failures, late, notFoundContext } = taken;
+          const { values, errors: failures, late, notFoundContext, clientMetaOnly } = taken;
           rendered.set(handoff, taken);
           let only: string | undefined;
-          if (notFoundContext !== undefined || loaded.some((module) => isModule(module) && module.route?.meta)) {
+          if (notFoundContext !== undefined || (!clientMetaOnly && loaded.some((module) => isModule(module) && module.route?.meta))) {
             // Go ran its middleware on the page's whole query, and `/_data` only gets the part in `path`.
             const at = pathnameKey(path);
             only = at + dataSearch(undefined, pageHistory().location().search) === path ? undefined : fullPath;

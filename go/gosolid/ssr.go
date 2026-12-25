@@ -153,7 +153,7 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 			if params == nil {
 				params = map[string]string{}
 			}
-			routes[i] = RenderRoute{ID: m.Route.ID, Params: params}
+			routes[i] = RenderRoute{ID: m.Route.ID, Params: params, ClientMetaOnly: a.clientMetaOnly(m.MetaOrder, matches[i].notFoundRoute.MetaOrder)}
 		}
 	}
 	rt, release, err := a.renderRuntime(ctx, t, matches)

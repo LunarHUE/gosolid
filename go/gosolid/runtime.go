@@ -77,6 +77,12 @@ type RenderRoute struct {
 	ID string `json:"id"`
 	// Params holds the matched path params, unescaped. It is never nil.
 	Params map[string]string `json:"params"`
+	// ClientMetaOnly is true when the route has meta and every key of it is
+	// one only the client reads, declared with [App.AllowClientMeta], so no
+	// middleware runs for the view. The not-found page that shows when the
+	// route's data finds nothing has none either. False says nothing:
+	// middleware may run.
+	ClientMetaOnly bool `json:"clientMetaOnly,omitempty"`
 }
 
 // ViewRequest names one router view and the path it shows. Apps that layer

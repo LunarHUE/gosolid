@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"time"
 )
 
@@ -42,6 +43,20 @@ func (a *App) AllowClientMeta(keys ...string) {
 	for _, k := range keys {
 		a.clientMeta[k] = true
 	}
+}
+
+// clientMetaOnly reports whether a route with the meta keys order has meta and
+// no middleware. notFound holds the keys of the not-found page that takes the
+// route's place when its data finds nothing. A middleware of that page counts.
+func (a *App) clientMetaOnly(order, notFound []string) bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	for _, name := range slices.Concat(order, notFound) {
+		if _, ok := a.middlewares[name]; ok {
+			return false
+		}
+	}
+	return len(order) > 0
 }
 
 // RunMiddlewareChain runs the middlewares a matched route asks for, in

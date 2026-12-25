@@ -97,17 +97,21 @@ interface Options {
   readonly key?: string;
   readonly meta?: boolean;
   readonly drawer?: string;
+  /** What Go said of the route's meta. Left out, as by an older server, it said nothing. */
+  readonly clientMetaOnly?: boolean;
+  /** The context the server rendered with, empty when no middleware sends one. */
+  readonly context?: { readonly tenant?: string };
   /** Further data the server left, by path. */
   readonly more?: { readonly [path: string]: Record<string, string> };
   readonly cache?: SharedDataCacheOptions;
 }
 
 /** Shows `url` with what the server rendered for tenant A, as hydration finds it. */
-function open(url: string, { key = "/rows?q=1", meta = true, drawer, more = {}, cache }: Options = {}) {
+function open(url: string, { key = "/rows?q=1", meta = true, drawer, clientMetaOnly, context = { tenant: "A" }, more = {}, cache }: Options = {}) {
   Reflect.set(globalThis, "_$HY", {
     r: {
-      "gosolid:context": { tenant: "A" },
-      [`gosolid:data:${key}`]: { values: { "$layout[0].org": "org of A", rows: "rows of A" } },
+      "gosolid:context": context,
+      [`gosolid:data:${key}`]: { values: { "$layout[0].org": "org of A", rows: "rows of A" }, ...(clientMetaOnly === undefined ? {} : { clientMetaOnly }) },
       ...Object.fromEntries(Object.entries(more).map(([path, values]) => [`gosolid:data:${path}`, { values }])),
     },
   });
@@ -404,6 +408,32 @@ describe("a page the server rendered for a query /_data would get whole", () => 
     await visit("/rows?q=2");
     expect(text()).toEqual(["Something went wrong."]);
     expect(seenA()).toEqual([]);
+  });
+
+  it("does so on a route whose meta only the client reads", async () => {
+    const { requests, text, visit } = open("/rows?q=1&view=full", { clientMetaOnly: true, context: {} });
+    await settle();
+    await visit("/rows?q=1&view=compact");
+    expect(text()).toEqual(["org of A, -", "rows of A, -"]);
+    expect(requests).toEqual([]);
+  });
+
+  it("moves a drawer's data to the page on such a route", async () => {
+    const { requests, text, visit } = open("/home?p=/rows", { clientMetaOnly: true, context: {}, drawer: "/rows?q=1", more: { "/home": { "$layout[0].org": "org of A" } } });
+    await settle();
+    await visit("/rows?q=1");
+    expect(text().slice(0, 2)).toEqual(["org of A, -", "rows of A, -"]);
+    expect(requests).toEqual([]);
+  });
+
+  it("does not when the server didn't say so, though no middleware sent a context", async () => {
+    const { requests, text, visit } = open("/rows?q=1&tenant=a", { context: {} });
+    await settle();
+    expect(text()).toEqual(["org of A, -", "rows of A, -"]);
+    await visit("/rows?q=1&tenant=b");
+    expect(text()).toEqual(ofNobody);
+    expect(seenA()).toEqual([]);
+    expect(requests).toEqual(["/rows?q=1"]);
   });
 
   it("does so on a route without meta, which no middleware runs on", async () => {

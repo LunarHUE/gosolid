@@ -128,10 +128,7 @@ function DefaultDocument(props: DocumentProps): JSX.Element {
 
 // The pathname, spelled as the router looks it up.
 const pathOf = (path: string): string => pathKey(splitPath(path).pathname);
-const hasMeta = (source: RouteModuleSource): boolean => {
-  const meta = typeof source === "object" ? source.route?.meta : undefined;
-  return isRecord(meta) && Object.keys(meta).length > 0;
-};
+const hasMeta = (source: RouteModuleSource): boolean => typeof source === "object" && Object.keys(source.route?.meta ?? {}).length > 0;
 const dataOf = (source: RouteModuleSource | undefined): Descriptors | undefined => (typeof source === "object" ? source.route?.data : undefined);
 
 /** What Solid's renderer asks for when a `lazy()` component renders: the module's chunks, its own first, and its stylesheets. */
@@ -304,7 +301,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
       const path = pathOf(view.path);
       const matched = req.routes?.[index];
       if (matched !== undefined) serverRoutes.set(path, matched);
-      if (serverContexts?.has(path) === false) serverContexts.set(path, req.contexts?.[index] ?? {});
+      if (serverContexts && !serverContexts.has(path)) serverContexts.set(path, req.contexts?.[index] ?? {});
       const route = lookup(targets[index]?.id);
       if (route === undefined) continue;
       const search = view.search ?? (path === pathOf(req.url) ? splitPath(req.url).search : "");
