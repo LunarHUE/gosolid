@@ -144,6 +144,25 @@ static char *take_exception(JSContext *ctx) {
     return out;
 }
 
+// Reports whether two objects have the same internal class (plain object, Map,
+// Promise, Proxy, ...). Unlike instanceof or Symbol.toStringTag, scripts can't
+// change the answer, and it never runs proxy traps.
+static JSValue same_class(JSContext *ctx, JSValueConst this_val, int argc,
+                          JSValueConst *argv) {
+    (void)this_val;
+    return JS_NewBool(ctx, argc >= 2 && JS_IsObject(argv[0]) &&
+                               JS_GetClassID(argv[0]) == JS_GetClassID(argv[1]));
+}
+
+static int register_same_class(JSContext *ctx) {
+    JSValue fn = JS_NewCFunction(ctx, same_class, "__qjsSameClass", 2);
+    if (JS_IsException(fn)) return -1;
+    JSValue g = JS_GetGlobalObject(ctx);
+    int rc = JS_SetPropertyStr(ctx, g, "__qjsSameClass", fn); // takes fn
+    JS_FreeValue(ctx, g);
+    return rc;
+}
+
 qjs_engine *qjs_new(uintptr_t handle, size_t mem_limit, size_t max_stack) {
     qjs_engine *e = calloc(1, sizeof(*e));
     if (!e) return NULL;
@@ -164,6 +183,10 @@ qjs_engine *qjs_new(uintptr_t handle, size_t mem_limit, size_t max_stack) {
         return NULL;
     }
     JS_SetContextOpaque(e->ctx, e);
+    if (register_same_class(e->ctx) < 0) {
+        qjs_free(e);
+        return NULL;
+    }
     return e;
 }
 

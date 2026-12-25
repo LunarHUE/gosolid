@@ -533,7 +533,7 @@ func MatchViews(mx *Matcher, views []ViewRequest, reqPath string, query url.Valu
 	for _, v := range views {
 		var q url.Values
 		if v.Search != nil {
-			q, _ = url.ParseQuery(strings.TrimPrefix(*v.Search, "?"))
+			q, _ = parseQuery(strings.TrimPrefix(*v.Search, "?"))
 		} else if v.Path == reqPath {
 			q = query
 		}

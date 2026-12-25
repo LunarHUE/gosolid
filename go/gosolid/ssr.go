@@ -94,7 +94,8 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	)
 	route := ""
 	if mx := a.matcher(); mx != nil {
-		matches, err = MatchViews(mx, views, r.URL.EscapedPath(), r.URL.Query())
+		query, _ := parseQuery(r.URL.RawQuery)
+		matches, err = MatchViews(mx, views, r.URL.EscapedPath(), query)
 		if err != nil {
 			if errors.Is(err, ErrBadPath) {
 				http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
