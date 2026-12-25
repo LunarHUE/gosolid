@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -48,8 +49,8 @@ type RequestEvent struct {
 	// Kind is [KindSSR], [KindData], [KindAsset] or [KindHTTP].
 	Kind   string
 	Method string
-	// Path is the escaped request path. For /_data it is the page path the
-	// stream is for, not /_data.
+	// Path is the escaped request path, without the query. For /_data it is
+	// the page path the stream is for, not /_data.
 	Path string
 	// RouteID is the matched route's ID, "" when no route matched.
 	RouteID string
@@ -58,7 +59,8 @@ type RequestEvent struct {
 	Pattern string
 	// Status is the HTTP status sent. A /_data stream that a middleware
 	// stopped reports the stop: the status frame's code, or 302 for a
-	// redirect frame.
+	// redirect frame. A handler that panicked before it sent a response
+	// reports 500, although the client got none.
 	Status int
 	// Bytes counts the response body bytes written.
 	Bytes int64
@@ -83,14 +85,18 @@ type RequestEvent struct {
 	// Loaders has one entry per loader that ran, in the order they
 	// settled. SSR loaders have no Key.
 	Loaders []LoaderTiming
-	// Redirect is where a middleware sent the request, and BlockedBy names
-	// the middleware that stopped it.
+	// Redirect is where the request was sent, by a middleware, a loader, a
+	// [WithRedirect] rule or the trailing-slash policy. BlockedBy names the
+	// middleware that stopped the request, if one did.
 	Redirect  string
 	BlockedBy string
 	// Aborted is set when the client went away before the response ended.
 	Aborted bool
-	// Err is the server-side error, if the request failed with one. Its text
-	// never reaches the client.
+	// Err is the server-side error, if the request failed with one: a
+	// required loader's when it made an SSR page a 5xx, or the panic of the
+	// handler. A panic with an error wraps it, so errors.Is finds
+	// [http.ErrAbortHandler] when the handler cut the response off on
+	// purpose. Its text never reaches the client.
 	Err error
 }
 
@@ -113,7 +119,8 @@ type LoaderTiming struct {
 	Capability string
 	Duration   time.Duration
 	OK         bool
-	// ErrCode is what the client saw when OK is false.
+	// ErrCode is what the client saw when OK is false. It is "" for a loader
+	// that redirected the request.
 	ErrCode ErrorCode
 }
 
@@ -151,7 +158,7 @@ func (a *App) LogMiddleware(next http.Handler) http.Handler {
 		}
 		t, tw, r := a.beginTrace(w, r)
 		t.kind = KindHTTP
-		defer a.endTrace(t, tw, r)
+		defer a.finishTrace(t, tw, r)
 		next.ServeHTTP(tw, r)
 	})
 }
@@ -181,6 +188,17 @@ func (a *App) beginTrace(w http.ResponseWriter, r *http.Request) (*requestTrace,
 	t := &requestTrace{start: time.Now()}
 	tw := &traceWriter{ResponseWriter: w}
 	return t, tw, r.WithContext(context.WithValue(r.Context(), traceKey{}, t))
+}
+
+// finishTrace is [App.endTrace] for a handler that may be panicking. It must
+// be deferred itself, or recover sees nothing. The panic goes on with its own
+// value, even when an observer panics too.
+func (a *App) finishTrace(t *requestTrace, tw *traceWriter, r *http.Request) {
+	if p := recover(); p != nil {
+		defer panic(p)
+		t.panicked(p, tw)
+	}
+	a.endTrace(t, tw, r)
 }
 
 // endTrace finishes t and reports it, unless no handler claimed the request
@@ -356,8 +374,34 @@ func (t *requestTrace) stop(err error) {
 	})
 }
 
+// fail records err. An earlier error stays unless err already wraps it, so
+// a render that fails after a loader did reports both.
 func (t *requestTrace) fail(err error) {
-	t.update(func(ev *RequestEvent) { ev.Err = err })
+	t.update(func(ev *RequestEvent) {
+		if ev.Err != nil && !errors.Is(err, ev.Err) {
+			err = errors.Join(ev.Err, err)
+		}
+		ev.Err = err
+	})
+}
+
+// panicked records that the handler panicked with p. The status is what went
+// out, or 500 when nothing did.
+func (t *requestTrace) panicked(p any, tw *traceWriter) {
+	err, ok := p.(error)
+	if ok {
+		err = fmt.Errorf("panic: %w", err)
+	} else {
+		err = fmt.Errorf("panic: %v", p)
+	}
+	t.fail(err)
+	if tw.code == 0 && !tw.hijacked {
+		t.update(func(ev *RequestEvent) {
+			if ev.Status == 0 {
+				ev.Status = http.StatusInternalServerError
+			}
+		})
+	}
 }
 
 // step records one middleware run.
@@ -386,6 +430,8 @@ type traceWriter struct {
 	http.ResponseWriter
 	code  int
 	bytes int64
+	// hijacked says the handler took over the connection.
+	hijacked bool
 }
 
 func (w *traceWriter) status() int {
@@ -411,15 +457,23 @@ func (w *traceWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// Flush forwards to the underlying writer, so streaming still works.
+// Flush forwards to the underlying writer, so streaming still works. The
+// first flush sends a 200 when no status went out before it.
 func (w *traceWriter) Flush() {
-	_ = http.NewResponseController(w.ResponseWriter).Flush()
+	err := http.NewResponseController(w.ResponseWriter).Flush()
+	if w.code == 0 && !errors.Is(err, http.ErrNotSupported) {
+		w.code = http.StatusOK
+	}
 }
 
 // Hijack forwards to the underlying writer, for WebSocket upgrades through
 // [App.LogMiddleware].
 func (w *traceWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	return http.NewResponseController(w.ResponseWriter).Hijack()
+	c, rw, err := http.NewResponseController(w.ResponseWriter).Hijack()
+	if err == nil {
+		w.hijacked = true
+	}
+	return c, rw, err
 }
 
 // Unwrap lets http.ResponseController reach the underlying writer.
