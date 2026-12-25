@@ -11,6 +11,8 @@ import (
 // enumRule says which fields may have an enum besides those typed as
 // strings.
 type enumRule struct {
+	// json.Number accepts numeric strings on input but encodes as a number.
+	stringInput bool
 	// text says that the field's Go type is written as a string, so an enum
 	// may describe it even if its own UnmarshalJSON made it unknown, or if it
 	// is a string or null.
@@ -22,7 +24,8 @@ type enumRule struct {
 // newEnumRule returns the rule for sf, whose Go type releases up to 0.3.3
 // gave the kind old. isString reports whether it is a string in Go.
 func newEnumRule[T any](sf selectedField[T], old TypeKind, isString, input bool) enumRule {
-	return enumRule{text: old == TypeString || input && isString, null: sf.pointer}
+	stringInput := input && isString
+	return enumRule{stringInput: stringInput, text: old == TypeString || stringInput, null: sf.pointer}
 }
 
 // applyGosolidTag reads a gosolid struct tag into f, whose Type and
@@ -46,7 +49,7 @@ func applyGosolidTag(f *Field, tag string, rule enumRule) error {
 		seen[key] = true
 		switch key {
 		case "enum":
-			if rule.text && f.Type.Kind == TypeUnknown {
+			if f.Type != nil && ((rule.text && f.Type.Kind == TypeUnknown) || (rule.stringInput && f.Type.Kind == TypeNumber)) {
 				f.Type.Kind = TypeString
 				if rule.null {
 					nullableString(f.Type)

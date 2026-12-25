@@ -14,6 +14,10 @@ import (
 	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
+type NumberInput struct {
+	N json.Number `json:"n" gosolid:"enum=1|2"`
+}
+
 type Page[T any] struct {
 	Items []T `json:"items"`
 }
@@ -104,6 +108,7 @@ func take[T any]() *gosolid.Loader[T, string] {
 }
 
 func Register(app *gosolid.App) {
+	app.Handle("number", take[NumberInput]())
 	app.Handle("xfilter", echo[xmodels.Filter]())
 	app.Handle("yfilter", load[ymodels.Filter]())
 	app.Handle("pageA", load[Page[Fa]]())

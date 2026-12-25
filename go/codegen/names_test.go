@@ -85,6 +85,7 @@ func TestNameOwners(t *testing.T) {
 			"OwnersBox":    "v: string;",
 			"ModeRule":     `mode: "on" | "off"; ptr: "on" | "off" | null;`,
 			"ModeCtx":      "user: string | null;",
+			"NumberInput":  `n: "1" | "2";`,
 			"Fa":           "a: string | null;",
 			"Fb":           "b: string | null;",
 			"Fc":           "c: number;",
