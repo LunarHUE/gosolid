@@ -3,7 +3,7 @@
 import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, flush, merge, type Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cap, clearClientCapabilities, defineClientCapability, defineRoute, param, type DataRead } from "./index.js";
+import { cap, clearClientCapabilities, defineClientCapability, defineRoute, param, query, type DataRead } from "./index.js";
 import {
   createMemoryHistory,
   createSharedDataCache,
@@ -435,6 +435,206 @@ describe("preloads the middleware turns away", () => {
     await settle();
     expect(app.page.location().pathname).toBe("/login");
     expect(app.onRedirect).toHaveBeenCalledWith("/login");
+    app.dispose();
+  });
+});
+
+// The route isn't one of this package's registered ones.
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion
+const preloadSearch = (search: Record<string, string>): Promise<void> => (captured.preload as unknown as (route: string, options: object) => Promise<void>)("/search", { search });
+
+/** A chunk the test lets in, and answers to `/_data` it holds back until then if asked. */
+function searchApp() {
+  const requests: string[] = [];
+  const answers: (() => void)[] = [];
+  const state = { hold: false, gate: "open" as "open" | "signed-out" };
+  const fetch = vi.fn<(url: string) => Promise<Response>>((url) => {
+    const path = new URL(url, "http://x").searchParams.get("path") ?? "";
+    if (!path.startsWith("/search")) return Promise.resolve(ndjson([{ type: "done" }]));
+    requests.push(path);
+    const tenant = new URL(path, "http://x").searchParams.get("tenant");
+    const answer = (): Response =>
+      ndjson(
+        state.gate === "open"
+          ? // What middleware that reads `tenant` from the URL would make of the request.
+            [{ type: "data", key: "list", ok: true, data: `answer ${requests.length}${tenant === null ? "" : ` for ${tenant}`}` }, { type: "done" }]
+          : [{ type: "redirect", location: "/login" }],
+      );
+    if (!state.hold) return Promise.resolve(answer());
+    return new Promise((resolve) => answers.push(() => resolve(answer())));
+  });
+  const module: RouteModule = {
+    default: (props: { readonly data: { readonly list: DataRead<string> } }) =>
+      el("p", {
+        class: "list",
+        get children() {
+          return props.data.list.data() ?? "loading";
+        },
+      }),
+    route: defineRoute({ data: { list: cap("machine.search", { q: query("q"), page: query("page"), limit: 10 }) } }),
+  };
+  const chunks: { readonly load: () => void; readonly fail: () => void }[] = [];
+  const chunk = vi.fn<() => Promise<RouteModule>>(
+    () => new Promise((resolve, reject) => chunks.push({ load: () => resolve(module), fail: () => reject(new Error("chunk gone")) })),
+  );
+  const routes: readonly ClientRoute[] = [
+    { id: "/", path: "/{$}", page: blank },
+    { id: "/search", path: "/search", page: chunk },
+  ];
+  const cache = createSharedDataCache({ fetch });
+  const history = createMemoryHistory(["/"]);
+  const container = document.createElement("div");
+  const dispose = render(
+    () =>
+      createComponent(RouterProvider, {
+        routes,
+        cache,
+        get children() {
+          return [createComponent(Probe, {}), createComponent(RouterView, { history })];
+        },
+      }),
+    container,
+  );
+  return { answers, cache, chunk, chunks, container, dispose, history, preload: preloadSearch, requests, state, text: () => container.querySelector("p.list")?.textContent };
+}
+
+describe("preloading a route whose chunk isn't in yet", () => {
+  it.each([
+    ["unsorted keys", { q: "web", page: "2" }],
+    ["a param no loader reads", { page: "2", q: "web", view: "compact" }],
+    ["both", { view: "compact", q: "web", page: "2" }],
+  ])("reuses the data for a link with %s", async (_name, search) => {
+    const app = searchApp();
+    await settle();
+    const preloaded = app.preload(search);
+    // The chunk says which params the data reads.
+    expect(app.requests).toEqual([]);
+    app.chunks[0]?.load();
+    await preloaded;
+    await settle();
+    expect(app.requests).toEqual(["/search?page=2&q=web"]);
+    const to = `/search?${new URLSearchParams(search)}`;
+    await app.history.push(to);
+    await settle();
+    expect(app.text()).toBe("answer 1");
+    expect(app.requests).toHaveLength(1);
+    // The params the loader skips stay in the URL.
+    expect(app.history.location().search).toBe(to.slice("/search".length));
+    app.dispose();
+  });
+
+  it("asks for a path without a query beside the chunk", async () => {
+    const app = searchApp();
+    await settle();
+    const preloaded = app.preload({});
+    expect(app.requests).toEqual(["/search"]);
+    app.chunks[0]?.load();
+    await preloaded;
+    await app.history.push("/search");
+    await settle();
+    expect(app.text()).toBe("answer 1");
+    expect(app.requests).toHaveLength(1);
+    app.dispose();
+  });
+
+  it("leaves the load to a click before the chunk is in", async () => {
+    const app = searchApp();
+    await settle();
+    app.state.hold = true;
+    const preloaded = app.preload({ view: "a", q: "web", page: "2" });
+    const clicked = app.history.push("/search?view=a&q=web&page=2");
+    await settle();
+    expect(app.requests).toHaveLength(1);
+    app.chunks[0]?.load();
+    await preloaded;
+    app.answers[0]?.();
+    await clicked;
+    await settle();
+    expect(app.text()).toBe("answer 1");
+    expect(app.requests).toHaveLength(1);
+    app.dispose();
+  });
+
+  it("never shows what middleware answered for another value of a param no loader reads", async () => {
+    const app = searchApp();
+    await settle();
+    const preloaded = app.preload({ q: "web", page: "2", tenant: "a" });
+    app.chunks[0]?.load();
+    await preloaded;
+    await app.history.push("/search?q=web&page=2&tenant=b");
+    await settle();
+    expect(app.text()).toBe("answer 1");
+    expect(app.requests).toEqual(["/search?page=2&q=web"]);
+    app.dispose();
+  });
+
+  it.each(["view", "tenant"])("doesn't reuse a click's load from before the chunk for another %s later", async (name) => {
+    const app = searchApp();
+    await settle();
+    const preloaded = app.preload({ q: "web", page: "2", [name]: "a" });
+    const clicked = app.history.push(`/search?q=web&page=2&${name}=a`);
+    app.chunks[0]?.load();
+    await Promise.all([preloaded, clicked]);
+    await settle();
+    // The click asked with the whole query, so this answer is for `a` alone.
+    expect(app.text()).toBe(name === "tenant" ? "answer 1 for a" : "answer 1");
+    await app.history.push("/");
+    await settle();
+    await app.history.push(`/search?q=web&page=2&${name}=b`);
+    await settle();
+    expect(app.text()).toBe("answer 2");
+    expect(app.requests).toEqual([`/search?q=web&page=2&${name}=a`, "/search?page=2&q=web"]);
+    app.dispose();
+  });
+
+  it("keeps values the loader reads apart", async () => {
+    const app = searchApp();
+    await settle();
+    const preloaded = app.preload({ q: "web", page: "2" });
+    app.chunks[0]?.load();
+    await preloaded;
+    await app.history.push("/search?q=db&page=2");
+    await settle();
+    expect(app.text()).toBe("answer 2");
+    expect(app.requests).toEqual(["/search?page=2&q=web", "/search?page=2&q=db"]);
+    app.dispose();
+  });
+
+  it("still drops a redirect, and asks again on the click", async () => {
+    const app = searchApp();
+    await settle();
+    app.state.hold = true;
+    app.state.gate = "signed-out";
+    const preloaded = app.preload({ q: "web", page: "2" });
+    app.chunks[0]?.load();
+    await preloaded;
+    app.answers[0]?.();
+    await settle();
+    expect(app.cache.has("/search?page=2&q=web")).toBe(false);
+    app.state.hold = false;
+    app.state.gate = "open";
+    await app.history.push("/search?q=web&page=2");
+    await settle();
+    expect(app.text()).toBe("answer 2");
+    expect(app.requests).toHaveLength(2);
+    app.dispose();
+  });
+
+  it("loads a failed chunk again on the click, with the data", async () => {
+    const app = searchApp();
+    await settle();
+    const preloaded = app.preload({ q: "web", page: "2" });
+    app.chunks[0]?.fail();
+    await expect(preloaded).rejects.toThrow("chunk gone");
+    expect(app.requests).toEqual([]);
+    const clicked = app.history.push("/search?q=web&page=2");
+    await settle();
+    expect(app.chunk).toHaveBeenCalledTimes(2);
+    app.chunks[1]?.load();
+    await clicked;
+    await settle();
+    expect(app.text()).toBe("answer 1");
+    expect(app.requests).toHaveLength(1);
     app.dispose();
   });
 });

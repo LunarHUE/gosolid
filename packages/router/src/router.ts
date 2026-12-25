@@ -731,11 +731,23 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
       const found = router.match(pathname);
       if (found === undefined) return;
       const loading = [...(found.route.layouts ?? []), found.route.page].map(load);
-      const planned = plan(found.route, loading, router.layoutParams(found.route, found.params), found.params, pathname, search);
-      const entry = mode === "all" ? cache.prefetch(planned.path, planned) : undefined;
+      const planWith = (sources: typeof loading): DataPlan =>
+        plan(found.route, sources, router.layoutParams(found.route, found.params), found.params, pathname, search);
+      const planned = planWith(loading);
+      // Which part of a query the data reads is only known once every module
+      // is in. Asked for with all of it, middleware could answer for a param
+      // the click's own load leaves out, so the data waits for the modules.
+      const early = search === "" || loading.every(isModule);
+      let entry = mode === "all" && early ? cache.prefetch(planned.path, planned) : undefined;
       const loaded = await Promise.all(loading.map(async (module) => module));
-      if (entry === undefined) return;
-      adoptLayouts(entry, plan(found.route, loaded, router.layoutParams(found.route, found.params), found.params, pathname, search).layouts);
+      if (mode !== "all") return;
+      const known = planWith(loaded);
+      if (entry === undefined) {
+        // A click that didn't wait for the modules loads the data itself.
+        if (cache.has(planned.path)) return;
+        entry = cache.prefetch(known.path, known);
+      }
+      adoptLayouts(entry, known.layouts);
       // Capability caches warm with the preloaded values, as they do for a view.
       const data = routeData(found.route.data ?? loaded.at(-1)?.route?.data, loaded.slice(0, -1).map((module) => module.route?.data));
       const stop = hydrateEntry(entry, data, found.params, search);

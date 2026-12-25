@@ -9,6 +9,8 @@
 // - `virtual:gosolid/entry-client.tsx` and `virtual:gosolid/entry-server.tsx`:
 //   the entries used when `src/entry-client.tsx` or `src/entry-server.tsx`
 //   doesn't exist.
+// - `virtual:gosolid/client-component?file=…`: the `clientOnly()` component of
+//   one `*.client.tsx` file, for every module of the browser build that imports it.
 import { readFileSync } from "node:fs";
 import { posix } from "node:path";
 import type { ScannedRoutes } from "./routes.js";
@@ -24,8 +26,26 @@ export const ENTRY_SERVER_ID = "virtual:gosolid/entry-server.tsx";
 /** Opt-in FormatJS Intl polyfill and per-locale CLDR/timezone installer for QuickJS SSR. */
 export const INTL_ID = "virtual:gosolid/intl";
 
-/** Every virtual module the plugin serves. */
+/** The browser's `clientOnly()` component for one `*.client.tsx` file. The id has the file in its query, see `clientComponentId()`. */
+const CLIENT_COMPONENT_ID = "virtual:gosolid/client-component?file=";
+
+/** Every virtual module the plugin serves, besides those of client components. */
 export const VIRTUAL_IDS: readonly string[] = [ROUTES_ID, ASSETS_ID, ENTRY_CLIENT_ID, ENTRY_SERVER_ID, INTL_ID];
+
+/**
+ * The id of the module that wraps `module`, a path relative to the app root.
+ * The path is encoded, since a browser would resolve its `..` and Vite decode
+ * its escapes, and each spelling would be another module.
+ */
+export const clientComponentId = (module: string): string => `${CLIENT_COMPONENT_ID}${Buffer.from(module).toString("base64url")}`;
+
+/** The path `clientComponentId()` made `id` from, or undefined for any other id. */
+export const clientComponentFile = (id: string): string | undefined =>
+  id.startsWith(CLIENT_COMPONENT_ID) ? Buffer.from(id.slice(CLIENT_COMPONENT_ID.length), "base64url").toString() : undefined;
+
+/** The source of the module that wraps the `*.client.tsx` file imported by `specifier`. Its importers share what one of them loaded. */
+export const clientComponentModule = (specifier: string): string =>
+  `import { clientOnly } from "@lunarhue/gosolid";\nexport default /*#__PURE__*/ clientOnly(() => import(${JSON.stringify(specifier)}));\n`;
 
 /** `path`, which starts with a slash, under the dev server's `base`, which ends with one. */
 export const withBase = (base: string, path: string): string => `${base.replace(/\/$/, "")}${path}`;

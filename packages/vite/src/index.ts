@@ -58,6 +58,9 @@ import {
   ASSETS_ID,
   assetsModule,
   buildAssets,
+  clientComponentFile,
+  clientComponentId,
+  clientComponentModule,
   devAssets,
   devAssetsModule,
   devStyles,
@@ -410,7 +413,7 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
     async resolveId(id, importer, importOptions) {
       if (id === DEV_CONSOLE_ID) return devConsole === false ? undefined : devConsoleId;
       if (id === DEV_STYLES_ID) return serving ? devStylesId : undefined;
-      if (VIRTUAL_IDS.includes(id)) return `\0${id}`;
+      if (VIRTUAL_IDS.includes(id) || clientComponentFile(id) !== undefined) return `\0${id}`;
       // The files stripDocument() imports are the server's. Resolved again
       // here, the `browser` map of their package could replace them.
       if (documentIds.has(id) && importer !== undefined && importer === rootLayout()) return id;
@@ -461,6 +464,8 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
       const config = this.environment.config;
       const client = config.consumer === "client";
       const building = this.environment.mode === "build";
+      const component = clientComponentFile(id.slice(1));
+      if (component !== undefined) return clientComponentModule(modulePath(component));
       switch (id.slice(1)) {
         case ROUTES_ID: {
           // Lazy in the browser, one chunk per module; static in the one-file
@@ -485,8 +490,8 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
       }
     },
     // In a module both sides run, a default import of a *.client.tsx
-    // component becomes a clientOnly() one, and in a browser-only module it
-    // stays a static import with the same props. On the server, clientOnly()
+    // component becomes a clientOnly() one, which the browser's modules share, and
+    // in a browser-only module it stays a static import with the same props. On the server, clientOnly()
     // loses its loader, so what it imports stays out of ssr.js. In the
     // browser, the root layout loses its Document. The dev stylesheet handoff and the dev console ride on the client entry,
     // so they reach pages Go renders too. Builds never add them. The imports
@@ -504,7 +509,9 @@ export function gosolid(options: GoSolidPluginOptions = {}): Plugin<GoSolidPlugi
           // The import becomes a dynamic one, so resolve it as one. An alias
           // resolves again through this plugin, which refuses a static import.
           const target = await this.resolve(specifier, id, { skipSelf: true, kind: "dynamic-import" });
-          return target !== null && !target.external && isClientComponent(target.id);
+          if (target === null || target.external || !isClientComponent(target.id)) return false;
+          // The server bundle drops the loader, so there is nothing to share.
+          return config.consumer === "server" || clientComponentId(shortPath(target.id));
         });
         // Only the server bundle fails on these, and the browser's copy of the root layout has lost some.
         if (config.consumer === "server") unsupportedImports.set(cleanId, found.unsupported);

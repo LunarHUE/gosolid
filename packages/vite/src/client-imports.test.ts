@@ -21,6 +21,15 @@ describe("rewriteClientImports", () => {
     expect(stripClientOnlyLoaders(out, "/app/src/page.tsx")).not.toContain("./Chart.client");
   });
 
+  it("imports the component from the module that shares it, after the module's own imports", async () => {
+    const code = [`import Chart, { type P } from "./Chart.client";`, `import a, {`, `  b,`, `} from "./a";`, `export { Chart };`].join("\n");
+    const { code: out, unsupported } = await rewriteClientImports(code, "/app/src/page.tsx", "universal", (source) =>
+      Promise.resolve(source.endsWith(".client") && `shared:${source}`),
+    );
+    expect(out).toBe(`\nimport a, {\n  b,\n} from "./a";\nexport { Chart };\nimport Chart from "shared:./Chart.client";\n`);
+    expect(unsupported.size).toBe(0);
+  });
+
   it("takes default written as a named import, and drops inline types", async () => {
     const { code, unsupported } = await rewrite(`import { default as Chart, type Props } from "./Chart.client";\nimport { type Other } from "./Other.client";\n`);
     expect(code).toContain("const Chart = ");
