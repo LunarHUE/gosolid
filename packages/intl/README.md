@@ -32,7 +32,7 @@ export default defineConfig({
 
 ## Differences from browsers
 
-`toLocaleString()`, `toLocaleDateString()` and `toLocaleTimeString()` fill in the same default fields as a browser and return `"Invalid Date"` for an invalid date. Typed arrays pass their locale and options to each element. A `formatRange()` of a month and day shows both years when it crosses a year boundary. As in browsers, the years stay out if the options also ask for seconds, an era, or a time zone name without an hour.
+`toLocaleString()`, `toLocaleDateString()` and `toLocaleTimeString()` fill in the same default fields as a browser and return `"Invalid Date"` for an invalid date. Typed arrays pass their locale and options to each element. A `formatRange()` of a month and day shows both years when it crosses a year boundary. FormatJS can show years that browsers omit if you request an era, or if you request minutes or a day period without an hour.
 
 `toLocaleDateString()` throws a `TypeError` for `timeStyle`, and `toLocaleTimeString()` for `dateStyle`, as in browsers. Uncaught during a server render, it fails the page with a 500. Use `toLocaleString()` for both styles.
 
