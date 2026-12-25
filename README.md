@@ -158,6 +158,12 @@ with `--dir`, `--pkg`, `--out` and `--watch`), `gosolid stop` (which stops a
 dev server Vite left running, as `.gosolid/tmp/server.pid` records it, and
 leaves the PID alone if it now runs another program) and `gosolid version`.
 
+`gosolid gen --watch` polls the `.go` files under `--dir`, apart from
+`*_test.go`. It skips folders named `.git`, `node_modules`, `.gosolid` or
+`dist` at any depth, even if your package imports Go code from them, and
+doesn't follow symlinks. After editing a package in a skipped folder, run
+`gosolid gen` again. `vite` with the `go` option does watch those packages.
+
 ### Calling Go from SSR
 
 Loaders cover route data. For helpers the render itself needs, such as

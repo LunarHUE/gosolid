@@ -117,6 +117,11 @@ func TestGenHelp(t *testing.T) {
 	if !strings.Contains(stderr.String(), "--watch") && !strings.Contains(stderr.String(), "-watch") {
 		t.Errorf("help does not list --watch:\n%s", stderr.String())
 	}
+	for dir := range skipDirs {
+		if !strings.Contains(stderr.String(), dir) {
+			t.Errorf("help does not say --watch skips %s:\n%s", dir, stderr.String())
+		}
+	}
 }
 
 func TestScanSources(t *testing.T) {
@@ -124,6 +129,7 @@ func TestScanSources(t *testing.T) {
 	for _, f := range []string{
 		"main.go", "main_test.go", "sub/x.go", "sub/README.md",
 		"node_modules/pkg/y.go", ".git/z.go", ".gosolid/a.go", "dist/b.go",
+		"internal/dist/c.go", "internal/dist/sub/d.go", "distribution/e.go",
 		"templates/page.tmpl", "src/capabilities.gen.ts",
 	} {
 		writeFile(t, filepath.Join(root, filepath.FromSlash(f)), "x")
@@ -137,9 +143,17 @@ func TestScanSources(t *testing.T) {
 		got = append(got, f)
 	}
 	slices.Sort(got)
-	want := []string{"main.go", "sub/x.go"}
+	want := []string{"distribution/e.go", "main.go", "sub/x.go"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("scanned %v, want %v", got, want)
+	}
+	// Only folders below the root are skipped by name.
+	files, err = scanSources(filepath.Join(root, "dist"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := files["b.go"]; !ok || len(files) != 1 {
+		t.Errorf("scanned %v in a root named dist, want b.go", files)
 	}
 	if _, err := scanSources(filepath.Join(root, "missing")); err == nil {
 		t.Error("no error for a missing root")
