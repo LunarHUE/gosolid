@@ -75,7 +75,7 @@ export function el(tag: string, props: Record<string, unknown>): JSX.Element {
   return createComponent(Dynamic as unknown as Component<Record<string, unknown>>, merge({ component: tag }, props));
 }
 
-const unique = (items: readonly string[]): string[] => [...new Set(items)];
+export const unique = (items: readonly string[]): string[] => [...new Set(items)];
 
 /** The stylesheets and chunks `<Head>` links: the entry's and the routes'. */
 export function headAssets(assets: ClientAssets, ids: readonly string[]): RouteAssets {
