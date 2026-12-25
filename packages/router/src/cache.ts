@@ -26,6 +26,7 @@
 // the loaders read in a `/_data` load. So data a server rendered for a query
 // with more in it can be seeded for that `fullPath` alone: no other query gets
 // the entry, its layouts' data isn't shared, and it sits beside the path's own.
+// The next load of the path takes its place, once no view shows it.
 //
 // Every load of an entry goes through the cache, a DataRead's retry too, so
 // the views that show it learn how each one ended through `watch`.
@@ -121,8 +122,10 @@ export interface AcquireOptions {
    */
   readonly destination?: (() => string) | undefined;
   /**
-   * `path` with the whole query of the location. An entry `seed` filled for
-   * it alone is used before the path's own.
+   * Names `path` together with the whole query its middleware sees. An entry
+   * `seed` filled under the same name is used before the path's own. A custom
+   * cache has to compare it as it is, and never give such an entry to a call
+   * with another `fullPath` or none.
    */
   readonly fullPath?: string | undefined;
 }
@@ -152,7 +155,9 @@ export interface SharedDataCache {
   /**
    * Fills `path` with values the server already rendered, the codes of the
    * keys that failed there, and the entry's `notFoundContext`. No request is made.
-   * With `fullPath`, only an `acquire` or `prefetch` for that whole query gets them.
+   * With `fullPath`, only an `acquire` or `prefetch` with the same one may get
+   * them, and other paths get none of their layouts' data. A custom cache that
+   * can't keep them apart has to ignore such a call, not fill `path`.
    */
   seed(
     path: string,
@@ -449,10 +454,10 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
 
   function get(path: string, { load: shouldLoad = true, layouts: levels, layoutsPending = false, keepValues = false, shown, fullPath = path }: AcquireOptions): Entry {
     const all = layoutsPending ? undefined : levels;
-    // Reloaded in place, values a server rendered for one query stay with it.
+    // Reloaded on screen, values a server rendered for one query stay with it.
     let key = pathKey(fullPath);
-    if (!(keepValues ? entries.has(key) : fresh(entries.get(key)))) key = pathKey(path);
-    const found = entries.get(key);
+    let found = entries.get(key);
+    if (!(fresh(found) || (keepValues && found && held(found)))) found = entries.get((key = pathKey(path)));
     if (found !== undefined && fresh(found)) {
       adopt(found, all);
       pullAll(found);
@@ -469,9 +474,8 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
       if (layout === undefined) return;
       // The reads of a layout on screen start with the values it has there.
       const from = isEntry(shown) ? shown : undefined;
-      const at = from?.layouts?.findIndex((other) => other?.id === layout.id) ?? -1;
-      const prefix = layoutKey(at, "");
-      if (at >= 0) from?.client.copyTo(entry.client, (name) => (name.startsWith(prefix) ? layoutKey(level, name.slice(prefix.length)) : undefined));
+      const prefix = layoutKey(from?.layouts?.findIndex((other) => other?.id === layout.id) ?? -1, "");
+      from?.client.copyTo(entry.client, (name) => (name.startsWith(prefix) ? layoutKey(level, name.slice(prefix.length)) : undefined));
       // Data in hand seeds them, and its level isn't loaded again.
       const answers = freshLayout(layout);
       if (answers === undefined) return;

@@ -74,6 +74,25 @@ describe("createSharedDataCache", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("reloads such an entry in place only while a view holds it", () => {
+    const { cache, fetch, tick } = setup();
+    const [path, fullPath] = ["/m1?q=1", "/m1?q=1#?q=1&tenant=a"];
+    cache.seed(path, { rows: "A" }, {}, undefined, fullPath);
+    const a = cache.acquire(path, { fullPath });
+    cache.invalidate("/m1");
+    const again = cache.acquire(path, { fullPath, keepValues: true });
+    expect(again).not.toBe(a);
+    expect(again.client.createDataRead("rows").data()).toBe("A");
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    cache.release(again);
+    tick(100);
+    const own = cache.acquire(path, { fullPath, keepValues: true });
+    expect(own.client.createDataRead("rows").data()).toBeUndefined();
+    expect(cache.acquire(path)).toBe(own);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("loads again after the ttl", () => {
     const { cache, fetch, tick } = setup();
     cache.prefetch("/m1");

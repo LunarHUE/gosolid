@@ -17,6 +17,7 @@ import {
   type Preload,
   type Revalidator,
   type RouteModule,
+  type SharedDataCacheOptions,
 } from "./router.js";
 
 declare module "./index.js" {
@@ -92,12 +93,22 @@ function table(meta: boolean): readonly ClientRoute[] {
 
 type Answer = "data" | "forbidden" | "offline";
 
+interface Options {
+  readonly key?: string;
+  readonly meta?: boolean;
+  readonly drawer?: string;
+  /** Further data the server left, by path. */
+  readonly more?: { readonly [path: string]: Record<string, string> };
+  readonly cache?: SharedDataCacheOptions;
+}
+
 /** Shows `url` with what the server rendered for tenant A, as hydration finds it. */
-function open(url: string, { key = "/rows?q=1", meta = true, drawer }: { readonly key?: string; readonly meta?: boolean; readonly drawer?: string } = {}) {
+function open(url: string, { key = "/rows?q=1", meta = true, drawer, more = {}, cache }: Options = {}) {
   Reflect.set(globalThis, "_$HY", {
     r: {
       "gosolid:context": { tenant: "A" },
       [`gosolid:data:${key}`]: { values: { "$layout[0].org": "org of A", rows: "rows of A" } },
+      ...Object.fromEntries(Object.entries(more).map(([path, values]) => [`gosolid:data:${path}`, { values }])),
     },
   });
   const requests: string[] = [];
@@ -125,7 +136,7 @@ function open(url: string, { key = "/rows?q=1", meta = true, drawer }: { readonl
     () =>
       createComponent(RouterProvider, {
         routes: table(meta),
-        cache: createSharedDataCache({ fetch }),
+        cache: createSharedDataCache({ ...cache, fetch }),
         history,
         get children() {
           return [createComponent(RouterView, {}), drawer === undefined ? null : el("aside", { get children() {
@@ -142,7 +153,7 @@ function open(url: string, { key = "/rows?q=1", meta = true, drawer }: { readonl
     await history.push(to);
     await settle();
   };
-  return { requests, state, history, text, visit };
+  return { requests, state, history, drawerHistory, text, visit };
 }
 
 let dispose: (() => void) | undefined;
@@ -268,6 +279,114 @@ describe("a page the server rendered for a query with a param no loader reads", 
   });
 });
 
+describe("a view beside the page, whose middleware saw the page's query", () => {
+  const home = { "$layout[0].org": "org of A" };
+  const beside = { key: "/rows?q=1", drawer: "/rows?q=1", more: { "/home": home } };
+  const homeOfA = ["org of A, A", "home"];
+
+  it("leaves its data to no page with another query", async () => {
+    const { requests, text, visit } = open("/home?tenant=a", beside);
+    await settle();
+    expect(text()).toEqual([...homeOfA, ...ofA]);
+    expect(requests).toEqual([]);
+
+    await visit("/rows?q=1&tenant=b");
+    expect(text()).toEqual([...ofNobody, ...ofNobody]);
+    expect(requests).toEqual(["/rows?q=1"]);
+  });
+
+  it("leaves it to no page that spells the view's own location", async () => {
+    const { text, visit } = open("/home?tenant=a", beside);
+    await settle();
+    await visit("/rows?q=1");
+    expect(text()).toEqual([...ofNobody, ...ofNobody]);
+  });
+
+  it("loads again where it is when the page's query changes", async () => {
+    const { requests, text, visit } = open("/home?tenant=a", beside);
+    await settle();
+    await visit("/home?tenant=b");
+    expect(text()).toEqual(["org of nobody, nobody", "home", ...ofNobody]);
+    expect(new Set(requests.map((path) => path.replace(/ .*/, "")))).toEqual(new Set(["/home", "/rows?q=1"]));
+    const { length } = requests;
+    await visit("/home?tenant=c");
+    expect(requests).toHaveLength(length);
+  });
+
+  it("fails without the old query's context when that load does", async () => {
+    const { state, text, visit } = open("/home?tenant=a", beside);
+    await settle();
+    state.answer = "offline";
+    await visit("/home?tenant=b");
+    expect(text()).toEqual(["Something went wrong.", "Something went wrong."]);
+  });
+
+  it("keeps its data on a hash click in either view", async () => {
+    const { requests, drawerHistory, text, visit } = open("/home?tenant=a", beside);
+    await settle();
+    await visit("/home?tenant=a#top");
+    await drawerHistory.push("/rows?q=1#top");
+    await settle();
+    expect(text()).toEqual([...homeOfA, ...ofA]);
+    expect(requests).toEqual([]);
+  });
+
+  it("has it again when it comes back while the page stayed", async () => {
+    const { requests, drawerHistory, text } = open("/home?tenant=a", beside);
+    await settle();
+    await drawerHistory.push("/rows?q=2");
+    await settle();
+    expect(text()).toEqual([...homeOfA, ...ofNobody]);
+    await drawerHistory.push("/rows?q=1");
+    await settle();
+    expect(text()).toEqual([...homeOfA, ...ofA]);
+    expect(requests).toEqual(["/rows?q=2"]);
+  });
+});
+
+function clock() {
+  let time = 0;
+  return { cache: { ttl: 100, now: () => time }, tick: (ms: number) => (time += ms) };
+}
+
+describe("the server's data for one query, over time", () => {
+  it("is gone on the way back after the ttl", async () => {
+    const { cache, tick } = clock();
+    const { requests, text, visit } = open("/rows?q=1&tenant=a", { cache });
+    await settle();
+    await visit("/rows?q=1&tenant=b");
+    tick(100);
+    await visit("/rows?q=1&tenant=a");
+    expect(text()).toEqual(ofNobody);
+    expect(requests).toEqual(["/rows?q=1"]);
+  });
+
+  it("outlives the ttl on screen, through a hash click", async () => {
+    const { cache, tick } = clock();
+    const { requests, text, visit } = open("/rows?q=1&tenant=a", { cache });
+    await settle();
+    tick(1000);
+    await visit("/rows?q=1&tenant=a#top");
+    expect(text()).toEqual(ofA);
+    expect(requests).toEqual([]);
+  });
+
+  it("stays on screen until a revalidation answers", async () => {
+    const { cache, tick } = clock();
+    const { requests, text, visit } = open("/rows?q=1&tenant=a", { cache });
+    await settle();
+    tick(1000);
+    void captured.revalidator?.revalidate();
+    flush();
+    expect(text()).toEqual(ofA);
+    await settle();
+    expect(text()).toEqual(ofNobody);
+    expect(requests).toEqual(["/rows?q=1"]);
+    await visit("/rows?q=1&tenant=b");
+    expect(seenA()).toEqual([]);
+  });
+});
+
 describe("a page the server rendered for a query /_data would get whole", () => {
   it("keeps its data when only a param no loader reads changes", async () => {
     const { requests, text, visit } = open("/rows?q=1");
@@ -276,6 +395,15 @@ describe("a page the server rendered for a query /_data would get whole", () => 
     expect(text()).toEqual(ofA);
     await visit("/home");
     expect(requests).toEqual(["/home skip 0"]);
+  });
+
+  it("shows a failed load for another value of a loader's param without its context", async () => {
+    const { state, text, visit } = open("/rows?q=1");
+    await settle();
+    state.answer = "offline";
+    await visit("/rows?q=2");
+    expect(text()).toEqual(["Something went wrong."]);
+    expect(seenA()).toEqual([]);
   });
 
   it("does so on a route without meta, which no middleware runs on", async () => {
