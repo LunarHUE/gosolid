@@ -20,6 +20,7 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 
 	"github.com/lunarhue/gosolid/go/engine/quickjs"
@@ -65,6 +66,18 @@ func main() {
 		name, _ := tenant.FromContext(ctx)
 		return "rows " + in.Q + " of " + name, nil
 	}))
+	// The drawer at ?p=. Its middleware sees the page's query, not its own.
+	app.ResolveViews(func(r *http.Request) []gosolid.ViewRequest {
+		views := []gosolid.ViewRequest{{Name: gosolid.DefaultView, Path: r.URL.EscapedPath()}}
+		u, err := url.Parse(r.URL.Query().Get("p"))
+		if err != nil || u.Scheme != "" || u.Host != "" {
+			return views
+		}
+		if path, err := gosolid.ValidatePath(u.EscapedPath()); err == nil {
+			views = append(views, gosolid.ViewRequest{Name: "drawer", Path: path, Search: &u.RawQuery})
+		}
+		return views
+	})
 	log.Fatal(http.ListenAndServe(*addr, app))
 }
 `;
@@ -101,8 +114,9 @@ export default function WidgetPage() {
 `;
 
 const files: Readonly<Record<string, string>> = {
-  "src/routes/layout.tsx": `import { Link } from "@lunarhue/gosolid/router";
+  "src/routes/layout.tsx": `import { createQueryViewHistory, Link, RouterView, useRouter } from "@lunarhue/gosolid/router";
 export default function RootLayout(props) {
+  const drawer = createQueryViewHistory(useRouter().history, "p");
   return (
     <>
       <nav>
@@ -112,8 +126,11 @@ export default function RootLayout(props) {
           .map(([id, search]) => `<Link to="/shipments" id="${id}" search={${search}}>${id}</Link>`)
           .join("\n        ")}
         ${["a", "b"].map((name) => `<Link to="/rows" id="tenant-${name}" search={{ q: "1", tenant: "${name}" }}>${name}</Link>`).join("\n        ")}
+        <Link to="/rows" id="rows-b" search={{ q: "1", tenant: "b" }} preload={false}>rows b</Link>
+        <Link to="/metered/[id]" params={{ id: "a" }} id="metered-b" search={{ tenant: "b" }} preload={false}>metered b</Link>
       </nav>
       <main>{props.children}</main>
+      <aside><RouterView name="drawer" history={drawer} /></aside>
     </>
   );
 }
@@ -126,6 +143,10 @@ export default (props) => <h1>{props.data.list.data()}</h1>;
 `,
   "src/routes/rows/page.tsx": `import { cap, defineRoute, query } from "@lunarhue/gosolid";
 export const route = defineRoute({ meta: { tenant: {} }, data: { rows: cap("rows.list", { q: query("q") }) } });
+export default (props) => <h1>{props.data.rows.data()}, {props.context.tenant}</h1>;
+`,
+  "src/routes/metered/[id]/page.tsx": `import { cap, defineRoute, param } from "@lunarhue/gosolid";
+export const route = defineRoute({ meta: { tenant: {} }, data: { rows: cap("rows.list", { q: param("id") }) } });
 export default (props) => <h1>{props.data.rows.data()}, {props.context.tenant}</h1>;
 `,
   "src/components/widget.client.tsx": widget("first"),
@@ -276,6 +297,50 @@ export default { plugins: [gosolid(), solid({ ssr: true })] };
       for (const path of requests) if (path !== "/") expect(path).toMatch(/^\/rows\?q=1(&tenant=[ab])?$/);
       expect(await hasMark(page)).toBe(true);
     });
+
+    // Go runs every view's middleware with the page's query, so a drawer
+    // hydrates with tenant a whatever its own path says.
+    for (const { name, from, hydratedPage, drawer, link, to, shown, asked } of [
+      {
+        name: "whose own query names the next tenant",
+        from: `/metered/a?tenant=a&p=${encodeURIComponent("/metered/a?tenant=b")}`,
+        hydratedPage: "rows a of a, a",
+        drawer: "rows a of a, a",
+        link: "#metered-b",
+        to: "/metered/a?tenant=b",
+        shown: /^rows a of (nobody, nobody|b, b)$/,
+        asked: /^\/metered\/a(\?tenant=b)?$/,
+      },
+      {
+        name: "beside a page without middleware",
+        from: `/?tenant=a&p=${encodeURIComponent("/rows?q=1")}`,
+        hydratedPage: "home",
+        drawer: "rows 1 of a, a",
+        link: "#rows-b",
+        to: "/rows?q=1&tenant=b",
+        shown: tenantB,
+        asked: /^\/rows\?q=1(&tenant=b)?$/,
+      },
+    ]) {
+      test(`${mode}: a page never takes the server's data and context from a drawer ${name}`, async ({ page }) => {
+        const requests = dataRequests(page);
+        await page.goto(new URL(from, url()).href);
+        await hydrated(page);
+        await page.waitForLoadState("networkidle");
+        await expect(page.locator("main h1")).toHaveText(hydratedPage);
+        await expect(page.locator("aside h1")).toHaveText(drawer);
+        expect(requests, "hydration asks for nothing").toEqual([]);
+        await markWindow(page);
+
+        await page.locator(link).click();
+        await expect(page).toHaveURL(new URL(to, url()).href);
+        await expect(page.locator("aside h1")).toHaveCount(0);
+        await expect(page.locator("main h1")).toHaveText(shown);
+        expect(requests).not.toHaveLength(0);
+        for (const path of requests) expect(path).toMatch(asked);
+        expect(await hasMark(page)).toBe(true);
+      });
+    }
 
     test(`${mode}: a component one page preloaded shows at once on another that imports it`, async ({ page }) => {
       await open(page, url());
