@@ -80,6 +80,8 @@ describe("mergeHeads", () => {
   });
 
   it.each([
+    [{ property: "og:title", content: "default" }, { property: "og:title", content: "page" }],
+    [{ property: "og:description", content: "default" }, { property: "og:description", content: "page" }],
     [{ name: "description", content: "default" }, { name: "description", content: "page" }],
     [{ name: "robots", content: "index" }, { name: "robots", content: "noindex" }],
     [{ name: "viewport", content: "width=device-width" }, { name: "viewport", content: "width=1024" }],

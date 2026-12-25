@@ -179,11 +179,13 @@ describe("repeated tags", () => {
       {
         meta: [
           { name: "description", content: "default" },
+          { property: "og:title", content: "default" },
           { property: "og:image", content: "/1.png" },
           { property: "og:image:width", content: "1200" },
           { property: "og:image", content: "/2.png" },
           { property: "og:image:width", content: "600" },
           { name: "description", content: "page" },
+          { property: "og:title", content: "page" },
         ],
         links: [{ rel: "alternate", hreflang: "en", href: "/en" }, { rel: "alternate", hreflang: "de", href: "/de" }, { rel: "alternate", hreflang: "x-default", href: "/en" }],
       },
@@ -199,6 +201,7 @@ describe("repeated tags", () => {
       '<meta property="og:image" content="/2.png">',
       '<meta property="og:image:width" content="600">',
       '<meta name="description" content="page">',
+      '<meta property="og:title" content="page">',
     ]);
   });
 });
