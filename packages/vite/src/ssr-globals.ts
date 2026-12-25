@@ -4,7 +4,7 @@
 //   Rule A: unguarded read of a browser global at module top-level scope.
 //   Rule B: unguarded read directly in the body of the first function passed to
 //           `createEffect`, `createRenderEffect`, or `createMemo` imported from `solid-js`.
-import { parseSync } from "vite";
+import { type AstNode, eachChild, identName, isNode, nodesIn, parseModule, TS_VALUE_WRAPPERS } from "./ast.js";
 
 /** How the Vite plugin reports GS104 browser-global reads during SSR transforms. */
 export type SsrGlobalsMode = "warn" | "error" | "off";
@@ -14,7 +14,7 @@ export interface SsrGlobalFinding {
   readonly code: "GS104";
   readonly global: string;
   readonly rule: "module-scope" | "solid-compute";
-  readonly primitive?: "createEffect" | "createRenderEffect" | "createMemo";
+  readonly primitive?: ServerPrimitive;
   readonly line: number;
   readonly column: number;
   readonly message: string;
@@ -76,19 +76,6 @@ type ServerPrimitive = "createEffect" | "createRenderEffect" | "createMemo";
 const isServerPrimitive = (name: string): name is ServerPrimitive =>
   name === "createEffect" || name === "createRenderEffect" || name === "createMemo";
 
-interface AstNode {
-  readonly type: string;
-  readonly start: number;
-  readonly end: number;
-  readonly [key: string]: unknown;
-}
-
-const isNode = (value: unknown): value is AstNode =>
-  typeof value === "object" && value !== null && typeof (value as { type?: unknown }).type === "string";
-
-const identName = (node: unknown): string | undefined =>
-  isNode(node) && node.type === "Identifier" && typeof node.name === "string" ? node.name : undefined;
-
 const stringVal = (node: unknown): string | undefined =>
   isNode(node) && node.type === "Literal" && typeof node.value === "string" ? node.value : undefined;
 
@@ -105,19 +92,13 @@ function collectPatternNames(pattern: unknown, out: Set<string>): void {
       collectPatternNames(pattern.left, out);
       return;
     case "ArrayPattern":
-      if (Array.isArray(pattern.elements)) {
-        for (const el of pattern.elements) collectPatternNames(el, out);
-      }
+      for (const element of nodesIn(pattern.elements)) collectPatternNames(element, out);
       return;
     case "ObjectPattern":
-      if (Array.isArray(pattern.properties)) {
-        for (const prop of pattern.properties) {
-          if (isNode(prop)) {
-            if (prop.type === "RestElement") collectPatternNames(prop.argument, out);
-            else collectPatternNames(prop.value, out);
-          }
-        }
-      }
+      for (const property of nodesIn(pattern.properties)) collectPatternNames(property, out);
+      return;
+    case "Property":
+      collectPatternNames(pattern.value, out);
       return;
     case "TSParameterProperty":
       collectPatternNames(pattern.parameter, out);
@@ -125,41 +106,28 @@ function collectPatternNames(pattern: unknown, out: Set<string>): void {
   }
 }
 
-function collectBlockDeclarations(statements: readonly unknown[], out: Set<string>): void {
-  for (const stmt of statements) {
-    if (!isNode(stmt)) continue;
-    if (stmt.type === "VariableDeclaration" && Array.isArray(stmt.declarations)) {
-      for (const decl of stmt.declarations) {
-        if (isNode(decl)) collectPatternNames(decl.id, out);
-      }
-    } else if (
-      (stmt.type === "FunctionDeclaration" || stmt.type === "ClassDeclaration" || (stmt.type === "TSEnumDeclaration" && stmt.declare !== true)) &&
-      isNode(stmt.id)
-    ) {
-      const n = identName(stmt.id);
-      if (n !== undefined) out.add(n);
-    } else if (stmt.type === "ExportNamedDeclaration" && isNode(stmt.declaration)) {
-      collectBlockDeclarations([stmt.declaration], out);
-    } else if (stmt.type === "ExportDefaultDeclaration" && isNode(stmt.declaration)) {
-      collectBlockDeclarations([stmt.declaration], out);
-    }
-  }
-}
-
-/** Calls `visit` with every child node of `node`, in source order. */
-function eachChild(node: AstNode, visit: (child: AstNode) => void): void {
-  for (const key of Object.keys(node)) {
-    const val = node[key];
-    if (Array.isArray(val)) {
-      for (const item of val) if (isNode(item)) visit(item);
-    } else if (isNode(val)) {
-      visit(val);
+function collectBlockDeclarations(statements: unknown, out: Set<string>): void {
+  for (const stmt of nodesIn(statements)) {
+    switch (stmt.type) {
+      case "VariableDeclaration":
+        for (const declaration of nodesIn(stmt.declarations)) collectPatternNames(declaration.id, out);
+        break;
+      case "FunctionDeclaration":
+      case "ClassDeclaration":
+        collectPatternNames(stmt.id, out);
+        break;
+      case "TSEnumDeclaration":
+        if (stmt.declare !== true) collectPatternNames(stmt.id, out);
+        break;
+      case "ExportNamedDeclaration":
+      case "ExportDefaultDeclaration":
+        collectBlockDeclarations([stmt.declaration], out);
     }
   }
 }
 
 /** Adds the names of `var` declarations at any depth under `node`, without entering functions or classes. */
-function collectVars(node: AstNode, out: Set<string>): void {
+function collectVars(node: object, out: Set<string>): void {
   eachChild(node, (child) => {
     if (/Function|Class|^TS/.test(child.type)) return;
     if (child.type === "VariableDeclaration" && child.kind === "var") collectBlockDeclarations([child], out);
@@ -173,7 +141,7 @@ function scopeInside(node: AstNode, scope: ReadonlySet<string>): ReadonlySet<str
   switch (node.type) {
     case "BlockStatement":
     case "StaticBlock":
-      if (Array.isArray(node.body)) collectBlockDeclarations(node.body, names);
+      collectBlockDeclarations(node.body, names);
       if (node.type === "StaticBlock") collectVars(node, names);
       break;
     case "ForStatement":
@@ -184,9 +152,7 @@ function scopeInside(node: AstNode, scope: ReadonlySet<string>): ReadonlySet<str
       collectBlockDeclarations([node.left], names);
       break;
     case "SwitchStatement":
-      if (Array.isArray(node.cases)) {
-        for (const item of node.cases) if (isNode(item) && Array.isArray(item.consequent)) collectBlockDeclarations(item.consequent, names);
-      }
+      for (const item of nodesIn(node.cases)) collectBlockDeclarations(item.consequent, names);
       break;
     case "CatchClause":
       collectPatternNames(node.param, names);
@@ -198,15 +164,15 @@ function scopeInside(node: AstNode, scope: ReadonlySet<string>): ReadonlySet<str
     case "FunctionDeclaration":
     case "ArrowFunctionExpression":
       if (node.type === "FunctionExpression") collectPatternNames(node.id, names);
-      if (Array.isArray(node.params)) for (const param of node.params) collectPatternNames(param, names);
+      for (const param of nodesIn(node.params)) collectPatternNames(param, names);
       if (isNode(node.body)) collectVars(node.body, names);
       break;
   }
   return names.size === 0 ? scope : new Set([...scope, ...names]);
 }
 
-/** TypeScript syntax around a value that compiles to the value alone, such as `x as T` and `x!`. */
-const TS_VALUE_WRAPPERS = new Set(["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "TSTypeAssertion", "TSInstantiationExpression"]);
+/** Whether `node` is TypeScript that holds no value to check, such as a type. */
+const isErased = ({ type }: AstNode): boolean => type.startsWith("TS") && !TS_VALUE_WRAPPERS.has(type);
 
 /** The expression inside any parentheses, casts and non-null assertions. */
 function unwrap(node: unknown): AstNode | undefined {
@@ -218,47 +184,39 @@ function unwrap(node: unknown): AstNode | undefined {
 }
 
 /**
- * Classifies a guard test expression:
- * - `"client-if-true"`: the true branch runs only in the browser (`!isServer`, `typeof window !== "undefined"`).
- * - `"client-if-false"`: the false branch runs only in the browser (`isServer`, `typeof window === "undefined"`).
+ * The outcome of a guard's test that only happens in the browser: true for
+ * `!isServer` and `typeof window !== "undefined"`, false for their opposites,
+ * and undefined for a test that doesn't tell.
  */
-function classifyGuard(test: unknown, isServerNames: ReadonlySet<string>): "client-if-true" | "client-if-false" | undefined {
+function browserOutcome(test: unknown, isServerNames: ReadonlySet<string>): boolean | undefined {
   const expr = unwrap(test);
-  if (expr === undefined) return undefined;
-  if (expr.type === "Identifier" && typeof expr.name === "string" && isServerNames.has(expr.name)) {
-    return "client-if-false";
-  }
-  if (expr.type === "UnaryExpression" && expr.operator === "!") {
-    const inner = classifyGuard(expr.argument, isServerNames);
-    if (inner === "client-if-true") return "client-if-false";
-    if (inner === "client-if-false") return "client-if-true";
-    return undefined;
-  }
-  if (expr.type === "BinaryExpression" && typeof expr.operator === "string") {
-    const op = expr.operator;
-    const isEq = op === "===" || op === "==";
-    const isNeq = op === "!==" || op === "!=";
-    if (!isEq && !isNeq) return undefined;
-    const left = unwrap(expr.left);
-    const right = unwrap(expr.right);
-    const isTypeofBrowser = (n: AstNode | undefined): boolean => {
-      if (n === undefined || n.type !== "UnaryExpression" || n.operator !== "typeof") return false;
-      const arg = identName(unwrap(n.argument));
-      return arg !== undefined && BROWSER_GLOBALS.has(arg);
-    };
-    const isUndefinedLit = (n: AstNode | undefined): boolean => stringVal(n) === "undefined";
-    if ((isTypeofBrowser(left) && isUndefinedLit(right)) || (isTypeofBrowser(right) && isUndefinedLit(left))) {
-      return isNeq ? "client-if-true" : "client-if-false";
+  switch (expr?.type) {
+    case "Identifier":
+      return isServerNames.has(String(expr.name)) ? false : undefined;
+    case "UnaryExpression": {
+      const inner = expr.operator === "!" ? browserOutcome(expr.argument, isServerNames) : undefined;
+      return inner === undefined ? undefined : !inner;
     }
-  }
-  if (expr.type === "LogicalExpression" && (expr.operator === "&&" || expr.operator === "||")) {
-    // A true `&&` means both sides are true, and a false `||` means both are
-    // false, so one side is enough. The other outcome needs both to agree.
-    const oneSide = expr.operator === "&&" ? "client-if-true" : "client-if-false";
-    const left = classifyGuard(expr.left, isServerNames);
-    const right = classifyGuard(expr.right, isServerNames);
-    if (left === oneSide || right === oneSide) return oneSide;
-    return left === right ? left : undefined;
+    case "BinaryExpression": {
+      const op = String(expr.operator);
+      if (!/^[!=]==?$/.test(op)) return undefined;
+      const left = unwrap(expr.left);
+      const right = unwrap(expr.right);
+      const isTypeofBrowser = (n: AstNode | undefined): boolean =>
+        n?.type === "UnaryExpression" && n.operator === "typeof" && BROWSER_GLOBALS.has(identName(unwrap(n.argument)) ?? "");
+      const isUndefinedLit = (n: AstNode | undefined): boolean => stringVal(n) === "undefined";
+      return (isTypeofBrowser(left) && isUndefinedLit(right)) || (isTypeofBrowser(right) && isUndefinedLit(left)) ? op.startsWith("!") : undefined;
+    }
+    case "LogicalExpression": {
+      if (expr.operator === "??") return undefined;
+      // A true `&&` means both sides are true, and a false `||` means both are
+      // false, so one side is enough. The other outcome needs both to agree.
+      const oneSide = expr.operator === "&&";
+      const left = browserOutcome(expr.left, isServerNames);
+      const right = browserOutcome(expr.right, isServerNames);
+      if (left === oneSide || right === oneSide) return oneSide;
+      return left === right ? left : undefined;
+    }
   }
   return undefined;
 }
@@ -266,39 +224,17 @@ function classifyGuard(test: unknown, isServerNames: ReadonlySet<string>): "clie
 function endsInEarlyExit(stmt: unknown): boolean {
   if (!isNode(stmt)) return false;
   if (stmt.type === "ReturnStatement" || stmt.type === "ThrowStatement") return true;
-  if (stmt.type === "BlockStatement" && Array.isArray(stmt.body) && stmt.body.length > 0) {
-    return endsInEarlyExit(stmt.body[stmt.body.length - 1]);
-  }
-  return false;
+  return stmt.type === "BlockStatement" && endsInEarlyExit(nodesIn(stmt.body).at(-1));
 }
 
-function lineCol(code: string, offset: number): { line: number; column: number } {
-  let line = 1;
-  let lastNewline = -1;
-  for (let i = 0; i < offset && i < code.length; i += 1) {
-    if (code.charCodeAt(i) === 10) {
-      line += 1;
-      lastNewline = i;
-    }
-  }
-  return { line, column: offset - lastNewline };
-}
-
-function hasClientSsrSource(call: AstNode): boolean {
-  const args = call.arguments;
-  if (!Array.isArray(args)) return false;
-  for (const arg of args.slice(1)) {
-    const obj = unwrap(arg);
-    if (obj === undefined || obj.type !== "ObjectExpression" || !Array.isArray(obj.properties)) continue;
-    for (const prop of obj.properties) {
-      if (!isNode(prop) || prop.type !== "Property" || prop.computed === true) continue;
-      if (identName(prop.key) === "ssrSource" && stringVal(unwrap(prop.value)) === "client") {
-        return true;
-      }
-    }
-  }
-  return false;
-}
+const hasClientSsrSource = (call: AstNode): boolean =>
+  nodesIn(call.arguments)
+    .slice(1)
+    .some((arg) =>
+      nodesIn(unwrap(arg)?.properties).some(
+        (prop) => prop.type === "Property" && prop.computed !== true && identName(prop.key) === "ssrSource" && stringVal(unwrap(prop.value)) === "client",
+      ),
+    );
 
 /**
  * Checks `code` for Rule A (module-scope browser global reads) and Rule B
@@ -307,44 +243,27 @@ function hasClientSsrSource(call: AstNode): boolean {
  */
 export function findSsrGlobalReads(code: string, file: string): SsrGlobalFinding[] {
   // Fast skip when no browser global identifier appears anywhere in the text.
-  let maybeHasGlobal = false;
-  for (const name of BROWSER_GLOBALS) {
-    if (code.includes(name)) {
-      maybeHasGlobal = true;
-      break;
-    }
-  }
-  if (!maybeHasGlobal) return [];
+  if (![...BROWSER_GLOBALS].some((name) => code.includes(name))) return [];
 
   const cleanFile = file.split("?")[0] ?? file;
-  const { program } = parseSync(cleanFile, code);
-  if (!isNode(program) || !Array.isArray(program.body)) return [];
+  const program = parseModule(code, file);
 
-  const solidPrimitives = new Map<string, "createEffect" | "createRenderEffect" | "createMemo">();
+  const solidPrimitives = new Map<string, ServerPrimitive>();
   const solidNamespaces = new Set<string>();
   const isServerNames = new Set<string>();
   const topScope = new Set<string>();
 
   for (const stmt of program.body) {
-    if (!isNode(stmt)) continue;
-    if (stmt.type === "ImportDeclaration" && isNode(stmt.source) && typeof stmt.source.value === "string" && Array.isArray(stmt.specifiers)) {
-      const src = stmt.source.value;
-      for (const spec of stmt.specifiers) {
-        if (!isNode(spec)) continue;
-        const local = identName(spec.local);
-        if (local !== undefined) topScope.add(local);
-        if (src === "solid-js") {
-          if (spec.type === "ImportNamespaceSpecifier" && local !== undefined) solidNamespaces.add(local);
-          else if (spec.type === "ImportSpecifier" && local !== undefined) {
-            const imported = identName(spec.imported);
-            if (imported !== undefined && isServerPrimitive(imported)) {
-              solidPrimitives.set(local, imported);
-            }
-          }
-        } else if (src === "@solidjs/web" && spec.type === "ImportSpecifier" && local !== undefined && identName(spec.imported) === "isServer") {
-          isServerNames.add(local);
-        }
-      }
+    if (stmt.type !== "ImportDeclaration") continue;
+    const source = stmt.source.value;
+    for (const spec of stmt.specifiers) {
+      const local = spec.local.name;
+      topScope.add(local);
+      if (spec.type === "ImportNamespaceSpecifier" && source === "solid-js") solidNamespaces.add(local);
+      if (spec.type !== "ImportSpecifier") continue;
+      const imported = identName(spec.imported);
+      if (source === "solid-js" && imported !== undefined && isServerPrimitive(imported)) solidPrimitives.set(local, imported);
+      if (source === "@solidjs/web" && imported === "isServer") isServerNames.add(local);
     }
   }
   collectBlockDeclarations(program.body, topScope);
@@ -353,45 +272,45 @@ export function findSsrGlobalReads(code: string, file: string): SsrGlobalFinding
   const findings: SsrGlobalFinding[] = [];
   const reportedOffsets = new Set<number>();
 
-  const report = (node: AstNode, global: string, rule: "module-scope" | "solid-compute", primitive?: "createEffect" | "createRenderEffect" | "createMemo"): void => {
-    if (reportedOffsets.has(node.start)) return;
-    reportedOffsets.add(node.start);
-    const { line, column } = lineCol(code, node.start);
-    const message =
-      rule === "module-scope"
-        ? `gosolid[GS104]: ${cleanFile}:${line}:${column}: browser global "${global}" is read at module scope during SSR. Guard it with isServer / typeof ${global} !== "undefined", move it into onSettled(), or load this module with clientOnly(() => import(...)).`
-        : `gosolid[GS104]: ${cleanFile}:${line}:${column}: browser global "${global}" is read inside the first function of ${primitive}() (Solid 2 runs it during SSR). Read "${global}" in the second function of createEffect() or inside onSettled().`;
-    findings.push(primitive === undefined ? { code: "GS104", global, rule, line, column, message } : { code: "GS104", global, rule, primitive, line, column, message });
+  const report = ({ start }: AstNode, global: string, primitive: ServerPrimitive | undefined): void => {
+    if (reportedOffsets.has(start)) return;
+    reportedOffsets.add(start);
+    const before = code.slice(0, start);
+    const line = before.split("\n").length;
+    const column = start - before.lastIndexOf("\n");
+    const problem = `gosolid[GS104]: ${cleanFile}:${line}:${column}: browser global "${global}" is read`;
+    const at = { code: "GS104", global, line, column } as const;
+    findings.push(
+      primitive === undefined
+        ? {
+            ...at,
+            rule: "module-scope",
+            message: `${problem} at module scope during SSR. Guard it with isServer / typeof ${global} !== "undefined", move it into onSettled(), or load this module with clientOnly(() => import(...)).`,
+          }
+        : {
+            ...at,
+            rule: "solid-compute",
+            primitive,
+            message: `${problem} inside the first function of ${primitive}() (Solid 2 runs it during SSR). Read "${global}" in the second function of createEffect() or inside onSettled().`,
+          },
+    );
   };
 
-  const matchSolidPrimitive = (expression: unknown): "createEffect" | "createRenderEffect" | "createMemo" | undefined => {
+  const matchSolidPrimitive = (expression: unknown): ServerPrimitive | undefined => {
     const callee = unwrap(expression);
-    const local = identName(callee);
-    if (local !== undefined) return solidPrimitives.get(local);
     if (callee?.type === "MemberExpression" && callee.computed !== true) {
-      const obj = identName(unwrap(callee.object));
-      const prop = identName(callee.property);
-      if (obj !== undefined && prop !== undefined && solidNamespaces.has(obj) && isServerPrimitive(prop)) {
-        return prop;
-      }
+      const prop = identName(callee.property) ?? "";
+      return solidNamespaces.has(identName(unwrap(callee.object)) ?? "") && isServerPrimitive(prop) ? prop : undefined;
     }
-    return undefined;
+    return solidPrimitives.get(identName(callee) ?? "");
   };
 
   // Walks expressions/statements at the active level (without descending into
-  // nested function bodies) to flag unguarded reads of browser globals.
-  const scanActive = (
-    node: unknown,
-    scope: ReadonlySet<string>,
-    rule: "module-scope" | "solid-compute",
-    primitive?: "createEffect" | "createRenderEffect" | "createMemo",
-  ): void => {
-    if (!isNode(node)) return;
-    if (TS_VALUE_WRAPPERS.has(node.type)) {
-      scanActive(node.expression, scope, rule, primitive);
-      return;
-    }
-    if (node.type.startsWith("TS")) return;
+  // nested function bodies) to flag unguarded reads of browser globals. They
+  // are Rule B's inside the callback of `primitive`, and Rule A's without one.
+  const scanActive = (node: unknown, scope: ReadonlySet<string>, primitive?: ServerPrimitive): void => {
+    if (!isNode(node) || isErased(node)) return;
+    const scan = (child: unknown, inner = scope): void => scanActive(child, inner, primitive);
 
     switch (node.type) {
       case "FunctionDeclaration":
@@ -408,157 +327,112 @@ export function findSsrGlobalReads(code: string, file: string): SsrGlobalFinding
 
       case "ExportNamedDeclaration":
         // Specifiers name another module's exports or this module's own bindings, never a global.
-        scanActive(node.declaration, scope, rule, primitive);
+        scan(node.declaration);
         return;
 
       case "Identifier": {
-        const n = identName(node);
-        if (n !== undefined && BROWSER_GLOBALS.has(n) && !scope.has(n)) {
-          report(node, n, rule, primitive);
-        }
+        const n = String(node.name);
+        if (BROWSER_GLOBALS.has(n) && !scope.has(n)) report(node, n, primitive);
         return;
       }
 
       case "UnaryExpression":
-        if (node.operator === "typeof") return;
-        scanActive(node.argument, scope, rule, primitive);
+        if (node.operator !== "typeof") scan(node.argument);
         return;
 
       case "MemberExpression":
-        scanActive(node.object, scope, rule, primitive);
-        if (node.computed === true) scanActive(node.property, scope, rule, primitive);
+        scan(node.object);
+        if (node.computed === true) scan(node.property);
         return;
 
       case "Property":
-      case "ObjectProperty":
-        if (node.computed === true) scanActive(node.key, scope, rule, primitive);
-        scanActive(node.value, scope, rule, primitive);
-        return;
-
       case "MethodDefinition":
       case "PropertyDefinition":
-        if (node.computed === true) scanActive(node.key, scope, rule, primitive);
-        if (node.type === "PropertyDefinition" && node.static === true) {
-          scanActive(node.value, scope, rule, primitive);
-        }
+        if (node.computed === true) scan(node.key);
+        // An instance field's value runs when the class is constructed.
+        if (node.type === "Property" || node.static === true) scan(node.value);
         return;
 
       case "VariableDeclarator":
-        scanActive(node.init, scope, rule, primitive);
+        scan(node.init);
         return;
 
       case "AssignmentExpression":
         // Ignore assignment to a local variable; scan RHS and computed/member LHS.
-        if (unwrap(node.left)?.type !== "Identifier") {
-          scanActive(node.left, scope, rule, primitive);
-        }
-        scanActive(node.right, scope, rule, primitive);
+        if (unwrap(node.left)?.type !== "Identifier") scan(node.left);
+        scan(node.right);
         return;
 
-      case "LogicalExpression": {
-        scanActive(node.left, scope, rule, primitive);
-        const guard = classifyGuard(node.left, isServerNames);
-        if (node.operator === "&&" && guard === "client-if-true") return;
-        if (node.operator === "||" && guard === "client-if-false") return;
-        scanActive(node.right, scope, rule, primitive);
+      case "LogicalExpression":
+        scan(node.left);
+        // The right side runs after a true `&&` or a false `||`.
+        if (node.operator === "??" || browserOutcome(node.left, isServerNames) !== (node.operator === "&&")) scan(node.right);
         return;
-      }
 
-      case "ConditionalExpression": {
-        scanActive(node.test, scope, rule, primitive);
-        const guard = classifyGuard(node.test, isServerNames);
-        if (guard !== "client-if-true") scanActive(node.consequent, scope, rule, primitive);
-        if (guard !== "client-if-false") scanActive(node.alternate, scope, rule, primitive);
-        return;
-      }
-
+      case "ConditionalExpression":
       case "IfStatement": {
-        scanActive(node.test, scope, rule, primitive);
-        const guard = classifyGuard(node.test, isServerNames);
-        if (guard !== "client-if-true") scanActive(node.consequent, scope, rule, primitive);
-        if (guard !== "client-if-false") scanActive(node.alternate, scope, rule, primitive);
+        scan(node.test);
+        const browser = browserOutcome(node.test, isServerNames);
+        if (browser !== true) scan(node.consequent);
+        if (browser !== false) scan(node.alternate);
         return;
       }
 
+      case "Program":
       case "BlockStatement":
       case "StaticBlock": {
-        if (!Array.isArray(node.body)) return;
         const inner = scopeInside(node, scope);
-        for (const stmt of node.body) {
-          if (isNode(stmt) && stmt.type === "IfStatement") {
-            const guard = classifyGuard(stmt.test, isServerNames);
-            if (guard === "client-if-false" && endsInEarlyExit(stmt.consequent)) {
-              // Everything after `if (isServer) return;` or `if (typeof window === "undefined") return;` is client-only.
-              scanActive(stmt.test, inner, rule, primitive);
-              scanActive(stmt.consequent, inner, rule, primitive);
-              return;
-            }
+        for (const stmt of nodesIn(node.body)) {
+          if (stmt.type === "IfStatement" && browserOutcome(stmt.test, isServerNames) === false && endsInEarlyExit(stmt.consequent)) {
+            // Everything after `if (isServer) return;` or `if (typeof window === "undefined") return;` is client-only.
+            scan(stmt.test, inner);
+            // At the top level only a throw can exit, and what it reads isn't reported.
+            if (node.type !== "Program") scan(stmt.consequent, inner);
+            return;
           }
-          scanActive(stmt, inner, rule, primitive);
+          scan(stmt, inner);
         }
         return;
       }
 
-      case "CatchClause": {
-        scanActive(node.body, scopeInside(node, scope), rule, primitive);
+      case "CatchClause":
+      case "LabeledStatement":
+        scan(node.body, scopeInside(node, scope));
         return;
-      }
 
       case "SwitchStatement": {
-        scanActive(node.discriminant, scope, rule, primitive);
+        scan(node.discriminant);
         const inner = scopeInside(node, scope);
-        if (Array.isArray(node.cases)) for (const item of node.cases) scanActive(item, inner, rule, primitive);
+        for (const item of nodesIn(node.cases)) scan(item, inner);
         return;
       }
-
-      case "LabeledStatement":
-        scanActive(node.body, scope, rule, primitive);
-        return;
 
       default: {
         const inner = scopeInside(node, scope);
-        eachChild(node, (child) => scanActive(child, inner, rule, primitive));
+        eachChild(node, (child) => scan(child, inner));
       }
     }
   };
 
   // Rule A: scan top-level module statements.
-  for (const stmt of program.body) {
-    if (isNode(stmt) && stmt.type === "IfStatement") {
-      const guard = classifyGuard(stmt.test, isServerNames);
-      if (guard === "client-if-false" && endsInEarlyExit(stmt.consequent)) {
-        scanActive(stmt.test, topScope, "module-scope");
-        break;
-      }
-    }
-    scanActive(stmt, topScope, "module-scope");
-  }
+  scanActive(program, topScope);
 
   // Rule B: find every `createEffect`/`createRenderEffect`/`createMemo` call
   // anywhere in the module and inspect its first callback's direct body.
   if (solidPrimitives.size > 0 || solidNamespaces.size > 0) {
-    const walkAll = (node: unknown, scope: ReadonlySet<string>): void => {
-      if (!isNode(node)) return;
-      if (TS_VALUE_WRAPPERS.has(node.type)) {
-        walkAll(node.expression, scope);
-        return;
-      }
-      if (node.type.startsWith("TS")) return;
-
+    const walkAll = (node: AstNode, scope: ReadonlySet<string>): void => {
+      if (isErased(node)) return;
       if (node.type === "CallExpression") {
-        const prim = matchSolidPrimitive(node.callee);
-        if (prim !== undefined && !hasClientSsrSource(node) && Array.isArray(node.arguments) && node.arguments.length > 0) {
-          const first = unwrap(node.arguments[0]);
-          if (first !== undefined && (first.type === "ArrowFunctionExpression" || first.type === "FunctionExpression")) {
-            scanActive(first.body, scopeInside(first, scope), "solid-compute", prim);
-          }
+        const primitive = matchSolidPrimitive(node.callee);
+        const first = unwrap(nodesIn(node.arguments)[0]);
+        if (primitive !== undefined && !hasClientSsrSource(node) && (first?.type === "ArrowFunctionExpression" || first?.type === "FunctionExpression")) {
+          scanActive(first.body, scopeInside(first, scope), primitive);
         }
       }
-
       const inner = scopeInside(node, scope);
       eachChild(node, (child) => walkAll(child, inner));
     };
-    walkAll(program, topScope);
+    eachChild(program, (child) => walkAll(child, topScope));
   }
 
   return findings;
