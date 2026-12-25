@@ -646,11 +646,24 @@ globalThis.result = { entry: assets.entry, scripts: assets.scripts, big, small, 
     for (const path of ["/images/other.png", "/assets/other.png", "/c.png"]) expect(await text(path)).toBe("Go stub");
   });
 
+  it("leaves the error overlay's open-in-editor request to Vite", async () => {
+    const app = await start({}, { go: { external: await goStub(), gen: false } });
+    // Without a file Vite refuses, so no editor opens.
+    const res = await fetch(app.url("/__open-in-editor"));
+    expect(res.status).toBe(500);
+    expect(await res.text()).toContain(`required query param "file" is missing`);
+    expect(await (await fetch(app.url("/open-in-editor"))).text()).toBe("Go stub");
+    // Go asks before it forwards the request, and only about this exact path.
+    const asksVite = async (path: string): Promise<number> => (await fetch(app.url(`/__gosolid/serves?url=${encodeURIComponent(path)}`))).status;
+    expect(await asksVite("/__open-in-editor")).toBe(204);
+    for (const path of ["/__open-in-editorial", "/__open-in-editor/x", "/api/__open-in-editor"]) expect(await asksVite(path)).toBe(404);
+  });
+
   it("matches the Go dev proxy's split of paths", () => {
     const [pattern] = Object.keys(goServerProxy("http://go"));
     const go = new RegExp(pattern ?? "");
-    const toGo = ["/", "/login", "/_data/x", "/srcfoo", "/api/v1"];
-    const toVite = ["/@vite/client", "/@fs/x.ts", "/@id/__x00__v", "/src/a.tsx", "/node_modules/.vite/deps/x.js", "/_client/client.js", "/__gosolid/ssr.js"];
+    const toGo = ["/", "/login", "/_data/x", "/srcfoo", "/api/v1", "/__open-in-editorial", "/__open-in-editor/x", "/api/__open-in-editor"];
+    const toVite = ["/@vite/client", "/@fs/x.ts", "/@id/__x00__v", "/src/a.tsx", "/node_modules/.vite/deps/x.js", "/_client/client.js", "/__gosolid/ssr.js", "/__open-in-editor", "/__open-in-editor?file=a.ts:1:2"];
     expect(toGo.filter((path) => !go.test(path))).toEqual([]);
     expect(toVite.filter((path) => go.test(path))).toEqual([]);
   });

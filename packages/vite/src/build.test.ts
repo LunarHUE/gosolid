@@ -258,6 +258,27 @@ describe("vite build", () => {
     expect(bundledIds(all)).toEqual(["/", "/about"]);
   });
 
+  it.each(["dist", "build/web/out"])("maps dev ssr.js frames to paths from the app root, with outDir %s", async (outDir) => {
+    const dir = app({
+      ...files,
+      "src/entry-server.ts": `import { explode } from "../lib/explode";\nimport { dep } from "throwing-lib";\nObject.assign(globalThis, { explode, dep });\n`,
+      "lib/explode.ts": `export function explode(): never {\n  throw new Error("boom");\n}\n`,
+      "node_modules/throwing-lib/package.json": JSON.stringify({ name: "throwing-lib", type: "module", exports: "./index.js" }),
+      "node_modules/throwing-lib/index.js": `export function dep() {\n  throw new Error("dep");\n}\n`,
+    });
+    const plugin = gosolid({ outDir, ssrEntry: "src/entry-server.ts", clientEntry: "src/entry-client.ts" });
+    const config = await resolveConfig({ root: dir, configFile: false, logLevel: "silent", plugins: [plugin] }, "serve");
+    const bundler = createSsrBundler(config);
+    const lines = (await bundler.bundle()).split("\n");
+    const frame = (text: string): string => {
+      const line = lines.findIndex((code) => code.includes(text));
+      return `at f (ssr.js:${line + 1}:${(lines[line] ?? "").indexOf("throw") + 1})`;
+    };
+    expect(bundler.symbolicate(frame(`Error("boom")`))).toBe("at f (lib/explode.ts:2:3)");
+    expect(bundler.symbolicate(frame(`Error("boom")`), undefined, true)).toBe(`at f (${config.root}/lib/explode.ts:2:3)`);
+    expect(bundler.symbolicate(frame(`Error("dep")`))).toBe("at f (node_modules/throwing-lib/index.js:2:3)");
+  });
+
   it("has Solid compile the dev ssr.js in dev mode, and leaves other plugins on the build command", async () => {
     for (const object of [false, true]) {
       const dir = app(files);

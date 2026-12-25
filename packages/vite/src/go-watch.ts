@@ -199,7 +199,7 @@ export function readGitignore(dir: string): Ignore {
   }
 }
 
-/** Folders never watched for `go.watch` globs, whatever `.gitignore` says. */
+/** Folders skipped for `go.watch` and `//go:embed`, whatever `.gitignore` says. The `.go` files of a package in one still count. */
 export const IGNORED_DIRS: ReadonlySet<string> = new Set([".git", "node_modules", ".gosolid", "dist"]);
 
 const isDirectory = (path: string): boolean => {
@@ -392,10 +392,11 @@ export function goWatchPlan(options: GoWatchPlanOptions): GoWatchPlan {
       if (file === genOut) return false;
       const name = basename(file);
       const dir = dirname(file);
-      if (inside(goDir, file) && toSlashes(relative(goDir, dir)).split("/").some((part) => IGNORED_DIRS.has(part))) return false;
+      // The package graph comes before IGNORED_DIRS: a package the server imports counts even in a folder named dist.
       // go ignores files starting with . or _, such as an editor's .#main.go.
       if (name.endsWith(".go") && !name.endsWith("_test.go") && !name.startsWith(".") && !name.startsWith("_") && pkgDirs.has(dir)) return true;
       if ((name === "go.mod" || name === "go.sum") && moduleDirs.has(dir)) return true;
+      if (inside(goDir, file) && toSlashes(relative(goDir, dir)).split("/").some((part) => IGNORED_DIRS.has(part))) return false;
       if ((name === "go.work" || name === "go.work.sum") && (dir === workDir || dir === goDir)) return true;
       if (embedFiles.has(file) || embeds.some((embed) => embed.matches(file))) return true;
       if (exact.has(file)) return true;

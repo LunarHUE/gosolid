@@ -18,7 +18,8 @@ const (
 	// can tell open tabs to refetch their data.
 	DevServerReadyPath = DevInternalPrefix + "server-ready"
 	// DevSymbolicatePath takes a POST with a QuickJS stack trace and returns
-	// the stack rewritten with the dev ssr.js bundle's source map.
+	// it rewritten with the dev ssr.js bundle's source map: `stack` has paths
+	// from the app root, `overlay` absolute ones for Vite's error overlay.
 	DevSymbolicatePath = DevInternalPrefix + "symbolicate"
 	// HeaderSSRRev carries the SSR bundle's revision on DevRoutesPath
 	// responses. A new value makes the App fetch DevSSRPath again for each

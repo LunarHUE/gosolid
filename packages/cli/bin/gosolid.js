@@ -1,4 +1,4 @@
 #!/usr/bin/env node
-import { main } from "../lib/gosolid.js";
+import { run } from "../lib/internal.js";
 
-process.exitCode = main(process.argv.slice(2));
+process.exitCode = await run(process.argv.slice(2));

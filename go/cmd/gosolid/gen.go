@@ -66,7 +66,7 @@ func parseGenFlags(args []string, stderr io.Writer) (genOptions, int) {
 	dir := fset.String("dir", ".", "Go module directory")
 	pkg := fset.String("pkg", ".", "Go package directory, relative to --dir")
 	out := fset.String("out", defaultOut, "output .d.ts file")
-	watch := fset.Bool("watch", false, "regenerate whenever a .go file changes")
+	watch := fset.Bool("watch", false, "regenerate whenever a .go file under --dir changes, except *_test.go files\nand anything in a folder named .git, node_modules, .gosolid or dist,\neven one the package imports; symlinks aren't followed")
 	interval := fset.Duration("interval", 300*time.Millisecond, "how often --watch polls for changes")
 	fset.Usage = func() {
 		_, _ = fmt.Fprintln(stderr, "Usage: gosolid gen [flags]\n\nWrite capabilities.gen.d.ts from the Go package's registrations.\n\nFlags:")
@@ -187,7 +187,8 @@ type fileStamp struct {
 	modTime int64
 }
 
-// skipDirs are directories the watcher never enters.
+// skipDirs are directories the watcher never enters. The --watch help,
+// README.md and docs/SPEC.md list them.
 var skipDirs = map[string]bool{".git": true, "node_modules": true, ".gosolid": true, "dist": true}
 
 // scanSources stats every .go file under root other than tests. It skips

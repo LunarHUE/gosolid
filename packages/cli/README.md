@@ -32,6 +32,12 @@ The Linux binaries are static, so they run on glibc and musl alike.
 
 It passes its arguments through and exits with the binary's exit code.
 
+On macOS and Linux, a `SIGINT`, `SIGTERM` or `SIGHUP` sent to the wrapper alone
+reaches the binary too, so stopping the wrapper's PID stops `gosolid gen
+--watch`. The wrapper gives the binary 250 ms to exit first, because Ctrl-C in
+a terminal already signals both. Nothing can forward `SIGKILL`, and on Windows
+killing the wrapper leaves the binary running.
+
 If none of those has it, the error says why. The usual cause is an install
 that skipped optional dependencies (`npm --omit=optional`, or a lockfile
 written on another platform). You can also install the binary yourself:

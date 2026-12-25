@@ -316,8 +316,8 @@ export interface SsrBundler {
    * not-found route, so the build reads only their modules.
    */
   readonly bundle: (routes?: readonly string[]) => Promise<string>;
-  /** Rewrites `ssr.js:L:C` frames in `stack` using the latest in-memory dev source map. */
-  readonly symbolicate: (stack: string, routes?: readonly string[]) => string;
+  /** Rewrites `ssr.js:L:C` frames in `stack` using the latest in-memory dev source map, to paths from the app root unless `absolute`. */
+  readonly symbolicate: (stack: string, routes?: readonly string[], absolute?: boolean) => string;
 }
 
 const scopeKey = (routes: readonly string[] | undefined): string => (routes === undefined ? "*" : JSON.stringify(routes));
@@ -348,6 +348,8 @@ export function createSsrBundler(config: ResolvedConfig, loadAsset?: (id: string
   };
   const maps = new Map<string, RawSourceMap>();
   let lastMap: RawSourceMap | undefined;
+  // Nothing is written there, but the maps' sources are relative to it.
+  let outDir = config.root;
 
   const build = async (routes: readonly string[] | undefined): Promise<string> => {
     const existingSsr = config.inlineConfig.environments?.ssr;
@@ -378,6 +380,7 @@ export function createSsrBundler(config: ResolvedConfig, loadAsset?: (id: string
     const environment = ready.environments.ssr;
     if (environment === undefined) throw new Error("gosolid[GS402]: the app has no ssr environment to bundle.");
     scope.routes = routes;
+    outDir = resolve(environment.config.root, environment.config.build.outDir);
     const result = await ready.build(environment);
     const outputs = Array.isArray(result) ? result : [result];
     for (const output of outputs) {
@@ -407,9 +410,9 @@ export function createSsrBundler(config: ResolvedConfig, loadAsset?: (id: string
       queue = next.catch(() => undefined);
       return next;
     },
-    symbolicate(stack, routes) {
+    symbolicate(stack, routes, absolute) {
       const map = (routes === undefined ? undefined : maps.get(scopeKey(routes))) ?? lastMap;
-      return symbolicateStack(stack, map, config.root);
+      return symbolicateStack(stack, map, config.root, outDir, absolute);
     },
   };
 }
