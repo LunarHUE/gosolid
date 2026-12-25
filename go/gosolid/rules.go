@@ -355,6 +355,13 @@ type rewriteRule struct {
 // they were given; the first match wins. A rule matches /_data or a path
 // under /_client/ only when from starts with that path, so a catch-all
 // such as "/{path...}" leaves the App's data and assets alone.
+//
+// Client navigations skip redirects. <Link> and navigate() match the route
+// table in the browser and ask /_data, so a click on an old path shows the
+// route that matches it, or the not-found page. Link to the new path, or
+// use a plain <a> to load the old one from the server. If an old path has a
+// route, its middleware or loader can return [Redirect] instead, which works
+// on page loads and client navigations.
 func WithRedirect(from, to string, status int) Option {
 	return func(a *App) {
 		rule, err := newRedirect(from, to, status)

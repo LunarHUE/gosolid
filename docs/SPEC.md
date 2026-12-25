@@ -170,7 +170,7 @@ mux.Handle("/", app)
   5. The first matching `WithRewrite`, once. The App serves a shallow copy of the request whose URL holds the new path (re-checked with `ValidatePath`) and query, so static files and SSR see the rewritten path while the browser keeps its URL. The client router matches `location.pathname`, so a page rendered under a rewrite hydrates as the browser path's route, with that URL's params and query, and asks `/_data` for that path when the cache key differs. A page rewrite is therefore safe only when both URLs match one route and its page, layouts, loaders and middleware give the same result for both. On hydration `<Link>` replaces the server's `href`, `aria-current`, `data-active` and active classes where the browser's URL gives others.
   6. `/_client/`, `/_data`, root static files and SSR, as without rules.
 
-  Redirect and rewrite rules match `/_data` and `/_client/...` only when their pattern starts with that path, and a proxy only when its prefix is that path, so a catch-all rule never takes the App's data stream or assets. Invalid rules fail `New` with `GS823` (redirect), `GS824` (rewrite) or `GS825` (proxy).
+  Redirect and rewrite rules match `/_data` and `/_client/...` only when their pattern starts with that path, and a proxy only when its prefix is that path, so a catch-all rule never takes the App's data stream or assets. Client navigations therefore skip the rules: `<Link>` and `navigate()` match the route table in the browser and ask `/_data` for the path as written. Invalid rules fail `New` with `GS823` (redirect), `GS824` (rewrite) or `GS825` (proxy).
 
 ---
 

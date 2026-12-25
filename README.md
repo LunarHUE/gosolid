@@ -218,6 +218,13 @@ rule touches `/_data` or `/_client/` unless it names them. See
 `go doc github.com/lunarhue/gosolid/go/gosolid.WithProxy` and its siblings for
 the details.
 
+Client navigations skip the rules. `<Link>` and `navigate()` match the route
+table in the browser and ask `/_data`, so a click on `/old-blog/a` shows
+whichever route matches it, or `not-found.tsx`. Link to the new path, or use a
+plain `<a>` to load the old one from the server. If an old path has a route, its
+middleware or loader can return `gosolid.Redirect` instead, which works on page
+loads and client navigations.
+
 A rewrite changes what the server serves but not the browser's URL. That suits
 static files. A page also hydrates, and the client router then takes the route,
 params and query from the browser's URL. Rewrite a page only when both URLs
