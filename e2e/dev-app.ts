@@ -20,6 +20,8 @@ export interface DevApp {
   readonly go: string;
   /** What Vite printed so far. */
   readonly output: () => string;
+  /** What the Go server logged so far. */
+  readonly goOutput: () => string;
   stop(): Promise<void>;
 }
 
@@ -82,6 +84,7 @@ export async function startDevApp(files: Readonly<Record<string, string | Uint8A
       vite: url,
       go: go.url,
       output: () => output,
+      goOutput: () => go.output(),
       async stop() {
         await go.stop();
         await stopVite();
