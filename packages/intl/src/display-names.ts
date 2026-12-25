@@ -1,9 +1,9 @@
 import { DisplayNames } from "@formatjs/intl-displaynames";
-import { ensureIntlObject } from "./core.js";
+import { ensureIntlObject, followDefaultLocale } from "./core.js";
 
 /** Installs `Intl.DisplayNames` onto `globalThis.Intl`. */
 export function installDisplayNames(): void {
-  ensureIntlObject().DisplayNames = DisplayNames;
+  ensureIntlObject().DisplayNames = followDefaultLocale(DisplayNames);
 }
 
 installDisplayNames();
