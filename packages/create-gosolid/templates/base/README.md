@@ -6,7 +6,7 @@ by one Go binary.
 ## Develop
 
 ```sh
-go get github.com/lunarhue/gosolid/go@latest
+go get github.com/lunarhue/gosolid/go/...@latest
 bun install
 bun run dev
 ```

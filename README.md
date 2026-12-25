@@ -43,7 +43,7 @@ monorepo, one Go server or a web server with a separate API
 ```sh
 bun create @lunarhue/gosolid my-app   # or: npx @lunarhue/create-gosolid my-app
 cd my-app
-go get github.com/lunarhue/gosolid/go@latest
+go get github.com/lunarhue/gosolid/go/...@latest
 bun install
 bun run dev
 ```
@@ -51,7 +51,7 @@ bun run dev
 To add GoSolid to an existing project, install the Go module and npm packages:
 
 ```sh
-go get github.com/lunarhue/gosolid/go@latest
+go get github.com/lunarhue/gosolid/go/...@latest
 bun add @lunarhue/gosolid @solidjs/web solid-js
 bun add -d @lunarhue/gosolid-vite @solidjs/vite-plugin vite
 ```

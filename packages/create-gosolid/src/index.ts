@@ -343,7 +343,8 @@ export function nextSteps(options: CreateOptions, settings: TemplateOptions): st
   const run = runCommand(settings.pm);
   return [
     `cd ${options.dir}`,
-    `go get ${goModule}@latest`,
+    // The /... adds the go.sum entries of the SDK's own dependencies too.
+    `go get ${goModule}/...@latest`,
     ...(settings.addons.includes("air") ? ["go install github.com/air-verse/air@latest"] : []),
     `${settings.pm} install`,
     `${run} dev`,

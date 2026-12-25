@@ -41,7 +41,7 @@ letters, digits, `.`, `_` and `-`. In a monorepo the packages are
 
 ```sh
 cd my-app
-go get github.com/lunarhue/gosolid/go@latest
+go get github.com/lunarhue/gosolid/go/...@latest
 go install github.com/air-verse/air@latest     # with --air
 bun install
 bun run dev
@@ -94,7 +94,7 @@ The templates are real projects in [`templates/`](templates), both
 `vite build` and `tsc` on them. They use `gosolid-app` as the app's name,
 `workspace:*` and `catalog:` ranges, and a `replace` in `go.mod` that points
 at the repo's `go/`. The build copies them to `dist/templates/` with real
-version ranges and without the `replace`, and the CLI renames `gosolid-app`
+version ranges and without `go.sum`, the `replace` or any `require`, and the CLI renames `gosolid-app`
 to the app's name and module path.
 
 `split-api` starts from the same template. The files that differ live in

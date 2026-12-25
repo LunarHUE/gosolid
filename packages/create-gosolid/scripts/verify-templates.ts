@@ -115,6 +115,8 @@ function stepsFor(root: string, variant: (typeof variants)[number], gosolid: str
   const layout = layoutFor(template, variant.srcDir ?? true, topology);
   const app = join(root, layout.appDir);
   const steps: Step[] = [
+    // Adds go.sum. The warm-up built the SDK, so its modules are in the cache.
+    { name: "go get", command: "go", args: ["get", "github.com/lunarhue/gosolid/go/..."], cwd: root },
     { name: "gosolid gen", command: gosolid, args: ["gen"], cwd: app },
     { name: "vite build", command: bin("vite"), args: ["build", "--logLevel", "warn"], cwd: app },
     { name: "tsc", command: bin("tsc"), args: ["-p", "tsconfig.json"], cwd: app },

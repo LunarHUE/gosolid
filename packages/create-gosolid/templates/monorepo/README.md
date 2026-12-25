@@ -7,7 +7,7 @@ binary: `apps/api` serves a JSON API under `/api/` and the Solid 2 pages from
 ## Develop
 
 ```sh
-go get github.com/lunarhue/gosolid/go@latest
+go get github.com/lunarhue/gosolid/go/...@latest
 bun install
 bun run dev
 ```

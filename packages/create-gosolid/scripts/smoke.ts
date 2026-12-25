@@ -55,6 +55,7 @@ try {
       writeFileSync(path, text.replace(/"(@lunarhue\/gosolid(?:-vite)?)": "[^"]+"/g, (_, dep: string) => `"${dep}": "${tarballs[dep]}"`));
     }
     run("go", ["mod", "edit", "-require=github.com/lunarhue/gosolid/go@v0.0.0", `-replace=github.com/lunarhue/gosolid/go=${join(repo, "go")}`], root);
+    run("go", ["get", "github.com/lunarhue/gosolid/go/..."], root);
     run("bun", ["install"], root);
     run("bun", ["run", "build"], root);
     run("bun", ["run", "typecheck"], root);

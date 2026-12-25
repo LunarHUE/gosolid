@@ -42,8 +42,8 @@
                 name = "gosolid-source";
               };
               subPackages = [ "cmd/gosolid" ];
-              # go.mod has no requirements, so there is nothing to vendor.
-              vendorHash = null;
+              # Changes with go.sum: set it to lib.fakeHash and build to get the new one.
+              vendorHash = "sha256-lamjQ3r1ZgeueHkqgJ66Q8Pp1143Dc4iYao4DiEb17A=";
               env.CGO_ENABLED = 0;
               # This test runs `go run` on a scratch module in a loop and times out
               # in the sandbox. CI runs it.
