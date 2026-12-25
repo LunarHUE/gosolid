@@ -452,10 +452,11 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
     if (own(entry)) entries.delete(entry.key);
   }
 
-  function get(path: string, { load: shouldLoad = true, layouts: levels, layoutsPending = false, keepValues = false, shown, fullPath = path }: AcquireOptions): Entry {
+  function get(path: string, { load: shouldLoad = true, layouts: levels, layoutsPending = false, keepValues = false, shown, fullPath }: AcquireOptions): Entry {
     const all = layoutsPending ? undefined : levels;
     // Reloaded on screen, values a server rendered for one query stay with it.
-    let key = pathKey(fullPath);
+    // fullPath is an opaque scope. Escaping its separators would alias ids ending in %23%23.
+    let key = fullPath ?? pathKey(path);
     let found = entries.get(key);
     if (!(fresh(found) || (keepValues && found && held(found)))) found = entries.get((key = pathKey(path)));
     if (found !== undefined && fresh(found)) {
@@ -503,8 +504,7 @@ export function createSharedDataCache(options: SharedDataCacheOptions = {}): Sha
   }
 
   /** The entry to seed for `path`, or for one query of it. */
-  function open(path: string, fullPath = path): Entry {
-    const key = pathKey(fullPath);
+  function open(path: string, key = pathKey(path)): Entry {
     const entry = entries.get(key) ?? create(path, key);
     entry.reusable = true;
     entry.expiresAt = now() + ttl;

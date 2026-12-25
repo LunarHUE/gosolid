@@ -128,6 +128,7 @@ export default function RootLayout(props) {
         ${["a", "b"].map((name) => `<Link to="/rows" id="tenant-${name}" search={{ q: "1", tenant: "${name}" }}>${name}</Link>`).join("\n        ")}
         <Link to="/rows" id="rows-b" search={{ q: "1", tenant: "b" }} preload={false}>rows b</Link>
         <Link to="/metered/[id]" params={{ id: "a" }} id="metered-b" search={{ tenant: "b" }} preload={false}>metered b</Link>
+        <Link to="/metered/[id]" params={{ id: "x" }} id="metered-x" preload={false}>metered x</Link>
       </nav>
       <main>{props.children}</main>
       <aside><RouterView name="drawer" history={drawer} /></aside>
@@ -295,6 +296,17 @@ export default { plugins: [gosolid(), solid({ ssr: true })] };
         await expect(page.locator("h1")).toHaveText(tenantB);
       }
       for (const path of requests) if (path !== "/") expect(path).toMatch(/^\/rows\?q=1(&tenant=[ab])?$/);
+      expect(await hasMark(page)).toBe(true);
+    });
+
+    test(`${mode}: an id ending in encoded hashes stays distinct from a query scope`, async ({ page }) => {
+      await page.goto(new URL("/metered/x%23%23", url()).href);
+      await hydrated(page);
+      await expect(page.locator("main h1")).toHaveText("rows x## of nobody, nobody");
+      await markWindow(page);
+      await page.locator("#metered-x").click();
+      await expect(page).toHaveURL(new URL("/metered/x", url()).href);
+      await expect(page.locator("main h1")).toHaveText("rows x of nobody, nobody");
       expect(await hasMark(page)).toBe(true);
     });
 

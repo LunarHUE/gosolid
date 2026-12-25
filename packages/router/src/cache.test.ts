@@ -47,6 +47,22 @@ describe("createSharedDataCache", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps query scopes distinct from real ids ending in encoded hashes", () => {
+    const { cache } = setup();
+    const hashes = cache.acquire("/items/x%23%23");
+    const plain = cache.acquire("/items/x", { fullPath: "/items/x##" });
+    expect(plain).not.toBe(hashes);
+    expect(plain.path).toBe("/items/x");
+  });
+
+  it("never serves a scoped seed to an encoded pathname", () => {
+    const { cache } = setup();
+    const fullPath = "/items/x##?tenant=a";
+    cache.seed("/items/x", { rows: "A" }, {}, undefined, fullPath);
+    const seeded = cache.acquire("/items/x", { fullPath });
+    expect(cache.acquire("/items/x%23%23?tenant=a")).not.toBe(seeded);
+  });
+
   it("gives an entry seeded for one whole query to that query alone", () => {
     const { cache, fetch, tick } = setup();
     const layouts = [{ id: "root", keys: ["org"] }];
