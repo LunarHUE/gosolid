@@ -30,6 +30,35 @@ export interface Cart3 {
   byKey: Record<string, Cart3> | null;
 }
 
+export interface ColorRule {
+  color: "red";
+}
+
+export interface CustomInput {
+  custom: unknown;
+  ptr: unknown;
+}
+
+export interface Decoded {
+  color: string;
+  ptr?: string | null;
+  list?: string[] | null;
+  map?: Record<string, string> | null;
+  keys?: Record<string, string> | null;
+  points?: Record<string, string> | null;
+  point?: string;
+  both?: string;
+  label?: number;
+  total?: Total;
+  price?: Price;
+  time?: string | null;
+  inline?: {
+    X: number;
+    Y: number;
+  };
+  next?: Decoded | null;
+}
+
 export interface Embeds {
   price: Money;
   pair: Money[];
@@ -74,8 +103,17 @@ export interface Rule {
   mode: "on" | "off";
 }
 
+export interface Shared {
+  color: number;
+  next: Shared[] | null;
+}
+
 export interface Text {
   any: string | null;
+}
+
+export interface Total {
+  Sum: number;
 }
 
 export interface Uintptrs {
@@ -98,6 +136,11 @@ export interface WirePrice {
   pair: Money[];
 }
 
+export interface WireShared {
+  color: string;
+  next: WireShared[] | null;
+}
+
 export interface GosolidCapabilities {
   "bytes": {
     kind: "loader";
@@ -114,6 +157,21 @@ export interface GosolidCapabilities {
     input: Record<string, never>;
     output: WireCart | null;
   };
+  "color": {
+    kind: "loader";
+    input: string;
+    output: number;
+  };
+  "custom": {
+    kind: "loader";
+    input: CustomInput;
+    output: string;
+  };
+  "decoded": {
+    kind: "loader";
+    input: Decoded;
+    output: string;
+  };
   "embeds": {
     kind: "loader";
     input: Record<string, never>;
@@ -123,6 +181,11 @@ export interface GosolidCapabilities {
     kind: "loader";
     input: Record<string, never>;
     output: Flags;
+  };
+  "inline": {
+    kind: "loader";
+    input: string;
+    output: string;
   };
   "money": {
     kind: "loader";
@@ -159,6 +222,11 @@ export interface GosolidCapabilities {
     input: Record<string, never>;
     output: Price[] | null;
   };
+  "shared": {
+    kind: "loader";
+    input: WireShared;
+    output: Shared;
+  };
   "text": {
     kind: "loader";
     input: Record<string, never>;
@@ -182,6 +250,9 @@ export interface GosolidCapabilities {
 }
 
 export interface GosolidMiddleware {
+  "colored": {
+    rule: ColorRule;
+  };
   "priced":
     | {
         rule: Rule & { mode: "on" };

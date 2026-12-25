@@ -1,6 +1,7 @@
 package codegen_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,10 +50,19 @@ func capability(t *testing.T, s codegen.Schema, name string) codegen.CapabilityS
 
 // conforms reports how the JSON value v differs from what typ allows. An
 // unknown type is an error too, so a test can't pass by typing nothing.
-func conforms(typ *codegen.Type, v any) error { return conformsIn(typ, v, false) }
+func conforms(typ *codegen.Type, v any) error { return conformsIn(nil, typ, v, false) }
 
-// conformsIn is conforms, but accepts unknown types if anyOK is set.
-func conformsIn(typ *codegen.Type, v any, anyOK bool) error {
+// conformsIn is conforms below the types in outer, which references name. It
+// accepts unknown types if anyOK is set.
+func conformsIn(outer []*codegen.Type, typ *codegen.Type, v any, anyOK bool) error {
+	if typ.Kind == codegen.TypeRef {
+		for i, o := range slices.Backward(outer) {
+			if o.Name == typ.Name && o.PkgPath == typ.PkgPath {
+				return conformsIn(outer[:i], o, v, anyOK)
+			}
+		}
+	}
+	outer = append(slices.Clone(outer), typ)
 	bad := fmt.Errorf("%T value %v does not fit type kind %d", v, v, typ.Kind)
 	var ok bool
 	switch typ.Kind {
@@ -66,7 +76,7 @@ func conformsIn(typ *codegen.Type, v any, anyOK bool) error {
 		if v == nil {
 			return nil
 		}
-		return conformsIn(typ.Elem, v, anyOK)
+		return conformsIn(outer, typ.Elem, v, anyOK)
 	case codegen.TypeSlice, codegen.TypeArray:
 		if v == nil && typ.Kind == codegen.TypeSlice {
 			return nil
@@ -74,7 +84,7 @@ func conformsIn(typ *codegen.Type, v any, anyOK bool) error {
 		var list []any
 		list, ok = v.([]any)
 		for i, e := range list {
-			if err := conformsIn(typ.Elem, e, anyOK); err != nil {
+			if err := conformsIn(outer, typ.Elem, e, anyOK); err != nil {
 				return fmt.Errorf("[%d]: %w", i, err)
 			}
 		}
@@ -85,7 +95,7 @@ func conformsIn(typ *codegen.Type, v any, anyOK bool) error {
 		var m map[string]any
 		m, ok = v.(map[string]any)
 		for k, e := range m {
-			if err := conformsIn(typ.Elem, e, anyOK); err != nil {
+			if err := conformsIn(outer, typ.Elem, e, anyOK); err != nil {
 				return fmt.Errorf("%s: %w", k, err)
 			}
 		}
@@ -111,7 +121,7 @@ func conformsIn(typ *codegen.Type, v any, anyOK bool) error {
 					ft = &codegen.Type{Kind: codegen.TypePointer, Elem: ft}
 				}
 			}
-			if err := conformsIn(ft, e, anyOK); err != nil {
+			if err := conformsIn(outer, ft, e, anyOK); err != nil {
 				return fmt.Errorf("%s: %w", f.Name, err)
 			}
 		}
@@ -120,13 +130,13 @@ func conformsIn(typ *codegen.Type, v any, anyOK bool) error {
 				return fmt.Errorf("%s: not in the type", k)
 			}
 		}
-	case codegen.TypeUnknown, codegen.TypeRef:
+	case codegen.TypeUnknown:
 		if anyOK {
 			return nil
 		}
 		fallthrough
 	default:
-		return errors.New("type is unknown or a reference")
+		return errors.New("type is unknown")
 	}
 	if !ok {
 		return bad
@@ -200,6 +210,8 @@ func TestWireOutput(t *testing.T) {
 			"embeds", wire.Embeds{Price: price, Tax: &wire.Tax{Tax: wire.Money{Cents: 1}}},
 			`{"price":{"Cents":5},"pair":[{"Cents":6}],"tax":"1"}`,
 		},
+		{"color", wire.Color(1), `1`},
+		{"shared", wire.Shared{Color: 1}, `{"color":1,"next":null}`},
 		{"text", wire.Text{}, `{"any":null}`},
 		{"text", wire.Text{Any: role}, `{"any":"admin"}`},
 	}
@@ -215,6 +227,77 @@ func TestWireOutput(t *testing.T) {
 		for name, s := range schemas {
 			if err := conforms(capability(t, s, tt.cap).Output, parseJSON(t, string(got))); err != nil {
 				t.Errorf("%s %s: %s: %v", name, tt.cap, got, err)
+			}
+		}
+	}
+}
+
+// A loader must accept exactly the inputs that fit the type both generators
+// give it. The one exception is null, which encoding/json skips.
+func TestWireInput(t *testing.T) {
+	tests := []struct {
+		cap, input string
+		ok         bool
+	}{
+		{"uintptr", `7`, true},
+		{"uintptr", `"7"`, false},
+		{"time", `"2026-01-02T03:04:05Z"`, true},
+		{"time", `null`, true},
+		{"time", `1`, false},
+		{"color", `"red"`, true},
+		{"color", `1`, false},
+		{"inline", `"1,2"`, true},
+		{"inline", `{"X":1,"Y":2}`, false},
+		{"shared", `{"color":"red","next":[{"color":"red","next":null}]}`, true},
+		{"shared", `{"color":1,"next":null}`, false},
+		{"decoded", `{"color":"red"}`, true},
+		{"decoded", `{"color":1}`, false},
+		{"decoded", `{"color":"red","ptr":"red"}`, true},
+		{"decoded", `{"color":"red","ptr":null}`, true},
+		{"decoded", `{"color":"red","ptr":1}`, false},
+		{"decoded", `{"color":"red","list":["red"]}`, true},
+		{"decoded", `{"color":"red","list":[1]}`, false},
+		{"decoded", `{"color":"red","map":{"a":"red"}}`, true},
+		{"decoded", `{"color":"red","map":{"a":1}}`, false},
+		{"decoded", `{"color":"red","keys":{"red":"x"},"points":{"1,2":"x"}}`, true},
+		{"decoded", `{"color":"red","point":"1,2"}`, true},
+		{"decoded", `{"color":"red","point":{"X":1,"Y":2}}`, false},
+		{"decoded", `{"color":"red","both":"admin"}`, true},
+		{"decoded", `{"color":"red","both":1}`, false},
+		{"decoded", `{"color":"red","label":1}`, true},
+		{"decoded", `{"color":"red","label":"label"}`, false},
+		{"decoded", `{"color":"red","total":{"Sum":1}}`, true},
+		{"decoded", `{"color":"red","total":"total"}`, false},
+		{"decoded", `{"color":"red","price":{"price":"5","pair":["6"]}}`, true},
+		{"decoded", `{"color":"red","price":{"price":{"Cents":5},"pair":["6"]}}`, false},
+		{"decoded", `{"color":"red","inline":{"X":1,"Y":2}}`, true},
+		{"decoded", `{"color":"red","inline":"1,2"}`, false},
+		{"decoded", `{"color":"red","time":"2026-01-02T03:04:05Z"}`, true},
+		{"bytes", `{"data":"aGk=","blob":null,"plain":"AQ==","chunks":["aGk=",null],"ptr":null,"hash":[1,2],"roles":["admin"],"ptrRoles":["admin"],"pair":["admin","viewer"]}`, true},
+	}
+	app := wireApp(t)
+	schemas := wireSchemas(t)
+	for _, tt := range tests {
+		_, err := app.Call(context.Background(), tt.cap, json.RawMessage(tt.input))
+		if (err == nil) != tt.ok {
+			t.Errorf("%s: Go decodes %s with error %v, want ok = %t", tt.cap, tt.input, err, tt.ok)
+		}
+		for name, s := range schemas {
+			err := conforms(capability(t, s, tt.cap).Input, parseJSON(t, tt.input))
+			if (err == nil) != tt.ok {
+				t.Errorf("%s %s: %s: type check says %v, want ok = %t", name, tt.cap, tt.input, err, tt.ok)
+			}
+		}
+	}
+}
+
+// A type with its own UnmarshalJSON takes any value.
+func TestWireCustomInput(t *testing.T) {
+	for name, s := range wireSchemas(t) {
+		in := capability(t, s, "custom").Input
+		for _, f := range []string{"custom", "ptr"} {
+			if k := field(t, in, f).Type.Kind; k != codegen.TypeUnknown {
+				t.Errorf("%s: %s has kind %d, want unknown", name, f, k)
 			}
 		}
 	}

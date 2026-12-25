@@ -129,12 +129,13 @@ func (a *analyzer) call(call *ast.CallExpr) {
 		return
 	}
 	targs := named.TypeArgs()
-	w := &typeWalker{docs: a.docs}
 	// arg converts the i'th type argument, reporting failures against
 	// the endpoint argument.
 	ok = true
 	arg := func(i int, role string) *Type {
-		t, err := w.typ(targs.At(i), role == "input" || role == "rule")
+		input := role == "input" || role == "rule"
+		w := &typeWalker{docs: a.docs, input: input}
+		t, err := w.typ(targs.At(i), input)
 		if err != nil {
 			a.errorf(args[1].Pos(), "%s %q %s: %v", what, name, role, err)
 			ok = false
@@ -259,6 +260,8 @@ func isGosolid(obj types.Object, name string) bool {
 // rules in codegen.go.
 type typeWalker struct {
 	docs *docIndex
+	// input is as for reflector.
+	input bool
 	// seen holds the structs, pointers, slices, arrays and maps on the
 	// current path, to stop recursion.
 	seen []seenGoType
@@ -299,15 +302,16 @@ func (w *typeWalker) typ(t types.Type, addr bool) (*Type, error) {
 	if _, ok := t.(*types.TypeParam); ok {
 		return nil, fmt.Errorf("type parameter %s has no static type", t)
 	}
-	if !isTimePointer(t) && hasMethod(t, jsonMarshaler) {
+	customJSON, customText := w.methods(t, addr)
+	if customJSON && !isTimePointer(t) {
 		return out, nil // unknown
 	}
 	under := t.Underlying()
-	if types.Implements(t, textMarshaler) || addr && hasMethod(t, textMarshaler) {
+	if customText {
 		switch {
 		case isString(under), isPointer(under):
 			// Both get their type below: a string encodes as one either
-			// way, and a nil pointer is null without a call to MarshalText.
+			// way, and a nil pointer is null without a call to the method.
 		case types.IsInterface(t):
 			return nullableString(out), nil
 		default:
@@ -332,15 +336,18 @@ func (w *typeWalker) typ(t types.Type, addr bool) (*Type, error) {
 	case *types.Pointer:
 		return w.elem(t, out, TypePointer, u.Elem(), true)
 	case *types.Slice:
-		if isUint8(u.Elem()) && !hasMethod(u.Elem(), jsonMarshaler) && !hasMethod(u.Elem(), textMarshaler) {
-			return nullableString(out), nil // base64
+		if isUint8(u.Elem()) {
+			if customJSON, customText := w.methods(types.Unalias(u.Elem()), true); !customJSON && !customText {
+				return nullableString(out), nil // base64
+			}
 		}
 		return w.elem(t, out, TypeSlice, u.Elem(), true)
 	case *types.Array:
 		return w.elem(t, out, TypeArray, u.Elem(), addr)
 	case *types.Map:
 		b, ok := u.Key().Underlying().(*types.Basic)
-		if (!ok || (b.Info()&types.IsString == 0 && !isInteger(b))) && !types.Implements(u.Key(), textMarshaler) {
+		if (!ok || (b.Info()&types.IsString == 0 && !isInteger(b))) &&
+			!types.Implements(u.Key(), textMarshaler) && (!w.input || !hasMethod(u.Key(), textUnmarshaler)) {
 			return nil, fmt.Errorf("map key type %s is not JSON-encodable", u.Key())
 		}
 		return w.elem(t, out, TypeMap, u.Elem(), false)
@@ -385,6 +392,9 @@ func (w *typeWalker) elem(t types.Type, out *Type, kind TypeKind, elem types.Typ
 	}
 	w.seen = append(w.seen, seenGoType{t, out.variant})
 	defer func() { w.seen = w.seen[:len(w.seen)-1] }()
+	if w.input {
+		addr = kind == TypePointer
+	}
 	e, err := w.typ(elem, addr)
 	if err != nil {
 		return nil, err
@@ -399,7 +409,7 @@ func (w *typeWalker) fields(t types.Type, addr bool) ([]Field, error) {
 	var out []Field
 	for _, sf := range selectFields(t, w.structFields, types.Identical) {
 		f := sf.field()
-		typ, err := w.typ(sf.typ, addr || sf.viaPointer)
+		typ, err := w.typ(sf.typ, !w.input && (addr || sf.viaPointer))
 		if err != nil {
 			return nil, fmt.Errorf("field %s: %w", f.Name, err)
 		}
@@ -482,10 +492,12 @@ func isTimePointer(t types.Type) bool {
 // The interfaces encoding/json looks for. They are built here because the
 // analyzed package need not import the packages that declare them.
 var (
-	bytesType     = types.NewSlice(types.Typ[types.Uint8])
-	errorType     = types.Universe.Lookup("error").Type()
-	jsonMarshaler = oneMethod("MarshalJSON", nil, []types.Type{bytesType, errorType})
-	textMarshaler = oneMethod("MarshalText", nil, []types.Type{bytesType, errorType})
+	bytesType       = types.NewSlice(types.Typ[types.Uint8])
+	errorType       = types.Universe.Lookup("error").Type()
+	jsonMarshaler   = oneMethod("MarshalJSON", nil, []types.Type{bytesType, errorType})
+	textMarshaler   = oneMethod("MarshalText", nil, []types.Type{bytesType, errorType})
+	jsonUnmarshaler = oneMethod("UnmarshalJSON", []types.Type{bytesType}, []types.Type{errorType})
+	textUnmarshaler = oneMethod("UnmarshalText", []types.Type{bytesType}, []types.Type{errorType})
 )
 
 func oneMethod(name string, params, results []types.Type) *types.Interface {
@@ -505,8 +517,23 @@ func hasMethod(t types.Type, iface *types.Interface) bool {
 	return types.Implements(t, iface) || types.Implements(types.NewPointer(t), iface)
 }
 
-// variantOf is [variantOf] for a go/types type.
+// methods is [reflector.methods] for a go/types type.
+func (w *typeWalker) methods(t types.Type, addr bool) (customJSON, customText bool) {
+	if !w.input {
+		return hasMethod(t, jsonMarshaler), types.Implements(t, textMarshaler) || addr && hasMethod(t, textMarshaler)
+	}
+	_, named := t.(*types.Named)
+	if types.IsInterface(t) || !isPointer(t) && !named && !addr {
+		return false, false
+	}
+	return hasMethod(t, jsonUnmarshaler), hasMethod(t, textUnmarshaler)
+}
+
+// variantOf is [reflector.variantOf] for a go/types type.
 func (w *typeWalker) variantOf(t types.Type, addr bool) variant {
+	if w.input {
+		return variantInput
+	}
 	if !addr && w.needsAddr(t) {
 		return variantNoAddr
 	}

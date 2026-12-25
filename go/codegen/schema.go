@@ -45,16 +45,18 @@ type MiddlewareSchema struct {
 // TypeKind is the JSON shape of a [Type].
 type TypeKind uint8
 
-// Type kinds. Each matches what encoding/json produces for the Go type.
+// Type kinds. Each matches what encoding/json produces for the Go type, or
+// for an input or rule, what it accepts.
 const (
 	// TypeUnknown is any JSON value: interfaces, json.RawMessage and types
-	// with their own MarshalJSON.
+	// with their own MarshalJSON, or UnmarshalJSON in an input or rule.
 	TypeUnknown TypeKind = iota
 	TypeBoolean
 	// TypeNumber includes json.Number.
 	TypeNumber
 	// TypeString includes time.Time and types that implement
-	// encoding.TextMarshaler.
+	// encoding.TextMarshaler, or encoding.TextUnmarshaler in an input or
+	// rule.
 	TypeString
 	// TypePointer is Elem or null. Besides Go pointers, that covers
 	// []byte, which is a base64 string or null, and interfaces that
@@ -104,6 +106,7 @@ const (
 	// variantNoAddr is an output whose address encoding/json can't take,
 	// where that changes its shape.
 	variantNoAddr
+	variantInput
 )
 
 // nullableString makes t a string or null.

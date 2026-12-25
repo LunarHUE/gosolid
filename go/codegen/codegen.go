@@ -26,6 +26,10 @@
 // that holds such a value has two shapes, and gets two interfaces if the app
 // sends both.
 //
+// Loader inputs and middleware rules map like encoding/json decodes them, so
+// there UnmarshalText makes a type a string and MarshalText has no effect. A
+// struct whose input and output shapes differ gets an interface for each.
+//
 // A gosolid struct tag adds what Go's types can't say. enum lists the
 // values a string field takes, and its type becomes a union of literals.
 // nonnull marks a field of a middleware context that the middleware always
@@ -117,13 +121,21 @@ var (
 	timeType          = reflect.TypeFor[time.Time]()
 	jsonMarshalerType = reflect.TypeFor[json.Marshaler]()
 	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
+
+	jsonUnmarshalerType = reflect.TypeFor[json.Unmarshaler]()
+	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
 )
 
-func reflectType(t reflect.Type, addr bool) (*Type, error) {
-	return (&reflector{}).typ(t, addr)
+// reflectType reduces t, which the client sends if input is set and Go sends
+// otherwise.
+func reflectType(t reflect.Type, input bool) (*Type, error) {
+	return (&reflector{input: input}).typ(t, input)
 }
 
 type reflector struct {
+	// input is set for types that json.Unmarshal reads, not json.Marshal
+	// writes.
+	input bool
 	// seen holds the structs, pointers, slices, arrays and maps on the
 	// current path, to stop recursion.
 	seen []seenType
@@ -139,12 +151,16 @@ type seenType struct {
 // the value's address, which it needs to call a MarshalText method declared
 // on *t. It can for what a pointer points to, for slice elements, and for
 // the fields and array elements of an addressable value. It can't for a map
-// value or a loader's output itself. Inputs are always decoded in place.
+// value or a loader's output itself.
+//
+// For an input, addr says whether the decoder reaches the value through a
+// pointer. If not, it only looks for an Unmarshal method on a named type, so
+// an unnamed struct doesn't use one it gets from an embedded field.
 func (r *reflector) typ(t reflect.Type, addr bool) (*Type, error) {
 	if t == nil {
 		return &Type{Kind: TypeUnknown}, nil
 	}
-	out := &Type{Name: t.Name(), PkgPath: t.PkgPath(), variant: variantOf(t, addr)}
+	out := &Type{Name: t.Name(), PkgPath: t.PkgPath(), variant: r.variantOf(t, addr)}
 	switch t {
 	case rawMessageType:
 		out.Kind = TypeUnknown
@@ -156,17 +172,18 @@ func (r *reflector) typ(t reflect.Type, addr bool) (*Type, error) {
 		out.Kind = TypeString
 		return out, nil
 	}
-	// Custom JSON encoders could produce anything; text marshalers produce
+	// Custom JSON encoders and decoders could use any value; text ones use
 	// strings.
-	if t != reflect.PointerTo(timeType) && has(t, jsonMarshalerType) {
+	customJSON, customText := r.methods(t, addr)
+	if t != reflect.PointerTo(timeType) && customJSON {
 		out.Kind = TypeUnknown
 		return out, nil
 	}
-	if t.Implements(textMarshalerType) || addr && has(t, textMarshalerType) {
+	if customText {
 		switch t.Kind() {
 		case reflect.String, reflect.Pointer:
 			// Both get their type below: a string encodes as one either
-			// way, and a nil pointer is null without a call to MarshalText.
+			// way, and a nil pointer is null without a call to the method.
 		case reflect.Interface:
 			return nullableString(out), nil
 		default:
@@ -212,8 +229,10 @@ func (r *reflector) container(t reflect.Type, addr bool, out *Type) (*Type, erro
 		out.Kind = TypePointer
 		addr = true
 	case reflect.Slice:
-		if e := t.Elem(); e.Kind() == reflect.Uint8 && !has(e, jsonMarshalerType) && !has(e, textMarshalerType) {
-			return nullableString(out), nil // base64
+		if t.Elem().Kind() == reflect.Uint8 {
+			if customJSON, customText := r.methods(t.Elem(), true); !customJSON && !customText {
+				return nullableString(out), nil // base64
+			}
 		}
 		out.Kind = TypeSlice
 		addr = true
@@ -221,11 +240,15 @@ func (r *reflector) container(t reflect.Type, addr bool, out *Type) (*Type, erro
 		out.Kind = TypeArray
 	default:
 		k := t.Key().Kind()
-		if k != reflect.String && (k < reflect.Int || k > reflect.Uintptr) && !t.Key().Implements(textMarshalerType) {
+		if k != reflect.String && (k < reflect.Int || k > reflect.Uintptr) &&
+			!t.Key().Implements(textMarshalerType) && (!r.input || !has(t.Key(), textUnmarshalerType)) {
 			return nil, fmt.Errorf("map key type %s is not JSON-encodable", t.Key())
 		}
 		out.Kind = TypeMap
 		addr = false
+	}
+	if r.input {
+		addr = out.Kind == TypePointer
 	}
 	// Look back only as far as the enclosing struct: a cycle through a
 	// struct ends at the struct, which has an interface to refer to.
@@ -261,7 +284,7 @@ func (r *reflector) fields(t reflect.Type, addr bool) ([]Field, error) {
 	var out []Field
 	for _, sf := range selectFields(t, structFields, sameType) {
 		f := sf.field()
-		typ, err := r.typ(sf.typ, addr || sf.viaPointer)
+		typ, err := r.typ(sf.typ, !r.input && (addr || sf.viaPointer))
 		if err != nil {
 			return nil, fmt.Errorf("field %s: %w", f.Name, err)
 		}
@@ -301,9 +324,25 @@ func has(t, iface reflect.Type) bool {
 	return t.Implements(iface) || reflect.PointerTo(t).Implements(iface)
 }
 
-// variantOf returns the variant of t's shape for a value that is
-// addressable or not.
-func variantOf(t reflect.Type, addr bool) variant {
+// methods reports whether encoding/json uses t's own JSON or text method
+// instead of its kind. addr is as for typ.
+func (r *reflector) methods(t reflect.Type, addr bool) (customJSON, customText bool) {
+	if !r.input {
+		// A pointer-only MarshalJSON counts everywhere: unknown is right
+		// whether or not encoding/json gets to call it.
+		return has(t, jsonMarshalerType), t.Implements(textMarshalerType) || addr && has(t, textMarshalerType)
+	}
+	if t.Kind() == reflect.Interface || t.Kind() != reflect.Pointer && t.Name() == "" && !addr {
+		return false, false
+	}
+	return has(t, jsonUnmarshalerType), has(t, textUnmarshalerType)
+}
+
+// variantOf returns the variant of t's shape. addr is as for typ.
+func (r *reflector) variantOf(t reflect.Type, addr bool) variant {
+	if r.input {
+		return variantInput
+	}
 	if !addr && needsAddr(t) {
 		return variantNoAddr
 	}

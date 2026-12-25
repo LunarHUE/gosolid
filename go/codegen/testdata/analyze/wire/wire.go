@@ -5,6 +5,8 @@ package wire
 import (
 	"context"
 	"encoding"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -135,12 +137,83 @@ type Node struct {
 	ByKey map[string]Node `json:"byKey"`
 }
 
+// Color, Point and Custom only have a method to decode them.
+type (
+	Color  int
+	Point  struct{ X, Y int }
+	Custom int
+)
+
+func (c *Color) UnmarshalText(b []byte) error {
+	if string(b) != "red" {
+		return errors.New("unknown color")
+	}
+	*c = 1
+	return nil
+}
+
+func (p *Point) UnmarshalText(b []byte) error {
+	_, err := fmt.Sscanf(string(b), "%d,%d", &p.X, &p.Y)
+	return err
+}
+
+func (c *Custom) UnmarshalJSON([]byte) error { return nil }
+
+// Label and Total only have a method to encode them.
+type (
+	Label int
+	Total struct{ Sum int }
+)
+
+func (Label) MarshalText() ([]byte, error) { return []byte("label"), nil }
+
+func (Total) MarshalJSON() ([]byte, error) { return []byte(`"total"`), nil }
+
+type Decoded struct {
+	Color  Color            `json:"color"`
+	Ptr    *Color           `json:"ptr,omitempty"`
+	List   []Color          `json:"list,omitempty"`
+	Map    map[string]Color `json:"map,omitempty"`
+	Keys   map[Color]string `json:"keys,omitempty"`
+	Points map[Point]string `json:"points,omitempty"`
+	Point  Point            `json:"point,omitzero"`
+	Both   Role             `json:"both,omitempty"`
+	Label  Label            `json:"label,omitempty"`
+	Total  Total            `json:"total,omitzero"`
+	Price  Price            `json:"price,omitzero"`
+	Time   *time.Time       `json:"time,omitempty"`
+	// Inline is an unnamed struct, so the decoder ignores the
+	// UnmarshalText it gets from Point.
+	Inline struct{ Point } `json:"inline,omitzero"`
+	Next   *Decoded        `json:"next,omitempty"`
+}
+
+// Shared is an input and an output with a different shape for each.
+type Shared struct {
+	Color Color    `json:"color"`
+	Next  []Shared `json:"next"`
+}
+
+type CustomInput struct {
+	Custom Custom  `json:"custom"`
+	Ptr    *Custom `json:"ptr"`
+}
+
+type ColorRule struct {
+	Color Color `json:"color" gosolid:"enum=red"`
+}
+
 type PriceCtx struct {
 	Price *Price `json:"price" gosolid:"nonnull=mode:on"`
 }
 
 type Rule struct {
 	Mode string `json:"mode" gosolid:"enum=on|off"`
+}
+
+// take returns a loader that reads a T.
+func take[T any]() *gosolid.Loader[T, string] {
+	return gosolid.NewLoader(func(context.Context, T) (string, error) { return "", nil })
 }
 
 // load returns a loader of T's zero value.
@@ -171,6 +244,14 @@ func Register(app *gosolid.App) {
 	app.Handle("cart", load[Cart]())
 	app.Handle("cartPtr", load[*Cart]())
 	app.Handle("node", load[Node]())
+	app.Handle("color", echo[Color]())
+	app.Handle("inline", take[struct{ Point }]())
+	app.Handle("decoded", take[Decoded]())
+	app.Handle("shared", echo[Shared]())
+	app.Handle("custom", take[CustomInput]())
+	app.Use("colored", gosolid.NewMiddleware(func(context.Context, *http.Request, ColorRule) (Color, gosolid.NoClient, error) {
+		return 0, gosolid.NoClient{}, nil
+	}))
 	app.Use("priced", gosolid.NewMiddleware(func(context.Context, *http.Request, Rule) (Price, PriceCtx, error) {
 		return Price{}, PriceCtx{}, nil
 	}))

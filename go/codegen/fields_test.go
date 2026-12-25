@@ -94,7 +94,7 @@ func checkSamples(t *testing.T, name string, typ *codegen.Type, samples []any) {
 		if err := dec.Decode(&got); err != nil {
 			t.Fatal(err)
 		}
-		if err := conformsIn(typ, got, true); err != nil {
+		if err := conformsIn(nil, typ, got, true); err != nil {
 			t.Errorf("%s: %s does not fit the generated type: %v", name, data, err)
 		}
 		if obj, ok := got.(map[string]any); ok {

@@ -29,8 +29,7 @@ const (
 // array type that contains itself becomes an exported type alias. When two
 // such types share a name, the later one in (name, package path) order takes
 // its package name as a prefix, then a number. So does the second shape of
-// one Go type, such as a struct whose JSON depends on whether encoding/json
-// can take its address. GosolidCapabilities and GosolidMiddleware
+// one Go type, such as a struct whose input and output JSON differ. GosolidCapabilities and GosolidMiddleware
 // list the endpoints, and a module augmentation makes ServerCapabilities
 // and ServerMiddleware in @lunarhue/gosolid extend them. The augmentation
 // refers only to those two names, so a Go type whose name matches

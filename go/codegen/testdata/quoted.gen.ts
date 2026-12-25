@@ -30,6 +30,22 @@ export interface Quoted {
   rawPtr: unknown;
 }
 
+export interface QuotedQuoted {
+  int: string | null;
+  bool: string | null;
+  float: string | null;
+  text: string | null;
+  named: string | null;
+  omit?: string | null;
+  value: string;
+  namedPtr: number | null;
+  double: number | null | null;
+  slice: number[] | null;
+  map: Record<string, number | null> | null;
+  raw: string;
+  rawPtr: string | null;
+}
+
 export interface Rule {
   mode: "on" | "off";
 }
@@ -42,7 +58,7 @@ export interface GosolidCapabilities {
   };
   "quoted": {
     kind: "loader";
-    input: Quoted;
+    input: QuotedQuoted;
     output: Quoted;
   };
 }
