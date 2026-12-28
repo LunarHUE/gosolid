@@ -104,16 +104,19 @@ interface Options {
   readonly context?: { readonly tenant?: string };
   /** Further data the server left, by path. */
   readonly more?: { readonly [path: string]: Record<string, string> };
+  /** The path the server names for a view's path and whole query. */
+  readonly paths?: { readonly [whole: string]: string };
   readonly cache?: SharedDataCacheOptions;
 }
 
 /** Shows `url` with what the server rendered for tenant A, as hydration finds it. */
-function open(url: string, { key = "/rows?q=1", meta = true, drawer, routes, clientMetaOnly, context = { tenant: "A" }, more = {}, cache }: Options = {}) {
+function open(url: string, { key = "/rows?q=1", meta = true, drawer, routes, clientMetaOnly, context = { tenant: "A" }, more = {}, paths = {}, cache }: Options = {}) {
   Reflect.set(globalThis, "_$HY", {
     r: {
       "gosolid:context": context,
       [`gosolid:data:${key}`]: { values: { "$layout[0].org": "org of A", rows: "rows of A" }, ...(clientMetaOnly === undefined ? {} : { clientMetaOnly }) },
       ...Object.fromEntries(Object.entries(more).map(([path, values]) => [`gosolid:data:${path}`, { values }])),
+      ...Object.fromEntries(Object.entries(paths).map(([whole, path]) => [`gosolid:path:${whole}`, path])),
     },
   });
   const requests: string[] = [];
@@ -303,6 +306,31 @@ describe("a view beside the page, whose middleware saw the page's query", () => 
     await visit("/rows?q=1&tenant=b");
     expect(requests).toEqual(["/rows?q=1"]);
     expect(text()).toEqual(["rows of nobody, nobody", "rows of nobody, nobody"]);
+  });
+
+  it("finds its data by the path the server names while its modules load", async () => {
+    const page: RouteModule = { default: Rows, route: defineRoute({ meta: { tenant: {} }, data: rowsData }) };
+    const routes: ClientRoute[] = [
+      { id: "/home", path: "/home", page: { default: () => el("h1", { children: "home" }) } },
+      { id: "/rows", path: "/rows", page: () => Promise.resolve(page) },
+    ];
+    const { requests, text, visit } = open("/home?tenant=a", { drawer: "/rows?x=1&q=1", routes, more: { "/home": {} }, paths: { "/rows?q=1&x=1": "/rows?q=1" } });
+    await settle();
+    expect(text()).toEqual(["home", "rows of A, A"]);
+    expect(requests).toEqual([]);
+
+    await visit("/rows?q=1&tenant=b");
+    expect(requests).toEqual(["/rows?q=1"]);
+    expect(text()).toEqual(["rows of nobody, nobody", "rows of nobody, nobody"]);
+  });
+
+  it("takes nothing the server left once the page has moved", async () => {
+    const { requests, text, visit } = open("/home?tenant=a", { more: { "/home": home } });
+    await settle();
+    await visit("/rows?q=1&tenant=b");
+    expect(requests).toEqual(["/rows?q=1"]);
+    expect(seenA()).toEqual([]);
+    expect(text()).toEqual(ofNobody);
   });
 
   it("leaves its data to no page with another query", async () => {

@@ -489,6 +489,10 @@ export interface RouterProviderProps {
 const CONTEXT_KEY = "gosolid:context";
 const VIEW_CONTEXTS_KEY = "gosolid:view-contexts";
 const dataKey = (path: string): string => `gosolid:data:${path}`;
+// The path a view's data is under, by its path and whole query. Only the
+// route's modules tell which part of the query that has.
+const pathOfKey = (whole: string): string => `gosolid:path:${whole}`;
+const wholePath = ({ pathname, search }: HistoryLocation): string => pathKey(pathname) + dataSearch(undefined, search);
 
 type Context = { readonly [name: string]: unknown };
 
@@ -544,7 +548,7 @@ interface DataPlan {
 // `own` are the params of each layout, as `router.layoutParams` gives them.
 // Until every one is in, the route's data is unknown, so the whole query goes
 // with the path. The layouts that are in still give their levels, so their data
-// is reused while the rest load.
+// is reused while the rest load. `known` is the path, when the server said it.
 function plan(
   route: ClientRoute,
   modules: readonly (RouteModule | Promise<RouteModule>)[],
@@ -553,10 +557,11 @@ function plan(
   pathname: string,
   search: string,
   pageSearch = search,
+  known?: string,
 ): DataPlan {
   const data = modules.map((module) => (isModule(module) ? dataOf(module) : undefined));
   const layouts = data.slice(0, -1);
-  const path = pathKey(pathname) + (modules.every(isModule) ? dataSearch(routeData(route.data ?? data.at(-1), layouts), search) : search);
+  const path = known ?? pathKey(pathname) + (modules.every(isModule) ? dataSearch(routeData(route.data ?? data.at(-1), layouts), search) : search);
   return {
     path,
     layouts: layoutData(layouts, own, params, search),
@@ -679,6 +684,9 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
   // and `fullPath`, and by `path` if `/_data` would get the whole query.
   const rendered = new Map<string, Handoff>();
 
+  let pageUrl: string | undefined;
+  let moved = false;
+
   const serverRoutes = isServer ? byPathKey(untrack(() => props.serverRoutes)) : undefined;
 
   const load = (source: RouteModuleSource): RouteModule | Promise<RouteModule> => {
@@ -716,6 +724,11 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
     history: untrack(() => props.history),
     context: () => props.context ?? hydratedContext ?? {},
     rendered,
+    handsOver: ({ pathname, search }) => {
+      pageUrl ??= pathname + search;
+      moved ||= pathname + search !== pageUrl;
+      return !moved;
+    },
     serverRoutes,
     contextAt: (entry, pathname, beside) => {
       const at = pathnameKey(entry?.path ?? pathname);
@@ -853,6 +866,12 @@ interface InternalRouter extends Router {
   loadNotFound(): RouteModule | Promise<RouteModule> | undefined;
   /** What the server rendered, which views add as they hydrate: see where RouterProvider makes it. */
   readonly rendered: Map<string, Handoff>;
+  /**
+   * Whether what the server rendered may still be taken, with the page at
+   * `page`. Not once the page has moved: the server answered for the URL it
+   * came with, and a view that mounts later would show that for another one.
+   */
+  handsOver(page: HistoryLocation): boolean;
   /** The provider's `serverRoutes`, by pathKey. */
   readonly serverRoutes: ReadonlyMap<string, ServerRoute> | undefined;
   /**
@@ -1436,6 +1455,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   // A view inside another one is a secondary view: the root layout around
   // it already rendered in the outer view.
   const nested = useContext(ViewContext) !== null;
+  const secondary = nested || name !== "page";
   let navId = 0;
   let current: ViewState;
   let stopHydrate: (() => void) | undefined;
@@ -1458,6 +1478,9 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   function publish(state: ViewState): void {
     const { entry } = state;
     if (writer === undefined || entry === undefined || state.status !== "ready") return;
+    // The browser may hydrate a view beside the page without its modules.
+    const whole = wholePath(state.location);
+    if (secondary && whole !== entry.path) writer.write(pathOfKey(whole), entry.path);
     const shown = failureView(state);
     const inner = state.layouts.slice(0, shown?.level).map(dataOf);
     const data = routeData(shown === undefined ? pageData(state) : undefined, inner);
@@ -1534,7 +1557,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     }
   }
 
-  const contextAt = (entry: DataCacheEntry | undefined, pathname = ""): Context | undefined => router.contextAt(entry, pathname, nested || name !== "page");
+  const contextAt = (entry: DataCacheEntry | undefined, pathname = ""): Context | undefined => router.contextAt(entry, pathname, secondary);
 
   // Whether the route of `entry` has no middleware context to render with:
   // `/_data` hasn't sent one yet and the server's isn't for it. An empty one breaks a
@@ -1578,14 +1601,17 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     let entry: DataCacheEntry | undefined;
     const params = found?.params ?? {};
     const folderParams = router.layoutParams(target, params);
+    const pageAt = pageHistory().location();
+    const handsOver = !isServer && router.handsOver(pageAt);
+    const known = handsOver && !loaded.every(isModule) ? renderedValue(takeHydrationValue<string>(pathOfKey(wholePath(location)))) : undefined;
     const planOf = (modules: readonly (RouteModule | Promise<RouteModule>)[]): DataPlan =>
-      plan(target, [...modules.slice(0, layouts.length), ...modules.slice(-1)], folderParams, params, location.pathname, location.search, pageHistory().location().search);
+      plan(target, [...modules.slice(0, layouts.length), ...modules.slice(-1)], folderParams, params, location.pathname, location.search, pageAt.search, known);
     // The not-found route loads its layouts' data too: Go streams it for any path.
     if (found !== undefined || target === router.notFound) {
       const { rendered } = router;
       const { path, ...levels } = planOf(loaded);
       const { fullPath } = levels;
-      if (!isServer) {
+      if (handsOver) {
         // A path the server rendered comes with its data. Views that hydrate
         // on one path share it, whatever else is in their queries.
         const handoff = dataKey(path);
@@ -1598,7 +1624,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
           if (notFoundContext !== undefined || (!clientMetaOnly && loaded.some((module) => !isModule(module) || module.route?.meta))) {
             // Go ran its middleware on the page's whole query, and `/_data` only gets the part in `path`.
             const at = pathnameKey(path);
-            only = at + dataSearch(undefined, pageHistory().location().search) === path ? undefined : fullPath;
+            only = at + dataSearch(undefined, pageAt.search) === path ? undefined : fullPath;
             rendered.set(`${at}?`, taken).set(fullPath, taken).set(only ?? path, taken);
           }
           router.cache.seed(path, values, failures, notFoundContext, only);
