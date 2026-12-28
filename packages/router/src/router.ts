@@ -65,6 +65,7 @@ import {
   routeKey,
   serverLocations,
   trackView,
+  unloadedRoutes,
   type AnyReadAdapter,
   type Descriptors,
   type LayoutData,
@@ -959,6 +960,8 @@ interface ViewState {
   readonly route?: ClientRoute;
   readonly entry?: DataCacheEntry | undefined;
   readonly httpStatus?: number;
+  /** While loading, whether the server's HTML of the route stays on screen. */
+  readonly served?: boolean;
   /** The layouts and page with their meta. Empty while loading or not found. */
   readonly matches: readonly RouteMatchEntry[];
   /** `matches`' meta, merged. */
@@ -1590,6 +1593,8 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   function resolve(location: HistoryLocation, shown?: ViewState, quiet = false): {
     readonly state: ViewState | Promise<ViewState>;
     readonly entry?: DataCacheEntry | undefined;
+    /** Whether the page has the route's HTML, though its modules failed to load. */
+    readonly served?: boolean;
   } {
     const found = router.match(location.pathname);
     // An app's own notFound component wins over the not-found route.
@@ -1660,7 +1665,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
           if (entry !== undefined) adoptLayouts(entry, planOf(modules).layouts);
           return build(modules);
         });
-    return { state, entry };
+    return { state, entry, served: isHydrating() && unloadedRoutes.has(target) };
   }
 
   // What the view shows when the middleware stops `resolved` with `status`:
@@ -1743,7 +1748,11 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   // nothing about it, so the browser hydrates the fallback and asks `/_data`.
   const waits = untrack(() => contextless(initial?.entry));
   current =
-    initial === undefined ? bare(history.location(), "closed") : waits || initial.state instanceof Promise ? bare(history.location(), "loading") : initial.state;
+    initial === undefined
+      ? bare(history.location(), "closed")
+      : waits || initial.state instanceof Promise
+        ? { ...bare(history.location(), "loading"), served: !waits && initial.served === true }
+        : initial.state;
   const [state, setState] = createSignal<ViewState>(current, { ownedWrite: true });
   const [pending, setPending] = createSignal<HistoryLocation | undefined>(undefined, { ownedWrite: true });
   letGo = hold(current);
@@ -1913,7 +1922,10 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   // The server ran a view's middleware on the page's query. When that changes,
   // a view beside the page lets go of the data, though its own location stays.
   const unlistenPage = pageHistory().listen(() => {
-    if (pageHistory() !== history && oneQuery(current.entry)) void navigate(history.location());
+    const stale = current.served && !router.handsOver(pageHistory().location());
+    if (pageHistory() === history || !(stale || oneQuery(current.entry))) return;
+    if (stale) commit(bare(history.location(), "loading"));
+    void navigate(history.location());
   });
   const unregister = router.register(view);
   const unlisten = history.listen((update) => void navigate(update.location));
@@ -2171,7 +2183,10 @@ export function RouterView(props: RouterViewProps): JSX.Element {
           return status === "ready" || status === "stopped";
         },
         get fallback() {
-          const { status, location } = state();
+          const { status, location, served: kept } = state();
+          // While it hydrates, Solid keeps the nodes of a place whose content
+          // isn't in the document. The next render then takes them away.
+          if (kept) return document.createTextNode("");
           if (status === "not-found" && props.notFound !== undefined) {
             return createComponent(props.notFound, { pathname: location.pathname });
           }

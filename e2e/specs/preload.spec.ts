@@ -2,7 +2,7 @@
 // whose chunk wasn't in yet, and a .client.tsx component another route
 // imports too. Runs a small app in production and under Vite.
 import { execFile } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { expect, test, type Page } from "@playwright/test";
@@ -420,6 +420,46 @@ export default { plugins: [gosolid(), solid({ ssr: true })] };
       await expect(page.locator("main .widget")).toHaveText("first dest HTML");
       expect(await fallbacks(page)).toBe(1);
     });
+  }
+
+  // The client tries a drawer's chunk twice before it hydrates, and once more after.
+  for (const { failures, name } of [
+    { failures: 1, name: "fails once" },
+    { failures: 2, name: "still fails when the page hydrates" },
+    { failures: 3, name: "fails until the next click" },
+  ]) {
+    for (const extra of ["", "&x=1"]) {
+      test(`production: a drawer at /rows?q=1${extra} whose chunk ${name} shows once and leaves nothing behind`, async ({ page }) => {
+        // The build's own record of its chunks.
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+        const manifest = JSON.parse(readFileSync(join(work, "dist/client/.vite/manifest.json"), "utf8")) as Record<string, { readonly file: string } | undefined>;
+        const chunk = manifest["src/routes/rows/page.tsx"]?.file;
+        expect(chunk).toBeDefined();
+        let asked = 0;
+        await page.route(`**/${chunk}`, (route) => ((asked += 1) <= failures ? route.abort() : route.continue()));
+
+        const requests = dataRequests(page);
+        await page.goto(new URL(`/?tenant=a&p=${encodeURIComponent(`/rows?q=1${extra}`)}`, production?.url).href);
+        await hydrated(page);
+        await page.waitForLoadState("networkidle");
+        expect(asked).toBe(Math.min(failures + 1, 3));
+        await expect(page.locator("main h1")).toHaveText("home");
+        await expect(page.locator("aside h1")).toHaveCount(1);
+        await expect(page.locator("aside h1")).toHaveText("rows 1 of a, a");
+        // After the last failure the view asks whether the server runs another build.
+        if (failures < 3) expect(requests, "hydration asks for nothing").toEqual([]);
+        requests.length = 0;
+        await markWindow(page);
+
+        await page.locator("#rows-b").click();
+        await expect(page).toHaveURL(new URL("/rows?q=1&tenant=b", production?.url).href);
+        await expect(page.locator("aside h1")).toHaveCount(0);
+        await expect(page.locator("main h1")).toHaveText(tenantB);
+        expect(requests).not.toHaveLength(0);
+        for (const path of requests) expect(path).toMatch(/^\/rows\?q=1(&tenant=b)?$/);
+        expect(await hasMark(page)).toBe(true);
+      });
+    }
   }
 
   test("dev: a page opened after an edit gets the new component", async ({ page }) => {

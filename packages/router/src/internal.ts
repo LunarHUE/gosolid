@@ -16,6 +16,12 @@ export const BUILD_ID_META = "gosolid-build-id";
 export const routeKey = (id: string): string => `gosolid:route:${id}`;
 
 /**
+ * The routes whose import `hydrateApp` gave up on, though the page has their
+ * HTML. A view that hydrates on one keeps that HTML until it has the modules.
+ */
+export const unloadedRoutes = new WeakSet();
+
+/**
  * The id of the `<template>` the server entry adds when it keeps the fallbacks
  * of the `<Loading>` boundaries it leaves to the client, for `hydrateApp` to clear.
  */

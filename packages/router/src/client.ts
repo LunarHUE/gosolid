@@ -9,7 +9,7 @@ import { createSharedDataCache } from "./cache.js";
 import { DataLoadError, hardNavigate } from "./data-client.js";
 import { createBrowserHistory, hrefOf, type RouterHistory } from "./history.js";
 import type { HeadDescriptor } from "./index.js";
-import { browserHistories, BUILD_ID_META, KEPT_FALLBACKS_ID, routeKey } from "./internal.js";
+import { browserHistories, BUILD_ID_META, KEPT_FALLBACKS_ID, routeKey, unloadedRoutes } from "./internal.js";
 import { matchRoutes, notFoundRoute } from "./match.js";
 import { preloadRoute, RouterProvider, RouterView, type ClientRoute, type HotEvents } from "./router.js";
 import { createScrollManager } from "./scroll.js";
@@ -59,10 +59,11 @@ async function loadRendered(routes: readonly ClientRoute[], pathname: string): P
   const loaded = await Promise.all(
     routes.map(async (route): Promise<readonly ClientRoute[]> => {
       const rendered = takeHydrationValue(routeKey(route.id)) !== undefined;
-      if (route === page) return preloadRoute([route], route.id);
-      // A secondary view whose import fails must not keep the page from
+      const load = (): Promise<readonly ClientRoute[]> => preloadRoute([route], route.id);
+      if (route === page) return load();
+      // A secondary view whose import fails twice must not keep the page from
       // hydrating. Its route stays lazy, so the view tries the import again.
-      return rendered ? preloadRoute([route], route.id).catch(() => [route]) : [route];
+      return rendered ? load().catch(load).catch(() => (unloadedRoutes.add(route), [route])) : [route];
     }),
   );
   return loaded.flat();

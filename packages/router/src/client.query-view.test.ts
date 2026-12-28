@@ -53,6 +53,15 @@ function lazyRoutes(load: (id: string, page: RouteModule) => RouteModule = (_id,
   return { table, imported };
 }
 
+/** The app's routes, where the first `failures` imports of the drawer's page fail. */
+function failing(failures: number): readonly ClientRoute[] {
+  let tries = 0;
+  return lazyRoutes((id, page) => {
+    if (id === "/detail" && (tries += 1) <= failures) throw new Error("chunk failed");
+    return page;
+  }).table;
+}
+
 let warn: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
@@ -140,6 +149,67 @@ describe("hydrateApp with secondary views", () => {
     expect(document.querySelector("p.home")).toBe(home);
     // The view imports the module again and renders.
     expect(document.querySelector("#count")?.textContent).toBe("one 0");
+    dispose();
+  });
+
+  it("hydrates the server's nodes of a view whose import fails once", async () => {
+    const section = document.querySelector("section");
+    const dispose = await hydrateApp({ routes: failing(1) });
+    await settle();
+    expect(document.querySelectorAll("section")).toHaveLength(1);
+    expect(document.querySelector("section")).toBe(section);
+    expect(fetch).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it("replaces the server's nodes of a view whose import still fails as the page hydrates", async () => {
+    const side = document.querySelector("p.side");
+    const dispose = await hydrateApp({ routes: failing(2) });
+    flush();
+    // On screen, without its modules yet.
+    expect(document.querySelectorAll("section")).toHaveLength(1);
+    await settle();
+    expect(document.querySelectorAll("section")).toHaveLength(1);
+    document.querySelector<HTMLButtonElement>("#count")?.click();
+    flush();
+    expect(document.querySelector("#count")?.textContent).toBe("one 1");
+    expect(document.querySelector("p.side")).toBe(side);
+    expect(fetch).not.toHaveBeenCalled();
+
+    window.history.replaceState(null, "", "/");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await settle();
+    expect(document.querySelector("section")).toBeNull();
+    expect(document.querySelector("p.side")).toBe(side);
+    dispose();
+  });
+
+  it("takes the server's nodes away with a view whose import never worked", async () => {
+    const unhandled = vi.fn<(error: unknown) => void>();
+    process.on("unhandledRejection", unhandled);
+    const home = document.querySelector("p.home");
+    const dispose = await hydrateApp({ routes: failing(Infinity) });
+    await settle();
+    expect(document.querySelectorAll("section")).toHaveLength(1);
+    expect(document.querySelector("p.home")).toBe(home);
+
+    window.history.replaceState(null, "", "/");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await settle();
+    expect(document.querySelector("section")).toBeNull();
+    expect(document.querySelector("p.side")).not.toBeNull();
+    expect(unhandled).toHaveBeenCalledOnce();
+    process.off("unhandledRejection", unhandled);
+    dispose();
+  });
+
+  it("takes them away when the page's query changes under the open view", async () => {
+    const dispose = await hydrateApp({ routes: failing(3) });
+    flush();
+    window.history.replaceState(null, "", "/?p=/detail&tenant=b");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    flush();
+    expect(document.querySelector("section")).toBeNull();
     dispose();
   });
 });
