@@ -7,7 +7,7 @@ import { createMemoryHistory, createSharedDataCache, RouterProvider, RouterView,
 import { createServerEntry, type RenderRequest } from "./server.js";
 
 /** Renders `url` with the page and `drawer`, if Go knows of it, then the side view, which get `contexts` in that order. */
-function render(url: string, drawer: string | undefined, contexts: NonNullable<RenderRequest["contexts"]>, table = routes): Promise<string> {
+function render(url: string, drawer: string | undefined, contexts: NonNullable<RenderRequest["contexts"]>, table = routes, more: Partial<RenderRequest> = {}): Promise<string> {
   let out = "";
   return new Promise((resolve, reject) => {
     createServerEntry({
@@ -29,6 +29,7 @@ function render(url: string, drawer: string | undefined, contexts: NonNullable<R
         { name: "side", path: "/plain" },
       ],
       contexts,
+      ...more,
     });
   });
 }
@@ -57,6 +58,20 @@ describe("middleware context of secondary views on a cold load", () => {
 
   it("shares the page's context with a view on the page's path", async () => {
     expect(shown(await render("/teams/a?p=/teams/a", "/teams/a", [a, a, {}]))).toEqual(["a A", "a A", "plain "]);
+  });
+
+  it("shares data too with a view on the page's path", async () => {
+    const html = await render("/metered/a?p=/metered/a", "/metered/a", [a, a, {}]);
+    expect(shown(html)).toEqual(["a|A|loaded", "a|A|loaded", "plain "]);
+    await expect(html).toMatchFileSnapshot("./fixtures/view-context-shared.html");
+  });
+
+  it("tells the client no middleware ran only when Go says so", async () => {
+    const id = routes.find((route) => route.path === "/items/{id}")?.id ?? "";
+    const marked = async (more: { readonly clientMetaOnly?: boolean }): Promise<boolean> =>
+      (await render("/items/a", undefined, [{}, {}], routes, { routes: [{ id, params: { id: "a" }, ...more }] })).includes("clientMetaOnly");
+    expect(await marked({ clientMetaOnly: true })).toBe(true);
+    expect(await marked({})).toBe(false);
   });
 
   // The query's value, then the escaped path Go makes of it, then the id both decode.

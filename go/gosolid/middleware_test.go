@@ -479,6 +479,48 @@ type session struct {
 	User  string
 }
 
+// The client may reuse a render for another query only when no middleware ran
+// for it. One that sends the client nothing still counts.
+func TestRenderRouteClientMetaOnly(t *testing.T) {
+	routes := `{"version":1,"routes":[
+  {"id":"plain","path":"/plain","params":[],"module":"m","layouts":[],"meta":{},"data":{}},
+  {"id":"client","path":"/client","params":[],"module":"m","layouts":[],"meta":{"peek":{}},"data":{}},
+  {"id":"server","path":"/server","params":[],"module":"m","layouts":[],"meta":{"tenant":{}},"data":{}},
+  {"id":"both","path":"/both","params":[],"module":"m","layouts":[],"meta":{"peek":{},"tenant":{}},"data":{}}
+]}`
+	rt := &scriptRuntime{}
+	app := mustNew(t, gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(routes)}}), gosolid.WithRuntime(rt))
+	// Allowed too, but its middleware runs all the same.
+	app.AllowClientMeta("peek", "tenant")
+	tenant := gosolid.NewMiddleware(func(context.Context, *http.Request, struct{}) (string, gosolid.NoClient, error) {
+		return "a", gosolid.NoClient{}, nil
+	})
+	app.Use("tenant", tenant)
+	app.ResolveViews(func(*http.Request) []gosolid.ViewRequest {
+		return []gosolid.ViewRequest{{Name: "page", Path: "/plain"}, {Name: "a", Path: "/client"}, {Name: "b", Path: "/server"}, {Name: "c", Path: "/both"}}
+	})
+	if rec := serve(t, app, http.MethodGet, "/plain"); rec.Code != http.StatusOK {
+		t.Fatalf("SSR = %d", rec.Code)
+	}
+	want := `[{"id":"plain","params":{}},{"id":"client","params":{},"clientMetaOnly":true},{"id":"server","params":{}},{"id":"both","params":{}}]`
+	if got := mustString(rt.got.Routes); got != want {
+		t.Errorf("Routes = %s, want %s", got, want)
+	}
+
+	// The not-found page can take a route's place, and then its middleware runs.
+	guarded := strings.Replace(routes, `"routes":[`, `"routes":[{"id":"not-found","path":"/404","params":[],"module":"nf","layouts":[],"meta":{"tenant":{}},"data":{}},`, 1)
+	rt = &scriptRuntime{}
+	app = mustNew(t, gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(guarded)}}), gosolid.WithRuntime(rt))
+	app.AllowClientMeta("peek")
+	app.Use("tenant", tenant)
+	if rec := serve(t, app, http.MethodGet, "/client"); rec.Code != http.StatusOK {
+		t.Fatalf("SSR = %d", rec.Code)
+	}
+	if got := mustString(rt.got.Routes); got != `[{"id":"client","params":{}}]` {
+		t.Errorf("Routes with a guarded not-found page = %s", got)
+	}
+}
+
 // The server value stays in ctx for loaders; only the client value
 // reaches props.context and the /_data context frame. A NoClient
 // middleware sends nothing at all.

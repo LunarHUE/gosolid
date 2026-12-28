@@ -16,6 +16,12 @@ export const BUILD_ID_META = "gosolid-build-id";
 export const routeKey = (id: string): string => `gosolid:route:${id}`;
 
 /**
+ * The routes whose import `hydrateApp` gave up on, though the page has their
+ * HTML. A view that hydrates on one keeps that HTML until it has the modules.
+ */
+export const unloadedRoutes = new WeakSet();
+
+/**
  * The id of the `<template>` the server entry adds when it keeps the fallbacks
  * of the `<Loading>` boundaries it leaves to the client, for `hydrateApp` to clear.
  */
@@ -103,11 +109,12 @@ export function routeData(page: Descriptors | undefined, layouts: readonly (Desc
  * The part of `search` that `data` reads, as `?a=1&b=2` sorted by name, or
  * `""` when it reads none. A view's data is cached and loaded by its
  * pathname plus this, so a query param no loader reads stays on the client.
+ * Without `data`, all of `search`, spelled the same way.
  */
-export function dataSearch(data: Descriptors, search: string): string {
+export function dataSearch(data: Descriptors | undefined, search: string): string {
   const names = new Set<string>();
-  for (const descriptor of Object.values(data)) collectSearch(descriptor.input, names);
-  const pairs = parseQuery(search).filter(([name]) => names.has(name));
+  for (const descriptor of Object.values(data ?? {})) collectSearch(descriptor.input, names);
+  const pairs = parseQuery(search).filter(([name]) => data === undefined || names.has(name));
   // A copy of its own; toSorted is newer than the lib the package targets.
   // oxlint-disable-next-line unicorn/no-array-sort
   return searchFrom(pairs.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
@@ -197,3 +204,6 @@ export function viewsLoading(history: RouterHistory): boolean | undefined {
   const views = viewsByHistory.get(history);
   return views === undefined || views.size === 0 ? undefined : [...views].some((loading) => loading());
 }
+
+/** Whether `value` is an object and not an array. */
+export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);

@@ -81,8 +81,8 @@ export const unique = (items: readonly string[]): string[] => [...new Set(items)
 export function headAssets(assets: ClientAssets, ids: readonly string[]): RouteAssets {
   const routes = ids.map((id) => assets.routes[id]);
   return {
-    css: unique([...assets.css, ...routes.flatMap((route) => route?.css ?? [])]),
-    modulepreload: unique([...assets.modulepreload, ...routes.flatMap((route) => route?.modulepreload ?? [])]),
+    css: unique([assets, ...routes].flatMap((from) => from?.css ?? [])),
+    modulepreload: unique([assets, ...routes].flatMap((from) => from?.modulepreload ?? [])),
   };
 }
 

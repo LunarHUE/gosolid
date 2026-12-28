@@ -175,6 +175,7 @@ export const routes: readonly ClientRoute[] = [
   route("/plain", "/plain", { default: Plain }),
   route("/teams/[id]", "/teams/{id}", { default: Tenant }),
   route("/items/[id]", "/items/{id}", { default: Item, route: { data: { item: { capability: "item.get", input: { id: { $param: "id" } } } } } }),
+  route("/metered/[id]", "/metered/{id}", { default: Item, route: { meta: { frame: { title: "Metered" } }, data: { item: { capability: "item.get", input: { id: { $param: "id" } } } } } }),
   route("/orgs/[id]", "/orgs/{id}", { default: Tenant }),
   {
     ...route("/strict/[id]", "/strict/{id}", { default: Tenant }),

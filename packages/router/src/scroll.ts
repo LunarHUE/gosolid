@@ -1,5 +1,6 @@
 import type { HistoryUpdate, RouterHistory } from "./history.js";
 import { browserHistories, viewsLoading } from "./internal.js";
+import { decode } from "./query.js";
 
 // Scroll positions are saved per history entry, keyed by its `__idx`. Back and
 // Forward put the page back where the user left it; a push starts at the top,
@@ -234,15 +235,6 @@ function entryKey(win: ScrollWindow, idx: number): string {
 /** The histories whose positions a manager keeps across page loads. A second manager would save where the first one scrolled to. */
 const keptHistories = new WeakSet<RouterHistory>();
 
-function decodeHash(hash: string): string {
-  const id = hash.slice(1);
-  try {
-    return decodeURIComponent(id);
-  } catch {
-    return id;
-  }
-}
-
 /** How long to keep aiming once the views have loaded, for a page that isn't long enough or lacks the `#hash` target. */
 const SETTLE_MS = 1000;
 /** The longest to keep aiming at all, so a load that never ends doesn't hold the page. */
@@ -410,7 +402,7 @@ export function createScrollManager(options: ScrollManagerOptions = {}): ScrollM
       if (options.target === undefined && attached !== undefined && kept === undefined && keptHistories.has(attached)) return;
     }
     if (location.hash.length <= 1) return target().set(TOP);
-    const id = decodeHash(location.hash);
+    const id = decode(location.hash.slice(1));
     // The page still showing may have an element with the same id. Skip it
     // when a view is about to replace that page. A new search, such as a
     // drawer's, keeps the page, but may still load rows above the target.
@@ -470,7 +462,7 @@ export function createScrollManager(options: ScrollManagerOptions = {}): ScrollM
     const now = target().get();
     // A reload that came before the page got to its `#hash` target saved no
     // position, and the browser puts the old offset back instead of aiming.
-    if (saved === undefined && type === "reload" && win.location.hash.length > 1 && same(now, TOP)) aim(decodeHash(win.location.hash));
+    if (saved === undefined && type === "reload" && win.location.hash.length > 1 && same(now, TOP)) aim(decode(win.location.hash.slice(1)));
     if (saved !== undefined) {
       // Anywhere else, the user has scrolled since the HTML arrived.
       if (same(now, TOP) || near(now, saved) || win.location.hash.length > 1 || page?.atEnd() === true) aim(saved);

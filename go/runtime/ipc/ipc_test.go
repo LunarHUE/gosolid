@@ -171,7 +171,7 @@ func TestStreamsShellBeforeData(t *testing.T) {
 		Nonce:         "testNonce",
 		Views:         []gosolid.ViewRequest{{Name: "page", Path: "/m/1"}},
 		Contexts:      []map[string]any{{"auth": map[string]any{"id": json.Number("9007199254740993")}}},
-		Routes:        []gosolid.RenderRoute{{ID: "machine", Params: map[string]string{"id": "1"}}},
+		Routes:        []gosolid.RenderRoute{{ID: "machine", Params: map[string]string{"id": "1"}, ClientMetaOnly: true}},
 		TrailingSlash: gosolid.TrailingSlashAlways,
 	}
 	err := c.Render(t.Context(), req, func(_ context.Context, view int, key string) (any, error) {
@@ -186,7 +186,7 @@ func TestStreamsShellBeforeData(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := rec.String()
-	want := `<shell>{"req":{"URL":"/m/1?tab=logs","BuildID":"b7","Nonce":"testNonce","Views":[{"name":"page","path":"/m/1"}],"Contexts":[{"auth":{"id":9007199254740993}}],"Routes":[{"id":"machine","params":{"id":"1"}}],"TrailingSlash":"always"},"v":{"key":"slow","view":0}}`
+	want := `<shell>{"req":{"URL":"/m/1?tab=logs","BuildID":"b7","Nonce":"testNonce","Views":[{"name":"page","path":"/m/1"}],"Contexts":[{"auth":{"id":9007199254740993}}],"Routes":[{"id":"machine","params":{"id":"1"},"clientMetaOnly":true}],"TrailingSlash":"always"},"v":{"key":"slow","view":0}}`
 	if got != want {
 		t.Errorf("body\n got %s\nwant %s", got, want)
 	}

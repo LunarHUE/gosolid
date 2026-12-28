@@ -75,7 +75,9 @@ export function appendSearch(query: QueryPair[], key: string, value: unknown): v
     const json = JSON.stringify(value);
     // An invalid Date gives null and writes nothing.
     if (json !== undefined && json !== "null") query.push([key, json.startsWith('"') ? String(JSON.parse(json)) : json]);
-  } else if (typeof value === "string" || typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
+  } else if (typeof value !== "function" && typeof value !== "symbol") {
+    // Only the other primitives are left.
+    // oxlint-disable-next-line typescript/no-base-to-string
     query.push([key, String(value)]);
   }
 }

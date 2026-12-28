@@ -1,0 +1,16 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><meta name="gosolid-build-id" content="b1" /><script>window._$HY||(e=>{let t=e=>e&&e.hasAttribute&&(e.hasAttribute("_hk")?e:t(e.host&&e.host.nodeType?e.host:e.parentNode));["click","input"].forEach((o=>document.addEventListener(o,(o=>{if(!e.events)return;let s=t(o.composedPath&&o.composedPath()[0]||o.target);s&&!e.completed.has(s)&&e.events.push([s,o])}))))})(_$HY={events:[],completed:new WeakSet,r:new Proxy({},{set:(r,k,v)=>(v instanceof Promise&&v.catch(()=>{}),r[k]=v,!0)}),s:{},fe(){}});</script><script>(self.$R=self.$R||{})[""]=[];_$HY.r["gosolid:context"]=($R[0]={tenant:$R[1]={name:"A"}});_$HY.r["gosolid:view-contexts"]=($R[2]={"/metered/a":$R[0],"/plain":$R[3]={}});_$HY.r["gosolid:route:/metered/[id]"]=!0;_$HY.r["gosolid:data:/plain"]=($R[4]={values:$R[5]={}});_$HY.r["gosolid:route:/plain"]=!0;_$HY.r["gosolid:data:/metered/a"]=$R[6]=($R[7]=($R[8]=() => {
+	const resolver = {
+		p: 0,
+		s: 0,
+		f: 0
+	};
+	resolver.p = new Promise((resolve, reject) => {
+		resolver.s = resolve;
+		resolver.f = reject;
+	});
+	return resolver;
+})()).p;_$HY.r["060"]=$R[9]=($R[10]=$R[8]()).p;_$HY.r["0b23570"]=$R[11]=($R[12]=$R[8]()).p;($R[16]=(resolver, data) => {
+	resolver.s(data);
+	resolver.p.s = 1;
+	resolver.p.v = data;
+})($R[7],$R[13]={values:$R[14]={item:$R[15]={name:"loaded"}}});$R[16]($R[10],$R[15]);$R[16]($R[12],$R[15]);</script><!--xs--></head><body><div id="app"><section _hk=0b2320 id="page"><p _hk=0b232420>a|A|loaded</p></section><section _hk=0b2350 id="drawer"><p _hk=0b235a2320>a|A|loaded</p></section><section _hk=0b2380 id="late"></section><section _hk=0b23b0 id="side"><p _hk=0b23ba2320>plain </p></section></div><script type="module" src="/_client/entry.js"></script><script>_$HY.s[""]=1,_$HY.sw&&_$HY.sw("")</script></body></html>

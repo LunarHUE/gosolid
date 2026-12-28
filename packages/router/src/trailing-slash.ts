@@ -18,8 +18,7 @@ let current: TrailingSlash = "redirect";
 export function applyTrailingSlash(routes: readonly MatchableRoute[], policy?: TrailingSlash): void {
   // The server's build of takeHydrationValue gives undefined.
   const taken = takeHydrationValue<TrailingSlash>(TRAILING_SLASH_KEY);
-  const applied = policy ?? (taken?.status === "resolved" ? taken.value : current);
-  current = applied;
+  const applied = (current = policy ?? (taken?.status === "resolved" ? taken.value : current));
   const paths = allRoutePaths(routes);
   setCanonicalPath((pathname) => pagePath(paths, pathname, applied));
 }

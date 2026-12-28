@@ -35,7 +35,8 @@ const contexts = (): unknown[] => ["page", "drawer", "side"].map((name) => handl
 const a = { tenant: { name: "A" } };
 const b = { tenant: { name: "B" } };
 
-const fetched = vi.fn<(url: string) => Promise<Response>>(async (url) => {
+const fetched = vi.fn<(url: string) => Promise<Response>>();
+const answerC = async (url: string): Promise<Response> => {
   const path = new URL(url, "http://x").searchParams.get("path") ?? "";
   const frames = [
     { type: "match", buildId: "b1", route: path, params: {} },
@@ -43,13 +44,14 @@ const fetched = vi.fn<(url: string) => Promise<Response>>(async (url) => {
     { type: "done" },
   ];
   return new Response(frames.map((frame) => `${JSON.stringify(frame)}\n`).join(""), { headers: { "content-type": "application/x-ndjson" } });
-});
+};
 
 let warn: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   window.history.replaceState(null, "", "/teams/a?p=/orgs/b");
-  fetched.mockClear();
+  fetched.mockReset();
+  fetched.mockImplementation(answerC);
   vi.stubGlobal("fetch", fetched);
   vi.stubGlobal("scrollTo", vi.fn<() => void>());
   warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -105,6 +107,46 @@ describe("hydrateApp with a context per view", () => {
     const dispose = await hydrateApp({ routes });
     await settle();
     expect(contexts()).toEqual([a, a, a]);
+    dispose();
+  });
+
+  it("hydrates a drawer on the page's own path from the page's data", async () => {
+    window.history.replaceState(null, "", "/metered/a?p=/metered/a");
+    serverPage(undefined, "view-context-shared.html");
+    const nodes = [...document.querySelectorAll("p")];
+    const dispose = await hydrateApp({ routes });
+    await settle();
+    expect(shown()).toEqual(["a|A|loaded", "a|A|loaded", "plain "]);
+    expect(contexts()).toEqual([a, a, {}]);
+    expect([...document.querySelectorAll("p")]).toEqual(nodes);
+    expect(warn).not.toHaveBeenCalled();
+    expect(fetched).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it("gives the page none of what a drawer on its path was rendered with", async () => {
+    window.history.replaceState(null, "", "/metered/a?tenant=a&p=%2Fmetered%2Fa%3Ftenant%3Db");
+    serverPage(undefined, "view-context-shared.html");
+    const nodes = [...document.querySelectorAll("p")];
+    const dispose = await hydrateApp({ routes });
+    await settle();
+    expect(shown()).toEqual(["a|A|loaded", "a|A|loaded", "plain "]);
+    expect([...document.querySelectorAll("p")]).toEqual(nodes);
+    expect(warn).not.toHaveBeenCalled();
+    expect(fetched).not.toHaveBeenCalled();
+
+    fetched.mockImplementation(async () => {
+      const frames = [
+        { type: "match", buildId: "b1", route: "/metered/[id]", params: { id: "a" } },
+        { type: "context", context: { tenant: { name: "nobody" } } },
+        { type: "data", key: "item", ok: true, data: { name: "fresh" } },
+        { type: "done" },
+      ];
+      return new Response(frames.map((frame) => `${JSON.stringify(frame)}\n`).join(""), { headers: { "content-type": "application/x-ndjson" } });
+    });
+    await visit("/metered/a?tenant=b");
+    expect(shown()).toEqual(["a|nobody|fresh", null, "plain "]);
+    expect(fetched).toHaveBeenCalledTimes(1);
     dispose();
   });
 

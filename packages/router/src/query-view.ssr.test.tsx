@@ -23,6 +23,7 @@ function render(url: string, views: readonly RenderView[]): Promise<string> {
 }
 
 const recorded = (html: string): string[] => [...html.matchAll(/"gosolid:route:([^"]*)"/g)].map((match) => match[1] ?? "");
+const paths = (html: string): string[] => [...html.matchAll(/"gosolid:path:[^;]*/g)].map((match) => match[0]);
 
 describe("a cold load with secondary views", () => {
   it("records the route of every view it rendered", async () => {
@@ -33,6 +34,12 @@ describe("a cold load with secondary views", () => {
     ]);
     expect(recorded(html)).toEqual(["/", "/detail", "/side"]);
     await expect(html).toMatchFileSnapshot("./fixtures/query-view.html");
+  });
+
+  it("records where the data is of a view with a query no loader reads", async () => {
+    const page = { name: "page", path: "/" };
+    expect(paths(await render("/?p=/detail%3Fy%3D2%26x%3D1", [page, { name: "peek", path: "/detail", search: "y=2&x=1" }]))).toEqual(['"gosolid:path:/detail?x=1&y=2"]="/detail"']);
+    expect(paths(await render("/?p=/detail&x=1", [page, { name: "peek", path: "/detail" }]))).toEqual([]);
   });
 
   it("records nothing for a view that is closed or still loading its route", async () => {

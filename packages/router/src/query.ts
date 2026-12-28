@@ -105,8 +105,7 @@ function normalize(pathname: string): string {
   }
   // A final dot segment names a folder, so its slash stays.
   if (/(^|\/)\.\.?$/.test(pathname)) out.push("");
-  const joined = out.join("/");
-  return joined.startsWith("/") ? joined : `/${joined}`;
+  return out.join("/").replace(/^\/?/, "/");
 }
 
 /**
