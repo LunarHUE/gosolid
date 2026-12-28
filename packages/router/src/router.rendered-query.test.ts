@@ -97,6 +97,7 @@ interface Options {
   readonly key?: string;
   readonly meta?: boolean;
   readonly drawer?: string;
+  readonly routes?: readonly ClientRoute[];
   /** What Go said of the route's meta. Left out, as by an older server, it said nothing. */
   readonly clientMetaOnly?: boolean;
   /** The context the server rendered with, empty when no middleware sends one. */
@@ -107,7 +108,7 @@ interface Options {
 }
 
 /** Shows `url` with what the server rendered for tenant A, as hydration finds it. */
-function open(url: string, { key = "/rows?q=1", meta = true, drawer, clientMetaOnly, context = { tenant: "A" }, more = {}, cache }: Options = {}) {
+function open(url: string, { key = "/rows?q=1", meta = true, drawer, routes, clientMetaOnly, context = { tenant: "A" }, more = {}, cache }: Options = {}) {
   Reflect.set(globalThis, "_$HY", {
     r: {
       "gosolid:context": context,
@@ -139,7 +140,7 @@ function open(url: string, { key = "/rows?q=1", meta = true, drawer, clientMetaO
   dispose = render(
     () =>
       createComponent(RouterProvider, {
-        routes: table(meta),
+        routes: routes ?? table(meta),
         cache: createSharedDataCache({ ...cache, fetch }),
         history,
         get children() {
@@ -287,6 +288,22 @@ describe("a view beside the page, whose middleware saw the page's query", () => 
   const home = { "$layout[0].org": "org of A" };
   const beside = { key: "/rows?q=1", drawer: "/rows?q=1", more: { "/home": home } };
   const homeOfA = ["org of A, A", "home"];
+
+  it("keeps a drawer scoped while its middleware metadata is still loading", async () => {
+    const page: RouteModule = { default: Rows, route: defineRoute({ meta: { tenant: {} }, data: rowsData }) };
+    const routes: ClientRoute[] = [
+      { id: "/home", path: "/home", page: { default: () => el("h1", { children: "home" }) } },
+      { id: "/rows", path: "/rows", page: () => Promise.resolve(page) },
+    ];
+    const { requests, text, visit } = open("/home?tenant=a", { drawer: "/rows?q=1", routes, more: { "/home": {} } });
+    await settle();
+    expect(text()).toEqual(["home", "rows of A, A"]);
+    expect(requests).toEqual([]);
+
+    await visit("/rows?q=1&tenant=b");
+    expect(requests).toEqual(["/rows?q=1"]);
+    expect(text()).toEqual(["rows of nobody, nobody", "rows of nobody, nobody"]);
+  });
 
   it("leaves its data to no page with another query", async () => {
     const { requests, text, visit } = open("/home?tenant=a", beside);

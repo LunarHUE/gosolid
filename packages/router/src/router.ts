@@ -1594,7 +1594,8 @@ export function RouterView(props: RouterViewProps): JSX.Element {
           const { values, errors: failures, late, notFoundContext, clientMetaOnly } = taken;
           rendered.set(handoff, taken);
           let only: string | undefined;
-          if (notFoundContext !== undefined || (!clientMetaOnly && loaded.some((module) => isModule(module) && module.route?.meta))) {
+          // A drawer may still be retrying its import, so its middleware is unknown.
+          if (notFoundContext !== undefined || (!clientMetaOnly && loaded.some((module) => !isModule(module) || module.route?.meta))) {
             // Go ran its middleware on the page's whole query, and `/_data` only gets the part in `path`.
             const at = pathnameKey(path);
             only = at + dataSearch(undefined, pageHistory().location().search) === path ? undefined : fullPath;
