@@ -1,5 +1,42 @@
 # @lunarhue/gosolid
 
+## 0.3.5
+
+### Patch Changes
+
+- [#374](https://github.com/LunarHUE/gosolid/pull/374) [`11d7719`](https://github.com/LunarHUE/gosolid/commit/11d771955133e49f467d669fddcfe5695e176534) Thanks [@tristendillon](https://github.com/tristendillon)! - Under the Vite dev server, server-rendered `href()` and `<Link>` URLs follow the trailing-slash policy for every route of the app. Before, only links to the page being rendered did.
+
+- [#373](https://github.com/LunarHUE/gosolid/pull/373) [`26c81e0`](https://github.com/LunarHUE/gosolid/commit/26c81e07c526b248223855611ef931974b9dcc98) Thanks [@tristendillon](https://github.com/tristendillon)! - The README, `ERRORS.md` and the bundled agent skill now say that `gosolid.ExternalRedirect` works only when the browser loads the page from the server. After a `<Link>` or `navigate()`, middleware that returns it gives status 500 (GS817) and a loader fails with `loader_failed`. Link to such a route with a plain `<a>`.
+
+- [#379](https://github.com/LunarHUE/gosolid/pull/379) [`22ca2bd`](https://github.com/LunarHUE/gosolid/commit/22ca2bd0fc8f53b7bf0d4e4de565ac1699713080) Thanks [@tristendillon](https://github.com/tristendillon)! - `route.head` keeps repeated `property` tags from the same `head`, such as several `og:image` tags, along with a `theme-color` for each `media` and `hreflang` alternates that share an `href`. Before, only the last one was rendered. Within one `head`, the last meta tag with the same `name` and `media`, or the same `http-equiv`, still wins. A deeper `head` still replaces its layouts' tags with the same `name`, `property` or `http-equiv`, and only those, so a page that sets `og:image` keeps its layout's `og:image:width`. Single-value Open Graph properties such as `og:title` still use the last value.
+
+- [#381](https://github.com/LunarHUE/gosolid/pull/381) [`18721ee`](https://github.com/LunarHUE/gosolid/commit/18721eedd0b7e66e4fb4bafbebfecf3d55921abb) Thanks [@tristendillon](https://github.com/tristendillon)! - When middleware reads a query parameter that loaders omit, navigating to another value could leave the previous page's server-rendered data and context visible. The router now keeps those results with the page query that produced them, for the page and for drawers and other views beside it. On a route with middleware, the first change to such a parameter after a page load asks `/_data` once. A route whose `meta` has only keys declared with `app.AllowClientMeta` keeps its data, if the not-found page has no middleware either. Client data requests still send only the parameters loaders read.
+  
+  When the import of a drawer's route fails while the page loads, `hydrateApp` tries it once more before it hydrates. If that fails too, the page hydrates without the drawer, whose server-rendered HTML stays until its route loads or the drawer closes. It used to stay beside the drawer's new content, and after the drawer had closed.
+  
+  A custom `SharedDataCache` has to honor the new `fullPath` argument of `seed` and option of `acquire` and `prefetch`, or ignore a `seed` that has one.
+
+- [#374](https://github.com/LunarHUE/gosolid/pull/374) [`11d7719`](https://github.com/LunarHUE/gosolid/commit/11d771955133e49f467d669fddcfe5695e176534) Thanks [@tristendillon](https://github.com/tristendillon)! - A `<Link>` to a static route with non-ASCII characters, such as `/café`, gets `aria-current="page"`, `data-active` and `activeClass` while its view shows that route.
+
+- [#380](https://github.com/LunarHUE/gosolid/pull/380) [`074b6e9`](https://github.com/LunarHUE/gosolid/commit/074b6e9e8dd9daad8931c2cc890246ac98671c62) Thanks [@tristendillon](https://github.com/tristendillon)! - Clicking a link reuses the data its hover preloaded even if the route's chunk wasn't loaded yet and the link's query has unsorted keys or a param no loader reads. Before, the click asked `/_data` again. The first preload of a link with a query now loads the data after the chunk, which says which params the data reads.
+
+- [#373](https://github.com/LunarHUE/gosolid/pull/373) [`26c81e0`](https://github.com/LunarHUE/gosolid/commit/26c81e07c526b248223855611ef931974b9dcc98) Thanks [@tristendillon](https://github.com/tristendillon)! - The READMEs no longer call the package a pre-0.1 release. They say GoSolid is pre-1.0 and that a minor release can still break the API.
+
+- [#373](https://github.com/LunarHUE/gosolid/pull/373) [`26c81e0`](https://github.com/LunarHUE/gosolid/commit/26c81e07c526b248223855611ef931974b9dcc98) Thanks [@tristendillon](https://github.com/tristendillon)! - The bundled agent skill now says that `<Link>` and `navigate()` skip `WithRedirect` rules. Link to the new path, use a plain `<a>`, or return `gosolid.Redirect` from the old route's middleware or loader.
+
+- [#377](https://github.com/LunarHUE/gosolid/pull/377) [`13df96d`](https://github.com/LunarHUE/gosolid/commit/13df96d93a8a71b9fa318b8c6328271f7dd22bd4) Thanks [@tristendillon](https://github.com/tristendillon)! - A server render that reads a missing browser, Node or Web Platform global, such as `window`, `process` or `fetch`, now logs its `GS820`, `GS821` or `GS822` code and hint. The dev error page shows them too. Only reads at import time used to get them. The fix is in the Go module, so upgrade that too.
+
+- [#375](https://github.com/LunarHUE/gosolid/pull/375) [`4590c77`](https://github.com/LunarHUE/gosolid/commit/4590c77356767ce2e1900eb8907becddc5e4b748) Thanks [@tristendillon](https://github.com/tristendillon)! - `RequestEvent` and the request log now describe failed and redirected requests correctly.
+  
+  - When a required loader's error makes an SSR page a 5xx, `Err` wraps that error.
+  - When a handler panics, `Err` holds the panic's value, and the status is 500 if the handler had written nothing. The panic still reaches `net/http` unchanged. This includes `http.ErrAbortHandler`, which `errors.Is` finds in `Err`. When a client leaves in the middle of a stream, such an abort sets only `Aborted`.
+  - When a loader redirects a page render, `Redirect` holds the target, the loader has no `ErrCode`, and QuickJS no longer logs an error. An engine or worker failure in the same render is still logged and set as `Err`.
+  - `Path` leaves out the query on `/_data` requests, as it does on every other kind. The `/_data` error logs leave it out too.
+  
+  `gosolidtest.Recorder.SSR` now finds the recorded error when a path is percent-encoded. Before, it could pass a page whose render failed after the shell.
+
+- [#378](https://github.com/LunarHUE/gosolid/pull/378) [`1a90a23`](https://github.com/LunarHUE/gosolid/commit/1a90a23e4802bc53fdc31511426558c8e6d736a7) Thanks [@tristendillon](https://github.com/tristendillon)! - Reduce the router bundle by sharing path and query handling across link generation, route matching and server rendering.
+
 ## 0.3.4
 
 ### Patch Changes

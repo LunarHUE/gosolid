@@ -1,5 +1,33 @@
 # @lunarhue/gosolid-vite
 
+## 0.3.5
+
+### Patch Changes
+
+- [#374](https://github.com/LunarHUE/gosolid/pull/374) [`11d7719`](https://github.com/LunarHUE/gosolid/commit/11d771955133e49f467d669fddcfe5695e176534) Thanks [@tristendillon](https://github.com/tristendillon)! - Under the Vite dev server, server-rendered `href()` and `<Link>` URLs follow the trailing-slash policy for every route of the app. Before, only links to the page being rendered did.
+
+- [#373](https://github.com/LunarHUE/gosolid/pull/373) [`26c81e0`](https://github.com/LunarHUE/gosolid/commit/26c81e07c526b248223855611ef931974b9dcc98) Thanks [@tristendillon](https://github.com/tristendillon)! - The README now says that Vite answers `OPTIONS` requests itself in dev, so Go's `OPTIONS` and CORS handling doesn't run there. Set `server: { cors: false }` in `vite.config.ts` to send them to Go.
+
+- [#377](https://github.com/LunarHUE/gosolid/pull/377) [`13df96d`](https://github.com/LunarHUE/gosolid/commit/13df96d93a8a71b9fa318b8c6328271f7dd22bd4) Thanks [@tristendillon](https://github.com/tristendillon)! - Stack frames of a failed server render in dev show paths from the app root, such as `src/routes/page.tsx:2:13`, whatever `outDir` is. They used to start with `../`. A file outside the app root gets its absolute path.
+
+- [#376](https://github.com/LunarHUE/gosolid/pull/376) [`d9db881`](https://github.com/LunarHUE/gosolid/commit/d9db881c3a146399fa662dec644b1d8ffd4c575e) Thanks [@tristendillon](https://github.com/tristendillon)! - The dev server now rebuilds after an edit to a Go package the server imports from a folder named `dist`, or from inside one. It used to serve stale output until another package changed. Build output embedded from `dist` still doesn't trigger a rebuild.
+
+- [#377](https://github.com/LunarHUE/gosolid/pull/377) [`13df96d`](https://github.com/LunarHUE/gosolid/commit/13df96d93a8a71b9fa318b8c6328271f7dd22bd4) Thanks [@tristendillon](https://github.com/tristendillon)! - The dev server answers `/__open-in-editor` itself instead of sending it to Go, so a click on a file in Vite's error overlay opens the editor. That works for compile errors and for failed server renders, whose overlay now has absolute paths. Upgrade the Go module too: it draws the overlay of a failed render.
+
+- [#373](https://github.com/LunarHUE/gosolid/pull/373) [`26c81e0`](https://github.com/LunarHUE/gosolid/commit/26c81e07c526b248223855611ef931974b9dcc98) Thanks [@tristendillon](https://github.com/tristendillon)! - The READMEs no longer call the package a pre-0.1 release. They say GoSolid is pre-1.0 and that a minor release can still break the API.
+
+- [#380](https://github.com/LunarHUE/gosolid/pull/380) [`074b6e9`](https://github.com/LunarHUE/gosolid/commit/074b6e9e8dd9daad8931c2cc890246ac98671c62) Thanks [@tristendillon](https://github.com/tristendillon)! - Modules that import the same `*.client.tsx` component now share it. Once one route has preloaded or shown the component, another route renders it without its `fallback`.
+
+- [#369](https://github.com/LunarHUE/gosolid/pull/369) [`1f138d2`](https://github.com/LunarHUE/gosolid/commit/1f138d2d403688aae1b38b9cca1c1cf7af0c7f3d) Thanks [@tristendillon](https://github.com/tristendillon)! - GS104 catches browser globals read through a TypeScript cast or non-null assertion, such as `(window as any).name` and `window!.name`. With `ssrGlobals: "error"`, a build that passed before can now fail on one of these reads.
+  
+  GS104 no longer reports re-exported names, names bound by loops, `switch` blocks, enums and class expressions, or reads behind a guard such as `isServer || compact ? "" : window.name`.
+  
+  A `.server` import that only the root layout's `Document` reads no longer fails with GS102 when its name also appears in a string, a comment, JSX text, a type or a property name elsewhere in the layout.
+
+- [#372](https://github.com/LunarHUE/gosolid/pull/372) [`616a089`](https://github.com/LunarHUE/gosolid/commit/616a089a8c4e4b19c48ae532fa49927e8f08dc32) Thanks [@tristendillon](https://github.com/tristendillon)! - Reduced the Vite plugin's bundle size by sharing syntax tree helpers across the SSR diagnostics and client import checks.
+
+- [#373](https://github.com/LunarHUE/gosolid/pull/373) [`26c81e0`](https://github.com/LunarHUE/gosolid/commit/26c81e07c526b248223855611ef931974b9dcc98) Thanks [@tristendillon](https://github.com/tristendillon)! - The README now says that Go doesn't serve `public/.well-known/`, in dev or in production, and shows how to serve such a file with `gosolid.WithRewrite`.
+
 ## 0.3.4
 
 ### Patch Changes
