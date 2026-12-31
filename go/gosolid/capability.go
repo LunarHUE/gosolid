@@ -200,7 +200,22 @@ type Middleware[R, S, C any] struct {
 // returning an error: one made by [Redirect], [ExternalRedirect] or
 // [Status], possibly wrapped, or any other error, which fails the request.
 // [ExternalRedirect] also fails it on a client navigation. NewMiddleware
-// panics if fn is nil.
+// panics if fn is nil. Register the result with [App.Use].
+//
+// fn runs on page loads and on /_data. On /_data, r.URL and r.RequestURI
+// hold the target page's path and query, not /_data?path=..., so a login
+// redirect can build its next parameter the same way for both. To tell them
+// apart, read the Sec-Fetch-Dest header: browsers send "document" for a page
+// load and "empty" for the router's /_data fetch. It is only a hint. Other
+// clients can forge it or leave it out, and browsers omit it on plain HTTP
+// outside localhost, so never base an access check on it.
+//
+// On a page load a stop is answered before the JS runtime runs: 302 for a
+// redirect, or the status code with its text, such as "Forbidden", as a
+// plain-text body. No layout or error page renders. A stop from any view
+// that [App.ResolveViews] added, such as a drawer, denies the whole page. On
+// a client navigation the router follows the redirect, or shows the status
+// in the view.
 func NewMiddleware[R, S, C any](fn func(ctx context.Context, r *http.Request, rule R) (server S, client C, err error)) *Middleware[R, S, C] {
 	if fn == nil {
 		panic("gosolid[GS707]: NewMiddleware: nil function")

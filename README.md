@@ -164,6 +164,47 @@ leaves the PID alone if it now runs another program) and `gosolid version`.
 doesn't follow symlinks. After editing a package in a skipped folder, run
 `gosolid gen` again. `vite` with the `go` option does watch those packages.
 
+### Middleware
+
+Auth, tenant and similar checks are Go middleware. Build one with
+`gosolid.NewMiddleware` and register it under a name with `app.Use`:
+
+```go
+auth := gosolid.NewMiddleware(func(ctx context.Context, r *http.Request, rule AuthRule) (*Session, AuthCtx, error) {
+	sess, err := sessions.Lookup(r)
+	if err != nil && rule.Session == "required" {
+		return nil, AuthCtx{}, gosolid.Redirect("/login?next=" + url.QueryEscape(r.URL.RequestURI()))
+	}
+	if err != nil {
+		return nil, AuthCtx{}, nil
+	}
+	return sess, AuthCtx{Viewer: sess.Viewer}, nil
+})
+app.Use("auth", auth)
+```
+
+A route or layout opts in through `meta: { auth: { session: "required" } }`.
+Loaders read the `*Session` with `auth.FromContext(ctx)`, and the page gets the
+`AuthCtx` as `props.context.auth`.
+
+The same middleware runs on cold loads and on `/_data`. On `/_data`, `r.URL` and
+`r.RequestURI` hold the page's URL, not `/_data?path=...`, so the redirect above
+works for both. Browsers send `Sec-Fetch-Dest: document` when they load a page
+and `empty` when the router fetches `/_data`. Other clients can send anything or
+leave the header out, so don't base an access check on it.
+
+What a stopped request gets depends on how it arrived:
+
+| Middleware returns | Cold load | Client navigation |
+| --- | --- | --- |
+| `gosolid.Status(403)` | 403 with the plain-text body `Forbidden` | the view's `status` component or `useViewStatus()` |
+| `gosolid.Redirect(path)` | 302 | the router goes to `path` |
+
+On a cold load Go answers before QuickJS runs, so no layout, `error.tsx` or
+status view renders. That covers every view `ResolveViews` returns. If the
+middleware of a drawer's route answers 403, the whole page is a 403. A failed
+loader in the drawer leaves the page and its status alone.
+
 ### Calling Go from SSR
 
 Loaders cover route data. For helpers the render itself needs, such as
