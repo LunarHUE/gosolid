@@ -17,7 +17,7 @@ import (
 
 // Errors the Client returns.
 var (
-	// ErrClosed means Render ran after Close.
+	// ErrClosed means Render or Ping ran after Close.
 	ErrClosed = errors.New("ipc: client closed")
 	// ErrBusy means every connection stayed in use for
 	// [ClientConfig.AcquireTimeout]. It has a Busy() bool method that
@@ -205,6 +205,31 @@ func (c *Client) Render(ctx context.Context, req gosolid.RenderRequest, data gos
 		// The connection broke before the worker answered. Try once on a
 		// new one.
 	}
+}
+
+// Ping checks that the worker is ready to render. It dials a new
+// connection, completes the hello exchange and closes the connection. The
+// worker logs nothing for it. A nil error means the worker answered with a
+// matching protocol version; Ping doesn't render, so it doesn't check that
+// a page works.
+//
+// The connection comes from outside the pool and doesn't count toward
+// [ClientConfig.MaxConns], so Ping succeeds while every connection is busy
+// rendering. [ClientConfig.DialTimeout] and ctx bound it. After
+// [Client.Close] it returns [ErrClosed].
+func (c *Client) Ping(ctx context.Context) error {
+	if c.isClosed() {
+		return ErrClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	cc, err := c.dial(ctx)
+	if err != nil {
+		return ctxErr(ctx, ctx, err)
+	}
+	_ = cc.close()
+	return nil
 }
 
 // ctxErr returns the error a render that ended with err reports: ctx's

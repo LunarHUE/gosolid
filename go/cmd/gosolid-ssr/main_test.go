@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -19,6 +20,8 @@ func TestUsage(t *testing.T) {
 		{"-bundle", "x.js", "-socket-mode", "999"},
 		{"-bundle", "x.js", "-log-level", "loud"},
 		{"-nope"},
+		{"-bundle", "x.js", "-memory-limit", "0"},
+		{"-bundle", "x.js", "-heap-watermark", "lots"},
 	} {
 		var stderr strings.Builder
 		if code := run(t.Context(), args, &stderr); code != 2 {
@@ -76,5 +79,102 @@ func TestRun(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "fresh_context=true") {
 		t.Errorf("startup log lacks fresh_context: %s", stderr.String())
+	}
+}
+
+func TestByteSize(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want uint64 // 0 means an error
+		str  string
+	}{
+		{"1000", 1000, "1000"},
+		{"67108864", 64 << 20, "64MiB"},
+		{"512KiB", 512 << 10, "512KiB"},
+		{"64MiB", 64 << 20, "64MiB"},
+		{"2GiB", 2 << 30, "2GiB"},
+		{in: ""},
+		{in: "0"},
+		{in: "0MiB"},
+		{in: "-1"},
+		{in: "MiB"},
+		{in: "1.5GiB"},
+		{in: "64MB"},
+		{in: "18446744073709551615KiB"},
+	} {
+		var b byteSize
+		err := b.Set(tc.in)
+		if (err == nil) != (tc.want != 0) || uint64(b) != tc.want {
+			t.Errorf("Set(%q) = %d, %v, want %d", tc.in, b, err, tc.want)
+		}
+		if err == nil && b.String() != tc.str {
+			t.Errorf("Set(%q).String() = %q, want %q", tc.in, b.String(), tc.str)
+		}
+	}
+}
+
+func TestHelpShowsLimits(t *testing.T) {
+	var stderr strings.Builder
+	if code := run(t.Context(), []string{"-h"}, &stderr); code != 0 {
+		t.Errorf("-h: exit %d", code)
+	}
+	for _, want := range []string{"-memory-limit size", "(default 32MiB)", "-heap-watermark size", "(default 16MiB)"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("-h lacks %q:\n%s", want, stderr.String())
+		}
+	}
+}
+
+// Each flag reaches the engine limit it names, and leaving it out keeps
+// that limit's default. The engine warns at load when the bundle's heap is
+// over the watermark, and fails to load when it is over the memory limit.
+func TestLimits(t *testing.T) {
+	const warning = "exceeds HeapRecycleWatermarkBytes"
+	for _, tc := range []struct {
+		name    string
+		heapMiB int
+		args    []string
+		code    int
+		warn    string // the watermark in the warning, or empty for none
+	}{
+		{"defaults", 20, nil, 0, "watermark_bytes=16777216"},
+		{"watermark raised", 20, []string{"-heap-watermark", "24MiB"}, 0, ""},
+		{"watermark lowered", 4, []string{"-heap-watermark", "2097152"}, 0, "watermark_bytes=2097152"},
+		{"over the default memory limit", 40, []string{"-heap-watermark", "48MiB"}, 1, ""},
+		{"memory limit raised", 40, []string{"-memory-limit", "64MiB"}, 0, "watermark_bytes=16777216"},
+		{"both raised", 40, []string{"-memory-limit", "64MiB", "-heap-watermark", "48MiB"}, 0, ""},
+		{"memory limit lowered", 12, []string{"-memory-limit", "8MiB"}, 1, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, err := os.MkdirTemp("", "ssr")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			bundle := filepath.Join(dir, "ssr.js")
+			src := fmt.Sprintf("globalThis.held = new Uint8Array(%d); globalThis.__render = () => __hostDone();", tc.heapMiB<<20)
+			if err := os.WriteFile(bundle, []byte(src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// The bundle loads before the worker looks at ctx, so an ended
+			// one makes run load, listen and stop.
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			var stderr strings.Builder
+			args := append([]string{"-bundle", bundle, "-socket", filepath.Join(dir, "ssr.sock"), "-pool-size", "1"}, tc.args...)
+			if code := run(ctx, args, &stderr); code != tc.code {
+				t.Errorf("exit %d, want %d", code, tc.code)
+			}
+			log := stderr.String()
+			if tc.code != 0 && !strings.Contains(log, "load bundle") {
+				t.Error("the worker failed, but not on the bundle")
+			}
+			if strings.Contains(log, warning) != (tc.warn != "") || !strings.Contains(log, tc.warn) {
+				t.Errorf("want warning %q", tc.warn)
+			}
+			if t.Failed() {
+				t.Logf("stderr:\n%s", log)
+			}
+		})
 	}
 }

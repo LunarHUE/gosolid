@@ -78,6 +78,10 @@ var ErrFrameTooLarge = errors.New("ipc: frame too large")
 // connection is closed.
 var ErrProtocol = errors.New("ipc: protocol error")
 
+// errPartialFrame means the connection failed after the first byte of a
+// frame and before its last.
+var errPartialFrame = errors.New("partial frame")
+
 type frame struct {
 	typ     frameType
 	seq     uint32
@@ -111,10 +115,14 @@ func newWireConn(nc net.Conn, maxRead int, writeTimeout time.Duration) *wireConn
 }
 
 // read returns the next frame. Its payload is a new slice the caller may
-// keep.
+// keep. An error in the middle of a frame matches errPartialFrame, so a
+// bare io.EOF means the peer closed between frames.
 func (c *wireConn) read() (frame, error) {
 	var hdr [headerSize]byte
-	if _, err := io.ReadFull(c.r, hdr[:]); err != nil {
+	if n, err := io.ReadFull(c.r, hdr[:]); err != nil {
+		if n > 0 {
+			err = fmt.Errorf("%w: %w", errPartialFrame, err)
+		}
 		return frame{}, err
 	}
 	n := binary.BigEndian.Uint32(hdr[0:4])
@@ -125,7 +133,7 @@ func (c *wireConn) read() (frame, error) {
 	if n > 0 {
 		f.payload = make([]byte, n)
 		if _, err := io.ReadFull(c.r, f.payload); err != nil {
-			return frame{}, err
+			return frame{}, fmt.Errorf("%w: %w", errPartialFrame, err)
 		}
 	}
 	return f, nil
