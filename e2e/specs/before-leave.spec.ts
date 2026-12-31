@@ -1,6 +1,6 @@
 // Leave listeners in a production build: writes in a row, a listener on a
 // view the layout renders after the page, and a link clicked while a prompt
-// for Back is open. The spec builds an app of its own.
+// for Back is open, and navigate.back() in a drawer. The spec builds an app of its own.
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -113,6 +113,31 @@ export default function RootLayout(props) {
   "src/routes/page.tsx": `export default () => <h1>home</h1>;
 `,
   "src/routes/a/page.tsx": `export default () => <h1>a</h1>;
+`,
+  // A drawer's pages, with a Back button of the app's own.
+  "src/back.tsx": `import { useBeforeLeave, useNavigate } from "@lunarhue/gosolid/router";
+import { createSignal } from "solid-js";
+export default function Back(props) {
+  const navigate = useNavigate();
+  const [locked, setLocked] = createSignal(false);
+  useBeforeLeave((event) => { if (locked()) event.preventDefault(); }, { when: locked });
+  return (
+    <>
+      <h1>{props.name}</h1>
+      <button type="button" onClick={() => void navigate.back()}>{navigate.canGoBack() ? "Back" : "Up"}</button>
+      <button type="button" onClick={() => setLocked((on) => !on)}>{locked() ? "Unlock" : "Lock"}</button>
+      <button type="button" onClick={() => void navigate("/teams/[team]/new", { params: { team: "t2" } })}>New</button>
+    </>
+  );
+}
+`,
+  "src/routes/teams/[team]/page.tsx": `import Back from "../../../back";
+export default (props) => <Back name={"team " + props.params.team} />;
+`,
+  "src/routes/teams/[team]/new/page.tsx": `import { defineRoute } from "@lunarhue/gosolid";
+import Back from "../../../../back";
+export const route = defineRoute({ back: ({ params }) => ({ to: "/teams/[team]", params: { team: params.team } }) });
+export default (props) => <Back name={"new in " + props.params.team} />;
 `,
   "src/routes/form/page.tsx": prompting("form"),
   "src/routes/b/page.tsx": prompting("b"),
@@ -236,6 +261,45 @@ test.describe("useBeforeLeave in a production build", () => {
       expect(await hasMark(page)).toBe(true);
     });
   }
+
+  test("navigate.back() takes a drawer to its fallback after a direct load or a reload, and Back otherwise", async ({ page }) => {
+    const drawer = page.locator("aside");
+    await open(page, "/a?q=1&p=/teams/t1/new");
+    // On a direct load the drawer goes up to its team, unless a listener blocks it.
+    await drawer.getByRole("button", { name: "Lock" }).click();
+    await drawer.getByRole("button", { name: "Up" }).click();
+    await expect(page).toHaveURL(/\/a\?q=1&p=\/teams\/t1\/new$/);
+    await drawer.getByRole("button", { name: "Unlock" }).click();
+    await drawer.getByRole("button", { name: "Up" }).click();
+    await expect(drawer.locator("h1")).toHaveText("team t1");
+    await expect(page).toHaveURL(/\/a\?q=1&p=\/teams\/t1$/);
+    await expectIndex(page, 0);
+
+    // After a move in the drawer it is the browser's Back, and a blocked one stays.
+    await drawer.getByRole("button", { name: "New" }).click();
+    await expect(drawer.locator("h1")).toHaveText("new in t2");
+    await drawer.getByRole("button", { name: "Lock" }).click();
+    await drawer.getByRole("button", { name: "Back" }).click();
+    await page.waitForTimeout(200);
+    await expect(page).toHaveURL(/p=\/teams\/t2\/new$/);
+    await expectIndex(page, 1);
+    await drawer.getByRole("button", { name: "Unlock" }).click();
+    await drawer.getByRole("button", { name: "Back" }).click();
+    await expect(drawer.locator("h1")).toHaveText("team t1");
+    await expectIndex(page, 0);
+    expect(await hasMark(page)).toBe(true);
+
+    // A reload forgets the entry before.
+    await drawer.getByRole("button", { name: "New" }).click();
+    await expect(drawer.getByRole("button", { name: "Back" })).toBeVisible();
+    await page.reload();
+    await hydrated(page);
+    await drawer.getByRole("button", { name: "Up" }).click();
+    await expect(drawer.locator("h1")).toHaveText("team t2");
+    await expect(page).toHaveURL(/\/a\?q=1&p=\/teams\/t2$/);
+    await expect(page.locator("main h1")).toHaveText("a");
+    await expectIndex(page, 1);
+  });
 
   /** Goes / → /a → /form, then Back, and clicks the link to /b while the prompt for Back is open. */
   const backThenLink = async (page: Page): Promise<void> => {
