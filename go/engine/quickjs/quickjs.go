@@ -41,9 +41,13 @@ var preludeOrder = []string{
 	"prelude/url.js",
 	"prelude/crypto.js",
 	"prelude/misc.js",
+	collatorPrelude,
 	"prelude/ext.js",
 	lockdownPrelude,
 }
+
+// collatorPrelude defines Intl.Collator. Engines without a [Collator] skip it.
+const collatorPrelude = "prelude/collator.js"
 
 // lockdownPrelude seals the sandbox. Extension preludes run just before it.
 const lockdownPrelude = "prelude/lockdown.js"
@@ -120,6 +124,10 @@ type Config struct {
 	// performance.now() and performance.timeOrigin. Nil leaves them on the
 	// system clock at native speed. See [Clock].
 	Clock Clock
+	// Collator is the string ordering behind Intl.Collator and
+	// localeCompare. Nil leaves Intl.Collator undefined. [WithCollator] sets
+	// it too. See [Collator].
+	Collator Collator
 	// Extensions add Go host methods and JS preludes to every engine. See
 	// [Extension].
 	Extensions []Extension
@@ -135,6 +143,7 @@ type Runtime struct {
 	reset  string // the global recycle calls; tests swap it
 	crypto Crypto
 	clock  Clock // nil means the system clock
+	coll   Collator
 	ext    extensionSet
 
 	idle chan *worker
@@ -154,7 +163,8 @@ var _ gosolid.Runtime = (*Runtime)(nil)
 // The factory ignores cfg.Bundle and cfg.Bytecode, since the App supplies
 // the bundle: the build's ssr.js, or the dev server's in dev mode. When
 // cfg.Logger is nil, JS console output goes to the App's logger.
-func Factory(cfg Config) gosolid.RuntimeFactory {
+func Factory(cfg Config, opts ...Option) gosolid.RuntimeFactory {
+	cfg = cfg.with(opts)
 	return func(rc gosolid.RuntimeConfig) (gosolid.Runtime, error) {
 		c := cfg
 		c.Bundle = rc.Bundle
@@ -170,13 +180,14 @@ func Factory(cfg Config) gosolid.RuntimeFactory {
 	}
 }
 
-// New returns a Runtime for cfg. It boots one engine right away, so a
+// New returns a Runtime for cfg, as changed by opts. It boots one engine right away, so a
 // bundle that fails to load or doesn't define __render fails here.
 //
 // New compiles cfg.Bundle in a throwaway engine whose memory limit is the
 // larger of cfg.Limits.MemoryLimitBytes and the 256 MiB [Compile] uses.
 // Render engines keep cfg.Limits.MemoryLimitBytes.
-func New(cfg Config) (*Runtime, error) {
+func New(cfg Config, opts ...Option) (*Runtime, error) {
+	cfg = cfg.with(opts)
 	limits := cfg.Limits.withDefaults()
 	code := cfg.Bytecode
 	if len(code) == 0 {
@@ -208,6 +219,7 @@ func New(cfg Config) (*Runtime, error) {
 		reset:  "__hostReset",
 		crypto: cfg.Crypto,
 		clock:  cfg.Clock,
+		coll:   cfg.Collator,
 		ext:    ext,
 		idle:   make(chan *worker, cfg.PoolSize),
 		slot:   make(chan struct{}, cfg.PoolSize),

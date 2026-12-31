@@ -65,6 +65,14 @@ func (r *Runtime) boot() (*worker, error) {
 	if r.clock != nil {
 		hosts = append(hosts, host{"__qjsNow", r.hostNow})
 	}
+	if r.coll != nil {
+		c := &collatorHost{c: r.coll}
+		hosts = append(hosts,
+			host{"__qjsCollatorOptions", c.options},
+			host{"__qjsCollatorSupported", c.supported},
+			host{"__qjsCollatorCompare", c.compare},
+		)
+	}
 	for _, h := range hosts {
 		if err := e.register(h.name, h.fn); err != nil {
 			e.close()
@@ -79,6 +87,9 @@ func (r *Runtime) boot() (*worker, error) {
 					return nil, fmt.Errorf("run %s prelude: %w", x.name, err)
 				}
 			}
+		}
+		if p.name == collatorPrelude && r.coll == nil {
+			continue
 		}
 		if err := e.evalBytecode(p.code); err != nil {
 			e.close()

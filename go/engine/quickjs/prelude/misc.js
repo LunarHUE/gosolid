@@ -356,7 +356,7 @@
       }),
     );
   };
-  // gosolid-intl has no Collator, so localeCompare can't suggest enabling it.
+  // gosolid-intl has no Collator, so this suggests the Go one, which is opt-in.
   // The separate flag keeps an earlier toLocaleString warning from hiding this one.
   let warnedNoCollator = false;
   const warnMissingCollator = (locales) => {
@@ -365,7 +365,7 @@
     raw.Log(
       stringify({
         level: "warn",
-        msg: "String.prototype.localeCompare called with locales, but QuickJS has no Intl.Collator (@lunarhue/gosolid-intl does not add one), so strings compare in code-unit order. A list sorted this way can differ from the browser's order, and after hydration it can keep the server's order while clicks select the wrong item. Sort in a Go loader and render that order in the client without sorting again",
+        msg: "String.prototype.localeCompare called with locales, but QuickJS has no Intl.Collator (@lunarhue/gosolid-intl does not add one), so strings compare in code-unit order. A list sorted this way can differ from the browser's order, and after hydration it can keep the server's order while clicks select the wrong item. Turn on the Go collator with quickjs.WithCollator(collator.New()) from github.com/lunarhue/gosolid/go/engine/quickjs/collator, or with gosolid-ssr -collator. Or sort in a Go loader and render that order in the client without sorting again",
       }),
     );
   };
@@ -488,10 +488,24 @@
     return apply(nativeTypedArrayToLocale, this, arguments);
   });
 
+  // A sort calls localeCompare thousands of times with the same locale, so keep
+  // the last collator made without options.
+  let lastCollator = null;
+  P.onReset(() => {
+    lastCollator = null;
+  });
+  const collatorFor = (Collator, locales, options) => {
+    if (options !== undefined || (locales !== undefined && typeof locales !== "string")) return new Collator(locales, options);
+    if (lastCollator === null || lastCollator.Collator !== Collator || lastCollator.locales !== locales) {
+      lastCollator = { Collator, locales, collator: new Collator(locales) };
+    }
+    return lastCollator.collator;
+  };
+
   patchProto(String.prototype, "localeCompare", function localeCompare(that, locales, options) {
     const intl = g.Intl;
     if (intl && typeof intl.Collator === "function") {
-      return new intl.Collator(locales, options).compare(this, that);
+      return collatorFor(intl.Collator, locales, options).compare(this, that);
     }
     warnMissingCollator(locales);
     return apply(nativeLocaleCompare, this, arguments);
