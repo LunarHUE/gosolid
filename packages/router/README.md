@@ -207,9 +207,15 @@ A read inside `<Loading>` can fail after Go has sent the status and the shell. T
 
 During a server render `status()` waits for its loader the way `data()` does, so the HTML never says `pending` beside a value, and so does `error()` of an `optional()` key. Outside `<Loading>` that wait holds the shell. Read a slow key inside `<Loading>`, its `error()` included.
 
-### When middleware stops a navigation
+### When middleware stops a request
 
-When middleware turns a navigation away with a status, such as 403, the view moves to the new URL and renders its `status` component in place of the page, inside the layouts the two routes share, and the title becomes the status code, such as `403`. `useViewStatus()` reads the status, and the next navigation clears it. The provider's `onStatus` still hears it. The shared layouts keep the data, context and params of the route before, `useParams()` included, so they don't mix two tenants. The `status` component's `useParams()` reads the new path's. A layout isn't shared when a param in its own folder changes: from `/orgs/a/x` to a stopped `/orgs/b/x`, `orgs/[org]/layout.tsx` leaves the screen and the status shows in the layout above it.
+Middleware is a Go function you make with `gosolid.NewMiddleware` and register with `app.Use("auth", auth)`. It runs for every route whose `meta`, or a layout's above it, has the key `auth`, before any loader or render.
+
+On a cold load Go answers a stopped request itself, before it renders anything. A redirect is a 302. A status is a plain-text response, such as `Forbidden` with a 403, so neither your layouts nor the `status` component below show. To show a page of your own on a cold load, redirect to one. Go runs the middleware of every view `ResolveViews` returns, and a stop in any of them ends the whole request: a drawer in `?p=` whose middleware answers 403 makes the page a 403 too. That differs from a failed loader in a drawer, which leaves the page around it alone.
+
+A client navigation asks `/_data?path=...` instead. The middleware's `r.URL` and `r.RequestURI` hold the URL of the page and not `/_data`, so a `next=` built from them points at the page. To tell the two apart, read the `Sec-Fetch-Dest` header. Browsers send `document` for a page load and `empty` for the `/_data` fetch. Other clients can leave it out or send anything, so don't base access on it.
+
+When middleware turns a client navigation away with a status, such as 403, the view moves to the new URL and renders its `status` component in place of the page, inside the layouts the two routes share, and the title becomes the status code, such as `403`. `useViewStatus()` reads the status, and the next navigation clears it. The provider's `onStatus` still hears it. The shared layouts keep the data, context and params of the route before, `useParams()` included, so they don't mix two tenants. The `status` component's `useParams()` reads the new path's. A layout isn't shared when a param in its own folder changes: from `/orgs/a/x` to a stopped `/orgs/b/x`, `orgs/[org]/layout.tsx` leaves the screen and the status shows in the layout above it.
 
 ```tsx
 <RouterView status={(props) => <p role="alert">The server answered {props.status}.</p>} />
