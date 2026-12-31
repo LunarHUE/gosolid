@@ -103,6 +103,12 @@ func WithBuildID(id string) Option {
 // WithRuntime sets the engine that renders pages. Without one, or a
 // [WithRuntimeFactory], page requests get 503 Service Unavailable. The App
 // never closes it.
+//
+// In dev mode (see [WithDevProxy]) rt never sees page edits, since the App
+// can't hand it the dev server's live bundle. An out-of-process runtime keeps
+// rendering the bundle its worker started with. Set [WithRuntimeFactory] too,
+// in a file built with the gosolid_dev tag, to render edits. In dev mode the
+// factory then renders every page, and elsewhere rt does.
 func WithRuntime(rt Runtime) Option {
 	return func(a *App) { a.rt.Store(&runtimeSlot{rt: rt}) }
 }
@@ -158,14 +164,14 @@ type RuntimeFactory func(RuntimeConfig) (Runtime, error)
 //	gosolid.WithRuntimeFactory(quickjs.Factory(quickjs.Config{}))
 //
 // Without a dev proxy, [New] calls fn once with ssr.js from [WithDist] and
-// fails if the build has no ssr.js or fn fails. An explicit [WithRuntime]
-// wins and fn is never called.
+// fails if the build has no ssr.js or fn fails. There an explicit
+// [WithRuntime] wins and fn is never called.
 //
 // In dev mode (see [WithDevProxy]) New doesn't call fn. The App calls it
 // with the dev server's live bundle for the routes a page shows, the first
 // time a page with those routes renders, and again after the bundle
 // changes. It closes the Runtimes of an older bundle once their renders
-// finish.
+// finish. fn wins over [WithRuntime] in dev mode.
 //
 // The App owns every Runtime fn returns. [App.Close] closes the ones in use.
 func WithRuntimeFactory(fn RuntimeFactory) Option {

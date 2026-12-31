@@ -473,6 +473,50 @@ app, err := gosolid.New(
 )
 ```
 
+`WithRuntime` alone ignores page edits in dev. The worker keeps rendering the
+`ssr.js` it started with, so server HTML stays old while the browser gets the new
+modules. To render edits, add a `WithRuntimeFactory` in dev builds, which Vite
+compiles with `-tags=gosolid_dev`:
+
+```go
+// ssr_dev.go
+//go:build gosolid_dev
+
+package main
+
+import (
+	"github.com/lunarhue/gosolid/go/engine/quickjs"
+	"github.com/lunarhue/gosolid/go/gosolid"
+)
+
+func devOptions() []gosolid.Option {
+	return []gosolid.Option{gosolid.WithRuntimeFactory(quickjs.Factory(quickjs.Config{}))}
+}
+```
+
+```go
+// ssr_prod.go
+//go:build !gosolid_dev
+
+package main
+
+import "github.com/lunarhue/gosolid/go/gosolid"
+
+func devOptions() []gosolid.Option { return nil }
+```
+
+```go
+app, err := gosolid.New(append(devOptions(),
+	gosolid.WithDist(dist),
+	gosolid.WithDevProxy(os.Getenv("GOSOLID_DEV")),
+	gosolid.WithRuntime(ssr),
+)...)
+```
+
+With a dev proxy the factory renders pages, and without one `WithRuntime` does.
+The dev build needs cgo. The production build never imports QuickJS, so it still
+builds with `CGO_ENABLED=0`.
+
 The worker is `go/cmd/gosolid-ssr`, built with cgo, pointed at the same build's
 `ssr.js`:
 
@@ -481,7 +525,13 @@ gosolid-ssr -bundle dist/ssr.js -socket /run/myapp/ssr.sock -socket-mode 0660
 ```
 
 Loaders still run in the app server: the worker asks for each route's data over
-the socket. Under systemd, socket activation keeps the socket open while the
+the socket. The worker stops a render after 5 seconds (`-render-timeout`) and the
+client after 10 (`ipc.ClientConfig.RenderTimeout`). When the worker's limit
+passes first, `Render` returns an error that matches `context.DeadlineExceeded`,
+but loaders still running see `context.Canceled` from `ctx.Err()`. Don't take that
+to mean the visitor left.
+
+Under systemd, socket activation keeps the socket open while the
 worker restarts, so requests in that window wait instead of failing:
 
 ```ini

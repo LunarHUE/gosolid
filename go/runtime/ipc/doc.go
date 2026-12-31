@@ -15,6 +15,33 @@
 // [Listen] opens a Unix socket at a path, and [SystemdListeners] picks up
 // sockets systemd passed with socket activation (LISTEN_FDS).
 //
+// # Dev mode
+//
+// With [gosolid.WithRuntime] and a [Client] alone, page edits don't reach the
+// server HTML in dev, because the worker keeps rendering the bundle it started
+// with. Add a [gosolid.WithRuntimeFactory] in a file that only dev builds
+// compile:
+//
+//	//go:build gosolid_dev
+//
+//	func devOptions() []gosolid.Option {
+//		return []gosolid.Option{gosolid.WithRuntimeFactory(quickjs.Factory(quickjs.Config{}))}
+//	}
+//
+// A !gosolid_dev file returns nil instead, so the production build still works
+// with CGO_ENABLED=0. With a dev proxy the App renders the live bundle through
+// the factory. Without one it uses the Client.
+//
+// # Timeouts
+//
+// The worker's runtime and the Client each bound a render, loaders included.
+// QuickJS defaults to 5 seconds and [ClientConfig.RenderTimeout] to 10. When
+// the worker's limit passes first, [Client.Render] returns an error that
+// matches context.DeadlineExceeded, but the contexts of loaders still running
+// are canceled, so their ctx.Err() is context.Canceled. A loader can't tell
+// that from a client that disconnected. When the Client's limit passes first,
+// loaders see context.DeadlineExceeded.
+//
 // # Protocol
 //
 // Every frame is a 9-byte header followed by a payload: a big-endian
