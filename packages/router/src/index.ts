@@ -4,6 +4,7 @@ export {
   type HrefArgs,
   type HrefOptions,
   type RouteContract,
+  type RouteHasNoSearchSchema,
   type RouteId,
   type RouteMeta,
   type RouteParams,
@@ -214,6 +215,36 @@ export type CapabilityOutput<Name extends CapabilityName> = ServerCapabilities[N
   ? O
   : never;
 
+// `gosolid gen` writes Record<string, never> for a Go input without fields. An
+// input whose fields are all optional isn't one, and neither is any or never.
+type TakesNoInput<Input> = [Input] extends [never]
+  ? false
+  : string extends keyof Input
+    ? [Input[string]] extends [never]
+      ? true
+      : false
+    : false;
+
+/** The name of a capability that takes no input, such as a `gosolid.NewLoaderNoInput` loader. */
+export type CapabilityWithoutInput = {
+  [Name in CapabilityName]: TakesNoInput<CapabilityInput<Name>> extends true ? Name : never;
+}[CapabilityName];
+
+declare const needsInput: unique symbol;
+
+/**
+ * Named in the type error for a `cap()` call that leaves out an input the
+ * capability takes. No value has this type. Pass the input as the second argument.
+ */
+export interface CapabilityNeedsInput {
+  readonly [needsInput]: never;
+}
+
+/** The `input` argument of `cap()`: undefined will do when the capability takes none. */
+export type CapInput<Name extends CapabilityName> =
+  | BoundInput<CapabilityInput<Name>>
+  | ([Name] extends [CapabilityWithoutInput] ? undefined : never);
+
 /** A capability's input, where a string field, optional or not, may come from a route param or a query param instead. */
 export type BoundInput<Input> = {
   readonly [Key in keyof Input]: BoundValue<Input[Key]>;
@@ -252,24 +283,31 @@ export type MetaInput = AppMeta & {
   readonly [Name in keyof ServerMiddleware]?: ServerMiddleware[Name] extends { readonly rule: infer Rule } ? Rule : never;
 };
 
+// One overload per argument count, so an error in a call names the argument
+// at fault and not "No overload matches this call".
 /**
  * Declares a call to the Go capability `name`. The page reads it as a DataRead
- * of the capability's output, or as whatever `adapter` returns.
+ * of the capability's output, or as whatever `adapter` returns. A capability
+ * that takes no input needs none: `cap("site.info")` sends `{}`.
  */
-export function cap<Name extends CapabilityName>(name: Name, input: BoundInput<CapabilityInput<Name>>): CapabilityRef<Name>;
+export function cap<Name extends CapabilityName>(name: Name, input: CapInput<Name>): CapabilityRef<Name>;
+/** Declares a call to a capability that takes no input, and sends `{}`. */
+export function cap<Name extends CapabilityName>(
+  name: Name & ([Name] extends [CapabilityWithoutInput] ? unknown : CapabilityNeedsInput),
+): CapabilityRef<Name>;
 export function cap<Name extends CapabilityName, Read>(
   name: Name,
-  input: BoundInput<CapabilityInput<Name>>,
+  input: CapInput<Name>,
   adapter: ReadAdapter<Name, Read>,
 ): CapabilityRef<Name, Read>;
 export function cap<Name extends CapabilityName>(
   name: Name,
-  input: BoundInput<CapabilityInput<Name>>,
+  input?: CapInput<Name>,
   adapter?: ReadAdapter<Name, unknown>,
 ): CapabilityRef<Name, unknown> {
   // BoundInput of a JSON-shaped capability input is JSON plus ParamRefs and QueryRefs.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  const call = { capability: name, input: input as DataDescriptor["input"] };
+  const call = { capability: name, input: (input === undefined ? {} : input) as DataDescriptor["input"] };
   return adapter === undefined ? call : { ...call, [READ_ADAPTER]: adapter };
 }
 

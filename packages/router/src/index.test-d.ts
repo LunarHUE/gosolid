@@ -9,7 +9,11 @@ import {
   param,
   query,
   type BoundInput,
+  type CapabilityInput,
+  type CapabilityName,
   type CapabilityRef,
+  type CapabilityWithoutInput,
+  type CapInput,
   type DataError,
   type DataErrorCode,
   type DataRead,
@@ -23,6 +27,9 @@ import {
   type QueryRef,
   type StandardSchemaV1,
 } from "./index.js";
+
+// Generic over the name, as an app's own helper is.
+const wrap = <Name extends CapabilityName>(name: Name, input: BoundInput<CapabilityInput<Name>>): CapabilityRef<Name> => cap(name, input);
 
 describe("cap", () => {
   it("takes a registered capability's input, with params for string fields", () => {
@@ -50,6 +57,43 @@ describe("cap", () => {
     cap("machine.get", { id: query("id") });
     // @ts-expect-error limit is a number, so a query param can't fill it
     cap("machine.search", { q: "x", limit: query("limit") });
+  });
+
+  it("lets a capability that takes no input leave it out", () => {
+    expectTypeOf(cap("site.info")).toEqualTypeOf<CapabilityRef<"site.info">>();
+    expectTypeOf(cap("site.info", undefined)).toEqualTypeOf<CapabilityRef<"site.info">>();
+    expectTypeOf(cap("site.info", {})).toEqualTypeOf<CapabilityRef<"site.info">>();
+    const adapted = cap("site.info", undefined, (read, input) => {
+      expectTypeOf(read).toEqualTypeOf<DataRead<string>>();
+      expectTypeOf(input).toEqualTypeOf<Record<string, never>>();
+      return 1;
+    });
+    expectTypeOf(adapted).toEqualTypeOf<CapabilityRef<"site.info", number>>();
+    // @ts-expect-error it takes no fields
+    cap("site.info", { id: "m1" });
+  });
+
+  it("still requires every other input, all-optional ones included", () => {
+    // @ts-expect-error id is required
+    cap("machine.get");
+    // @ts-expect-error id is required
+    cap("machine.get", undefined);
+    // @ts-expect-error id is required
+    cap("machine.get", {});
+    // @ts-expect-error id is required
+    cap("machine.get", undefined, () => 1);
+    cap("filter.get", {});
+    // @ts-expect-error the input has fields, though each is optional
+    cap("filter.get");
+    // @ts-expect-error the input has fields, though each is optional
+    cap("filter.get", undefined);
+    expectTypeOf<"machine.get" | "filter.get" | "graphql.run">().not.toExtend<CapabilityWithoutInput>();
+    // A name that may be either kind needs an input.
+    expectTypeOf<undefined>().not.toExtend<CapInput<"site.info" | "machine.get">>();
+  });
+
+  it("compiles in a wrapper that is generic over the name", () => {
+    expectTypeOf(wrap("machine.get", { id: "m1" })).toEqualTypeOf<CapabilityRef<"machine.get">>();
   });
 });
 

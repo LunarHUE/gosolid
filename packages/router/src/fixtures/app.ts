@@ -17,6 +17,8 @@ declare module "../index.js" {
       readonly input: { readonly q: string; readonly page?: string; readonly limit: number };
       readonly output: readonly Machine[];
     };
+    readonly "site.info": { readonly input: Record<string, never>; readonly output: string };
+    readonly "filter.get": { readonly input: { readonly tag?: string }; readonly output: string };
     // One transport for many documents, whose results Go can't type.
     readonly "live.get": { readonly input: { readonly id: string }; readonly output: string };
     readonly "plain.get": { readonly input: { readonly id: string }; readonly output: string };

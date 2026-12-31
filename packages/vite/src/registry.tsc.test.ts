@@ -372,3 +372,92 @@ describe("RouteMeta", () => {
     expect(tsc(root)).toBe("");
   }, 60_000);
 });
+
+const diagnosticsApp: Files = {
+  "src/routes/page.tsx": plainPage,
+  "src/routes/docs/[[...slug]]/page.tsx": plainPage,
+  // The loader reads q, but the route declares no search schema.
+  "src/routes/data/page.tsx": `
+import { cap, defineRoute, query } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { site: cap("site.info"), items: cap("item.list", { q: query("q") }) } });
+${plainPage}`,
+  "src/routes/items/page.tsx": `
+import { defineRoute } from "@lunarhue/gosolid";
+import * as v from "valibot";
+export const route = defineRoute({ search: v.object({ q: v.optional(v.string()) }) });
+${plainPage}`,
+  "src/registries.ts": `
+import "@lunarhue/gosolid";
+declare module "@lunarhue/gosolid" {
+  interface ServerCapabilities {
+    "site.info": { input: Record<string, never>; output: string };
+    "item.list": { input: { q: string }; output: string[] };
+  }
+}
+`,
+  "src/valid.tsx": `
+import { href } from "@lunarhue/gosolid";
+import { Link, type Navigate } from "@lunarhue/gosolid/router";
+declare const navigate: Navigate;
+href("/data", { search: {} });
+href("/data", { search: { q: undefined } });
+href("/items", { search: { q: "x" } });
+href("/docs/[[...slug]]");
+void navigate("/data", { search: {} });
+void navigate("/data", { search: { q: undefined } });
+void navigate("/data", { search: (prev) => prev });
+void navigate("/items", { search: (prev) => ({ ...prev, q: "x" }) });
+void navigate(".", { search: { q: "x" } });
+void navigate("/docs/[[...slug]]", { params: { slug: "a/b" } });
+export const links = () => [
+  <Link to="/data" search={{}}>Data</Link>,
+  <Link to="/data" search={{ q: undefined }}>Data</Link>,
+  <Link to="/data" search={(prev) => prev}>Data</Link>,
+  <Link to="/items" search={{ q: "x" }}>Items</Link>,
+  <Link to="." search={{ q: "x" }}>Here</Link>,
+  <Link to="/docs/[[...slug]]">Docs</Link>,
+];
+`,
+};
+
+describe("link and cap errors", () => {
+  it("accept every call that needs no schema or input", () => {
+    expect(tsc(createApp(diagnosticsApp))).toBe("");
+  }, 60_000);
+
+  it.each([
+    ["href()", `href("/data", { search: { q: "x" } });`],
+    ["navigate()", `void navigate("/data", { search: { q: "x" } });`],
+    ["a navigate() updater", `void navigate("/data", { search: (prev) => ({ ...prev, q: "x" }) });`],
+    ["<Link>", `export const link = () => <Link to="/data" search={{ q: "x" }}>Data</Link>;`],
+    ["a <Link> updater", `export const link = () => <Link to="/data" search={(prev) => ({ ...prev, q: "x" })}>Data</Link>;`],
+  ])("name the missing search schema for %s", (_name, call) => {
+    const root = createApp({
+      ...diagnosticsApp,
+      "src/invalid.tsx": `import { href } from "@lunarhue/gosolid";
+import { Link, type Navigate } from "@lunarhue/gosolid/router";
+declare const navigate: Navigate;
+export const used = [href, Link, navigate];
+${call}
+`,
+    });
+    const output = tsc(root);
+    expect(output.match(/error TS/g)).toHaveLength(1);
+    expect(output).toContain("Type 'string' is not assignable to type 'RouteHasNoSearchSchema'");
+  }, 60_000);
+
+  it("name the argument for a cap() call that leaves out a required input", () => {
+    const root = createApp({
+      ...diagnosticsApp,
+      "src/invalid.ts": `import { cap } from "@lunarhue/gosolid";
+cap("item.list");
+cap("item.list", {});
+`,
+    });
+    const output = tsc(root);
+    expect(output.match(/error TS/g)).toHaveLength(2);
+    expect(output).toContain(`Argument of type '"item.list"' is not assignable to parameter of type '"item.list" & CapabilityNeedsInput'`);
+    expect(output).toContain("Property 'q' is missing");
+    expect(output).not.toContain("No overload matches");
+  }, 60_000);
+});
