@@ -101,3 +101,13 @@ FormatJS CLDR locale tables live on the QuickJS heap per pooled engine:
 | 2 locales (`en`, `de`), `timeZones: "golden"` | ~1.2 MiB | ~19 MiB |
 
 With 2 or more locales, raise `quickjs.Limits.MemoryLimitBytes` and `HeapRecycleWatermarkBytes` (for example `64 << 20` and `48 << 20`) so pooled engines are reused instead of discarded after each render.
+
+The stock `gosolid-ssr` worker takes the same limits as flags:
+
+```sh
+gosolid-ssr -bundle dist/ssr.js -socket /run/myapp/ssr.sock -memory-limit 64MiB -heap-watermark 48MiB
+```
+
+Set both. With only `-memory-limit`, the worker still discards engines after each render. With only `-heap-watermark`, an app that runs out of memory still answers 500.
+
+One locale can need this too. A page that used `DateTimeFormat`, `NumberFormat` and `PluralRules` in `en` held about 21 MiB after a render, over the 16 MiB default watermark, so every request paid for a new engine.

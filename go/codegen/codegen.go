@@ -11,7 +11,10 @@
 // become object types keyed by their JSON names, slices become arrays,
 // []byte becomes string | null, pointers become T | null, and maps with
 // string keys become Record<string, T>. Nil slices and maps encode as null,
-// so their types include null. A field promoted through an embedded pointer
+// so their types include null: T[] | null and Record<string, T> | null.
+// omitempty and omitzero also make the field optional. omitempty leaves out
+// nil and empty slices and maps, omitzero only nil ones. Components read such
+// a field with value ?? []. A field promoted through an embedded pointer
 // is optional, since a nil pointer leaves it out.
 //
 // Exported structs become named interfaces, so a struct that contains itself
@@ -36,7 +39,18 @@
 // embed it by value to accept them. Outputs aren't affected.
 //
 // A gosolid struct tag adds what Go's types can't say. enum lists the
-// values a string field takes, and its type becomes a union of literals.
+// values a string field takes, and its type becomes a union of literals. It
+// works on loader inputs and outputs and on middleware rules:
+//
+//	type Machine struct {
+//		Status Status `json:"status" gosolid:"enum=open|closed"`
+//	}
+//
+// Without the tag a named string type is string, even if the package declares
+// constants of it. The tag changes only the TypeScript, and Go doesn't check
+// values against it. A slice of strings can't have one, and neither can a
+// pointer to a plain string type.
+//
 // nonnull marks a field of a middleware context that the middleware always
 // sets for some values of a rule field:
 //

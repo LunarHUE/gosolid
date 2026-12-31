@@ -164,6 +164,95 @@ leaves the PID alone if it now runs another program) and `gosolid version`.
 doesn't follow symlinks. After editing a package in a skipped folder, run
 `gosolid gen` again. `vite` with the `go` option does watch those packages.
 
+### Generated types
+
+**Nil slices and maps.** `encoding/json` writes a nil slice or map as `null`, so
+the generated types include it. Fall back in the component, as in
+`<For each={site.machines ?? []}>`, or return an empty slice from Go, which still
+has the `| null` type.
+
+| Go field | TypeScript | Nil | Empty |
+| --- | --- | --- | --- |
+| `[]T` | `T[] \| null` | `null` | `[]` |
+| `map[string]T` | `Record<string, T> \| null` | `null` | `{}` |
+| `[]T` with `omitempty` | optional `T[] \| null` | left out | left out |
+| `[]T` with `omitzero` | optional `T[] \| null` | left out | `[]` |
+
+**String unions.** Go constants don't become a union on their own. A named string
+type is `string` in TypeScript until the field has a `gosolid` tag, which works
+on loader inputs, loader outputs and middleware rules:
+
+```go
+type Machine struct {
+	Status Status `json:"status" gosolid:"enum=open|closed"` // "open" | "closed"
+}
+```
+
+The tag changes only the types. Go doesn't check values against it, so a loader
+can still send `"paused"` and a hand-written request can still ask for it. It
+goes on a single string field. `[]Status` and `*Status` fail `gosolid gen` with
+`gosolid enum applies only to string fields`.
+
+### Errors in `error.tsx`
+
+`props.error` is `unknown`, because a component can throw anything. Narrow it
+before you read a loader's error code:
+
+```tsx
+import { DataLoadError } from "@lunarhue/gosolid/data";
+import type { ErrorProps } from "./$types";
+
+export default function ErrorPage(props: ErrorProps) {
+  return <p>{props.error instanceof DataLoadError ? props.error.code : "Something went wrong."}</p>;
+}
+```
+
+A failed loader gives a `DataLoadError` everywhere. When a component throws while
+rendering, `props.error` is the thrown value in dev and on client navigations. On
+a production cold load it is `Error("Internal Server Error")` instead, so the
+original message doesn't reach the browser.
+
+### Middleware
+
+Auth, tenant and similar checks are Go middleware. Build one with
+`gosolid.NewMiddleware` and register it under a name with `app.Use`:
+
+```go
+auth := gosolid.NewMiddleware(func(ctx context.Context, r *http.Request, rule AuthRule) (*Session, AuthCtx, error) {
+	sess, err := sessions.Lookup(r)
+	if err != nil && rule.Session == "required" {
+		return nil, AuthCtx{}, gosolid.Redirect("/login?next=" + url.QueryEscape(r.URL.RequestURI()))
+	}
+	if err != nil {
+		return nil, AuthCtx{}, nil
+	}
+	return sess, AuthCtx{Viewer: sess.Viewer}, nil
+})
+app.Use("auth", auth)
+```
+
+A route or layout opts in through `meta: { auth: { session: "required" } }`.
+Loaders read the `*Session` with `auth.FromContext(ctx)`, and the page gets the
+`AuthCtx` as `props.context.auth`.
+
+The same middleware runs on cold loads and on `/_data`. On `/_data`, `r.URL` and
+`r.RequestURI` hold the page's URL, not `/_data?path=...`, so the redirect above
+works for both. Browsers send `Sec-Fetch-Dest: document` when they load a page
+and `empty` when the router fetches `/_data`. Other clients can send anything or
+leave the header out, so don't base an access check on it.
+
+What a stopped request gets depends on how it arrived:
+
+| Middleware returns | Cold load | Client navigation |
+| --- | --- | --- |
+| `gosolid.Status(403)` | 403 with the plain-text body `Forbidden` | the view's `status` component or `useViewStatus()` |
+| `gosolid.Redirect(path)` | 302 | the router goes to `path` |
+
+On a cold load Go answers before QuickJS runs, so no layout, `error.tsx` or
+status view renders. That covers every view `ResolveViews` returns. If the
+middleware of a drawer's route answers 403, the whole page is a 403. A failed
+loader in the drawer leaves the page and its status alone.
+
 ### Calling Go from SSR
 
 Loaders cover route data. For helpers the render itself needs, such as
@@ -288,6 +377,16 @@ its 404. Proxied and rewritten requests, static files and `/_data` are never
 redirected. Redirect, rewrite and proxy rules see the path as the browser sent
 it, so with `TrailingSlashAlways` write a rule for a page's path with the slash.
 
+A redirect rule also turns off the policy's 308 to the path it matches. With
+only `WithRedirect("/old", "/new", http.StatusFound)`, `/old` goes to `/new` but
+`/old/` still serves the old page with a 200, or a 404 if no route matches it.
+To redirect both, register both:
+
+```go
+gosolid.WithRedirect("/old", "/new", http.StatusFound),
+gosolid.WithRedirect("/old/", "/new", http.StatusFound),
+```
+
 Under `TrailingSlashPreserve` each spelling loads and caches its own data, since
 middleware sees the path the browser asked for. Set a canonical `<link>` if
 search engines should index one of them.
@@ -374,6 +473,50 @@ app, err := gosolid.New(
 )
 ```
 
+`WithRuntime` alone ignores page edits in dev. The worker keeps rendering the
+`ssr.js` it started with, so server HTML stays old while the browser gets the new
+modules. To render edits, add a `WithRuntimeFactory` in dev builds, which Vite
+compiles with `-tags=gosolid_dev`:
+
+```go
+// ssr_dev.go
+//go:build gosolid_dev
+
+package main
+
+import (
+	"github.com/lunarhue/gosolid/go/engine/quickjs"
+	"github.com/lunarhue/gosolid/go/gosolid"
+)
+
+func devOptions() []gosolid.Option {
+	return []gosolid.Option{gosolid.WithRuntimeFactory(quickjs.Factory(quickjs.Config{}))}
+}
+```
+
+```go
+// ssr_prod.go
+//go:build !gosolid_dev
+
+package main
+
+import "github.com/lunarhue/gosolid/go/gosolid"
+
+func devOptions() []gosolid.Option { return nil }
+```
+
+```go
+app, err := gosolid.New(append(devOptions(),
+	gosolid.WithDist(dist),
+	gosolid.WithDevProxy(os.Getenv("GOSOLID_DEV")),
+	gosolid.WithRuntime(ssr),
+)...)
+```
+
+With a dev proxy the factory renders pages, and without one `WithRuntime` does.
+The dev build needs cgo. The production build never imports QuickJS, so it still
+builds with `CGO_ENABLED=0`.
+
 The worker is `go/cmd/gosolid-ssr`, built with cgo, pointed at the same build's
 `ssr.js`:
 
@@ -382,7 +525,13 @@ gosolid-ssr -bundle dist/ssr.js -socket /run/myapp/ssr.sock -socket-mode 0660
 ```
 
 Loaders still run in the app server: the worker asks for each route's data over
-the socket. Under systemd, socket activation keeps the socket open while the
+the socket. The worker stops a render after 5 seconds (`-render-timeout`) and the
+client after 10 (`ipc.ClientConfig.RenderTimeout`). When the worker's limit
+passes first, `Render` returns an error that matches `context.DeadlineExceeded`,
+but loaders still running see `context.Canceled` from `ctx.Err()`. Don't take that
+to mean the visitor left.
+
+Under systemd, socket activation keeps the socket open while the
 worker restarts, so requests in that window wait instead of failing:
 
 ```ini
@@ -394,6 +543,14 @@ SocketMode=0660
 # myapp-ssr.service
 [Service]
 ExecStart=/usr/local/bin/gosolid-ssr -bundle /srv/myapp/ssr.js
+```
+
+An app that uses `@lunarhue/gosolid-intl` with two or more locales can pass the
+engine's default 32 MiB memory limit and 16 MiB reuse limit. Pages then fail with
+a 500, or every render pays for a new engine. Raise both:
+
+```sh
+gosolid-ssr -bundle dist/ssr.js -socket /run/myapp/ssr.sock -memory-limit 64MiB -heap-watermark 48MiB
 ```
 
 To embed the bundle or set up logging yourself, call `worker.Run` from

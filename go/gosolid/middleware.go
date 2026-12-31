@@ -63,7 +63,8 @@ func (a *App) clientMetaOnly(order, notFound []string) bool {
 // match.MetaOrder: outer layouts first, the page last. Each middleware gets
 // a clone of r whose PathValue returns the route's params, the rule from
 // match.Meta, and a ctx holding the server values of the middlewares
-// before it.
+// before it. For a /_data request the App passes an r whose URL and
+// RequestURI are the target page's; see [NewMiddleware].
 //
 // The chain stops at the first error and returns it, wrapped:
 //
@@ -114,8 +115,9 @@ func (a *App) RunMiddlewareChain(ctx context.Context, r *http.Request, match Rou
 // view's chain starts from r's own context, so a view's loaders see only
 // the values of its own middlewares, the way a /_data request for that
 // view would. A view whose route ID is empty, which matched nothing on an
-// app without a not-found route, runs nothing. It returns each view's ctx
-// and [ChainResult.Context], in view order.
+// app without a not-found route, runs nothing. The first view whose chain
+// stops ends the whole request, secondary views included. It returns each
+// view's ctx and [ChainResult.Context], in view order.
 func (a *App) runViewChains(r *http.Request, matches []ViewMatch) ([]context.Context, []map[string]any, error) {
 	ctxs := make([]context.Context, len(matches))
 	contexts := make([]map[string]any, len(matches))

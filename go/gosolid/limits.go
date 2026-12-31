@@ -25,7 +25,14 @@ type Limits struct {
 	MaxBodyBytes int64
 	// MaxJSONDepth caps how deeply objects and arrays may nest in JSON input.
 	MaxJSONDepth int
-	// DataTimeout is the deadline for one /_data response.
+	// DataTimeout is the deadline for one /_data response. It defaults to
+	// 15 seconds and has no effect on a cold page load. Loaders there run
+	// under the runtime's render timeout: RenderTimeout in quickjs.Limits,
+	// 5 seconds by default. With runtime/ipc that is the worker's
+	// (gosolid-ssr -render-timeout), and RenderTimeout in ipc.ClientConfig,
+	// 10 seconds by default, applies as well. So with the defaults a
+	// 6-second loader succeeds on /_data and fails a cold load. For one
+	// deadline on both, use context.WithTimeout inside the loader.
 	DataTimeout time.Duration
 }
 
