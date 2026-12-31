@@ -23,7 +23,7 @@ export const route = defineRoute({
 
 A page or layout declares everything Go and the router read about it in one `route` export. `defineRoute` returns its argument unchanged and only checks types: `meta` holds Go middleware rules and `AppMeta`, `search` the query schema, `data` the capability calls and `head` the `<head>` tags. Each key is optional. `head` takes its `data` and `search` types from the keys beside it, so it needs no annotations.
 
-`param("id")` stands for the matched route param. `query("page")` stands for the `page` query param of the URL, its first value or `""`, so `cap("machine.list", { page: query("page") })` loads `/machines?page=2` with `{ page: "2" }`. Either fits any string field of the input, including optional fields and values nested in objects or arrays. A route whose data reads `query()` params loads again when one of them changes. Any other query param, such as a client-side filter, doesn't reach `/_data`, with one exception: a navigation that starts before the route's chunk is in sends the whole query, since the router doesn't know yet which params the data reads. Middleware shouldn't rely on seeing such a param there.
+`param("id")` stands for the matched route param. `query("page")` stands for the `page` query param of the URL, its first value or `""`, so `cap("machine.list", { page: query("page") })` loads `/machines?page=2` with `{ page: "2" }`. Go gets that text as it is in the URL, not what `route.search` makes of it (see [Search params](#search-params)). Either fits any string field of the input, including optional fields and values nested in objects or arrays. A route whose data reads `query()` params loads again when one of them changes. Any other query param, such as a client-side filter, doesn't reach `/_data`, with one exception: a navigation that starts before the route's chunk is in sends the whole query, since the router doesn't know yet which params the data reads. Middleware shouldn't rely on seeing such a param there.
 
 On a direct page load, middleware sees the page's whole query, and so does the middleware of a drawer or any other view beside the page. On a route with `meta`, if that query has parameters the view's loaders omit, the router keeps the server-rendered data and context with that query. For example, switching from `?tenant=a` to `?tenant=b` discards the server result for A. To have the next request include B, declare `query("tenant")` as a loader input.
 
@@ -56,6 +56,29 @@ declare module "@lunarhue/gosolid" {
   }
 }
 ```
+
+### Types from Go
+
+A nil Go slice or map encodes as JSON `null`, so its generated type includes `null`:
+
+| Go field | TypeScript | Nil | Empty |
+| --- | --- | --- | --- |
+| `[]T` | `T[] \| null` | `null` | `[]` |
+| `map[string]T` | `Record<string, T> \| null` | `null` | `{}` |
+| `[]T` with `omitempty` | `?: T[] \| null` | left out | left out |
+| `[]T` with `omitzero` | `?: T[] \| null` | left out | `[]` |
+
+Default it where you read it, as in `<For each={props.data.list.data()?.items ?? []}>`. That covers a nil slice, a field left out and a read without a value.
+
+A Go string type with constants generates `string`. To get a union, list the values in a `gosolid` tag:
+
+```go
+type Order struct {
+	Status Status `json:"status" gosolid:"enum=open|closed"` // "open" | "closed"
+}
+```
+
+The tag works on loader inputs, loader outputs and middleware rules. It changes only the type: Go doesn't check the values it receives or sends against the list, so validate an input in the loader. It goes on string fields. On a `[]Status` or `*Status` field, `gosolid gen` fails with `gosolid enum applies only to string fields`.
 
 ## The root layout and the document
 
@@ -104,11 +127,21 @@ Alternatively, add `gosolid.WithCSPNonce()` to the options for `gosolid.New`. It
 ```go
 if nonce := gosolid.CSPNonce(ctx); nonce != "" {
     gosolid.ResponseHeader(ctx).Set("Content-Security-Policy",
-        "script-src 'nonce-"+nonce+"' 'strict-dynamic'")
+        "script-src 'nonce-"+nonce+"' 'strict-dynamic'; style-src 'self' 'nonce-"+nonce+"'")
 }
 ```
 
 The application owns the policy. Use a fresh, unpredictable [nonce for each response](https://www.w3.org/TR/CSP3/#security-nonces). Avoid serving cached HTML with a reused nonce. GoSolid passes it to Solid's streaming renderer, the hydration bootstrap, module preloads and entry scripts. `<Head />` also writes it into `<meta property="csp-nonce">`, where Vite reads it for the chunks a `<Link>` preloads in the browser, so a policy without `'strict-dynamic'` works too. For your own scripts in a custom `Document`, use `<script nonce={props.nonce} src="/analytics.js" />`. Without either option the document has no nonce.
+
+The `<link rel="stylesheet">` tags `<Head />` writes have no nonce. If your policy sets `style-src`, or a `default-src` that covers styles, give it both sources: `style-src 'self' 'nonce-...'`. `'self'` allows the stylesheet links, and the nonce allows the `<style>` tags Vite adds in dev. With only one of them, dev and production differ:
+
+| `style-src` | Dev | Production |
+| --- | --- | --- |
+| `'nonce-...'` | works once JavaScript runs, since Vite adds its own `<style>` | the browser blocks the page's stylesheets |
+| `'self'` | the browser blocks Vite's `<style>` tags | works |
+| `'self' 'nonce-...'` | works | works |
+
+If your stylesheets come from another origin, such as a CDN, add that origin too.
 
 ## Entries
 
@@ -148,6 +181,26 @@ const cache = createSharedDataCache();
 A view without `history` follows the provider's. The generated entries give the provider a memory history at the request URL on the server and the browser's history on the client. A `<RouterView>` inside another view, such as a drawer in the root layout, never renders the root layout a second time, and leaves the head alone unless it gets `head`.
 
 A view with no route for the path renders the `not-found` route, the one `not-found.tsx` makes, unless it has a `notFound` component of its own. Each layout and the page sit in the error boundary of their nearest `error.tsx`. An `error.tsx` catches what renders below its own folder's layout, so when a page or nested layout throws, the error view renders in its place and the layouts above it stay. The error view gets `error`, `params` and `reset`. `reset()` loads the route's failed data keys again and renders the boundary's content again.
+
+`error` is `unknown`, since a component can throw anything. When a required loader failed it is a `DataLoadError`. Narrow it before you read `code`:
+
+```tsx
+// src/routes/error.tsx
+import { DataLoadError } from "@lunarhue/gosolid/data";
+import type { ErrorProps } from "./$types";
+
+export default function ErrorView(props: ErrorProps) {
+  const code = () => (props.error instanceof DataLoadError ? props.error.code : undefined);
+  return (
+    <div role="alert">
+      <p>{code() === "forbidden" ? "You can't see this." : "Something went wrong."}</p>
+      <button onClick={() => props.reset()}>Try again</button>
+    </div>
+  );
+}
+```
+
+When a component threw, `error` is the value it threw, with one exception. On a cold load in production it is `Error("Internal Server Error")`, whatever the component threw, so the original message stays off the page. Don't pick what to show by a render error's class or message.
 
 ### When a loader fails
 
@@ -197,9 +250,15 @@ A read inside `<Loading>` can fail after Go has sent the status and the shell. T
 
 During a server render `status()` waits for its loader the way `data()` does, so the HTML never says `pending` beside a value, and so does `error()` of an `optional()` key. Outside `<Loading>` that wait holds the shell. Read a slow key inside `<Loading>`, its `error()` included.
 
-### When middleware stops a navigation
+### When middleware stops a request
 
-When middleware turns a navigation away with a status, such as 403, the view moves to the new URL and renders its `status` component in place of the page, inside the layouts the two routes share, and the title becomes the status code, such as `403`. `useViewStatus()` reads the status, and the next navigation clears it. The provider's `onStatus` still hears it. The shared layouts keep the data, context and params of the route before, `useParams()` included, so they don't mix two tenants. The `status` component's `useParams()` reads the new path's. A layout isn't shared when a param in its own folder changes: from `/orgs/a/x` to a stopped `/orgs/b/x`, `orgs/[org]/layout.tsx` leaves the screen and the status shows in the layout above it.
+Middleware is a Go function you make with `gosolid.NewMiddleware` and register with `app.Use("auth", auth)`. It runs for every route whose `meta`, or a layout's above it, has the key `auth`, before any loader or render.
+
+On a cold load Go answers a stopped request itself, before it renders anything. A redirect is a 302. A status is a plain-text response, such as `Forbidden` with a 403, so neither your layouts nor the `status` component below show. To show a page of your own on a cold load, redirect to one. Go runs the middleware of every view `ResolveViews` returns, and a stop in any of them ends the whole request: a drawer in `?p=` whose middleware answers 403 makes the page a 403 too. That differs from a failed loader in a drawer, which leaves the page around it alone.
+
+A client navigation asks `/_data?path=...` instead. The middleware's `r.URL` and `r.RequestURI` hold the URL of the page and not `/_data`, so a `next=` built from them points at the page. To tell the two apart, read the `Sec-Fetch-Dest` header. Browsers send `document` for a page load and `empty` for the `/_data` fetch. Other clients can leave it out or send anything, so don't base access on it.
+
+When middleware turns a client navigation away with a status, such as 403, the view moves to the new URL and renders its `status` component in place of the page, inside the layouts the two routes share, and the title becomes the status code, such as `403`. `useViewStatus()` reads the status, and the next navigation clears it. The provider's `onStatus` still hears it. The shared layouts keep the data, context and params of the route before, `useParams()` included, so they don't mix two tenants. The `status` component's `useParams()` reads the new path's. A layout isn't shared when a param in its own folder changes: from `/orgs/a/x` to a stopped `/orgs/b/x`, `orgs/[org]/layout.tsx` leaves the screen and the status shows in the layout above it.
 
 ```tsx
 <RouterView status={(props) => <p role="alert">The server answered {props.status}.</p>} />
@@ -315,6 +374,8 @@ import { href } from "@lunarhue/gosolid";
 href("/machines/[id]", { params: { id: "m1" }, search: { tab: "logs" } }); // "/machines/m1?tab=logs"
 ```
 
+The id keeps the brackets of the route's folders. An optional catch-all's is `"/docs/[[...slug]]"`, and `"/docs"` is a type error. `href("/docs/[[...slug]]")` gives `/docs`. See [File routes](../vite/README.md#file-routes).
+
 These hrefs follow the app's trailing-slash policy, which Go sets with `gosolid.WithTrailingSlash`: under `always`, `href("/machines")` is `/machines/`. There is nothing to configure here. Call `href()` where you render, since a call at module scope can run before the policy is known. An app that writes `__render` by hand passes `req.trailingSlash` to `<RouterProvider trailingSlash>` on the server.
 
 ### Route contracts
@@ -429,7 +490,19 @@ export default function MachinePage(props: PageProps) {
 }
 ```
 
-`href()`, `<Link>` and `useNavigate()` check `search` against the target route's schema.
+`href()`, `<Link>` and `useNavigate()` check `search` against the target route's schema. A route without `route.search` takes no `search` keys there, even if its `data` reads `query("q")`, and passing one is a type error that names `RouteHasNoSearchSchema`. Declare every param you link with in `route.search`.
+
+TypeScript reads the param types from the schema's `~standard.types`. The libraries above set it. A schema you write by hand needs it too: without it the schema still validates, but `props.search()` and `useSearchParam()` give `unknown`.
+
+`query()` in `route.data` skips `route.search`. Go gets the first value in the URL, or `""` without one, and never a default. With `status: v.optional(v.picklist(["all", "open"]), "all")` in the schema and `query("status")` in the data:
+
+| URL | `props.search().status` | Go's input |
+| --- | --- | --- |
+| `?status=open` | `"open"` | `"open"` |
+| `?status=bogus` | `"all"` | `"bogus"` |
+| no `status` | `"all"` | `""` |
+
+So check the value in the Go loader as well, and apply the same default there.
 
 To change the query of the page on screen, such as for pagination or a sort order, pass `.` as the route. The view keeps its pathname and params. `search` replaces the query, or as a function gets the current one and returns the next. Keys it sets to `undefined`, `null` or `""` drop out of the URL:
 
@@ -443,11 +516,13 @@ void navigate(".", { search: (prev) => ({ ...prev, sort: "desc", cursor: undefin
 void navigate(".", { search: (prev) => ({ ...prev, q }), view: "peek" });
 ```
 
-`prev` holds the params the page's schema reads, parsed, and every other param of the URL as a string, so `{ ...prev }` keeps `utm_source` and the like. With `.` it is typed as `{ readonly [key: string]: unknown }`. A route id takes an updater too, and there `prev` and the result are typed with that route's search. Without `search`, `.` keeps the query, and the hash is only what `hash` says. A `<Link>` builds its href from the location its view shows, on the server and in the browser, and follows it. With Go's `WithRewrite` the server renders the rewritten URL. The link switches to the browser URL during hydration. `navigate()` starts from the view's history entry, so two calls in a row both count. While an async `beforeLeave` listener decides on the first, a second `navigate(".")` waits, then starts from the result. A second call with a route id doesn't wait: it overtakes the first, which resolves to false, even if its `search` is an updater.
+`prev` holds the params the page's schema reads, parsed, and every other param of the URL as a string, so `{ ...prev }` keeps `utm_source` and the like. Parsed means with the schema's defaults filled in, so an updater that spreads `prev` writes those into the URL. If `status` defaults to `"all"`, `search={(prev) => ({ ...prev, q: "x" })}` links to `?status=all&q=x`. Set `status: undefined` in the result to leave it out. A plain object, `search={{ q: "x" }}`, writes only its own keys. With `.`, `prev` is typed as `{ readonly [key: string]: unknown }`. A route id takes an updater too, and there `prev` and the result are typed with that route's search. Without `search`, `.` keeps the query, and the hash is only what `hash` says. A `<Link>` builds its href from the location its view shows, on the server and in the browser, and follows it. With Go's `WithRewrite` the server renders the rewritten URL. The link switches to the browser URL during hydration. `navigate()` starts from the view's history entry, so two calls in a row both count. While an async `beforeLeave` listener decides on the first, a second `navigate(".")` waits, then starts from the result. A second call with a route id doesn't wait: it overtakes the first, which resolves to false, even if its `search` is an updater.
 
 The router writes a `Date` in `search` as its ISO string, such as `2026-01-15T00:00:00.000Z`, so the schema has to accept one: `v.pipe(v.string(), v.toDate())` does, `v.isoDate()` alone doesn't. A param that a page's own updater passes along unchanged keeps the text it had in the URL. An invalid `Date` is left out.
 
 `?tag=red` can mean one string or a list of one. The schema gets the string first and, if it rejects that, `["red"]`, so `v.optional(v.array(v.string()), [])` reads one value or several. This retry also applies when a cross-field check reports an error on that key. If your schema accepts both forms, check both in the rule. A schema that swallows the error itself, with Valibot's `v.fallback` or Zod's `.catch`, never sees the array. Give the array a default instead.
+
+A param that repeats, as in `?q=a&q=b`, reaches the schema as `["a", "b"]`. A schema for one string rejects that, so `v.optional(v.string())` reads `undefined`, while `query("q")` sends Go `"a"`.
 
 A filter that only one component cares about doesn't have to live in the route file. `useSearchParam` reads and writes one param of the view the component is in:
 
@@ -483,11 +558,11 @@ The browser never sends the `#hash` or an entry's history state to the server. O
 
 The new page shows as soon as its first loader answers, and `navigation.state()` stays `"loading"` until the last one has.
 
-`revalidate()` loads the data of every view again and drops cached copies; `useRouter().revalidate(path)` does it for the views on one path. The path may hold spaces and non-ASCII characters raw or percent-encoded. A param that can hold `/`, `?`, `#` or `%` has to be encoded, so build its path with `href()`. Each value stays on screen until its new one arrives, and it doesn't count as a navigation. The promise resolves when every loader has answered, or the view has moved. When a second call overtakes the first, both promises resolve with the second call's data. During a navigation, `revalidate()` loads the new page's data again, and a view that shows a middleware status asks the middleware again, so the page comes back once access is granted. If the session expired and the middleware answers with a redirect frame, the view follows it, to the login page say, and the promise resolves.
+`revalidate()` loads the data of every view again and drops cached copies; `useRouter().revalidate(path)` does it for the views on one path. The path may hold spaces and non-ASCII characters raw or percent-encoded. A param that can hold `/`, `?`, `#` or `%` has to be encoded, so build its path with `href()`. Each value stays on screen until its new one arrives, and it doesn't count as a navigation. The promise resolves when every loader has answered, or the view has moved. If the server is on a new build, the router reloads the page instead. When a `beforeunload` prompt comes up and the user cancels that reload, the promise rejects with a `DataLoadError`, since no new data arrived. Catch it if your page guards against leaving. When a second call overtakes the first, both promises resolve with the second call's data. During a navigation, `revalidate()` loads the new page's data again, and a view that shows a middleware status asks the middleware again, so the page comes back once access is granted. If the session expired and the middleware answers with a redirect frame, the view follows it, to the login page say, and the promise resolves.
 
 ### Expired sessions
 
-Every load a view holds ends the same way, whether a navigation, `revalidate()`, a read's `retry()`, an `error.tsx` `reset()` or a Go restart in dev started it. A redirect frame moves the view to its `location`, and a status frame shows the view's `status` component in place of the page and calls `onStatus`. Pass `onRedirect` to take over the redirect, to show a sign-in dialog or save a draft before leaving; the view then stays where it is. `hydrateApp` takes both hooks and hands them to the provider. To pass them, write your own `src/entry-client.tsx` in place of the generated one:
+Every load a view holds ends the same way, whether a navigation, `revalidate()`, a read's `retry()`, an `error.tsx` `reset()` or a Go restart in dev started it. A redirect frame moves the view to its `location`, and a status frame shows the view's `status` component in place of the page and calls `onStatus`. If no Solid route matches the `location`, as with a `/signin` that a plain Go handler serves, the browser loads it as a full page. Pass `onRedirect` to take over the redirect, to show a sign-in dialog or save a draft before leaving; the view then stays where it is. `hydrateApp` takes both hooks and hands them to the provider. To pass them, write your own `src/entry-client.tsx` in place of the generated one:
 
 ```ts
 // src/entry-client.tsx
