@@ -39,13 +39,13 @@ func wireApp(t *testing.T) *gosolid.App {
 	return app
 }
 
-func capability(t *testing.T, s codegen.Schema, name string) codegen.CapabilitySchema {
+func callSchema(t *testing.T, s codegen.Schema, name string) codegen.CallSchema {
 	t.Helper()
-	i := slices.IndexFunc(s.Capabilities, func(c codegen.CapabilitySchema) bool { return c.Name == name })
+	i := slices.IndexFunc(s.Calls, func(c codegen.CallSchema) bool { return c.Name == name })
 	if i < 0 {
-		t.Fatalf("no capability %q", name)
+		t.Fatalf("no call %q", name)
 	}
-	return s.Capabilities[i]
+	return s.Calls[i]
 }
 
 // conforms reports how the JSON value v differs from what typ allows. An
@@ -169,7 +169,7 @@ func TestWireOutput(t *testing.T) {
 		ByKey: map[string]wire.Cart{"c": {Total: wire.Money{Cents: 4}, List: []wire.Cart{{Total: wire.Money{Cents: 5}}}}},
 	}
 	tests := []struct {
-		cap  string
+		call string
 		val  any
 		want string
 	}{
@@ -229,11 +229,11 @@ func TestWireOutput(t *testing.T) {
 			t.Fatal(err)
 		}
 		if string(got) != tt.want {
-			t.Errorf("%s: JSON = %s, want %s", tt.cap, got, tt.want)
+			t.Errorf("%s: JSON = %s, want %s", tt.call, got, tt.want)
 		}
 		for name, s := range schemas {
-			if err := conforms(capability(t, s, tt.cap).Output, parseJSON(t, string(got))); err != nil {
-				t.Errorf("%s %s: %s: %v", name, tt.cap, got, err)
+			if err := conforms(callSchema(t, s, tt.call).Output, parseJSON(t, string(got))); err != nil {
+				t.Errorf("%s %s: %s: %v", name, tt.call, got, err)
 			}
 		}
 	}
@@ -243,8 +243,8 @@ func TestWireOutput(t *testing.T) {
 // give it. The one exception is null, which encoding/json skips.
 func TestWireInput(t *testing.T) {
 	tests := []struct {
-		cap, input string
-		ok         bool
+		call, input string
+		ok          bool
 	}{
 		{"uintptr", `7`, true},
 		{"uintptr", `"7"`, false},
@@ -285,14 +285,14 @@ func TestWireInput(t *testing.T) {
 	app := wireApp(t)
 	schemas := wireSchemas(t)
 	for _, tt := range tests {
-		_, err := app.Call(context.Background(), tt.cap, json.RawMessage(tt.input))
+		_, err := app.Call(context.Background(), tt.call, json.RawMessage(tt.input))
 		if (err == nil) != tt.ok {
-			t.Errorf("%s: Go decodes %s with error %v, want ok = %t", tt.cap, tt.input, err, tt.ok)
+			t.Errorf("%s: Go decodes %s with error %v, want ok = %t", tt.call, tt.input, err, tt.ok)
 		}
 		for name, s := range schemas {
-			err := conforms(capability(t, s, tt.cap).Input, parseJSON(t, tt.input))
+			err := conforms(callSchema(t, s, tt.call).Input, parseJSON(t, tt.input))
 			if (err == nil) != tt.ok {
-				t.Errorf("%s %s: %s: type check says %v, want ok = %t", name, tt.cap, tt.input, err, tt.ok)
+				t.Errorf("%s %s: %s: type check says %v, want ok = %t", name, tt.call, tt.input, err, tt.ok)
 			}
 		}
 	}
@@ -301,7 +301,7 @@ func TestWireInput(t *testing.T) {
 // A type with its own UnmarshalJSON takes any value.
 func TestWireCustomInput(t *testing.T) {
 	for name, s := range wireSchemas(t) {
-		in := capability(t, s, "custom").Input
+		in := callSchema(t, s, "custom").Input
 		for _, f := range []string{"custom", "ptr"} {
 			if k := field(t, in, f).Type.Kind; k != codegen.TypeUnknown {
 				t.Errorf("%s: %s has kind %d, want unknown", name, f, k)
@@ -322,7 +322,7 @@ func TestWireCustomJSON(t *testing.T) {
 		t.Errorf("JSON = %s, want %s", got, want)
 	}
 	for name, s := range wireSchemas(t) {
-		out := capability(t, s, "flags").Output
+		out := callSchema(t, s, "flags").Output
 		if f := field(t, out, "flags"); f.Type.Kind != codegen.TypeSlice || f.Type.Elem.Kind != codegen.TypeUnknown {
 			t.Errorf("%s: flags = %+v", name, f.Type)
 		}

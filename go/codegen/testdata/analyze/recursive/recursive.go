@@ -60,7 +60,7 @@ type Ctx struct {
 }
 
 // zero returns a loader of T's zero value.
-func zero[T any]() *gosolid.Loader[struct{}, T] {
+func zero[T any]() *gosolid.Func[struct{}, T] {
 	return gosolid.NewLoaderNoInput(func(context.Context) (T, error) {
 		var v T
 		return v, nil

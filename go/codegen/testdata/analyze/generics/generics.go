@@ -54,14 +54,14 @@ type (
 
 func (Level) MarshalText() ([]byte, error) { return []byte("low"), nil }
 
-func load[T any]() *gosolid.Loader[struct{}, T] {
+func load[T any]() *gosolid.Func[struct{}, T] {
 	return gosolid.NewLoaderNoInput(func(context.Context) (T, error) {
 		var v T
 		return v, nil
 	})
 }
 
-func echo[T any]() *gosolid.Loader[T, T] {
+func echo[T any]() *gosolid.Func[T, T] {
 	return gosolid.NewLoader(func(_ context.Context, in T) (T, error) { return in, nil })
 }
 

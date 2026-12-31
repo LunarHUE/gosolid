@@ -58,7 +58,7 @@ func (n *namer[T]) add(t T, typ *Type) {
 
 // root records an endpoint's input, output, rule or context.
 func (n *namer[T]) root(t T) {
-	n.old.Capabilities = append(n.old.Capabilities, CapabilitySchema{Input: n.typ(t)})
+	n.old.Calls = append(n.old.Calls, CallSchema{Input: n.typ(t)})
 }
 
 func (n *namer[T]) typ(t T) *Type {
@@ -210,7 +210,7 @@ func oldIdents(g *typeGraph) []oldIdent {
 
 // reservedIdents returns the names no Go type can take.
 func reservedIdents() map[string]bool {
-	return map[string]bool{"Record": true, capabilitiesIdent: true, middlewareIdent: true}
+	return map[string]bool{"Record": true, callsIdent: true, middlewareIdent: true}
 }
 
 // instance identifies a Go type in a schema. group is set only for a type

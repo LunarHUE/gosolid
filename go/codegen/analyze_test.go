@@ -24,7 +24,7 @@ func TestAnalyzeMatchesGenerate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range s.Capabilities {
+	for _, c := range s.Calls {
 		dropDocs(c.Input)
 		dropDocs(c.Output)
 	}
@@ -32,7 +32,7 @@ func TestAnalyzeMatchesGenerate(t *testing.T) {
 		dropDocs(m.Rule)
 		dropDocs(m.Context)
 	}
-	want, err := os.ReadFile(filepath.Join("testdata", "capabilities.gen.ts"))
+	want, err := os.ReadFile(filepath.Join("testdata", "server.gen.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,17 +81,17 @@ func TestAnalyzeSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	var names []string
-	for _, c := range s.Capabilities {
+	for _, c := range s.Calls {
 		names = append(names, string(c.Kind)+":"+c.Name)
 	}
-	if got := strings.Join(names, " "); got != "loader:fleet.ids capability:graphql loader:machine.get" {
-		t.Errorf("capabilities = %s", got)
+	if got := strings.Join(names, " "); got != "loader:fleet.ids raw_loader:graphql loader:machine.get" {
+		t.Errorf("calls = %s", got)
 	}
 	if len(s.Middlewares) != 3 || s.Middlewares[0].Name != "audit" || s.Middlewares[1].Name != "auth" || s.Middlewares[2].Name != "tenant" {
 		t.Fatalf("middlewares = %+v", s.Middlewares)
 	}
 
-	fleet, gql, machine := s.Capabilities[0], s.Capabilities[1], s.Capabilities[2]
+	fleet, gql, machine := s.Calls[0], s.Calls[1], s.Calls[2]
 	if fleet.Input.Kind != codegen.TypeObject || len(fleet.Input.Fields) != 0 {
 		t.Errorf("NewLoaderNoInput input = %+v, want struct{}", fleet.Input)
 	}
@@ -102,7 +102,7 @@ func TestAnalyzeSchema(t *testing.T) {
 		t.Errorf("fleet.ids pos = %s", fleet.Pos)
 	}
 	if gql.Output.Kind != codegen.TypeUnknown || gql.Output.Name != "RawMessage" {
-		t.Errorf("capability output = %+v", gql.Output)
+		t.Errorf("raw loader output = %+v", gql.Output)
 	}
 	if f := field(t, gql.Input, "query"); f.Doc != "Query is the GraphQL document." {
 		t.Errorf("anonymous struct field doc = %q", f.Doc)
@@ -182,24 +182,57 @@ func TestAnalyzeSchema(t *testing.T) {
 	}
 }
 
+// Each function's kind matches what the running app reports, except where the
+// analyzer can't see the constructor call and goes by the output type.
+func TestAnalyzeKinds(t *testing.T) {
+	s, err := analyze(t, "kinds")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]gosolid.FuncKind{
+		"func.default":   gosolid.KindLoader,
+		"func.raw":       gosolid.KindRawLoader,
+		"func.typeargs":  gosolid.KindRawLoader,
+		"loader":         gosolid.KindLoader,
+		"loader.json":    gosolid.KindLoader,
+		"loader.noinput": gosolid.KindLoader,
+		"loader.raw":     gosolid.KindRawLoader,
+		"raw":            gosolid.KindRawLoader,
+		"raw.variable":   gosolid.KindRawLoader,
+		"json.variable":  gosolid.KindLoader,
+		"hidden":         gosolid.KindLoader,
+		"hidden.json":    gosolid.KindRawLoader,
+		"reassigned":     gosolid.KindRawLoader,
+	}
+	for _, c := range s.Calls {
+		if c.Kind != want[c.Name] {
+			t.Errorf("%s: kind = %q, want %q", c.Name, c.Kind, want[c.Name])
+		}
+		delete(want, c.Name)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing calls: %v", want)
+	}
+}
+
 func TestAnalyzeErrors(t *testing.T) {
 	tests := []struct {
 		pkg  string
 		want []string
 	}{
 		{"dynname", []string{
-			filepath.Join("dynname", "main.go") + ":13:13: capability name must be a constant string",
+			filepath.Join("dynname", "main.go") + ":13:13: call name must be a constant string",
 		}},
 		{"erased", []string{
-			filepath.Join("erased", "main.go") + `:12:22: capability "count": the argument has static type gosolid.Endpoint`,
-			filepath.Join("erased", "main.go") + `:14:13: capability "count" is already registered at `,
+			filepath.Join("erased", "main.go") + `:12:22: call "count": the argument has static type gosolid.Endpoint`,
+			filepath.Join("erased", "main.go") + `:14:13: call "count" is already registered at `,
 		}},
 		{"badtag", []string{
 			filepath.Join("badtag", "main.go") + `:21:2: middleware "auth": context field viewer narrows on session="admin", which is not in its enum`,
 		}},
 		{"generic", []string{
-			filepath.Join("generic", "main.go") + `:10:22: capability "value" output: type parameter T has no static type`,
-			filepath.Join("generic", "main.go") + `:19:23: capability "events" output: type chan int is not JSON-encodable`,
+			filepath.Join("generic", "main.go") + `:10:22: call "value" output: type parameter T has no static type`,
+			filepath.Join("generic", "main.go") + `:19:23: call "events" output: type chan int is not JSON-encodable`,
 		}},
 	}
 	for _, tt := range tests {
@@ -228,10 +261,10 @@ func TestSchemaOf(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(s.Capabilities) != 3 || s.Capabilities[2].Kind != gosolid.KindLoader {
-		t.Fatalf("capabilities = %+v", s.Capabilities)
+	if len(s.Calls) != 3 || s.Calls[2].Kind != gosolid.KindLoader {
+		t.Fatalf("calls = %+v", s.Calls)
 	}
-	out := s.Capabilities[2].Output
+	out := s.Calls[2].Output
 	if out.Name != "Machine" || field(t, out, "count").Quoted != true {
 		t.Errorf("machine output = %+v", out)
 	}

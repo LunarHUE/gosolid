@@ -48,14 +48,14 @@ export interface Viewer {
   email: string;
 }
 
-export interface GosolidCapabilities {
+export interface GosolidCalls {
   "fleet.ids": {
     kind: "loader";
     input: Record<string, never>;
     output: string[] | null;
   };
   "graphql": {
-    kind: "capability";
+    kind: "raw_loader";
     input: {
       query: string;
       variables?: Record<string, unknown> | null;
@@ -93,6 +93,6 @@ export interface GosolidMiddleware {
 }
 
 declare module "@lunarhue/gosolid" {
-  interface ServerCapabilities extends GosolidCapabilities {}
+  interface ServerCalls extends GosolidCalls {}
   interface ServerMiddleware extends GosolidMiddleware {}
 }

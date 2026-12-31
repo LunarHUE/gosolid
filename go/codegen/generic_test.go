@@ -53,10 +53,10 @@ func TestGenericNamesIgnoreFields(t *testing.T) {
 // Names carry the type arguments in the same syntax from both generators.
 func TestGenericTypeNames(t *testing.T) {
 	schemas := ownerSchemas(t, "generics", generics.Register)
-	want := schemas["reflect"].Capabilities
-	got := schemas["analyze"].Capabilities
+	want := schemas["reflect"].Calls
+	got := schemas["analyze"].Calls
 	if len(got) != len(want) {
-		t.Fatalf("got %d capabilities, want %d", len(got), len(want))
+		t.Fatalf("got %d calls, want %d", len(got), len(want))
 	}
 	const pkg = "github.com/lunarhue/gosolid/go/codegen/testdata/analyze/generics"
 	names := map[string]string{

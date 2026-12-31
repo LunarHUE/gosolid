@@ -84,7 +84,7 @@ func testApp() *gosolid.App {
 		return Machine{internal: "x"}, nil
 	}))
 	app.Handle("fleet.ids", gosolid.NewLoaderNoInput(func(context.Context) ([]string, error) { return nil, nil }))
-	app.Handle("graphql", gosolid.NewCapability(func(context.Context, struct {
+	app.Handle("graphql", gosolid.NewRawLoader(func(context.Context, struct {
 		Query     string         `json:"query"`
 		Variables map[string]any `json:"variables,omitempty"`
 	}) (json.RawMessage, error) {
@@ -108,7 +108,7 @@ func TestGenerateGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkGolden(t, filepath.Join("testdata", "capabilities.gen.ts"), got)
+	checkGolden(t, filepath.Join("testdata", "server.gen.ts"), got)
 }
 
 // checkGolden compares got with the golden file, or rewrites the file
@@ -153,10 +153,10 @@ func TestGenerateEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := codegen.Header + "\n" +
-		"export interface GosolidCapabilities {\n}\n\n" +
+		"export interface GosolidCalls {\n}\n\n" +
 		"export interface GosolidMiddleware {\n}\n\n" +
 		"declare module \"@lunarhue/gosolid\" {\n" +
-		"  interface ServerCapabilities extends GosolidCapabilities {}\n" +
+		"  interface ServerCalls extends GosolidCalls {}\n" +
 		"  interface ServerMiddleware extends GosolidMiddleware {}\n" +
 		"}\n"
 	if strings.Contains(string(got), "oxlint") || strings.Contains(string(got), "eslint") {
@@ -169,12 +169,12 @@ func TestGenerateEmpty(t *testing.T) {
 
 // fakeRegistry lets tests hand codegen types no real loader would use.
 type fakeRegistry struct {
-	caps []gosolid.CapabilityInfo
+	caps []gosolid.CallInfo
 	mws  []gosolid.MiddlewareInfo
 }
 
-func (f fakeRegistry) Capabilities() []gosolid.CapabilityInfo { return f.caps }
-func (f fakeRegistry) Middlewares() []gosolid.MiddlewareInfo  { return f.mws }
+func (f fakeRegistry) Calls() []gosolid.CallInfo             { return f.caps }
+func (f fakeRegistry) Middlewares() []gosolid.MiddlewareInfo { return f.mws }
 
 func TestGenerateRejectsUnencodable(t *testing.T) {
 	bad := []reflect.Type{
@@ -185,7 +185,7 @@ func TestGenerateRejectsUnencodable(t *testing.T) {
 	}
 	for _, typ := range bad {
 		t.Run(typ.String(), func(t *testing.T) {
-			reg := fakeRegistry{caps: []gosolid.CapabilityInfo{{Name: "x", Kind: gosolid.KindLoader, Input: typ, Output: typ}}}
+			reg := fakeRegistry{caps: []gosolid.CallInfo{{Name: "x", Kind: gosolid.KindLoader, Input: typ, Output: typ}}}
 			if _, err := codegen.Generate(reg); err == nil {
 				t.Error("want error")
 			}
@@ -198,7 +198,7 @@ func TestGenerateRejectsUnencodable(t *testing.T) {
 }
 
 func TestGenerateNilTypes(t *testing.T) {
-	reg := fakeRegistry{caps: []gosolid.CapabilityInfo{{Name: "x", Kind: gosolid.KindLoader}}}
+	reg := fakeRegistry{caps: []gosolid.CallInfo{{Name: "x", Kind: gosolid.KindLoader}}}
 	got, err := codegen.Generate(reg)
 	if err != nil {
 		t.Fatal(err)

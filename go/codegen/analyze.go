@@ -17,17 +17,21 @@ import (
 
 const gosolidPath = "github.com/lunarhue/gosolid/go/gosolid"
 
-// nameRE is gosolid's rule for capability and middleware names.
+// nameRE is gosolid's rule for server function and middleware names.
 var nameRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z][A-Za-z0-9_-]*)*$`)
 
 // AnalyzeFiles builds a [Schema] from a type-checked package. It finds
 // every call to (*gosolid.App).Handle and (*gosolid.App).Use in files and
 // reads the endpoint's input and output types from its static type, so
-// the second argument must have type *gosolid.Loader, *gosolid.Capability
-// or *gosolid.Middleware, not the Endpoint or Interceptor interface. Names
-// must be constant strings.
+// the second argument must have type *gosolid.Func or *gosolid.Middleware,
+// not the Endpoint or Interceptor interface. Names must be constant strings.
 //
-// info must have Types, Uses and Selections filled in. Doc comments come
+// A function's kind isn't part of its type, so it comes from the constructor
+// call, which may be the argument itself or what a variable is set to once.
+// When the analyzer can't find that call, a function that returns
+// json.RawMessage counts as a raw loader and any other as a loader.
+//
+// info must have Types, Defs, Uses and Selections filled in. Doc comments come
 // from files, so types declared in other packages have none; [AnalyzeDir]
 // reads those packages' source too.
 func AnalyzeFiles(fset *token.FileSet, files []*ast.File, info *types.Info) (Schema, error) {
@@ -40,11 +44,12 @@ type sourceFunc func(pkgPath string) []*ast.File
 
 func analyze(fset *token.FileSet, files []*ast.File, info *types.Info, source sourceFunc) (Schema, error) {
 	a := &analyzer{
-		fset:   fset,
-		info:   info,
-		docs:   newDocIndex(source),
-		capsAt: map[string]token.Position{},
-		mwsAt:  map[string]token.Position{},
+		fset:    fset,
+		info:    info,
+		docs:    newDocIndex(source),
+		callsAt: map[string]token.Position{},
+		mwsAt:   map[string]token.Position{},
+		inits:   varInits(files, info),
 	}
 	a.names = &namer[types.Type]{goTypes: goTypes[types.Type]{
 		oldShape: goOldShape,
@@ -65,7 +70,7 @@ func analyze(fset *token.FileSet, files []*ast.File, info *types.Info, source so
 		return Schema{}, errors.Join(a.errs...)
 	}
 	a.names.finish()
-	slices.SortFunc(a.schema.Capabilities, func(x, y CapabilitySchema) int { return strings.Compare(x.Name, y.Name) })
+	slices.SortFunc(a.schema.Calls, func(x, y CallSchema) int { return strings.Compare(x.Name, y.Name) })
 	slices.SortFunc(a.schema.Middlewares, func(x, y MiddlewareSchema) int { return strings.Compare(x.Name, y.Name) })
 	if err := validate(a.schema); err != nil {
 		return Schema{}, err
@@ -74,14 +79,15 @@ func analyze(fset *token.FileSet, files []*ast.File, info *types.Info, source so
 }
 
 type analyzer struct {
-	fset   *token.FileSet
-	info   *types.Info
-	docs   *docIndex
-	names  *namer[types.Type]
-	schema Schema
-	errs   []error
-	capsAt map[string]token.Position
-	mwsAt  map[string]token.Position
+	fset    *token.FileSet
+	info    *types.Info
+	docs    *docIndex
+	names   *namer[types.Type]
+	schema  Schema
+	errs    []error
+	callsAt map[string]token.Position
+	mwsAt   map[string]token.Position
+	inits   map[types.Object]ast.Expr
 }
 
 func (a *analyzer) errorf(pos token.Pos, format string, args ...any) {
@@ -106,7 +112,7 @@ func (a *analyzer) call(call *ast.CallExpr) {
 	if len(args) != 2 {
 		return
 	}
-	what := "capability"
+	what := "call"
 	if fn.Name() == "Use" {
 		what = "middleware"
 	}
@@ -115,7 +121,7 @@ func (a *analyzer) call(call *ast.CallExpr) {
 		return
 	}
 	pos := a.fset.Position(call.Pos())
-	seen := a.capsAt
+	seen := a.callsAt
 	if what == "middleware" {
 		seen = a.mwsAt
 	}
@@ -127,13 +133,13 @@ func (a *analyzer) call(call *ast.CallExpr) {
 
 	tv := a.info.Types[args[1]]
 	named := gosolidInstance(tv.Type)
-	want := []string{"Loader", "Capability"}
+	want := "Func"
 	if what == "middleware" {
-		want = []string{"Middleware"}
+		want = "Middleware"
 	}
-	if named == nil || !slices.Contains(want, named.Obj().Name()) {
-		a.errorf(args[1].Pos(), "%s %q: the argument has static type %s, which hides its Go types; pass %s directly or through a variable or field of that type",
-			what, name, a.typeString(tv.Type), wantDesc(want))
+	if named == nil || named.Obj().Name() != want {
+		a.errorf(args[1].Pos(), "%s %q: the argument has static type %s, which hides its Go types; pass *gosolid.%s directly or through a variable or field of that type",
+			what, name, a.typeString(tv.Type), want)
 		return
 	}
 	targs := named.TypeArgs()
@@ -153,16 +159,10 @@ func (a *analyzer) call(call *ast.CallExpr) {
 		return t
 	}
 	switch named.Obj().Name() {
-	case "Loader":
+	case "Func":
 		in, out := arg(0, "input"), arg(1, "output")
 		if ok {
-			a.schema.Capabilities = append(a.schema.Capabilities, CapabilitySchema{Name: name, Kind: gosolid.KindLoader, Input: in, Output: out, Pos: pos})
-		}
-	case "Capability":
-		in := arg(0, "input")
-		out := &Type{Kind: TypeUnknown, Name: "RawMessage", PkgPath: "encoding/json"}
-		if ok {
-			a.schema.Capabilities = append(a.schema.Capabilities, CapabilitySchema{Name: name, Kind: gosolid.KindCapability, Input: in, Output: out, Pos: pos})
+			a.schema.Calls = append(a.schema.Calls, CallSchema{Name: name, Kind: a.funcKind(args[1], targs.At(1)), Input: in, Output: out, Pos: pos})
 		}
 	case "Middleware":
 		// The server value (type argument 1) never reaches the client, so
@@ -177,6 +177,131 @@ func (a *analyzer) call(call *ast.CallExpr) {
 			a.schema.Middlewares = append(a.schema.Middlewares, MiddlewareSchema{Name: name, Rule: rule, Context: ctx, Pos: pos})
 		}
 	}
+}
+
+// funcKind returns the kind of the *gosolid.Func e, which returns out.
+func (a *analyzer) funcKind(e ast.Expr, out types.Type) gosolid.FuncKind {
+	if kind, ok := a.constructedKind(e); ok {
+		return kind
+	}
+	if named, ok := types.Unalias(out).(*types.Named); ok && isObj(named.Obj(), "encoding/json", "RawMessage") {
+		return gosolid.KindRawLoader
+	}
+	return gosolid.KindLoader
+}
+
+// constructedKind reads the kind from the gosolid constructor call that makes
+// e. It reports false if it can't find the call or read its options.
+func (a *analyzer) constructedKind(e ast.Expr) (gosolid.FuncKind, bool) {
+	// Variables can be set to each other in a circle.
+	seen := map[types.Object]bool{}
+	for {
+		id, ok := ast.Unparen(e).(*ast.Ident)
+		if !ok {
+			break
+		}
+		obj := a.info.Uses[id]
+		init := a.inits[obj]
+		if init == nil || seen[obj] {
+			return "", false
+		}
+		seen[obj] = true
+		e = init
+	}
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok || call.Ellipsis.IsValid() || len(call.Args) == 0 {
+		return "", false
+	}
+	var kind gosolid.FuncKind
+	switch a.gosolidFunc(call) {
+	case "NewFunc", "NewLoader", "NewLoaderNoInput":
+		kind = gosolid.KindLoader
+	case "NewRawLoader":
+		kind = gosolid.KindRawLoader
+	default:
+		return "", false
+	}
+	for _, arg := range call.Args[1:] {
+		opt, ok := ast.Unparen(arg).(*ast.CallExpr)
+		if !ok || len(opt.Args) != 1 || a.gosolidFunc(opt) != "WithKind" {
+			return "", false
+		}
+		v := a.info.Types[opt.Args[0]].Value
+		if v == nil || v.Kind() != constant.String {
+			return "", false
+		}
+		kind = gosolid.FuncKind(constant.StringVal(v))
+	}
+	return kind, true
+}
+
+// gosolidFunc returns the name of the gosolid package function call calls,
+// or "".
+func (a *analyzer) gosolidFunc(call *ast.CallExpr) string {
+	fun := ast.Unparen(call.Fun)
+	// NewLoader[In, Out](...) names its type arguments.
+	switch x := fun.(type) {
+	case *ast.IndexExpr:
+		fun = ast.Unparen(x.X)
+	case *ast.IndexListExpr:
+		fun = ast.Unparen(x.X)
+	}
+	var id *ast.Ident
+	switch x := fun.(type) {
+	case *ast.Ident:
+		id = x
+	case *ast.SelectorExpr:
+		id = x.Sel
+	default:
+		return ""
+	}
+	fn, ok := a.info.Uses[id].(*types.Func)
+	if !ok || fn.Signature().Recv() != nil || !isGosolid(fn, fn.Name()) {
+		return ""
+	}
+	return fn.Name()
+}
+
+// varInits maps each variable that files set exactly once to the expression
+// they set it to. A variable set more than once maps to nil.
+func varInits(files []*ast.File, info *types.Info) map[types.Object]ast.Expr {
+	inits := map[types.Object]ast.Expr{}
+	set := func(id *ast.Ident, value ast.Expr) {
+		obj := info.ObjectOf(id)
+		if obj == nil {
+			return
+		}
+		if _, again := inits[obj]; again {
+			value = nil
+		}
+		inits[obj] = value
+	}
+	for _, f := range files {
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.ValueSpec:
+				for i, id := range n.Names {
+					if len(n.Values) == len(n.Names) {
+						set(id, n.Values[i])
+					}
+				}
+			case *ast.AssignStmt:
+				for i, lhs := range n.Lhs {
+					id, ok := ast.Unparen(lhs).(*ast.Ident)
+					if !ok {
+						continue
+					}
+					if len(n.Rhs) == len(n.Lhs) {
+						set(id, n.Rhs[i])
+					} else {
+						set(id, nil)
+					}
+				}
+			}
+			return true
+		})
+	}
+	return inits
 }
 
 // name returns the constant string value of arg.
@@ -201,14 +326,6 @@ func (a *analyzer) typeString(t types.Type) string {
 	return types.TypeString(t, func(p *types.Package) string { return p.Name() })
 }
 
-func wantDesc(want []string) string {
-	parts := make([]string, len(want))
-	for i, w := range want {
-		parts[i] = "*gosolid." + w
-	}
-	return strings.Join(parts, " or ")
-}
-
 // isAppMethod reports whether fn is (*gosolid.App).Handle or Use.
 func isAppMethod(fn *types.Func) bool {
 	if fn.Name() != "Handle" && fn.Name() != "Use" {
@@ -226,8 +343,8 @@ func isAppMethod(fn *types.Func) bool {
 	return ok && isGosolid(named.Obj(), "App")
 }
 
-// gosolidInstance returns the named type behind *gosolid.Loader[...],
-// *gosolid.Capability[...] or *gosolid.Middleware[...], or nil.
+// gosolidInstance returns the named type behind *gosolid.Func[...] or
+// *gosolid.Middleware[...], or nil.
 func gosolidInstance(t types.Type) *types.Named {
 	if t == nil {
 		return nil
@@ -241,16 +358,12 @@ func gosolidInstance(t types.Type) *types.Named {
 		return nil
 	}
 	switch named.Obj().Name() {
-	case "Loader":
+	case "Func":
 		if named.TypeArgs().Len() == 2 {
 			return named
 		}
 	case "Middleware":
 		if named.TypeArgs().Len() == 3 {
-			return named
-		}
-	case "Capability":
-		if named.TypeArgs().Len() == 1 {
 			return named
 		}
 	}
@@ -263,7 +376,11 @@ func isNoClient(t types.Type) bool {
 }
 
 func isGosolid(obj types.Object, name string) bool {
-	return obj.Pkg() != nil && obj.Pkg().Path() == gosolidPath && obj.Name() == name
+	return isObj(obj, gosolidPath, name)
+}
+
+func isObj(obj types.Object, pkgPath, name string) bool {
+	return obj.Pkg() != nil && obj.Pkg().Path() == pkgPath && obj.Name() == name
 }
 
 // typeWalker reduces go/types types to [Type], mirroring the reflection

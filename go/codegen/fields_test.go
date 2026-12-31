@@ -32,7 +32,7 @@ func TestFieldFixtures(t *testing.T) {
 		check := func(t *testing.T, s codegen.Schema) {
 			t.Helper()
 			checkGolden(t, filepath.Join("testdata", tt.pkg+".gen.ts"), codegen.EmitSchema(s))
-			for _, c := range s.Capabilities {
+			for _, c := range s.Calls {
 				if len(tt.samples[c.Name]) == 0 {
 					t.Errorf("%s has no samples", c.Name)
 				}
@@ -57,7 +57,7 @@ func TestFieldFixtures(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, c := range s.Capabilities {
+			for _, c := range s.Calls {
 				dropDocs(c.Input)
 				dropDocs(c.Output)
 			}

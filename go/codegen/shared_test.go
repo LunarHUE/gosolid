@@ -49,7 +49,7 @@ func TestSharedFixtures(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, c := range s.Capabilities {
+			for _, c := range s.Calls {
 				dropDocs(c.Input)
 				dropDocs(c.Output)
 			}
@@ -99,9 +99,9 @@ type selfPointer *selfPointer
 // A pointer that points only to itself has no useful value.
 func TestGenerateSelfPointer(t *testing.T) {
 	typ := reflect.TypeFor[selfPointer]()
-	reg := fakeRegistry{caps: []gosolid.CapabilityInfo{{Name: "x", Kind: gosolid.KindLoader, Output: typ}}}
+	reg := fakeRegistry{caps: []gosolid.CallInfo{{Name: "x", Kind: gosolid.KindLoader, Output: typ}}}
 	_, err := codegen.Generate(reg)
-	want := `capability "x" output: type codegen_test.selfPointer points only to itself`
+	want := `call "x" output: type codegen_test.selfPointer points only to itself`
 	if err == nil || err.Error() != want {
 		t.Errorf("err = %v, want %q", err, want)
 	}
@@ -109,7 +109,7 @@ func TestGenerateSelfPointer(t *testing.T) {
 
 func TestAnalyzeSelfPointer(t *testing.T) {
 	_, err := analyze(t, "selfpointer")
-	if err == nil || !strings.Contains(err.Error(), `capability "x" output: type `) || !strings.Contains(err.Error(), "selfpointer.P points only to itself") {
+	if err == nil || !strings.Contains(err.Error(), `call "x" output: type `) || !strings.Contains(err.Error(), "selfpointer.P points only to itself") {
 		t.Errorf("err = %v", err)
 	}
 }

@@ -118,7 +118,7 @@ export interface UserSlicePage {
 
 export type UserTree = { [key: string]: UserTree } | null;
 
-export interface GosolidCapabilities {
+export interface GosolidCalls {
   "only": {
     kind: "loader";
     input: Record<string, never>;
@@ -250,6 +250,6 @@ export interface GosolidMiddleware {
 }
 
 declare module "@lunarhue/gosolid" {
-  interface ServerCapabilities extends GosolidCapabilities {}
+  interface ServerCalls extends GosolidCalls {}
   interface ServerMiddleware extends GosolidMiddleware {}
 }

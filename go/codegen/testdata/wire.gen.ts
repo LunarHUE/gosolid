@@ -129,7 +129,7 @@ export interface WireShared {
   next: WireShared[] | null;
 }
 
-export interface GosolidCapabilities {
+export interface GosolidCalls {
   "bytes": {
     kind: "loader";
     input: Bytes;
@@ -253,6 +253,6 @@ export interface GosolidMiddleware {
 }
 
 declare module "@lunarhue/gosolid" {
-  interface ServerCapabilities extends GosolidCapabilities {}
+  interface ServerCalls extends GosolidCalls {}
   interface ServerMiddleware extends GosolidMiddleware {}
 }

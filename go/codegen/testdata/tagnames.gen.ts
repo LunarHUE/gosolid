@@ -23,7 +23,7 @@ export interface Names {
   "a b": string;
 }
 
-export interface GosolidCapabilities {
+export interface GosolidCalls {
   "names": {
     kind: "loader";
     input: Names;
@@ -35,6 +35,6 @@ export interface GosolidMiddleware {
 }
 
 declare module "@lunarhue/gosolid" {
-  interface ServerCapabilities extends GosolidCapabilities {}
+  interface ServerCalls extends GosolidCalls {}
   interface ServerMiddleware extends GosolidMiddleware {}
 }

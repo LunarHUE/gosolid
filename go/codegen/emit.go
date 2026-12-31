@@ -13,11 +13,11 @@ import (
 // The top-level interfaces the module augmentation extends. Go types
 // can't take these names.
 const (
-	capabilitiesIdent = "GosolidCapabilities"
-	middlewareIdent   = "GosolidMiddleware"
+	callsIdent      = "GosolidCalls"
+	middlewareIdent = "GosolidMiddleware"
 )
 
-// EmitSchema renders s as capabilities.gen.d.ts. The output is stable: the
+// EmitSchema renders s as server.d.ts. The output is stable: the
 // same schema always produces the same bytes.
 //
 // Every exported Go struct with fields becomes an exported interface with
@@ -31,8 +31,8 @@ const (
 // prefix, then a number. So does the second shape of one Go type, such as a
 // struct whose input and output JSON differ.
 //
-// GosolidCapabilities and GosolidMiddleware list the endpoints, and a module
-// augmentation makes ServerCapabilities and ServerMiddleware in
+// GosolidCalls and GosolidMiddleware list the endpoints, and a module
+// augmentation makes ServerCalls and ServerMiddleware in
 // @lunarhue/gosolid extend them. The augmentation refers only to those two
 // names, so a Go type whose name matches something @lunarhue/gosolid exports
 // can't shadow it.
@@ -61,8 +61,8 @@ func EmitSchema(s Schema) []byte {
 	}
 
 	b.WriteString("\n")
-	b.WriteString("export interface " + capabilitiesIdent + " {\n")
-	for _, c := range s.Capabilities {
+	b.WriteString("export interface " + callsIdent + " {\n")
+	for _, c := range s.Calls {
 		fmt.Fprintf(&b, "  %s: {\n    kind: %s;\n    input: %s;\n    output: %s;\n  };\n",
 			jsString(c.Name), jsString(string(c.Kind)), e.typ(c.Input, 4), e.typ(c.Output, 4))
 	}
@@ -74,7 +74,7 @@ func EmitSchema(s Schema) []byte {
 	b.WriteString("}\n\n")
 
 	b.WriteString(`declare module "@lunarhue/gosolid" {` + "\n")
-	b.WriteString("  interface ServerCapabilities extends " + capabilitiesIdent + " {}\n")
+	b.WriteString("  interface ServerCalls extends " + callsIdent + " {}\n")
 	b.WriteString("  interface ServerMiddleware extends " + middlewareIdent + " {}\n")
 	b.WriteString("}\n")
 	return b.Bytes()

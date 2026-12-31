@@ -50,7 +50,7 @@ export interface Rule {
   mode: "on" | "off";
 }
 
-export interface GosolidCapabilities {
+export interface GosolidCalls {
   "numbers": {
     kind: "loader";
     input: Numbers;
@@ -76,6 +76,6 @@ export interface GosolidMiddleware {
 }
 
 declare module "@lunarhue/gosolid" {
-  interface ServerCapabilities extends GosolidCapabilities {}
+  interface ServerCalls extends GosolidCalls {}
   interface ServerMiddleware extends GosolidMiddleware {}
 }

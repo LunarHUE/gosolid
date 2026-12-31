@@ -23,7 +23,7 @@ func TestGenAnalyzeApp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := filepath.Join(t.TempDir(), "web", "capabilities.gen.ts")
+	out := filepath.Join(t.TempDir(), "web", "server.d.ts")
 	args := []string{"--dir", moduleRoot, "--pkg", appPkg, "--out", out}
 
 	var stdout, stderr bytes.Buffer
@@ -72,7 +72,7 @@ func TestGenDefaults(t *testing.T) {
 	if code != -1 {
 		t.Fatalf("exit code %d", code)
 	}
-	want := genOptions{goDir: root, pkgDir: root, out: filepath.Join(root, ".gosolid", "capabilities.gen.d.ts"), interval: 300 * time.Millisecond}
+	want := genOptions{goDir: root, pkgDir: root, out: filepath.Join(root, ".gosolid", "server.d.ts"), interval: 300 * time.Millisecond}
 	if !reflect.DeepEqual(opts, want) {
 		t.Errorf("options = %+v, want %+v", opts, want)
 	}
@@ -130,7 +130,7 @@ func TestScanSources(t *testing.T) {
 		"main.go", "main_test.go", "sub/x.go", "sub/README.md",
 		"node_modules/pkg/y.go", ".git/z.go", ".gosolid/a.go", "dist/b.go",
 		"internal/dist/c.go", "internal/dist/sub/d.go", "distribution/e.go",
-		"templates/page.tmpl", "src/capabilities.gen.ts",
+		"templates/page.tmpl", "src/server.d.ts",
 	} {
 		writeFile(t, filepath.Join(root, filepath.FromSlash(f)), "x")
 	}
@@ -234,7 +234,7 @@ func TestGenWatch(t *testing.T) {
 		"replace github.com/lunarhue/gosolid/go => "+filepath.ToSlash(root)+"\n")
 	mainGo := filepath.Join(app, "main.go")
 	writeFile(t, mainGo, watchApp("First"))
-	out := filepath.Join(app, "web", "src", "capabilities.gen.ts")
+	out := filepath.Join(app, "web", "src", "server.d.ts")
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

@@ -129,7 +129,7 @@ func NewTagged(id, a string) Tagged     { return Tagged{ID: id, inner: &inner{A:
 func NewPromoted(id, a string) Promoted { return Promoted{ID: id, inner: &inner{A: a}} }
 
 // echo returns a loader that sends its input back.
-func echo[T any]() *gosolid.Loader[T, T] {
+func echo[T any]() *gosolid.Func[T, T] {
 	return gosolid.NewLoader(func(_ context.Context, in T) (T, error) { return in, nil })
 }
 

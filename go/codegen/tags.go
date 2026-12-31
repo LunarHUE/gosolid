@@ -110,10 +110,10 @@ func validate(s Schema) error {
 		}
 		errs = append(errs, errors.New(msg))
 	}
-	for _, c := range s.Capabilities {
+	for _, c := range s.Calls {
 		for _, t := range []*Type{c.Input, c.Output} {
 			eachField(t, "", func(path string, _ Field) {
-				report(c.Pos, "capability %q: field %s: gosolid nonnull applies only to middleware context fields", c.Name, path)
+				report(c.Pos, "call %q: field %s: gosolid nonnull applies only to middleware context fields", c.Name, path)
 			})
 		}
 	}
