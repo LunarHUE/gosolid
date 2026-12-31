@@ -344,3 +344,52 @@ func TestSourceImporterErrors(t *testing.T) {
 		t.Errorf("Import with canceled context error = %v, want context.Canceled", err)
 	}
 }
+
+func TestGoListStartError(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name   string
+		dir    string
+		noPath bool
+	}{
+		{"missing dir", missing, false},
+		{"dir is a file", file, false},
+		{"no go on PATH", t.TempDir(), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.noPath {
+				t.Setenv("PATH", t.TempDir())
+			}
+			_, err := AnalyzeDir(tt.dir)
+			if err == nil {
+				t.Fatal("AnalyzeDir succeeded, want an error")
+			}
+			cause := errors.Unwrap(err)
+			if cause == nil {
+				t.Fatalf("error %q wraps nothing, want the exec error", err)
+			}
+			if want := fmt.Sprintf("go list in %s: %v", tt.dir, cause); err.Error() != want {
+				t.Errorf("error = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestGoListErrorKeepsStderr(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("not a go.mod\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := AnalyzeDir(dir)
+	if err == nil {
+		t.Fatal("AnalyzeDir succeeded, want an error")
+	}
+	if !strings.Contains(err.Error(), "exit status 1: go: ") || !strings.Contains(err.Error(), "go.mod:1") {
+		t.Errorf("error = %q, want go list's stderr after the exit status", err)
+	}
+}
