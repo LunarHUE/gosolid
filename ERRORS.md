@@ -501,8 +501,8 @@ Fix: Redirect to a same-origin path, or use `ExternalRedirect` with an absolute 
 Source: go/gosolid/validate.go
 
 ## GS903 body too large
-Cause: A request body passed `Limits.MaxBodyBytes`. `errors.Is(err, gosolid.ErrBodyTooLarge)`.
-Fix: Raise the limit with `WithLimits`, or send less.
+Cause: A JSON body or a capability input passed `Limits.MaxBodyBytes`. An input built from the URL counts, such as a long `?q=` that a route passes with `query("q")`. `errors.Is(err, gosolid.ErrBodyTooLarge)`. When a required input of the page is too large, a cold load answers HTTP 413 if the shell hasn't gone out yet. On `/_data` the key fails with `loader_failed`. Both log at `WARN`.
+Fix: Send less, or raise the limit with `WithLimits`. A `MaxBodyBytes` below `MaxURLLength` lets ordinary URLs reach it.
 Source: go/gosolid/validate.go
 
 ## GS904 JSON nested too deeply
