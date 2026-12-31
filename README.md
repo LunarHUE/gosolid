@@ -545,6 +545,14 @@ SocketMode=0660
 ExecStart=/usr/local/bin/gosolid-ssr -bundle /srv/myapp/ssr.js
 ```
 
+An app that uses `@lunarhue/gosolid-intl` with two or more locales can pass the
+engine's default 32 MiB memory limit and 16 MiB reuse limit. Pages then fail with
+a 500, or every render pays for a new engine. Raise both:
+
+```sh
+gosolid-ssr -bundle dist/ssr.js -socket /run/myapp/ssr.sock -memory-limit 64MiB -heap-watermark 48MiB
+```
+
 To embed the bundle or set up logging yourself, call `worker.Run` from
 `go/runtime/ipc/worker` in your own `main`.
 
