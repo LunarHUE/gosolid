@@ -91,7 +91,7 @@ function HtmlShell(props: { readonly children?: JSX.Element }): JSX.Element {
 }
 
 const page = (name: string): RouteModule => ({
-  route: name === "about" ? { data: { result: { capability: "search", input: { q: { $search: "q" } } } } } : {},
+  route: name === "about" ? { data: { result: { call: "search", input: { q: { $search: "q" } } } } } : {},
   default: () =>
     tag("p", {
       class: name,

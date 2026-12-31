@@ -3,7 +3,7 @@
 import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, flush, merge, type Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cap, defineRoute, param, type DataRead } from "./index.js";
+import { call, defineRoute, param, type DataRead } from "./index.js";
 import {
   createMemoryHistory,
   createSharedDataCache,
@@ -113,7 +113,7 @@ function MachinePage(props: { readonly data: { readonly summary: DataRead<{ read
   });
 }
 
-const machineRoute = defineRoute({ data: { summary: cap("machine.get", { id: param("id") }) } });
+const machineRoute = defineRoute({ data: { summary: call("machine.get", { id: param("id") }) } });
 const blank = { default: () => el("p", { children: "blank" }) };
 
 const routes: readonly ClientRoute[] = [

@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
-// How long a capability's client hooks live, from the dogfood report in #246:
+// How long a server function's client hooks live, from the dogfood report in #246:
 // `subscribe` runs once per view and call, and `hydrate` once per value the
 // server sent, whatever else the view does.
 import { render, type JSX } from "@solidjs/web";
 import { createMemo, createComponent, createSignal, flush, onCleanup } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearClientCapabilities, defineClientCapability, type DataRead } from "./index.js";
+import { clearCallHooks, defineCallHooks, type DataRead } from "./index.js";
 import {
   createMemoryHistory,
   createSharedDataCache,
@@ -32,22 +32,22 @@ const text = (name: string, read: DataRead<string> | undefined): string => `${na
 
 const layout: RouteModule = {
   default: (props: { readonly data: Reads; readonly children?: JSX.Element }) => [() => text("org", props.data["org"]), props.children],
-  route: { data: { org: { capability: "org.live", input: { org: { $param: "org" } } } } },
+  route: { data: { org: { call: "org.live", input: { org: { $param: "org" } } } } },
 };
 
 const machine: RouteModule = {
   default: (props: { readonly data: Reads }) => [() => text("machine", props.data["machine"]), () => text("plain", props.data["plain"])],
   route: {
     data: {
-      machine: { capability: "machine.live", input: { id: { $param: "id" }, range: { $search: "range" } } },
-      plain: { capability: "plain.get", input: {} },
+      machine: { call: "machine.live", input: { id: { $param: "id" }, range: { $search: "range" } } },
+      plain: { call: "plain.get", input: {} },
     },
   },
 };
 
 const missing: RouteModule = {
   default: (props: { readonly data: Reads }) => [() => text("hint", props.data["hint"])],
-  route: { data: { hint: { capability: "hint.live", input: {} } } },
+  route: { data: { hint: { call: "hint.live", input: {} } } },
 };
 
 const layouts = [layout];
@@ -90,8 +90,8 @@ const fetchData = vi.fn<(url: string) => Promise<Response>>(async (url) => {
 });
 
 /** Registers a `subscribe` hook that logs its runs and disposals under `label`. */
-function subscribeTo(capability: string, label = capability): void {
-  defineClientCapability(capability, {
+function subscribeTo(name: string, label = name): void {
+  defineCallHooks(name, {
     subscribe(input): DataRead<string> {
       const call = `${label} ${Object.values(input).map(String).join(" ")}`.trim();
       const [pushed, push] = createSignal<string>();
@@ -105,18 +105,18 @@ function subscribeTo(capability: string, label = capability): void {
 }
 
 /** Registers a `hydrate` hook that records what it gets. */
-function hydrateTo(capability: string): void {
-  defineClientCapability(capability, {
+function hydrateTo(name: string): void {
+  defineCallHooks(name, {
     hydrate: (input, payload) => void hydrated.push(`${JSON.stringify(Object.values(input).filter(Boolean))} ${String(payload)}`),
   });
 }
 
 /** Records what the hooks get, and throws for the values in `bad`. */
 function hydrateUnless(bad: ReadonlySet<string>): void {
-  for (const capability of ["machine.live", "plain.get"]) {
-    defineClientCapability(capability, {
+  for (const name of ["machine.live", "plain.get"]) {
+    defineCallHooks(name, {
       hydrate(_input, payload) {
-        const got = `${capability} ${String(payload)}`;
+        const got = `${name} ${String(payload)}`;
         if (bad.has(got)) throw new Error("hydrate failed");
         hydrated.push(got);
       },
@@ -170,7 +170,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose();
   flush();
-  clearClientCapabilities();
+  clearCallHooks();
 });
 
 describe("subscribe", () => {
@@ -261,7 +261,7 @@ describe("subscribe", () => {
   it("reads the loader's newest value when the hook returns nothing", async () => {
     // Untyped callers can return nothing to leave a call to its loader.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    defineClientCapability("machine.live", { subscribe: () => undefined as unknown as DataRead<string> });
+    defineCallHooks("machine.live", { subscribe: () => undefined as unknown as DataRead<string> });
     const app = mount({ page: createMemoryHistory(["/orgs/a/machines/m1"]) });
     await settle();
     expect(app.container.textContent).toContain("machine=m1 v1;");
@@ -277,8 +277,8 @@ describe("subscribe", () => {
 describe("subscribe without the org in its input", () => {
   const { default: Layout } = layout;
   const { default: Page } = machine;
-  const tenant = { default: Layout, route: { data: { org: { capability: "org.live", input: {} } } } };
-  const page = { default: Page, route: { data: { machine: { capability: "machine.live", input: {} } } } };
+  const tenant = { default: Layout, route: { data: { org: { call: "org.live", input: {} } } } };
+  const page = { default: Page, route: { data: { machine: { call: "machine.live", input: {} } } } };
   const other = { default: Layout, route: tenant.route };
   const table = (ids: boolean): readonly ClientRoute[] => {
     const shared = { layouts: [tenant], ...(ids ? { layoutIds } : {}) };
@@ -293,7 +293,7 @@ describe("subscribe without the org in its input", () => {
 
   beforeEach(() => {
     for (const label of ["org", "machine", "hint"]) {
-      defineClientCapability(`${label}.live`, {
+      defineCallHooks(`${label}.live`, {
         subscribe(): DataRead<string> {
           const call = `${label} ${at}`;
           log.push(`+${call}`);
@@ -399,7 +399,7 @@ describe("hydrate", () => {
   });
 
   it("isn't handed a layout's value again by a stop, and still gets its retry", async () => {
-    clearClientCapabilities();
+    clearCallHooks();
     hydrateTo("org.live");
     denied.add("m2");
     const page = createMemoryHistory(["/orgs/a/machines/m1"]);

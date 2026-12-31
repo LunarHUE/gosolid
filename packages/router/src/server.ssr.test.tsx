@@ -4,13 +4,13 @@ import type { Component } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, Link, RouterView, Head as RouterHead, Scripts as RouterScripts, type ClientRoute, type RouteModule } from "./router.js";
 import { createServerEntry, Head, type ClientAssets, type DocumentProps, type RenderRequest, type ServerHost } from "./server.js";
-import { buildHref, cap, param, query, type JsonValue } from "./index.js";
+import { buildHref, call, param, query, type JsonValue } from "./index.js";
 import type { Machine } from "./fixtures/app.js";
 import { ROUTE_PATHS } from "./match.js";
 
 const machine: RouteModule = {
   default: (props: { readonly data: { readonly summary: { data(): Machine | undefined } } }) => <h1 class="hostname">{props.data.summary.data()?.hostname}</h1>,
-  route: { data: { summary: cap("machine.get", { id: param("id") }) }, head: { title: "Machine" } },
+  route: { data: { summary: call("machine.get", { id: param("id") }) }, head: { title: "Machine" } },
 };
 
 const layout: RouteModule = { default: (props: { readonly children?: JSX.Element }) => <main>{props.children}</main> };
@@ -183,11 +183,11 @@ describe("createServerEntry", () => {
           {props.children}
         </section>
       ),
-      route: { data: { org: cap("machine.get", { id: query("org") }) } },
+      route: { data: { org: call("machine.get", { id: query("org") }) } },
     };
     const list: RouteModule = {
       default: (props: { readonly data: { readonly [key: string]: unknown } }) => <p class="keys">{Object.keys(props.data).join(",")}</p>,
-      route: { data: { list: cap("machine.search", { q: query("q"), page: param("id"), limit: 5 }) } },
+      route: { data: { list: call("machine.search", { q: query("q"), page: param("id"), limit: 5 }) } },
     };
     const table: readonly ClientRoute[] = [{ id: "/machines/[id]", path: "/machines/{id}", layouts: [layout, orgLayout], page: list }];
     createServerEntry({ routes: table, assets, host: h.host })(request("/machines/m1?q=gpu&org=o1&tab=logs"));
@@ -243,7 +243,7 @@ describe("createServerEntry", () => {
           {props.children}
         </section>
       ),
-      route: { data: { site: cap("machine.get", { id: "home" }) } },
+      route: { data: { site: call("machine.get", { id: "home" }) } },
     };
     const table: readonly ClientRoute[] = [
       { id: "not-found", path: "/_not-found", layouts: [site], page: { default: () => <p class="missing">Nothing here.</p> } },
@@ -270,7 +270,7 @@ describe("createServerEntry", () => {
 
   it("distinguishes explicit searches on the request path, including an empty search", async () => {
     const h = host();
-    const page = { ...machine, route: { data: { summary: cap("machine.get", { id: query("q") }) } } };
+    const page = { ...machine, route: { data: { summary: call("machine.get", { id: query("q") }) } } };
     createServerEntry({ routes: [{ id: "/", path: "/", page }], assets, host: h.host })({
       url: "/?q=one",
       buildId: "b1",
@@ -314,7 +314,7 @@ describe("createServerEntry", () => {
     const evil = "</script><script>alert(1)</script><!--<x>";
     const titled: RouteModule = {
       default: (props: { readonly data: { readonly summary: { data(): Machine | undefined } } }) => <h1 class="hostname">{props.data.summary.data()?.hostname}</h1>,
-      route: { data: { summary: cap("machine.get", { id: param("id") }) }, head: { title: evil } },
+      route: { data: { summary: call("machine.get", { id: param("id") }) }, head: { title: evil } },
     };
     const table: readonly ClientRoute[] = [{ id: "/machines/[id]", path: "/machines/{id}", page: titled }];
     const h = host({ id: "m1", hostname: evil });
@@ -465,7 +465,7 @@ const Body = (props: { readonly data: { readonly body: { data(): JsonValue | und
 
 function renderBody(data: JsonValue): Promise<string> {
   const h = host(data);
-  const page: RouteModule = { default: Body, route: { data: { body: cap("plain.get", { id: "body" }) } } };
+  const page: RouteModule = { default: Body, route: { data: { body: call("plain.get", { id: "body" }) } } };
   createServerEntry({ routes: [{ id: "/", path: "/", page }], assets, host: h.host })(request("/"));
   return h.html;
 }

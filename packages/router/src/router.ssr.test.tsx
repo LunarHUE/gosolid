@@ -2,7 +2,7 @@ import { generateHydrationScript, renderToStream, renderToString, type JSX } fro
 import { createComponent, createContext, Loading, Show, useContext } from "solid-js";
 import * as v from "valibot";
 import { describe, expect, it, vi } from "vitest";
-import { cap, defineRoute, param, type DataRead } from "./index.js";
+import { call, defineRoute, param, type DataRead } from "./index.js";
 import { appHead, routes as titledRoutes, titles } from "./fixtures/head-app.js";
 import { HydrationApp } from "./fixtures/hydration-app.js";
 import {
@@ -72,7 +72,7 @@ const routes: readonly ClientRoute[] = [
     id: "/machines/[id]",
     path: "/machines/{id}",
     layouts: [page(Layout)],
-    page: page(MachinePage, { data: { summary: cap("machine.get", { id: param("id") }) } }),
+    page: page(MachinePage, { data: { summary: call("machine.get", { id: param("id") }) } }),
   },
 ];
 
@@ -291,7 +291,7 @@ describe("head and hydration on the server", () => {
       id: "/machines/[id]",
       path: "/machines/{id}",
       page: page(MachinePage, {
-        data: { summary: cap("machine.get", { id: param("id") }) },
+        data: { summary: call("machine.get", { id: param("id") }) },
         head: (props: { readonly data: { readonly summary: DataRead<{ readonly hostname: string }> } }) => ({
           title: props.data.summary.data()?.hostname ?? "Machine",
           meta: [{ name: "description", content: "A <machine>" }],
@@ -415,7 +415,7 @@ describe("streaming data on the server", () => {
       id: "/machines/[id]",
       path: "/machines/{id}",
       page: page(StreamPage, {
-        data: { summary: cap("machine.get", { id: param("id") }), metrics: cap("machine.get", { id: param("id") }) },
+        data: { summary: call("machine.get", { id: param("id") }), metrics: call("machine.get", { id: param("id") }) },
       }),
     },
   ];

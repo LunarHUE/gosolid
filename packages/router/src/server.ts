@@ -59,7 +59,7 @@ export interface ServerHost {
   __hostDone(error?: unknown): void;
   /**
    * Loads the data that `views[view]`'s route declares under `key`. Go
-   * picks the capability and its input from its own routes.json. A key
+   * picks the server function and its input from its own routes.json. A key
    * `$not-found.name` is the not-found page's own, and `$not-found` the
    * middleware context for that page in the view, or null when a middleware
    * stopped the request. A failed loader rejects with an error whose `code`

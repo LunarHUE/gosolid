@@ -35,7 +35,7 @@ import {
   type Component,
 } from "solid-js";
 import { adoptLayouts, createSharedDataCache, type DataCacheEntry, type SharedDataCache } from "./cache.js";
-import { getClientCapability } from "./capabilities.js";
+import { getCallHooks } from "./call-hooks.js";
 import { createHydrated } from "./client-only.js";
 import { hrefOf, updateHistory, type BeforeLeaveListener, type BeforeLeaveOptions, type HistoryLocation, type RouterHistory } from "./history.js";
 import { afterShell, DataLoadError, errorCode, loadDocument, pageStays, urlsAhead, type DataLoadResult } from "./data-client.js";
@@ -600,7 +600,7 @@ interface HydrateCall {
 // isn't handed to it again when one comes back to the entry.
 const hydrateCalls = new WeakMap<DataCacheEntry, Map<string, HydrateCall>>();
 
-// Hands each value of `entry` for a key whose capability has a hydrate hook
+// Hands each value of `entry` for a key whose server function has a hydrate hook
 // to the hook, once: those in already, then each that arrives until the
 // returned function runs.
 function hydrateEntry(
@@ -613,10 +613,10 @@ function hydrateEntry(
   // Empties the list, so a second call can't let go of another view's hold.
   const stopAll = (): void => stops.splice(0).forEach((stop) => stop());
   for (const [key, descriptor] of Object.entries(descriptors)) {
-    const hooks = getClientCapability(descriptor.capability);
+    const hooks = getCallHooks(descriptor.call);
     if (hooks?.hydrate === undefined) continue;
     const input = resolveInput(descriptor, params, search);
-    const id = JSON.stringify([key, objectId(hooks), descriptor.capability, input]);
+    const id = JSON.stringify([key, objectId(hooks), descriptor.call, input]);
     let calls = hydrateCalls.get(entry);
     if (calls === undefined) hydrateCalls.set(entry, (calls = new Map()));
     const call: HydrateCall = calls.get(id) ?? { holders: 0 };
@@ -800,7 +800,7 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
         entry = cache.prefetch(known.path, known);
       }
       adoptLayouts(entry, known.layouts);
-      // Capability caches warm with the preloaded values, as they do for a view.
+      // Call caches warm with the preloaded values, as they do for a view.
       const data = routeData(found.route.data ?? loaded.at(-1)?.route?.data, loaded.slice(0, -1).map(dataOf));
       const stop = hydrateEntry(entry, data, found.params, search);
       if (stop === undefined) return;
@@ -1320,7 +1320,7 @@ function adaptedCalls({ entry, params, search, route }: ViewState, data: Descrip
     const adapter = readAdapter(descriptor);
     if (adapter === undefined) return [];
     const input = resolveInput(descriptor, params, search);
-    return [{ id: JSON.stringify([key, objectId(adapter), descriptor.capability, input]), key, entry, adapter, input, handles: handlesFailure(route, key, descriptor) }];
+    return [{ id: JSON.stringify([key, objectId(adapter), descriptor.call, input]), key, entry, adapter, input, handles: handlesFailure(route, key, descriptor) }];
   });
 }
 
@@ -1336,7 +1336,7 @@ function adaptRead(call: Accessor<AdaptedCall>): AdaptedRead {
   return { key, get: () => read().value };
 }
 
-/** One data key whose capability has a `subscribe` hook, as the view shows it now. */
+/** One data key whose server function has a `subscribe` hook, as the view shows it now. */
 interface SubscribedCall {
   /** The same while the view shows the same call, which keeps the subscription alive. */
   readonly id: string;
@@ -1352,12 +1352,12 @@ function subscribedCalls({ entry, params, search, layouts, folderParams, locatio
   if (entry === undefined) return [];
   const calls = (data: Descriptors | undefined, name: (key: string) => string, scope: unknown): SubscribedCall[] =>
     Object.entries(data ?? {}).flatMap(([own, descriptor]) => {
-      const hooks = getClientCapability(descriptor.capability);
+      const hooks = getCallHooks(descriptor.call);
       // A read adapter takes the hook's place.
       if (hooks?.subscribe === undefined || readAdapter(descriptor) !== undefined) return [];
       const input = resolveInput(descriptor, params, search);
       const key = name(own);
-      return [{ id: JSON.stringify([key, scope, objectId(hooks), descriptor.capability, input]), key, subscribe: () => hooks.subscribe?.(input) }];
+      return [{ id: JSON.stringify([key, scope, objectId(hooks), descriptor.call, input]), key, subscribe: () => hooks.subscribe?.(input) }];
     });
   const path = pathKey(location.pathname);
   return [
@@ -2161,7 +2161,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     return adaptedCalls(now, { ...data, ...Object.fromEntries(missing) });
   }, adaptRead, { keyed: (call) => call.id });
 
-  // The keys whose capability has a `subscribe` hook, kept by call like the
+  // The keys whose server function has a `subscribe` hook, kept by call like the
   // adapters. The server renders the loader's values and makes none of these
   // owners, so they get a root with an id of its own and take no hydration ids.
   const subscribed = isServer

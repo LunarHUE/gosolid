@@ -4,7 +4,7 @@
 import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, flush, type Accessor } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cap, defineRoute } from "./index.js";
+import { call, defineRoute } from "./index.js";
 import {
   createBrowserHistory,
   createQueryViewHistory,
@@ -40,7 +40,7 @@ function OrderPage(): JSX.Element {
   return text("order");
 }
 
-const withData = defineRoute({ data: { item: cap("machine.get", { id: "1" }) } });
+const withData = defineRoute({ data: { item: call("machine.get", { id: "1" }) } });
 const routes: readonly ClientRoute[] = [
   { id: "/order", path: "/order", page: { default: OrderPage, route: withData } },
   { id: "/stats", path: "/stats", page: { default: () => text("stats"), route: withData } },

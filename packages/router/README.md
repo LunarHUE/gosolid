@@ -10,20 +10,20 @@ bun add @lunarhue/gosolid solid-js @solidjs/web
 
 ```tsx
 // src/routes/(authed)/machines/[id]/page.tsx
-import { cap, defineRoute, param } from "@lunarhue/gosolid";
+import { call, defineRoute, param } from "@lunarhue/gosolid";
 
 export const route = defineRoute({
   meta: { auth: { session: "required" } },
   data: {
-    summary: cap("machine.get", { id: param("id") }),
+    summary: call("machine.get", { id: param("id") }),
   },
   head: ({ data }) => ({ title: data.summary.data()?.hostname ?? "Machine" }),
 });
 ```
 
-A page or layout declares everything Go and the router read about it in one `route` export. `defineRoute` returns its argument unchanged and only checks types: `meta` holds Go middleware rules and `AppMeta`, `search` the query schema, `data` the capability calls and `head` the `<head>` tags. Each key is optional. `head` takes its `data` and `search` types from the keys beside it, so it needs no annotations.
+A page or layout declares everything Go and the router read about it in one `route` export. `defineRoute` returns its argument unchanged and only checks types: `meta` holds Go middleware rules and `AppMeta`, `search` the query schema, `data` the server function calls and `head` the `<head>` tags. Each key is optional. `head` takes its `data` and `search` types from the keys beside it, so it needs no annotations.
 
-`param("id")` stands for the matched route param. `query("page")` stands for the `page` query param of the URL, its first value or `""`, so `cap("machine.list", { page: query("page") })` loads `/machines?page=2` with `{ page: "2" }`. Go gets that text as it is in the URL, not what `route.search` makes of it (see [Search params](#search-params)). Either fits any string field of the input, including optional fields and values nested in objects or arrays. A route whose data reads `query()` params loads again when one of them changes. Any other query param, such as a client-side filter, doesn't reach `/_data`, with one exception: a navigation that starts before the route's chunk is in sends the whole query, since the router doesn't know yet which params the data reads. Middleware shouldn't rely on seeing such a param there.
+`param("id")` stands for the matched route param. `query("page")` stands for the `page` query param of the URL, its first value or `""`, so `call("machine.list", { page: query("page") })` loads `/machines?page=2` with `{ page: "2" }`. Go gets that text as it is in the URL, not what `route.search` makes of it (see [Search params](#search-params)). Either fits any string field of the input, including optional fields and values nested in objects or arrays. A route whose data reads `query()` params loads again when one of them changes. Any other query param, such as a client-side filter, doesn't reach `/_data`, with one exception: a navigation that starts before the route's chunk is in sends the whole query, since the router doesn't know yet which params the data reads. Middleware shouldn't rely on seeing such a param there.
 
 On a direct page load, middleware sees the page's whole query, and so does the middleware of a drawer or any other view beside the page. On a route with `meta`, if that query has parameters the view's loaders omit, the router keeps the server-rendered data and context with that query. For example, switching from `?tenant=a` to `?tenant=b` discards the server result for A. To have the next request include B, declare `query("tenant")` as a loader input.
 
@@ -35,11 +35,11 @@ A `layout.tsx` can have `data` too. The layout gets reads of its own keys as `pr
 
 ```tsx
 // src/routes/(authed)/orgs/[org]/layout.tsx
-import { cap, defineRoute, param } from "@lunarhue/gosolid";
+import { call, defineRoute, param } from "@lunarhue/gosolid";
 import type { LayoutProps } from "./$types";
 
 export const route = defineRoute({
-  data: { org: cap("org.get", { id: param("org") }) },
+  data: { org: call("org.get", { id: param("org") }) },
 });
 
 export default function OrgLayout(props: LayoutProps) {
@@ -47,7 +47,7 @@ export default function OrgLayout(props: LayoutProps) {
 }
 ```
 
-`cap` only accepts capabilities the Go app registered, with the input types Go declared. `gosolid gen` writes those into `.gosolid/capabilities.gen.d.ts` by augmenting `ServerCapabilities` and `ServerMiddleware`. Apps add their own route metadata by augmenting `AppMeta`:
+`call` only accepts server functions the Go app registered, with the input types Go declared. `gosolid gen` writes those into `.gosolid/server.d.ts` by augmenting `ServerCalls` and `ServerMiddleware`. Apps add their own route metadata by augmenting `AppMeta`:
 
 ```ts
 declare module "@lunarhue/gosolid" {
@@ -229,8 +229,8 @@ Wrap a key in `optional()` when the page is still worth showing without it. Its 
 ```tsx
 export const route = defineRoute({
   data: {
-    machine: cap("machine.get", { id: param("id") }),
-    metrics: optional(cap("machine.metrics", { id: param("id") })),
+    machine: call("machine.get", { id: param("id") }),
+    metrics: optional(call("machine.metrics", { id: param("id") })),
   },
 });
 
@@ -350,7 +350,7 @@ Every `<Link>` preloads its route's chunks and data once the pointer rests on it
 | `"chunks"` | chunks only | after `preloadDelay` ms of hover or focus |
 | `false` | nothing | never |
 
-`usePreload()` does the same from code, typed like `href()`. It fills the cache every view reads and hands the values to capability `hydrate` hooks:
+`usePreload()` does the same from code, typed like `href()`. It fills the cache every view reads and hands the values to server function `hydrate` hooks:
 
 ```ts
 const preload = usePreload();
@@ -408,12 +408,12 @@ The fields are yours: GoSolid gives `input` and `result` no meaning and keeps ev
 
 A contract is a type and nothing else. It never reaches the bundles or `routes.json`, it adds no props to the page, and nothing passes the input or the result for you. The page's URL has to work without the input, since anyone can load it directly. A contract belongs to its page, so one exported from a layout is ignored. It can be a type alias, an interface or a type re-export, but it must be usable without type arguments, and a contract that is `any` counts as none.
 
-`defineClientCapability` hooks a client cache into a capability. `hydrate` gets each value the server sent, and `subscribe` takes the key over on the client:
+`defineCallHooks` hooks a client cache into a server function. `hydrate` gets each value the server sent, and `subscribe` takes the key over on the client:
 
 ```ts
-import { defineClientCapability } from "@lunarhue/gosolid";
+import { defineCallHooks } from "@lunarhue/gosolid";
 
-defineClientCapability("graphql", {
+defineCallHooks("graphql", {
   hydrate(input, payload) { graphcache.seed(input, payload); },
   subscribe(input) { return api.createQuery(input); },
 });
@@ -425,10 +425,10 @@ Each view calls `subscribe` once for a key and keeps the subscription while its 
 
 ### Read adapters
 
-A key in `route.data` reads as a `DataRead` of its capability's output. When one capability runs many documents, that output is `unknown`. Pass `cap()` a third argument, a read adapter, to choose what the page gets instead:
+A key in `route.data` reads as a `DataRead` of its server function's output. When one server function runs many documents, that output is `unknown`. Pass `call()` a third argument, a read adapter, to choose what the page gets instead:
 
 ```ts
-import { cap, type BoundInput } from "@lunarhue/gosolid";
+import { call, type BoundInput } from "@lunarhue/gosolid";
 import { createEffect, createMemo, createSignal } from "solid-js";
 
 interface TypedDocument<Result, Vars> {
@@ -437,7 +437,7 @@ interface TypedDocument<Result, Vars> {
 }
 
 export const gql = <Result, Vars extends Record<string, string>>(document: TypedDocument<Result, Vars>, variables: BoundInput<Vars>) =>
-  cap("graphql", { query: document.text, variables }, (read, input) => {
+  call("graphql", { query: document.text, variables }, (read, input) => {
     const [pushed, setPushed] = createSignal<{ value: Result }>();
     const ready = createMemo<boolean>((before) => before === true || read.status() === "success");
     // Effects run only in the browser. The cleanup it returns closes the socket.
@@ -461,18 +461,18 @@ export const route = defineRoute({
 });
 ```
 
-`props.data.machine.value()` has `MachineDocument`'s result type, in the page and in `head`, and a layout's keys work the same way. `BoundInput<Vars>` checks variable names and types, and lets `param()` and `query()` fill the string ones. `routes.json` records the capability, input and optional flag. The adapter stays in the route module.
+`props.data.machine.value()` has `MachineDocument`'s result type, in the page and in `head`, and a layout's keys work the same way. `BoundInput<Vars>` checks variable names and types, and lets `param()` and `query()` fill the string ones. `routes.json` records the server function, input and optional flag. The adapter stays in the route module.
 
 The router runs the adapter on the server and in the browser, and hands it the value Go sent as `read`:
 
 - **Seeds.** On hydration `read.data()` already has the server's value, without a request. After a navigation it has the `/_data` one.
-- **Lifetime.** In the browser the adapter runs once per view and call. The view keeps it while the key, capability and resolved input stay the same, so a revalidation, an unrelated query param or a new page under the same layout doesn't restart a subscription. When the call changes or the view closes, the router disposes its owner, which runs its cleanups. The server may run it again when a suspended render starts over.
+- **Lifetime.** In the browser the adapter runs once per view and call. The view keeps it while the key, server function and resolved input stay the same, so a revalidation, an unrelated query param or a new page under the same layout doesn't restart a subscription. When the call changes or the view closes, the router disposes its owner, which runs its cleanups. The server may run it again when a suspended render starts over.
 - **Several views.** Each view runs its own adapter. Share one stream between them in your client, by counting its subscribers.
 - **Preloads** never run adapters.
 - **Suspension.** On the server `read.data()` and `read.status()` suspend until the loader answers, and `read.error()` does for an `optional()` key. Call them inside the accessors you return, not in the adapter's body.
 - **Errors.** Wrap an adapted call in `optional()` to handle a loader failure through `read.error()` on the server and in the browser. Required failures render the route’s recovery UI. What the adapter throws reaches only the components that read the key. An `error.tsx` reset loads a failed key again, whatever interface you return.
 
-During a retry or a revalidation `read.data()` keeps its old value until the new one arrives. It is `undefined` while a navigation to another path loads, and while a key that failed loads again. Freshness, retries of a live stream and deduplication belong to your client. Take reads from `props.data` when you use them, since a param change makes new ones. A key with an adapter ignores its capability's `subscribe` hook; `hydrate` still runs.
+During a retry or a revalidation `read.data()` keeps its old value until the new one arrives. It is `undefined` while a navigation to another path loads, and while a key that failed loads again. Freshness, retries of a live stream and deduplication belong to your client. Take reads from `props.data` when you use them, since a param change makes new ones. A key with an adapter ignores its server function's `subscribe` hook; `hydrate` still runs.
 
 ## Search params
 
@@ -671,7 +671,7 @@ export const route = defineRoute({
 
 // machines/[id]/page.tsx
 export const route = defineRoute({
-  data: { detail: cap("machine.get", { id: param("id") }) },
+  data: { detail: call("machine.get", { id: param("id") }) },
   head: ({ data, params }) => ({
     title: data.detail.data()?.hostname ?? "Machine", // "m1.lab | Acme"
     meta: [{ name: "description", content: "One machine" }],
@@ -738,7 +738,7 @@ To stream, hand the cache the loaders' promises with `cache.stream(path, { key: 
 ```tsx
 const cache = createSharedDataCache();
 // __goFetch(view, key) loads the data req.views[view]'s route declares under key.
-// Go picks the capability and binds its input from routes.json.
+// Go picks the server function and binds its input from routes.json.
 cache.stream(path, { machine: __goFetch(0, "machine"), metrics: __goFetch(0, "metrics") });
 renderToStream(() => <Document cache={cache} context={req.contexts?.[0]} />).pipe({ write: __hostWrite, end: () => __hostDone() });
 ```

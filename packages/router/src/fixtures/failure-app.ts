@@ -5,7 +5,7 @@
 // code and allocate the same hydration ids.
 import { Dynamic, type JSX } from "@solidjs/web";
 import { createComponent, Loading, merge, type Component } from "solid-js";
-import { cap, defineRoute, optional, param, type DataRead } from "../index.js";
+import { call, defineRoute, optional, param, type DataRead } from "../index.js";
 import { createMemoryHistory, RouterView, type ClientRoute, type RouteErrorProps, type RouteModule } from "../router.js";
 
 // Dynamic's props are generic over the tag.
@@ -38,12 +38,12 @@ const root: RouteModule = {
     tag("main", "main", () => props.children),
     tag("aside", "aside", () => createComponent(RouterView, { name: "side", history: createMemoryHistory(["/side"]) })),
   ],
-  route: defineRoute({ data: { site: cap("machine.get", { id: "site" }) } }),
+  route: defineRoute({ data: { site: call("machine.get", { id: "site" }) } }),
 };
 
 const items: RouteModule = {
   default: (props: { readonly data: { readonly nav: Read }; readonly children?: JSX.Element }) => [tag("nav", "nav", () => text(props.data.nav)), props.children],
-  route: defineRoute({ data: { nav: cap("machine.get", { id: "nav" }) } }),
+  route: defineRoute({ data: { nav: call("machine.get", { id: "nav" }) } }),
 };
 
 const item: RouteModule = {
@@ -62,9 +62,9 @@ const item: RouteModule = {
     ]),
   route: defineRoute({
     data: {
-      item: cap("machine.get", { id: param("id") }),
-      extra: optional(cap("machine.get", { id: param("id") })),
-      slow: cap("machine.get", { id: param("id") }),
+      item: call("machine.get", { id: param("id") }),
+      extra: optional(call("machine.get", { id: param("id") })),
+      slow: call("machine.get", { id: param("id") }),
     },
     head: { title: "Item" },
   }),
@@ -89,12 +89,12 @@ const errorView = (name: string, broken: string): RouteModule => ({
 
 const missing: RouteModule = {
   default: (props: { readonly data: { readonly popular: () => string } }) => tag("p", "missing", () => `Nothing here. Try ${props.data.popular()}.`),
-  route: defineRoute({ data: { popular: cap("machine.get", { id: "popular" }, (read) => () => text(read)) }, head: { title: "Not found" } }),
+  route: defineRoute({ data: { popular: call("machine.get", { id: "popular" }, (read) => () => text(read)) }, head: { title: "Not found" } }),
 };
 
 const side: RouteModule = {
   default: (props: { readonly data: { readonly side: Read } }) => tag("p", "side", () => text(props.data.side)),
-  route: defineRoute({ data: { side: cap("machine.get", { id: "side" }) } }),
+  route: defineRoute({ data: { side: call("machine.get", { id: "side" }) } }),
 };
 
 export const routes: readonly ClientRoute[] = [

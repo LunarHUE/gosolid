@@ -75,7 +75,7 @@ const route = (id: string, page: RouteModule): ClientRoute => ({
 
 export const routes: readonly ClientRoute[] = [
   route("/", paragraph("home")),
-  route("/detail", { default: Detail, route: { data: { item: { capability: "item.get", input: { id: "i1" } } } } }),
+  route("/detail", { default: Detail, route: { data: { item: { call: "item.get", input: { id: "i1" } } } } }),
   route("/side", paragraph("side")),
   route("/other", paragraph("other")),
 ];

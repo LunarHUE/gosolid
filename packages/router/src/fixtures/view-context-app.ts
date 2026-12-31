@@ -147,7 +147,7 @@ const strictLayout: RouteModule = {
     }),
     props.children,
   ],
-  route: { data: { site: { capability: "site.get", input: {} } } },
+  route: { data: { site: { call: "site.get", input: {} } } },
 };
 
 const errorView: RouteModule = {
@@ -174,8 +174,8 @@ export const routes: readonly ClientRoute[] = [
   route("/", "/{$}", { default: Plain }),
   route("/plain", "/plain", { default: Plain }),
   route("/teams/[id]", "/teams/{id}", { default: Tenant }),
-  route("/items/[id]", "/items/{id}", { default: Item, route: { data: { item: { capability: "item.get", input: { id: { $param: "id" } } } } } }),
-  route("/metered/[id]", "/metered/{id}", { default: Item, route: { meta: { frame: { title: "Metered" } }, data: { item: { capability: "item.get", input: { id: { $param: "id" } } } } } }),
+  route("/items/[id]", "/items/{id}", { default: Item, route: { data: { item: { call: "item.get", input: { id: { $param: "id" } } } } } }),
+  route("/metered/[id]", "/metered/{id}", { default: Item, route: { meta: { frame: { title: "Metered" } }, data: { item: { call: "item.get", input: { id: { $param: "id" } } } } } }),
   route("/orgs/[id]", "/orgs/{id}", { default: Tenant }),
   {
     ...route("/strict/[id]", "/strict/{id}", { default: Tenant }),

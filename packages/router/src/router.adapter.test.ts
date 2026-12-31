@@ -8,7 +8,7 @@ import { createComponent, createSignal, flush, onCleanup } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hydrateApp } from "./client.js";
 import { FleetDocument, MachineDocument, operationOf, routes, transport } from "./fixtures/live-app.js";
-import { cap, clearClientCapabilities, defineClientCapability, defineRoute, param, type DataRead } from "./index.js";
+import { call, clearCallHooks, defineCallHooks, defineRoute, param, type DataRead } from "./index.js";
 import {
   createMemoryHistory,
   createSharedDataCache,
@@ -90,7 +90,7 @@ afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose();
   flush();
   const leaked = transport.open();
-  clearClientCapabilities();
+  clearCallHooks();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
   delete document.documentElement.dataset["hydrated"];
@@ -244,7 +244,7 @@ describe("errors and a read adapter", () => {
   it("reloads the failed key when error.tsx resets, whatever the adapter returns", async () => {
     failing.add("m1");
     // An interface with no status or retry of its own.
-    const name = cap("graphql.run", { query: "machine", variables: { id: param("id") } }, (read) => () => {
+    const name = call("graphql.run", { query: "machine", variables: { id: param("id") } }, (read) => () => {
       const error = read.error();
       if (error !== undefined) throw error;
       return JSON.stringify(read.data());
@@ -281,7 +281,7 @@ describe("errors and a read adapter", () => {
   it("keeps what an adapter throws inside the level that reads it", async () => {
     const route = defineRoute({
       data: {
-        machine: cap("graphql.run", { query: "machine", variables: {} }, (): string => {
+        machine: call("graphql.run", { query: "machine", variables: {} }, (): string => {
           throw new Error("no client");
         }),
       },
@@ -303,11 +303,11 @@ describe("errors and a read adapter", () => {
   });
 });
 
-describe("a read adapter beside the capability's client hooks", () => {
+describe("a read adapter beside the call's client hooks", () => {
   it("replaces the subscribe hook and leaves hydrate running", async () => {
     const subscribe = vi.fn<() => DataRead<unknown>>();
     const hydrate = vi.fn<(input: unknown, value: unknown) => void>();
-    defineClientCapability("graphql.run", { subscribe, hydrate });
+    defineCallHooks("graphql.run", { subscribe, hydrate });
     mount(routes, { page: createMemoryHistory(["/machines/m1?org=o1"]) });
     await settle();
     expect(subscribe).not.toHaveBeenCalled();
@@ -318,7 +318,7 @@ describe("a read adapter beside the capability's client hooks", () => {
     const cleaned: string[] = [];
     const route = defineRoute({
       data: {
-        machine: cap("graphql.run", { query: "machine", variables: { id: param("id") } }, (read, { variables }) => {
+        machine: call("graphql.run", { query: "machine", variables: { id: param("id") } }, (read, { variables }) => {
           const [id] = createSignal(String(variables["id"]));
           onCleanup(() => cleaned.push(id()));
           return { text: () => `${id()} ${read.status()}` };

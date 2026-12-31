@@ -100,8 +100,8 @@ interface NotFoundProps {
 const NotFound = (props: NotFoundProps): JSX.Element =>
   tag("p", { class: "missing" }, () => `404 ${props.context.flags.id} beta=${String(props.context.flags.beta)}`);
 
-const item = { capability: "item.get", input: { id: { $param: "id" } } };
-const live = { capability: "live.get", input: { id: { $param: "id" } } };
+const item = { call: "item.get", input: { id: { $param: "id" } } };
+const live = { call: "live.get", input: { id: { $param: "id" } } };
 const liveLayout: RouteModule = { default: LiveLayout, route: { data: { live } } };
 const root: RouteModule = { default: Shell };
 

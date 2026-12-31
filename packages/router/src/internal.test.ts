@@ -4,7 +4,7 @@ import { dataSearch, resolveInput } from "./internal.js";
 
 it("binds nested references and leaves lookalike objects intact", () => {
   const descriptor = {
-    capability: "search",
+    call: "search",
     input: {
       variables: { id: param("id"), filters: [query("q"), null, query("missing")] },
       literal: { $search: "tab", $param: "id", child: query("a") },

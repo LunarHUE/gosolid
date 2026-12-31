@@ -5,7 +5,7 @@
 // allocate the same hydration ids.
 import { Dynamic, isServer, type JSX } from "@solidjs/web";
 import { createComponent, Loading, merge, Show, type Component } from "solid-js";
-import { cap, defineRoute, optional, type DataRead } from "../index.js";
+import { call, defineRoute, optional, type DataRead } from "../index.js";
 import type { ClientRoute, RouteModule } from "../router.js";
 
 // Dynamic's props are generic over the tag.
@@ -49,7 +49,7 @@ interface AdaptedRead {
   readonly failure: () => string | undefined;
 }
 
-const machine = (id: string) => cap("machine.get", { id });
+const machine = (id: string) => call("machine.get", { id });
 const adapt = (read: DataRead<unknown>): AdaptedRead => ({
   // The fixture's loaders all answer with a hostname.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
@@ -96,7 +96,7 @@ const page: RouteModule = {
       bare: machine("bare"),
       slow: machine("slow"),
       extra: optional(machine("extra")),
-      adapted: optional(cap("machine.get", { id: "adapted" }, adapt)),
+      adapted: optional(call("machine.get", { id: "adapted" }, adapt)),
     },
   }),
 };

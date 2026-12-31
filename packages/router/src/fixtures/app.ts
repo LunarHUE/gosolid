@@ -10,7 +10,7 @@ export interface Viewer {
 }
 
 declare module "../index.js" {
-  interface ServerCapabilities {
+  interface ServerCalls {
     readonly "machine.get": { readonly input: { readonly id: string }; readonly output: Machine };
     readonly "machine.list": { readonly input: { readonly limit: number }; readonly output: readonly Machine[] };
     readonly "machine.search": {

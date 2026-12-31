@@ -4,7 +4,7 @@ import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hardNavigate } from "./data-client.js";
-import { cap, defineRoute, query } from "./index.js";
+import { call, defineRoute, query } from "./index.js";
 import { createMemoryHistory, createQueryViewHistory, createSharedDataCache, RouterProvider, RouterView, type ClientRoute, type RouteModule } from "./router.js";
 
 const text = (children: string): JSX.Element => createComponent(Dynamic<"p">, { component: "p", children });
@@ -22,7 +22,7 @@ async function settle(): Promise<void> {
   }
 }
 
-const itemPage: RouteModule = { default: () => text("item"), route: defineRoute({ data: { item: cap("machine.get", { id: query("filter") }) } }) };
+const itemPage: RouteModule = { default: () => text("item"), route: defineRoute({ data: { item: call("machine.get", { id: query("filter") }) } }) };
 
 const cleanups: (() => void)[] = [];
 afterEach(() => {

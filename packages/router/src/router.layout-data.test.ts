@@ -79,7 +79,7 @@ const orgLayout: RouteModule = {
       },
     }),
   route: {
-    data: { org: { capability: "org.get", input: { variables: [{ id: { $param: "org" }, q: { $search: "q" } }] } } },
+    data: { org: { call: "org.get", input: { variables: [{ id: { $param: "org" }, q: { $search: "q" } }] } } },
     // A layout's head reads the layout's own keys, not the page's.
     head: (props: { readonly data: { readonly org?: DataRead<string> } }) => ({ title: `${props.data.org?.data() ?? "-"} [${keys(props.data)}]` }),
   },
@@ -92,7 +92,7 @@ const machines: RouteModule = {
         return `${props.data.list.data() ?? props.data.list.status()} [${keys(props.data)}]`;
       },
     }),
-  route: { data: { list: { capability: "machine.list", input: { org: { $param: "org" }, page: { $search: "page" } } } } },
+  route: { data: { list: { call: "machine.list", input: { org: { $param: "org" }, page: { $search: "page" } } } } },
 };
 
 const settings: RouteModule = {
@@ -258,7 +258,7 @@ describe("not-found", () => {
             return [el("h1", { get children() { return props.data.site.data() ?? props.data.site.status(); } }), props.children];
           },
         }),
-      route: { data: { site: { capability: "site.info", input: {} } } },
+      route: { data: { site: { call: "site.info", input: {} } } },
     };
     const table: readonly ClientRoute[] = [
       { id: "/", path: "/", layouts: [site], page: { default: () => el("p", { children: "home" }) } },

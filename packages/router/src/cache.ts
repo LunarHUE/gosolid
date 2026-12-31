@@ -9,7 +9,7 @@
 // the views that show it keep it, and the next visit asks again.
 //
 // Layout data outlives the entry that loaded it. Each layout's values are
-// kept by the params in the layout's folder and the capabilities and inputs
+// kept by the params in the layout's folder and the server functions and inputs
 // its keys call, so a route under the same layout with the same params and
 // inputs starts with them, and its `/_data` load skips that level. They stay while a held
 // entry shows them, and for `ttl` after; a revalidation or a refresh drops

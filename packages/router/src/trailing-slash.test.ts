@@ -3,7 +3,7 @@
 import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, flush, merge, type Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildHref, cap, param } from "./index.js";
+import { buildHref, call, param } from "./index.js";
 import {
   createBrowserHistory,
   createMemoryHistory,
@@ -41,7 +41,7 @@ function Home(): JSX.Element {
 const routes: readonly ClientRoute[] = [
   { id: "/", path: "/", page: { default: Home } },
   { id: "/home", path: "/home", page: { default: Home } },
-  { id: "/machines/[id]", path: "/machines/{id}", page: { default: Home, route: { data: { summary: cap("machine.get", { id: param("id") }) } } } },
+  { id: "/machines/[id]", path: "/machines/{id}", page: { default: Home, route: { data: { summary: call("machine.get", { id: param("id") }) } } } },
   { id: "/files/[...path]", path: "/files/{path...}", page: { default: () => tag("p", { children: "file" }) } },
 ];
 

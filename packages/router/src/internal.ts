@@ -28,7 +28,7 @@ export const unloadedRoutes = new WeakSet();
 export const KEPT_FALLBACKS_ID = "gosolid-kept-fallbacks";
 
 /**
- * Where `cap()` keeps a declaration's ReadAdapter. In the global symbol
+ * Where `call()` keeps a declaration's ReadAdapter. In the global symbol
  * registry, so two copies of this module agree on it.
  */
 export const READ_ADAPTER: unique symbol = Symbol.for("gosolid.readAdapter");
@@ -36,9 +36,9 @@ export const READ_ADAPTER: unique symbol = Symbol.for("gosolid.readAdapter");
 /** A ReadAdapter with its types erased, as the router calls it. */
 export type AnyReadAdapter = (read: DataRead<unknown>, input: JsonValue) => unknown;
 
-/** The ReadAdapter `cap()` was given for `descriptor`, if any. */
+/** The ReadAdapter `call()` was given for `descriptor`, if any. */
 export function readAdapter(descriptor: DataDescriptor): AnyReadAdapter | undefined {
-  // Only cap() writes the symbol, with an adapter for the same capability.
+  // Only call() writes the symbol, with an adapter for the same server function.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   return (descriptor as { readonly [READ_ADAPTER]?: AnyReadAdapter })[READ_ADAPTER];
 }
@@ -63,7 +63,7 @@ function collectSearch(value: JsonValue, names: Set<string>): void {
 }
 
 /**
- * A capability's input with each `param()` replaced by the matched param and
+ * A server function's input with each `param()` replaced by the matched param and
  * each `query()` by the first value of that query param in `search`, or
  * `""` without one, as Go binds them.
  */
@@ -122,7 +122,7 @@ export function dataSearch(data: Descriptors | undefined, search: string): strin
 
 /** What the shared cache knows of one layout's data: an id for the values it loads, and its keys. */
 export interface LayoutData {
-  /** The same for two layouts with the same own params whose keys call the same capabilities with the same inputs. */
+  /** The same for two layouts with the same own params whose keys call the same server functions with the same inputs. */
   readonly id: string;
   readonly keys: readonly string[];
 }
@@ -168,7 +168,7 @@ export function layoutData(
   return layouts.map((data, level) => {
     const entries = Object.entries(data ?? {});
     if (entries.length === 0) return undefined;
-    const id = JSON.stringify([own[level], entries.map(([key, descriptor]) => [key, descriptor.capability, resolveInput(descriptor, params, search)])]);
+    const id = JSON.stringify([own[level], entries.map(([key, descriptor]) => [key, descriptor.call, resolveInput(descriptor, params, search)])]);
     return { id, keys: entries.map(([key]) => key) };
   });
 }
