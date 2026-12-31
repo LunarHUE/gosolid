@@ -164,6 +164,54 @@ leaves the PID alone if it now runs another program) and `gosolid version`.
 doesn't follow symlinks. After editing a package in a skipped folder, run
 `gosolid gen` again. `vite` with the `go` option does watch those packages.
 
+### Generated types
+
+**Nil slices and maps.** `encoding/json` writes a nil slice or map as `null`, so
+the generated types include it. Fall back in the component, as in
+`<For each={site.machines ?? []}>`, or return an empty slice from Go, which still
+has the `| null` type.
+
+| Go field | TypeScript | Nil | Empty |
+| --- | --- | --- | --- |
+| `[]T` | `T[] \| null` | `null` | `[]` |
+| `map[string]T` | `Record<string, T> \| null` | `null` | `{}` |
+| `[]T` with `omitempty` | optional `T[] \| null` | left out | left out |
+| `[]T` with `omitzero` | optional `T[] \| null` | left out | `[]` |
+
+**String unions.** Go constants don't become a union on their own. A named string
+type is `string` in TypeScript until the field has a `gosolid` tag, which works
+on loader inputs, loader outputs and middleware rules:
+
+```go
+type Machine struct {
+	Status Status `json:"status" gosolid:"enum=open|closed"` // "open" | "closed"
+}
+```
+
+The tag changes only the types. Go doesn't check values against it, so a loader
+can still send `"paused"` and a hand-written request can still ask for it. It
+goes on a single string field. `[]Status` and `*Status` fail `gosolid gen` with
+`gosolid enum applies only to string fields`.
+
+### Errors in `error.tsx`
+
+`props.error` is `unknown`, because a component can throw anything. Narrow it
+before you read a loader's error code:
+
+```tsx
+import { DataLoadError } from "@lunarhue/gosolid/data";
+import type { ErrorProps } from "./$types";
+
+export default function ErrorPage(props: ErrorProps) {
+  return <p>{props.error instanceof DataLoadError ? props.error.code : "Something went wrong."}</p>;
+}
+```
+
+A failed loader gives a `DataLoadError` everywhere. When a component throws while
+rendering, `props.error` is the thrown value in dev and on client navigations. On
+a production cold load it is `Error("Internal Server Error")` instead, so the
+original message doesn't reach the browser.
+
 ### Middleware
 
 Auth, tenant and similar checks are Go middleware. Build one with
