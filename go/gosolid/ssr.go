@@ -66,9 +66,10 @@ type rewrittenKey struct{}
 // loader that fails before the runtime writes its first byte can set the
 // page's status. A redirect answers 302 with no body. When a required key of
 // the first view fails, Status(404) answers 404, any other status stop its
-// own code, and every other error 500, each with the page the runtime
-// rendered for the failure. An optional key, or one of another view, leaves
-// the status alone. A failure after the first byte can't change the response.
+// own code, an input over Limits.MaxBodyBytes 413, and every other error 500,
+// each with the page the runtime rendered for the failure. An optional key,
+// or one of another view, leaves the status alone. A failure after the first
+// byte can't change the response.
 func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	t := traceFrom(r.Context())
 	t.claim(KindSSR, "")
@@ -217,6 +218,15 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 		// gets the redirect all the same.
 		a.logger.DebugContext(ctx, "gosolid: render stopped by a loader redirect", "path", r.URL.Path, "err", err)
 		rw.commit()
+		return
+	}
+	if !rw.committed && rw.control.inputTooLarge() && redirectFailure.MatchString(err.Error()) {
+		// The page can't render without the data of the loader whose input
+		// was too large, and has no error page of its own.
+		a.logger.WarnContext(ctx, "gosolid: render stopped by an oversized input", "path", r.URL.Path, "err", err)
+		w.Header().Del("Content-Type")
+		headers.apply(w.Header())
+		http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
 		return
 	}
 	if !busy && a.dev != nil {
