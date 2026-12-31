@@ -813,6 +813,190 @@ func TestHostileClient(t *testing.T) {
 	}
 }
 
+// syncBuffer collects log output written from many goroutines.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// debugLog returns a logger that keeps every level, and its output.
+func debugLog() (*slog.Logger, *syncBuffer) {
+	b := new(syncBuffer)
+	return slog.New(slog.NewTextHandler(b, &slog.HandlerOptions{Level: slog.LevelDebug})), b
+}
+
+// drain waits until the worker finished with every connection, so its log
+// is complete.
+func (w *worker) drain(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := w.srv.Shutdown(ctx); err != nil {
+		t.Errorf("Shutdown = %v", err)
+	}
+}
+
+// Ping answers for a running worker, even with every connection rendering,
+// and the worker logs nothing at any level.
+func TestPing(t *testing.T) {
+	path := socketPath(t)
+	log, logged := debugLog()
+	rendering, release := make(chan struct{}), make(chan struct{})
+	w := startWorker(t, path, renderFunc(func(context.Context, gosolid.RenderRequest, gosolid.DataFunc, io.Writer) error {
+		close(rendering)
+		<-release
+		return nil
+	}), ipc.ServerConfig{Logger: log})
+	c := newClient(t, ipc.ClientConfig{Socket: path, MaxConns: 1, AcquireTimeout: time.Millisecond})
+
+	for range 20 {
+		if err := c.Ping(t.Context()); err != nil {
+			t.Fatalf("Ping = %v", err)
+		}
+	}
+	rendered := make(chan error, 1)
+	go func() { rendered <- c.Render(t.Context(), pageReq, noData, io.Discard) }()
+	select {
+	case <-rendering:
+	case err := <-rendered:
+		t.Fatalf("Render returned early: %v", err)
+	}
+	if err := c.Ping(t.Context()); err != nil {
+		t.Errorf("Ping during a render = %v", err)
+	}
+	close(release)
+	if err := <-rendered; err != nil {
+		t.Errorf("Render = %v", err)
+	}
+
+	w.drain(t)
+	if logged.String() != "" {
+		t.Errorf("worker logged:\n%s", logged)
+	}
+	if err := c.Ping(t.Context()); err == nil {
+		t.Error("Ping succeeded with the worker stopped")
+	}
+}
+
+func TestPingErrors(t *testing.T) {
+	t.Run("closed client", func(t *testing.T) {
+		c := newClient(t, ipc.ClientConfig{Socket: socketPath(t)})
+		_ = c.Close()
+		if err := c.Ping(t.Context()); !errors.Is(err, ipc.ErrClosed) {
+			t.Errorf("Ping = %v, want ErrClosed", err)
+		}
+	})
+	t.Run("version", func(t *testing.T) {
+		path := socketPath(t)
+		fakePeer(t, path, func(nc net.Conn) {
+			_, _ = nc.Write(rawFrame(typHello, 0, []byte(`{"version":99,"maxFrameBytes":65536}`)))
+			_, _ = io.Copy(io.Discard, nc)
+		})
+		c := newClient(t, ipc.ClientConfig{Socket: path})
+		if err := c.Ping(t.Context()); !errors.Is(err, ipc.ErrProtocol) {
+			t.Errorf("Ping = %v, want ErrProtocol", err)
+		}
+	})
+	// A socket systemd holds open accepts connections with no worker behind
+	// it. Dialing it works, so only the missing hello tells.
+	silent := func(t *testing.T) string {
+		path := socketPath(t)
+		l, err := ipc.Listen(t.Context(), path, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		return path
+	}
+	t.Run("no hello", func(t *testing.T) {
+		c := newClient(t, ipc.ClientConfig{Socket: silent(t), DialTimeout: 50 * time.Millisecond})
+		if err := c.Ping(t.Context()); err == nil {
+			t.Error("Ping succeeded without a hello")
+		}
+	})
+	t.Run("canceled", func(t *testing.T) {
+		c := newClient(t, ipc.ClientConfig{Socket: silent(t), DialTimeout: time.Minute})
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(50*time.Millisecond, cancel)
+		if err := c.Ping(ctx); !errors.Is(err, context.Canceled) {
+			t.Errorf("Ping = %v, want context.Canceled", err)
+		}
+		if err := c.Ping(ctx); !errors.Is(err, context.Canceled) {
+			t.Errorf("Ping with an ended context = %v, want context.Canceled", err)
+		}
+	})
+}
+
+// A client that hangs up before its hello is a probe, logged at debug
+// level. One that stalls or sends something wrong is still a warning.
+func TestHelloLogLevel(t *testing.T) {
+	hello := rawFrame(typHello, 0, []byte(`{"version":1,"maxFrameBytes":65536}`))
+	readHello := func(t *testing.T, nc net.Conn) {
+		if typ, _ := readFrame(t, nc); typ != typHello {
+			t.Errorf("first frame type %d", typ)
+		}
+	}
+	sendThenClose := func(b []byte) func(*testing.T, net.Conn) {
+		return func(t *testing.T, nc net.Conn) {
+			readHello(t, nc)
+			_, _ = nc.Write(b)
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		probe func(*testing.T, net.Conn)
+		level string
+	}{
+		{"close after dial", func(*testing.T, net.Conn) {}, "DEBUG"},
+		{"close after the worker's hello", readHello, "DEBUG"},
+		{"stall", func(t *testing.T, nc net.Conn) {
+			readHello(t, nc)
+			_, _ = io.Copy(io.Discard, nc)
+		}, "WARN"},
+		{"partial header", sendThenClose(hello[:4]), "WARN"},
+		{"header without payload", sendThenClose(hello[:9]), "WARN"},
+		{"partial payload", sendThenClose(hello[:12]), "WARN"},
+		{"malformed hello", sendThenClose(rawFrame(typHello, 0, []byte("nope"))), "WARN"},
+		{"wrong version", sendThenClose(rawFrame(typHello, 0, []byte(`{"version":99,"maxFrameBytes":65536}`))), "WARN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := socketPath(t)
+			log, logged := debugLog()
+			startWorker(t, path, renderFunc(nil), ipc.ServerConfig{Logger: log, HandshakeTimeout: 200 * time.Millisecond})
+			var d net.Dialer
+			// Repeat, since how the worker sees a close depends on timing.
+			const probes = 10
+			for range probes {
+				nc, err := d.DialContext(t.Context(), "unix", path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				tc.probe(t, nc)
+				_ = nc.Close()
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for strings.Count(logged.String(), "\n") < probes && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+			if got := strings.Count(logged.String(), "level="+tc.level+" "); got != probes || strings.Count(logged.String(), "\n") != probes {
+				t.Errorf("want %d lines, all %s; got:\n%s", probes, tc.level, logged)
+			}
+		})
+	}
+}
+
 // A request bigger than the worker accepts fails without breaking the
 // connection.
 func TestRequestTooLarge(t *testing.T) {
