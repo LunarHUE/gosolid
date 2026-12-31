@@ -66,7 +66,11 @@ type Limits struct {
 	//	go build -ldflags '-extldflags "-Wl,-z,stack-size=8388608"'
 	MaxStackSizeBytes uint64
 	// RenderTimeout bounds one render, loaders included. Past it, running
-	// JS is interrupted and Render returns [ErrRenderTimeout].
+	// JS is interrupted and Render returns [ErrRenderTimeout]. It defaults
+	// to 5 seconds. This is the deadline loaders get on a cold page load.
+	// On /_data they get DataTimeout from [gosolid.Limits] instead, 15
+	// seconds by default. For one deadline on both, use context.WithTimeout
+	// inside the loader.
 	RenderTimeout time.Duration
 	// MaxOutputBytes caps the bytes one render may write. The write that
 	// would cross it fails and Render returns [ErrOutputLimit].
