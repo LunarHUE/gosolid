@@ -4,6 +4,7 @@ export {
   type HrefArgs,
   type HrefOptions,
   type RouteContract,
+  type RouteHasNoSearchSchema,
   type RouteId,
   type RouteMeta,
   type RouteParams,

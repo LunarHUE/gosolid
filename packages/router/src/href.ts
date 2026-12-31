@@ -8,7 +8,11 @@ import { canonicalPath } from "./canonical.js";
 import type { RouteRegistry } from "./index.js";
 import { searchFrom, type QueryPair } from "./query.js";
 
-/** The id of a route in RouteRegistry, such as `/machines/[id]`. */
+/**
+ * The id of a route in RouteRegistry, such as `/machines/[id]`. It is the
+ * route's folder path, not a URL, so an optional catch-all keeps its last
+ * segment: link to `/docs` with `"/docs/[[...slug]]"` and leave `slug` out.
+ */
 export type RouteId = Extract<keyof RouteRegistry, string>;
 
 /** The params a route takes. */
@@ -36,12 +40,30 @@ export type RouteContract<Route extends RouteId> = RouteRegistry[Route] extends 
 /** A search value `href` can write. An array repeats the key. */
 export type SearchValue = string | number | boolean | null | undefined | readonly (string | number | boolean)[];
 
+declare const noSearchSchema: unique symbol;
+
+/**
+ * Named in the type error for `search` on a route without a search schema. No
+ * value has this type. To fix the error, declare the query params the route
+ * takes in its page: `defineRoute({ search: v.object({ q: v.optional(v.string()) }) })`.
+ * A loader that reads `query("q")` doesn't declare one.
+ */
+export interface RouteHasNoSearchSchema {
+  readonly [noSearchSchema]: never;
+}
+
+/**
+ * The type `href` takes for one search key. Only NoSearch has a string index
+ * of never, and its keys get the type that names the missing schema.
+ */
+type HrefSearchValue<Key, Value> = string extends Key ? ([Value] extends [never] ? RouteHasNoSearchSchema | undefined : Value) : Value;
+
 /** The URL parts of a route, past its id. `params` is required when the route has any. */
 export type HrefOptions<Route extends RouteId> = ({} extends RouteParams<Route>
   ? { readonly params?: RouteParams<Route> }
   : { readonly params: RouteParams<Route> }) & {
   /** Written as the query string. Keys left out keep the schema's defaults. */
-  readonly search?: { readonly [Key in keyof RouteSearch<Route>]?: RouteSearch<Route>[Key] };
+  readonly search?: { readonly [Key in keyof RouteSearch<Route>]?: HrefSearchValue<Key, RouteSearch<Route>[Key]> };
   /** With or without the leading `#`. */
   readonly hash?: string;
 };
