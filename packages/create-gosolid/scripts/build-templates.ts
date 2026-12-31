@@ -1,11 +1,13 @@
 // Writes dist/templates/, dist/topologies/ and dist/addons/ from the folders
 // of the same names: each file prepared the way src/files.ts does it from
 // source, with .gitignore renamed so npm keeps it, and versions.json with the
-// ranges the add-ons read. Runs after tsdown, which empties dist/.
+// ranges the add-ons read. Runs after tsdown, which empties dist/. It also
+// links the gosolid-vite command the templates' typecheck scripts run.
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { fileKinds, packedGitignore, prepareFile, readTree, workspaceVersions } from "../src/files.js";
+import { linkGosolidVite } from "./link-bin.js";
 
 const pkg = dirname(dirname(fileURLToPath(import.meta.url)));
 const versions = workspaceVersions();
@@ -25,4 +27,6 @@ for (const kind of fileKinds) {
   }
 }
 writeFileSync(join(pkg, "dist", "templates", "versions.json"), `${JSON.stringify(versions, null, 2)}\n`);
+// So `bun run typecheck` works in the templates themselves, as CI runs it.
+for (const app of ["base", "monorepo/apps/web"]) linkGosolidVite(join(pkg, "templates", app));
 console.log(`templates: wrote ${count} files to dist/${fileKinds.join(", dist/")}`);
