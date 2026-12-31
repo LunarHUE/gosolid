@@ -178,3 +178,32 @@ func TestLimits(t *testing.T) {
 		})
 	}
 }
+
+// Without -collator the bundle has no Intl.Collator.
+func TestCollatorFlag(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "order=-1"},
+		{[]string{"-collator"}, "order=1"},
+	} {
+		dir, err := os.MkdirTemp("", "ssr")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		bundle := filepath.Join(dir, "ssr.js")
+		const src = `console.log("order=" + "Zoe".localeCompare("apple", "de")); globalThis.__render = () => __hostDone();`
+		if err := os.WriteFile(bundle, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		var stderr strings.Builder
+		args := append([]string{"-bundle", bundle, "-socket", filepath.Join(dir, "ssr.sock"), "-pool-size", "1"}, tc.args...)
+		if code := run(ctx, args, &stderr); code != 0 || !strings.Contains(stderr.String(), tc.want) {
+			t.Errorf("%q: exit %d, want 0 and %q; stderr %s", tc.args, code, tc.want, stderr.String())
+		}
+	}
+}
