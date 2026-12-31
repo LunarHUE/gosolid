@@ -89,7 +89,8 @@ type Type struct {
 	// promoted fields of embedded structs inlined.
 	Fields []Field
 	// Name and PkgPath name a defined Go type. Both are empty for
-	// unnamed types such as []string or struct{...}.
+	// unnamed types such as []string or struct{...}. The Name of a generic
+	// instance includes its type arguments, as in Page[example.com/api.User].
 	Name    string
 	PkgPath string
 	// Doc is the doc comment of a defined type, when the source is
@@ -105,11 +106,12 @@ type Type struct {
 	// and so can't call a MarshalText method declared on the pointer.
 	Unaddressable bool
 	// Instance tells apart the Go types that share Name and PkgPath, such as
-	// the instances of a generic type. Its value has no other meaning. It is
-	// 0 if unknown.
+	// two declared in different functions. Its value has no other meaning. It
+	// is 0 if unknown.
 	Instance int
 	// Idents are the TypeScript names that gosolid 0.3.3 would give this Go
-	// type in the same app. [EmitSchema] gives the first to one shape of the
+	// type in the same app, except that instances of a generic type with
+	// several are named after their type arguments. [EmitSchema] gives the first to one shape of the
 	// type and gives none of them to another type.
 	Idents []string
 }

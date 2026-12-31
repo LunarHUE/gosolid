@@ -63,26 +63,21 @@ func ownerSchemas(t *testing.T, name string, register func(*gosolid.App)) map[st
 }
 
 // Types that share a name keep the names that commit 44d3a2c, before inputs
-// had shapes of their own, gave them. The analyzer doesn't put type
-// arguments in Name, so the two generators order generic instances
-// differently.
+// had shapes of their own, gave them, except the instances of a
+// generic type, which are named after their type arguments.
 func TestNameOwners(t *testing.T) {
-	pages := map[string]string{
-		"reflect": "HEDACBFG",
-		"analyze": "BCDAGHFE",
-	}
-	boxes := map[string]string{"boxInt": "OwnersBox", "boxString": "Box"}
+	boxes := map[string]string{"boxInt": "IntBox", "boxString": "StringBox"}
 	for name, s := range ownerSchemas(t, "owners", owners.Register) {
-		gen, _, _ := strings.Cut(name, " ")
 		out := string(codegen.EmitSchema(s))
 		got := interfaces(out)
 		want := map[string]string{
 			"Filter":       "level: string;",
 			"ModelsFilter": "query: string;",
 			"Filter2":      "level: number;",
-			"Phantom":      "id: string;",
-			"Box":          "v: string;",
-			"OwnersBox":    "v: string;",
+			"FaPhantom":    "id: string;",
+			"FbPhantom":    "id: string;",
+			"IntBox":       "v: string;",
+			"StringBox":    "v: string;",
 			"ModeRule":     `mode: "on" | "off"; ptr: "on" | "off" | null;`,
 			"ModeCtx":      "user: string | null;",
 			"NumberInput":  `n: "1" | "2";`,
@@ -96,13 +91,10 @@ func TestNameOwners(t *testing.T) {
 			"Fg":           "g: string;",
 			"Fh":           "h: string;",
 		}
-		if gen == "reflect" {
-			want["OwnersPhantom"] = "id: string;"
+		for _, f := range []string{"Fa", "Fb", "Fc", "Fd", "Fe", "Ff", "Fg", "Fh"} {
+			want[f+"Page"] = "items: " + f + "[] | null;"
 		}
-		for i, name := range []string{"Page", "OwnersPage", "Page2", "Page3", "Page4", "Page5", "Page6", "Page7"} {
-			want[name] = "items: F" + strings.ToLower(pages[gen][i:i+1]) + "[] | null;"
-		}
-		want["Page8"] = "items: OwnersFd[] | null;"
+		want["OwnersFdPage"] = "items: OwnersFd[] | null;"
 		if !maps.Equal(got, want) {
 			t.Errorf("%s:\ngot  %v\nwant %v", name, got, want)
 		}
@@ -126,8 +118,8 @@ func TestNamesInCycle(t *testing.T) {
 		if !maps.Equal(got, want) {
 			t.Errorf("%s:\ngot  %v\nwant %v", gen, got, want)
 		}
-		if got["Node"] != "val: Fa; kid: Kid | null;" && got["Node"] != "val: Fa; kid: NodesKid | null;" {
-			t.Errorf("%s: Node is %q, want the one of Fa", gen, got["Node"])
+		if got["FaNode"] != "val: Fa; kid: FaKid | null;" {
+			t.Errorf("%s: FaNode is %q", gen, got["FaNode"])
 		}
 		if len(got) != 6 {
 			t.Errorf("%s: got %d interfaces, want 6: %v", gen, len(got), got)

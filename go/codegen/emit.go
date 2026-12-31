@@ -5,11 +5,9 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 )
 
 // The top-level interfaces the module augmentation extends. Go types
@@ -24,14 +22,20 @@ const (
 //
 // Every exported Go struct with fields becomes an exported interface with
 // its Go doc comment, named after the Go type. An exported map, slice or
-// array type that contains itself becomes an exported type alias. When two
-// such types share a name, the later one in (name, package path) order takes
-// its package name as a prefix, then a number. So does the second shape of
-// one Go type, such as a struct whose input and output JSON differ. GosolidCapabilities and GosolidMiddleware
-// list the endpoints, and a module augmentation makes ServerCapabilities
-// and ServerMiddleware in @lunarhue/gosolid extend them. The augmentation
-// refers only to those two names, so a Go type whose name matches
-// something @lunarhue/gosolid exports can't shadow it.
+// array type that contains itself becomes an exported type alias.
+//
+// A generic type with one instance in the schema is named like any other.
+// With more, the type arguments go first: Page[User] and Page[Order] become
+// UserPage and OrderPage. When two types still share a name, the later one in
+// (name, package path, type arguments) order takes its package name as a
+// prefix, then a number. So does the second shape of one Go type, such as a
+// struct whose input and output JSON differ.
+//
+// GosolidCapabilities and GosolidMiddleware list the endpoints, and a module
+// augmentation makes ServerCapabilities and ServerMiddleware in
+// @lunarhue/gosolid extend them. The augmentation refers only to those two
+// names, so a Go type whose name matches something @lunarhue/gosolid exports
+// can't shadow it.
 //
 // A middleware's entry types its rule and its client context, the C in
 // Middleware[R, S, C]; its server value S stays out. A middleware whose C
@@ -132,7 +136,7 @@ func interfaceBase(t *Type) string {
 // exportedBase returns the name of an exported Go type without its type
 // arguments, or "" if t is unexported or unnamed.
 func exportedBase(t *Type) string {
-	// reflect names generic instances Page[pkg.T].
+	// Generic instances are named Page[pkg.T].
 	name, _, _ := strings.Cut(t.Name, "[")
 	if !isIdent(name) || name[0] < 'A' || name[0] > 'Z' {
 		return ""
@@ -156,22 +160,6 @@ func pickIdent(name, pkgPath string, free func(string) bool) string {
 			return c
 		}
 	}
-}
-
-// pkgIdent turns the last element of a package path into a capitalized
-// identifier: example.com/fleet-models becomes Fleetmodels.
-func pkgIdent(pkgPath string) string {
-	var b strings.Builder
-	for _, r := range path.Base(pkgPath) {
-		if r < unicode.MaxASCII && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
-			b.WriteRune(r)
-		}
-	}
-	s := b.String()
-	if s == "" || !unicode.IsLetter(rune(s[0])) {
-		return ""
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // fingerprints caches the hash that orders types with the same name. A

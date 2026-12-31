@@ -22,6 +22,8 @@
 // contains itself without a struct in between, such as type Dir
 // map[string]Dir, becomes a named type alias the same way. An unexported
 // type gets no name, so where it contains itself the inner value is unknown.
+// If an app uses several instances of a generic struct, their names start
+// with the type arguments: Page[User] becomes UserPage.
 // A pointer type that points only to itself is an error.
 //
 // A MarshalText method makes a type a string, but encoding/json only calls
@@ -192,7 +194,7 @@ func (r *reflector) typ(t reflect.Type, addr bool) (*Type, error) {
 		return &Type{Kind: TypeUnknown}, nil
 	}
 	here := seenType{t, r.variantOf(t, addr)}
-	out := &Type{Name: t.Name(), PkgPath: t.PkgPath(), Unaddressable: here.variant == variantNoAddr}
+	out := &Type{Name: reflectName(t), PkgPath: t.PkgPath(), Unaddressable: here.variant == variantNoAddr}
 	r.names.add(t, out)
 	switch t {
 	case rawMessageType:
@@ -353,7 +355,7 @@ func (r *reflector) fieldType(sf selectedField[reflect.Type], addr bool) (*Type,
 	if sf.embedded && !sf.exported {
 		// encoding/json can't call the Unmarshal methods of an unexported
 		// embedded struct, so it decodes the fields.
-		out := &Type{Name: sf.typ.Name(), PkgPath: sf.typ.PkgPath()}
+		out := &Type{Name: reflectName(sf.typ), PkgPath: sf.typ.PkgPath()}
 		r.names.add(sf.typ, out)
 		return r.object(seenType{sf.typ, variantFields}, false, out)
 	}
@@ -456,7 +458,7 @@ func reflectOldShape(t reflect.Type) oldShape[reflect.Type] {
 	if t == nil {
 		return oldShape[reflect.Type]{}
 	}
-	out := oldShape[reflect.Type]{name: t.Name(), pkgPath: t.PkgPath()}
+	out := oldShape[reflect.Type]{name: reflectName(t), pkgPath: t.PkgPath()}
 	switch {
 	case t == rawMessageType:
 		return out
