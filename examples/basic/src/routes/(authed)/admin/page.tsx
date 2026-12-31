@@ -1,4 +1,4 @@
-import { cap, defineRoute } from "@lunarhue/gosolid";
+import { call, defineRoute } from "@lunarhue/gosolid";
 import type { PageProps } from "./$types";
 
 export const route = defineRoute({
@@ -6,7 +6,7 @@ export const route = defineRoute({
   // Anyone else gets 403.
   meta: { auth: { session: "admin" } },
   data: {
-    stats: cap("admin.stats", {}),
+    stats: call("admin.stats", {}),
   },
   head: { title: "Admin" },
 });

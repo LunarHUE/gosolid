@@ -1,11 +1,11 @@
-import { cap, defineRoute } from "@lunarhue/gosolid";
+import { call, defineRoute } from "@lunarhue/gosolid";
 import { Link } from "@lunarhue/gosolid/router";
 import { For } from "solid-js";
 import type { PageProps } from "./$types";
 
 export const route = defineRoute({
   data: {
-    summary: cap("item.summary", {}),
+    summary: call("item.summary", {}),
   },
   head: { title: "Overview" },
 });

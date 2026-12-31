@@ -1,5 +1,5 @@
 // Package webui is the GoSolid side of the example, shared by every way
-// of running it: the views a request opens, and the graphql capability
+// of running it: the views a request opens, and the graphql server function
 // the routes load their data through. It knows the fleet only as a
 // [backend.Backend], so main can hand it an in-process one or a remote
 // one.
@@ -23,12 +23,12 @@ import (
 // the same limit.
 const MaxPeeks = 3
 
-// GraphQLInput is what cap("graphql", ...) sends: the document under
+// GraphQLInput is what call("graphql", ...) sends: the document under
 // "query", and each variable under its own name. Variables are strings,
 // so param("id") and search("q") can fill them in a route's data.
 type GraphQLInput map[string]string
 
-// New returns the app with the example's views and capabilities
+// New returns the app with the example's views and server functions
 // registered on it. opts are passed to [gosolid.New].
 func New(b backend.Backend, opts ...gosolid.Option) (*gosolid.App, error) {
 	app, err := gosolid.New(opts...)
@@ -43,7 +43,7 @@ func register(app *gosolid.App, b backend.Backend) {
 	// meta.peek is the drawer's width and title. Only the client reads it.
 	app.AllowClientMeta("peek")
 	app.ResolveViews(Views)
-	app.Handle("graphql", gosolid.NewCapability(func(ctx context.Context, in GraphQLInput) (json.RawMessage, error) {
+	app.Handle("graphql", gosolid.NewRawLoader(func(ctx context.Context, in GraphQLInput) (json.RawMessage, error) {
 		query := in["query"]
 		if query == "" {
 			return nil, errors.New("graphql: no query")

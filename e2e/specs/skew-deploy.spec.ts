@@ -79,9 +79,9 @@ export default function RootLayout(props) {
   "src/routes/page.tsx": `export default () => <h1>Home page</h1>;\n`,
   "src/routes/about/page.tsx": `export default () => <h1>About page</h1>;\n`,
   // The query param \`view\` is the page's own; the loader reads only \`filter\`.
-  "src/routes/items/[id]/page.tsx": `import { cap, defineRoute, query } from "@lunarhue/gosolid";
+  "src/routes/items/[id]/page.tsx": `import { call, defineRoute, query } from "@lunarhue/gosolid";
 import * as v from "valibot";
-export const route = defineRoute({ search: v.object({ view: v.string() }), data: { item: cap("item.get", { filter: query("filter") }) } });
+export const route = defineRoute({ search: v.object({ view: v.string() }), data: { item: call("item.get", { filter: query("filter") }) } });
 export default function ItemPage(props) {
   return <><h1>Item ${build}</h1><div style="height: 3000px" /><p id="details">{props.data.item.data()} view={props.search().view}</p><div style="height: 3000px" /></>;
 }

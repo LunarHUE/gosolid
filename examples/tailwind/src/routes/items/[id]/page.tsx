@@ -1,4 +1,4 @@
-import { cap, defineRoute, optional, param } from "@lunarhue/gosolid";
+import { call, defineRoute, optional, param } from "@lunarhue/gosolid";
 import { Link } from "@lunarhue/gosolid/router";
 import { For, Loading, Show } from "solid-js";
 import { LocalTime } from "../../../components/local-time";
@@ -9,10 +9,10 @@ export const route = defineRoute({
   data: {
     // An unknown id fails with not_found, so Go answers 404 and not-found.tsx
     // takes the page's place. Any other failure goes to error.tsx.
-    item: cap("item.get", { id: param("id") }),
+    item: call("item.get", { id: param("id") }),
     // Most of a second: the shell streams without waiting for it. The page is
     // still worth showing without it, so a failure stays on the read.
-    activity: optional(cap("item.activity", { id: param("id") })),
+    activity: optional(call("item.activity", { id: param("id") })),
   },
   head: ({ data }) => ({ title: data.item.data()?.name ?? "Project" }),
 });

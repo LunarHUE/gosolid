@@ -112,8 +112,8 @@ export default () => (
 );
 `,
   "src/routes/slow/page.tsx": `import { For, Loading } from "solid-js";
-import { cap, defineRoute } from "@lunarhue/gosolid";
-export const route = defineRoute({ data: { rows: cap("rows.slow", {}) } });
+import { call, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { rows: call("rows.slow", {}) } });
 export default (props) => (
   <>
     <h1 style={{ margin: 0 }}>Slow</h1>
@@ -154,8 +154,8 @@ export default () => (
 );
 `,
   // The page shows at once, scrolls in an element of its own, and loads until /release.
-  "src/routes/panes/page.tsx": `import { cap, defineRoute } from "@lunarhue/gosolid";
-export const route = defineRoute({ data: { fast: cap("rows.fast", {}), held: cap("rows.held", {}) } });
+  "src/routes/panes/page.tsx": `import { call, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { fast: call("rows.fast", {}), held: call("rows.held", {}) } });
 export default (props) => (
   <div id="pane" style={{ height: "600px", overflow: "auto" }}>
     <h1>Panes</h1>
@@ -168,8 +168,8 @@ export default (props) => (
 );
 `,
   "src/routes/slow-docs/page.tsx": `import { For, Loading } from "solid-js";
-import { cap, defineRoute } from "@lunarhue/gosolid";
-export const route = defineRoute({ data: { rows: cap("rows.slow", {}) } });
+import { call, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { rows: call("rows.slow", {}) } });
 export default (props) => (
   <>
     <h1>Slow docs</h1>

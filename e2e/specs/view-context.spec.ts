@@ -10,8 +10,8 @@ import { freePort, hydrated, startBinary, type StartedServer } from "../support.
 const EXAMPLE = join(import.meta.dirname, "..", "..", "examples", "tailwind");
 
 // Shows the param, the tenant its middleware gave and what its loader returned.
-const tenantPage = (capability: string): string => `import { cap, defineRoute, param } from "@lunarhue/gosolid";
-export const route = defineRoute({ data: { item: cap("${capability}", { id: param("id") }) } });
+const tenantPage = (name: string): string => `import { call, defineRoute, param } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { item: call("${name}", { id: param("id") }) } });
 export default function TenantPage(props) {
   return <p>{props.params.id}|{props.context.tenant.name}|{props.data.item.data()?.name}</p>;
 }
@@ -136,10 +136,10 @@ export default (props) => props.children;
 `,
   "src/routes/orgs/[id]/page.tsx": tenantPage("item.get"),
   // Its loader counts its calls. The buttons pass the param raw and escaped.
-  "src/routes/items/[id]/page.tsx": `import { cap, defineRoute, param } from "@lunarhue/gosolid";
+  "src/routes/items/[id]/page.tsx": `import { call, defineRoute, param } from "@lunarhue/gosolid";
 import { useRouter } from "@lunarhue/gosolid/router";
 import { createSignal } from "solid-js";
-export const route = defineRoute({ data: { item: cap("item.count", { id: param("id") }) } });
+export const route = defineRoute({ data: { item: call("item.count", { id: param("id") }) } });
 export default function ItemPage(props) {
   const router = useRouter();
   const [done, setDone] = createSignal("");

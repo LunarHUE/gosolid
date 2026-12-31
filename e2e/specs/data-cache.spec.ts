@@ -10,8 +10,8 @@ import { freePort, hydrated, startBinary, type StartedServer } from "../support.
 
 const EXAMPLE = join(import.meta.dirname, "..", "..", "examples", "tailwind");
 
-const layout = (b: string): string => `import { cap, defineRoute, optional } from "@lunarhue/gosolid";
-export const route = defineRoute({ data: { a: cap("a.get", {}), b: ${b} } });
+const layout = (b: string): string => `import { call, defineRoute, optional } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { a: call("a.get", {}), b: ${b} } });
 export default function Layout(props) {
   return (
     <section>
@@ -111,14 +111,14 @@ export default function RootLayout(props) {
   ...Object.fromEntries(
     ["item", "missing"].map((name) => [
       `src/routes/${name}/page.tsx`,
-      `import { cap, defineRoute } from "@lunarhue/gosolid";
-export const route = defineRoute({ data: { item: cap("${name}.get", {}) } });
+      `import { call, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { item: call("${name}.get", {}) } });
 export default (props) => <p>{props.data.item.data()}</p>;
 `,
     ]),
   ),
-  "src/routes/shop/layout.tsx": layout(`optional(cap("b.get", {}))`),
-  "src/routes/req/layout.tsx": layout(`cap("b.get", {})`),
+  "src/routes/shop/layout.tsx": layout(`optional(call("b.get", {}))`),
+  "src/routes/req/layout.tsx": layout(`call("b.get", {})`),
   ...Object.fromEntries(paths.slice(3).map((path) => [`src/routes${path}/page.tsx`, page(path)])),
 };
 

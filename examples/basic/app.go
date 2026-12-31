@@ -150,7 +150,7 @@ func viewerOf(r *http.Request) (Viewer, bool) {
 }
 
 // register adds the example's middleware and loaders to app. gosolid gen
-// reads these calls to write .gosolid/capabilities.gen.d.ts.
+// reads these calls to write .gosolid/server.d.ts.
 func register(app *gosolid.App, slow time.Duration) {
 	app.Use("auth", auth)
 	app.Use("audit", audit)

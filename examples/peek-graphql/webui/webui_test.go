@@ -87,9 +87,9 @@ func TestNewRegistersViewsAndGraphQL(t *testing.T) {
 				t.Fatalf("views = %v", views)
 			}
 
-			caps := app.Capabilities()
-			if !slices.ContainsFunc(caps, func(c gosolid.CapabilityInfo) bool { return c.Name == "graphql" }) {
-				t.Fatalf("capabilities = %v, want graphql", caps)
+			calls := app.Calls()
+			if !slices.ContainsFunc(calls, func(c gosolid.CallInfo) bool { return c.Name == "graphql" }) {
+				t.Fatalf("calls = %v, want graphql", calls)
 			}
 
 			input := `{"query":"query($id: ID!) { machine(id: $id) { hostname } }","id":"m2"}`

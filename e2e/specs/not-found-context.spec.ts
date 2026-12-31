@@ -11,11 +11,11 @@ import { freePort, hydrated, markWindow, hasMark, startBinary, type StartedServe
 const ROOT = join(import.meta.dirname, "..", "..");
 const EXAMPLE = join(ROOT, "examples", "tailwind");
 
-const itemPage = (route: string): string => `import { cap, defineRoute, optional, param } from "@lunarhue/gosolid";
+const itemPage = (route: string): string => `import { call, defineRoute, optional, param } from "@lunarhue/gosolid";
 import type { PageProps } from "./$types";
 export const route = defineRoute({ data: {
-  item: cap("item.get", { id: param("id") }),
-  note: optional(cap("note.get", { id: param("id") })),
+  item: call("item.get", { id: param("id") }),
+  note: optional(call("note.get", { id: param("id") })),
 } });
 export default function ItemPage(props: PageProps) {
   return <p>${route} {props.data.item.data()?.name} {props.data.note.error() ? "no note" : "note"}</p>;
@@ -145,9 +145,9 @@ export default function OrgLayout(props: LayoutProps) {
 `,
   "src/routes/orgs/[id]/page.tsx": itemPage("org"),
   "src/routes/late/[id]/page.tsx": `import { Loading } from "solid-js";
-import { cap, defineRoute, param } from "@lunarhue/gosolid";
+import { call, defineRoute, param } from "@lunarhue/gosolid";
 import type { PageProps } from "./$types";
-export const route = defineRoute({ data: { item: cap("item.slow", { id: param("id") }) } });
+export const route = defineRoute({ data: { item: call("item.slow", { id: param("id") }) } });
 export default function LatePage(props: PageProps) {
   return <Loading fallback={<p>loading</p>}><p>late {props.data.item.data()?.name}</p></Loading>;
 }
@@ -155,9 +155,9 @@ export default function LatePage(props: PageProps) {
   "src/routes/unguarded/[id]/error.tsx": `export default (props: { readonly error: unknown }) => <p id="crash">ERR {String(props.error)}</p>;
 `,
   "src/routes/unguarded/[id]/page.tsx": `import { Loading } from "solid-js";
-import { cap, defineRoute, param } from "@lunarhue/gosolid";
+import { call, defineRoute, param } from "@lunarhue/gosolid";
 import type { PageProps } from "./$types";
-export const route = defineRoute({ data: { item: cap("item.slow", { id: param("id") }) } });
+export const route = defineRoute({ data: { item: call("item.slow", { id: param("id") }) } });
 export default function UnguardedPage(props: PageProps) {
   return <Loading fallback={<p id="loading">loading</p>}><p id="value">late {props.data.item.data()!.name}</p></Loading>;
 }
@@ -168,9 +168,9 @@ export default function OuterLayout(props: LayoutProps) {
 }
 `,
   "src/routes/held/[id]/layout.tsx": `import { Loading } from "solid-js";
-import { cap, defineRoute, param } from "@lunarhue/gosolid";
+import { call, defineRoute, param } from "@lunarhue/gosolid";
 import type { LayoutProps } from "./$types";
-export const route = defineRoute({ data: { item: cap("item.slow", { id: param("id") }) } });
+export const route = defineRoute({ data: { item: call("item.slow", { id: param("id") }) } });
 export default function HeldLayout(props: LayoutProps) {
   return <Loading fallback={<p id="loading">loading</p>}><h2>{props.data.item.data()!.name}</h2>{props.children}</Loading>;
 }

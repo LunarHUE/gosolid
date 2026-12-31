@@ -11,8 +11,8 @@ const EXAMPLE = join(import.meta.dirname, "..", "..", "examples", "tailwind");
 
 // Reads "name|status|error" of a key, wrapped in optional() or not.
 const latePage = (id: string, wrap: "" | "optional"): string => `import { Loading, Show } from "solid-js";
-import { cap, defineRoute, optional } from "@lunarhue/gosolid";
-export const route = defineRoute({ data: { item: ${wrap}(cap("item.get", { id: "${id}" })) } });
+import { call, defineRoute, optional } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { item: ${wrap}(call("item.get", { id: "${id}" })) } });
 export default function LatePage(props) {
   return (
     <main>
@@ -45,8 +45,8 @@ const shapes: Readonly<Record<string, readonly [string, string]>> = {
 const boundaryFiles = Object.fromEntries(
   Object.entries(shapes).flatMap(([shape, [before, after]]) => {
     const route = `import { createMemo, Loading } from "solid-js";
-import { cap, defineRoute } from "@lunarhue/gosolid";
-export const route = defineRoute({ data: { item: cap("item.get", { id: "broken" }) } });
+import { call, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { item: call("item.get", { id: "broken" }) } });
 `;
     const layout = (children: string): string => `import { Loading } from "solid-js";
 import { Dynamic } from "@solidjs/web";
@@ -143,8 +143,8 @@ export default (props) => (
 `,
   "src/routes/page.tsx": `export default () => <p>home</p>;
 `,
-  "src/routes/bare/page.tsx": `import { cap, defineRoute } from "@lunarhue/gosolid";
-export const route = defineRoute({ data: { item: cap("item.get", { id: "bare" }) } });
+  "src/routes/bare/page.tsx": `import { call, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { item: call("item.get", { id: "bare" }) } });
 export default (props) => (
   <main>
     <p id="value">{props.data.item.data()?.name}</p>
@@ -160,14 +160,14 @@ export default (props) => <>{props.children}</>;
 `,
   // The head reads two keys, one through an adapter that keeps its first value. The third is slower, and only the page reads it.
   "src/routes/head/page.tsx": `import { createMemo, Loading } from "solid-js";
-import { cap, defineRoute } from "@lunarhue/gosolid";
+import { call, defineRoute } from "@lunarhue/gosolid";
 const kept = (read) => {
   let value;
   return { data: () => (value ??= { label: \`About \${read.data()?.name}\` }) };
 };
 const memo = (read) => ({ data: createMemo(() => read.data()) });
 export const route = defineRoute({
-  data: { item: cap("item.get", { id: "late" }, memo), about: cap("item.get", { id: "about" }, kept), slow: cap("item.get", { id: "slow" }) },
+  data: { item: call("item.get", { id: "late" }, memo), about: call("item.get", { id: "about" }, kept), slow: call("item.get", { id: "slow" }) },
   head: ({ data }) => ({
     title: data.item.data()?.name ?? "Fallback",
     meta: [{ name: "robots", content: "noindex" }, { name: "description", content: data.about.data().label }],
@@ -182,14 +182,14 @@ export default (props) => (
 );
 `,
   "src/routes/head/broken/page.tsx": `import { Loading } from "solid-js";
-import { cap, defineRoute } from "@lunarhue/gosolid";
-export const route = defineRoute({ data: { item: cap("item.get", { id: "missing" }) }, head: ({ data }) => ({ title: data.item.data()?.name ?? "Fallback" }) });
+import { call, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { item: call("item.get", { id: "missing" }) }, head: ({ data }) => ({ title: data.item.data()?.name ?? "Fallback" }) });
 export default (props) => <Loading fallback={<p id="loading">loading</p>}><p id="value">{props.data.item.data()?.name}</p></Loading>;
 `,
   // The body handles the failure and the head doesn't.
   "src/routes/head/optional/page.tsx": `import { Loading } from "solid-js";
-import { cap, defineRoute, optional } from "@lunarhue/gosolid";
-export const route = defineRoute({ data: { item: optional(cap("item.get", { id: "broken" })) }, head: ({ data }) => ({ title: data.item.data().name }) });
+import { call, defineRoute, optional } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { item: optional(call("item.get", { id: "broken" })) }, head: ({ data }) => ({ title: data.item.data().name }) });
 export default (props) => <Loading fallback={<p id="loading">loading</p>}><p id="value">{props.data.item.data()?.name ?? "unavailable"}</p></Loading>;
 `,
   "src/routes/head/throws/page.tsx": `import { defineRoute } from "@lunarhue/gosolid";

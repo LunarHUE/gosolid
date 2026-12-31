@@ -1,4 +1,4 @@
-import { cap, defineRoute } from "@lunarhue/gosolid";
+import { call, defineRoute } from "@lunarhue/gosolid";
 import { Head, Link, type DocumentProps } from "@lunarhue/gosolid/router";
 // The stylesheet is imported for its side effect: Tailwind on every page.
 // The production build links the hashed stylesheet, and the dev server
@@ -11,7 +11,7 @@ export const route = defineRoute({
   // Loaded with the first page, then kept: moving between pages asks /_data
   // to skip this layout.
   data: {
-    workspace: cap("workspace.info", {}),
+    workspace: call("workspace.info", {}),
   },
 });
 

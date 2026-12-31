@@ -150,24 +150,24 @@ export default function RootLayout(props) {
 `,
   "src/routes/page.tsx": widgetPage("home", ".."),
   "src/routes/dest/page.tsx": widgetPage("dest", "../.."),
-  "src/routes/shipments/page.tsx": `import { cap, defineRoute, query } from "@lunarhue/gosolid";
-export const route = defineRoute({ data: { list: cap("shipment.list", { sort: query("sort"), status: query("status") }) } });
+  "src/routes/shipments/page.tsx": `import { call, defineRoute, query } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { list: call("shipment.list", { sort: query("sort"), status: query("status") }) } });
 export default (props) => <h1>{props.data.list.data()}</h1>;
 `,
-  "src/routes/rows/page.tsx": `import { cap, defineRoute, query } from "@lunarhue/gosolid";
-export const route = defineRoute({ meta: { tenant: {} }, data: { rows: cap("rows.list", { q: query("q") }) } });
+  "src/routes/rows/page.tsx": `import { call, defineRoute, query } from "@lunarhue/gosolid";
+export const route = defineRoute({ meta: { tenant: {} }, data: { rows: call("rows.list", { q: query("q") }) } });
 export default (props) => <h1>{props.data.rows.data()}, {props.context.tenant}</h1>;
 `,
-  "src/routes/metered/[id]/page.tsx": `import { cap, defineRoute, param } from "@lunarhue/gosolid";
-export const route = defineRoute({ meta: { tenant: {} }, data: { rows: cap("rows.list", { q: param("id") }) } });
+  "src/routes/metered/[id]/page.tsx": `import { call, defineRoute, param } from "@lunarhue/gosolid";
+export const route = defineRoute({ meta: { tenant: {} }, data: { rows: call("rows.list", { q: param("id") }) } });
 export default (props) => <h1>{props.data.rows.data()}, {props.context.tenant}</h1>;
 `,
-  "src/routes/account/page.tsx": `import { cap, defineRoute } from "@lunarhue/gosolid";
-export const route = defineRoute({ meta: { account: {}, frame: "wide" }, data: { name: cap("account.get", {}) } });
+  "src/routes/account/page.tsx": `import { call, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ meta: { account: {}, frame: "wide" }, data: { name: call("account.get", {}) } });
 export default (props) => <h1>{props.data.name.data()}</h1>;
 `,
-  "src/routes/framed/page.tsx": `import { cap, defineRoute } from "@lunarhue/gosolid";
-export const route = defineRoute({ meta: { frame: "wide" }, data: { list: cap("shipment.list", { sort: "a", status: "b" }) } });
+  "src/routes/framed/page.tsx": `import { call, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ meta: { frame: "wide" }, data: { list: call("shipment.list", { sort: "a", status: "b" }) } });
 export default (props) => <h1>{props.data.list.data()}</h1>;
 `,
   "src/components/widget.client.tsx": widget("first"),
