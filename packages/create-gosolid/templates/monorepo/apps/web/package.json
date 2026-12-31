@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "go run github.com/lunarhue/gosolid/go/cmd/gosolid gen && vite build",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "go run github.com/lunarhue/gosolid/go/cmd/gosolid gen && gosolid-vite types && tsc -p tsconfig.json"
   },
   "dependencies": {
     "@lunarhue/gosolid": "workspace:*",
