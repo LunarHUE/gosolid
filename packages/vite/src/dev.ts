@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { Agent, type IncomingMessage, type ServerResponse } from "node:http";
 import { constants, type Http2ServerResponse } from "node:http2";
 import { createRequire } from "node:module";
@@ -353,7 +353,8 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
  *   404 when the path is Go's.
  * - `GET /__gosolid/serves?public=<path>`: 204 when `public/` has a file at
  *   that path, 404 when it doesn't.
- * - `GET /__gosolid/public/<path>`: that file, as Vite serves it. Go asks for
+ * - `GET /__gosolid/public/<path>`: that file, as Vite serves it, or straight
+ *   from disk when Vite can't find its name, such as `h#q.txt`. Go asks for
  *   it after its redirects, proxies and rewrites, so they apply in dev too.
  *
  * With a `base`, it also lets Go's dev error page, which doesn't know the
@@ -442,9 +443,23 @@ export function installDevEndpoints(server: ViteDevServer, options: DevEndpoints
     const read = req.method === "GET" || req.method === "HEAD";
     if (read && path.startsWith(PUBLIC_PREFIX)) {
       const file = path.slice(PUBLIC_PREFIX.length - 1);
-      if (publicFile(server.config.publicDir, file) === undefined) {
+      const found = publicFile(server.config.publicDir, file);
+      const name = found === undefined ? "" : decodeURIComponent(file);
+      // Vite decodes with decodeURI, which keeps escapes such as %23, so it
+      // never finds h#q.txt.
+      const missedByVite = name !== "" && name !== decodeURI(file);
+      if (found === undefined || (missedByVite && /\/\.|\\/.test(name))) {
         res.statusCode = 404;
         res.end();
+        return true;
+      }
+      if (missedByVite) {
+        const body = readFileSync(found);
+        for (const [key, value] of Object.entries(server.config.server.headers ?? {})) if (value !== undefined) res.setHeader(key, value);
+        // Go adds the Content-Type, by the same rules as in production.
+        res.setHeader("Cache-Control", "no-cache");
+        res.setHeader("Content-Length", body.length);
+        res.end(req.method === "HEAD" ? undefined : body);
         return true;
       }
       // Vite's own middleware serves it next, past the proxy to Go.

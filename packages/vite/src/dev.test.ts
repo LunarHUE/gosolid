@@ -586,6 +586,29 @@ describe("dev endpoints", () => {
     expect(await text("/@vite/client")).toContain("ErrorOverlay");
   });
 
+  it.each(["/", "/_client/"])("serves public/ files with a literal % or # in their name, with base %s", async (base) => {
+    const names = ["sale-50%.txt", "a%zz.txt", "pct-%41.txt", "100%25.txt", "h#q.txt", "d%#/a?.txt"];
+    const app = await start(
+      { ...Object.fromEntries(names.map((name) => [`public/${name}`, name])), "public/.env#": "secret", "public/.d#/a.txt": "secret", "public/b\\#.txt": "secret", "secret#.txt": "secret" },
+      { go: { external: await goStub(), gen: false } },
+      { base, server: { middlewareMode: true, ws: false, headers: { "x-dev": "1" } } },
+    );
+    const get = async (path: string, method = "GET"): Promise<Response> => fetch(app.url(`/__gosolid/public/${path}`), { method });
+
+    for (const name of names) {
+      const path = name.split("/").map(encodeURIComponent).join("/");
+      expect((await fetch(app.url(`/__gosolid/serves?public=${encodeURIComponent(`/${path}`)}`))).status).toBe(204);
+      const res = await get(path);
+      expect([name, res.status, await res.text()]).toEqual([name, 200, name]);
+      expect(res.headers.get("x-dev")).toBe("1");
+    }
+    const head = await get("h%23q.txt", "HEAD");
+    expect([head.status, head.headers.get("content-length"), await head.text()]).toEqual([200, "7", ""]);
+    for (const path of [".env%23", ".d%23/a.txt", "b%5C%23.txt", "%2e%2e%2fsecret%23.txt", "x%23/%2e%2e%2f%2e%2e%2fsecret%23.txt", "gone%23.txt", "d%25%23"]) {
+      expect([path, (await get(path)).status]).toEqual([path, 404]);
+    }
+  });
+
   it.each([undefined, "/_client/"])("gives ssr.js the URLs the browser's own modules have, with base %s", async (base) => {
     const pad = "x".repeat(5000);
     const app = await start(

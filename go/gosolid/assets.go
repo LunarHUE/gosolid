@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -436,10 +437,12 @@ func rootFiles(webFS fs.FS, mx *Matcher) map[string]bool {
 }
 
 // yieldsToFile reports whether a static file at urlPath is served rather
-// than a page: no route without params matches it. Match rejects an unsafe
-// path, and such a file isn't served.
+// than a page: no route without params matches it. urlPath is unescaped, like
+// r.URL.Path, so it's escaped for Match, which would otherwise misread a "%"
+// or "#" in the file's name. Match rejects an unsafe path, and such a file
+// isn't served.
 func (mx *Matcher) yieldsToFile(urlPath string) bool {
-	m, ok, err := mx.Match(urlPath)
+	m, ok, err := mx.Match((&url.URL{Path: urlPath}).EscapedPath())
 	return err == nil && (!ok || len(m.Route.Params) > 0)
 }
 

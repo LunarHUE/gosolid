@@ -177,6 +177,48 @@ func TestRootStaticFilesWithoutRoutes(t *testing.T) {
 	}
 }
 
+// A "%" or "#" in a file's name is part of the name, not URL syntax.
+func TestRootStaticFilesLiteralPercentAndHash(t *testing.T) {
+	webFS := fstest.MapFS{
+		"routes.json":            {Data: []byte(rootRoutes)},
+		"client/sale-50%.txt":    {Data: []byte("sale")},
+		"client/a%zz.txt":        {Data: []byte("bad hex")},
+		"client/pct-%41.txt":     {Data: []byte("hex")},
+		"client/100%25.txt":      {Data: []byte("escaped percent")},
+		"client/%61bout":         {Data: []byte("not about")},
+		"client/h#q.txt":         {Data: []byte("hash")},
+		"client/d%#/a%.txt":      {Data: []byte("nested")},
+		"client/about":           {Data: []byte("hidden")},
+		"client/back\\slash.txt": {Data: []byte("unsafe")},
+		"client/.env%":           {Data: []byte("unsafe")},
+		"secret%.txt":            {Data: []byte("unsafe")},
+	}
+	h := mustNew(t, gosolid.WithDist(webFS), gosolid.WithRuntime(&pageRuntime{}))
+	for target, want := range map[string]string{
+		"/sale-50%25.txt":   "sale",
+		"/a%25zz.txt":       "bad hex",
+		"/pct-%2541.txt":    "hex",
+		"/100%2525.txt":     "escaped percent",
+		"/%2561bout":        "not about",
+		"/h%23q.txt":        "hash",
+		"/d%25%23/a%25.txt": "nested",
+	} {
+		if rec := getWith(t, h, target); rec.Code != http.StatusOK || rec.Body.String() != want {
+			t.Errorf("GET %s = %d %q, want 200 %q", target, rec.Code, rec.Body.String(), want)
+		}
+	}
+	// The static route still wins, and unsafe paths stay unserved.
+	for _, target := range []string{
+		"/about", "/%61bout", "/back%5Cslash.txt", "/.env%25", "/../secret%25.txt",
+		"/%2e%2e/secret%25.txt", "/..%2fsecret%25.txt", "/%252e%252e/secret%25.txt",
+	} {
+		rec := getWith(t, h, target)
+		if body := rec.Body.String(); rec.Header().Get("ETag") != "" || strings.Contains(body, "unsafe") || strings.Contains(body, "hidden") {
+			t.Errorf("GET %s = %d %q, served from the client directory", target, rec.Code, body)
+		}
+	}
+}
+
 func TestPrecompressedAssets(t *testing.T) {
 	js := []byte(strings.Repeat("console.log(1);", 10))
 	webFS := fstest.MapFS{

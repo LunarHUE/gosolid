@@ -34,6 +34,9 @@ func publicVite(t *testing.T, files ...string) *httptest.Server {
 			if strings.HasSuffix(file, ".gz") {
 				w.Header().Set("Content-Encoding", "gzip") // as Vite does
 			}
+			if strings.Contains(file, "#") {
+				w.Header()["Content-Type"] = nil // as the plugin does
+			}
 			_, _ = io.WriteString(w, "public:"+r.URL.RequestURI())
 		default:
 			http.NotFound(w, r)
@@ -87,5 +90,32 @@ func TestDevPublicFiles(t *testing.T) {
 	}
 	if rec := serve(t, app, http.MethodGet, "/__gosolid/public/plain.svg"); rec.Code != http.StatusNotFound {
 		t.Errorf("GET /__gosolid/public/plain.svg = %d", rec.Code)
+	}
+}
+
+func TestDevPublicFilesLiteralPercentAndHash(t *testing.T) {
+	vite := publicVite(t, "/sale-50%.txt", "/a%zz.txt", "/pct-%41.txt", "/100%25.txt", "/%61bout", "/h#q.txt", "/h#q.css", "/d%#/a%.txt",
+		"/about", "/back\\slash.txt", "/.env%", "/../secret%.txt")
+	app := mustNew(t, gosolid.WithDevProxy(vite.URL))
+	for _, target := range []string{
+		"/sale-50%25.txt", "/a%25zz.txt", "/pct-%2541.txt", "/100%2525.txt", "/%2561bout", "/h%23q.txt", "/d%25%23/a%25.txt",
+	} {
+		rec := serve(t, app, http.MethodGet, target)
+		if rec.Code != http.StatusOK || rec.Body.String() != "public:/__gosolid/public"+target {
+			t.Errorf("GET %s = %d %q", target, rec.Code, rec.Body.String())
+		}
+	}
+	// The plugin leaves the type of a "#" name to Go.
+	if ct := serve(t, app, http.MethodGet, "/h%23q.css").Header().Get("Content-Type"); ct != "text/css; charset=utf-8" {
+		t.Errorf("GET /h%%23q.css: Content-Type %q", ct)
+	}
+	// The static route still wins, and unsafe paths stay unserved.
+	for _, target := range []string{
+		"/about", "/%61bout", "/back%5Cslash.txt", "/.env%25", "/../secret%25.txt",
+		"/%2e%2e/secret%25.txt", "/..%2fsecret%25.txt",
+	} {
+		if rec := serve(t, app, http.MethodGet, target); strings.Contains(rec.Body.String(), "public:") {
+			t.Errorf("GET %s came from public/", target)
+		}
 	}
 }
