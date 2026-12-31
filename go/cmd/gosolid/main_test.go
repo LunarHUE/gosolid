@@ -17,7 +17,8 @@ func TestRun(t *testing.T) {
 		{"no args", nil, 2, "", "Usage: gosolid"},
 		{"help", []string{"help"}, 0, "Usage: gosolid", ""},
 		{"--help", []string{"--help"}, 0, "Usage: gosolid", ""},
-		{"help gen", []string{"help", "gen"}, 0, "gosolid gen: write capabilities.gen.d.ts", ""},
+		{"help gen", []string{"help", "gen"}, 0, "Usage: gosolid gen [flags]", ""},
+		{"help version", []string{"help", "version"}, 0, "gosolid version: print the version", ""},
 		{"help dev is gone", []string{"help", "dev"}, 2, "", `unknown command "dev"`},
 		{"help unknown", []string{"help", "nope"}, 2, "", `unknown command "nope"`},
 		{"help too many", []string{"help", "a", "b"}, 2, "", "usage: gosolid help"},
@@ -27,7 +28,7 @@ func TestRun(t *testing.T) {
 		{"dev is gone", []string{"dev"}, 2, "", `unknown command "dev"`},
 		{"gen extra arg", []string{"gen", "x"}, 2, "", `unexpected argument "x"`},
 		{"gen bad flag", []string{"gen", "--nope"}, 2, "", "flag provided but not defined"},
-		{"help stop", []string{"help", "stop"}, 0, "gosolid stop: stop the dev server", ""},
+		{"help stop", []string{"help", "stop"}, 0, "Usage: gosolid stop [flags]", ""},
 		{"stop extra arg", []string{"stop", "x"}, 2, "", `unexpected argument "x"`},
 		{"stop bad timeout", []string{"stop", "--timeout", "0s"}, 2, "", "--timeout must be positive"},
 		{"stop --help", []string{"stop", "--help"}, 0, "", "Usage: gosolid stop"},
@@ -46,6 +47,38 @@ func TestRun(t *testing.T) {
 			}
 			if !strings.Contains(stderr.String(), tt.wantStderr) || (tt.wantStderr == "" && stderr.Len() > 0) {
 				t.Errorf("stderr = %q, want it to contain %q", stderr.String(), tt.wantStderr)
+			}
+		})
+	}
+}
+
+func TestHelpMatchesCommandHelp(t *testing.T) {
+	tests := []struct {
+		command string
+		flags   []string
+	}{
+		{"gen", []string{"dir", "interval", "out", "pkg", "watch"}},
+		{"stop", []string{"dir", "timeout"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.command, func(t *testing.T) {
+			var help, helpErr, dashH, dashHOut bytes.Buffer
+			if code := run([]string{"help", tt.command}, &help, &helpErr); code != 0 {
+				t.Errorf("help exit code = %d, want 0", code)
+			}
+			if code := run([]string{tt.command, "-h"}, &dashHOut, &dashH); code != 0 {
+				t.Errorf("-h exit code = %d, want 0", code)
+			}
+			if help.String() != dashH.String() {
+				t.Errorf("help = %q, want the -h output %q", help.String(), dashH.String())
+			}
+			if helpErr.Len() > 0 {
+				t.Errorf("help stderr = %q, want none", helpErr.String())
+			}
+			for _, name := range tt.flags {
+				if !strings.Contains(help.String(), "\n  -"+name) {
+					t.Errorf("help is missing -%s:\n%s", name, help.String())
+				}
 			}
 		})
 	}

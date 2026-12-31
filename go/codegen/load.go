@@ -140,7 +140,12 @@ func goList(ctx context.Context, dir string) (map[string]*listedPackage, *listed
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, nil, fmt.Errorf("go list in %s: %w: %s", dir, err, strings.TrimSpace(stderr.String()))
+		err = fmt.Errorf("go list in %s: %w", dir, err)
+		// stderr is empty when go list couldn't start.
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			err = fmt.Errorf("%w: %s", err, msg)
+		}
+		return nil, nil, err
 	}
 	pkgs := map[string]*listedPackage{}
 	var target *listedPackage
