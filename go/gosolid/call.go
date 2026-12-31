@@ -13,25 +13,29 @@ import (
 
 // Errors returned by [App.Call] and [App.RunMiddleware]. Test with errors.Is.
 var (
-	ErrUnknownCapability = errors.New("gosolid[GS814]: unknown capability")
+	ErrUnknownCall       = errors.New("gosolid[GS814]: unknown call")
 	ErrUnknownMiddleware = errors.New("gosolid[GS815]: unknown middleware")
 	ErrBadInput          = errors.New("gosolid[GS907]: bad input")
 )
 
-// Kind says how a capability was registered. Codegen uses it to pick the
-// TypeScript helper (cap() for loaders, a client adapter for capabilities).
-type Kind string
+// FuncKind says how a server function was registered. Codegen writes it as
+// the kind of the function's ServerCalls entry.
+type FuncKind string
 
-// Capability kinds.
+// Server function kinds. [NewFunc] makes a KindLoader unless [WithKind] says
+// otherwise.
 const (
-	KindLoader     Kind = "loader"
-	KindCapability Kind = "capability"
+	// KindLoader is a typed read, whose Go types become TypeScript types.
+	KindLoader FuncKind = "loader"
+	// KindRawLoader is a read that returns raw JSON, such as a GraphQL
+	// executor, typed on the TypeScript side.
+	KindRawLoader FuncKind = "raw_loader"
 )
 
-// CapabilityInfo describes a registered loader or capability.
-type CapabilityInfo struct {
+// CallInfo describes a registered server function.
+type CallInfo struct {
 	Name   string
-	Kind   Kind
+	Kind   FuncKind
 	Input  reflect.Type
 	Output reflect.Type
 }
@@ -54,8 +58,8 @@ var nameRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z][A-Za-z0-9_-]
 
 func validName(name string) bool { return nameRE.MatchString(name) }
 
-type capEntry struct {
-	info CapabilityInfo
+type callEntry struct {
+	info CallInfo
 	call func(ctx context.Context, name string, input json.RawMessage, limits Limits) (any, error)
 }
 
@@ -73,70 +77,96 @@ type mwEntry struct {
 	client bool
 }
 
-// Endpoint is something [App.Handle] can register: a [*Loader] or a
-// [*Capability]. Make one with [NewLoader], [NewLoaderNoInput] or
-// [NewCapability]. Other packages can't implement it.
+// Endpoint is something [App.Handle] can register: a [*Func]. Make one with
+// [NewLoader], [NewLoaderNoInput], [NewRawLoader] or [NewFunc]. Other packages
+// can't implement it.
 type Endpoint interface {
-	endpoint() capEntry
+	endpoint() callEntry
 }
 
-// Loader is a typed read. The route declares it with cap("name", {...});
-// Go decodes the input into In and JSON-encodes Out. Codegen reflects In
-// and Out into TypeScript types.
-type Loader[In, Out any] struct {
-	fn func(ctx context.Context, in In) (Out, error)
+// Func is a typed server function. A route calls it with
+// call("name", {...}): Go decodes the input into In and JSON-encodes Out.
+// Codegen turns In and Out into TypeScript types.
+type Func[In, Out any] struct {
+	kind FuncKind
+	fn   func(ctx context.Context, in In) (Out, error)
 }
 
-// NewLoader returns a loader that calls fn. It panics if fn is nil.
-func NewLoader[In, Out any](fn func(ctx context.Context, in In) (Out, error)) *Loader[In, Out] {
+// FuncOption configures a [Func].
+type FuncOption func(*funcConfig)
+
+type funcConfig struct {
+	kind FuncKind
+}
+
+// WithKind sets the kind of a [Func]. It panics if k isn't one of the
+// FuncKind constants.
+func WithKind(k FuncKind) FuncOption {
+	switch k {
+	case KindLoader, KindRawLoader:
+	default:
+		panic(fmt.Sprintf("gosolid[GS710]: WithKind: unknown kind %q", k))
+	}
+	return func(c *funcConfig) { c.kind = k }
+}
+
+// NewFunc returns a server function that calls fn. [NewLoader],
+// [NewLoaderNoInput] and [NewRawLoader] are shorthands for it. Its kind is
+// [KindLoader] unless opts has a [WithKind]. It panics if fn is nil.
+func NewFunc[In, Out any](fn func(ctx context.Context, in In) (Out, error), opts ...FuncOption) *Func[In, Out] {
+	if fn == nil {
+		panic("gosolid[GS707]: NewFunc: nil function")
+	}
+	cfg := funcConfig{kind: KindLoader}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	return &Func[In, Out]{kind: cfg.kind, fn: fn}
+}
+
+// NewLoader returns a [KindLoader] function, a typed read that calls fn. It
+// panics if fn is nil.
+func NewLoader[In, Out any](fn func(ctx context.Context, in In) (Out, error), opts ...FuncOption) *Func[In, Out] {
 	if fn == nil {
 		panic("gosolid[GS707]: NewLoader: nil function")
 	}
-	return &Loader[In, Out]{fn: fn}
+	return NewFunc(fn, withDefaultKind(KindLoader, opts)...)
 }
 
 // NewLoaderNoInput returns a loader that takes no input. Its input type is
 // struct{}, so the route passes {} or nothing.
-func NewLoaderNoInput[Out any](fn func(ctx context.Context) (Out, error)) *Loader[struct{}, Out] {
+func NewLoaderNoInput[Out any](fn func(ctx context.Context) (Out, error), opts ...FuncOption) *Func[struct{}, Out] {
 	if fn == nil {
 		panic("gosolid[GS707]: NewLoaderNoInput: nil function")
 	}
-	return &Loader[struct{}, Out]{fn: func(ctx context.Context, _ struct{}) (Out, error) { return fn(ctx) }}
+	return NewLoader(func(ctx context.Context, _ struct{}) (Out, error) { return fn(ctx) }, opts...)
 }
 
-func (l *Loader[In, Out]) endpoint() capEntry {
-	if l == nil || l.fn == nil {
-		panic("gosolid[GS708]: nil Loader")
-	}
-	return newCapEntry(KindLoader, l.fn)
-}
-
-// Capability is a protocol-level endpoint, such as a GraphQL executor,
-// whose output is typed on the TypeScript side. The server treats it like a
-// [Loader].
-type Capability[In any] struct {
-	fn func(ctx context.Context, in In) (json.RawMessage, error)
-}
-
-// NewCapability returns a capability that calls fn. It panics if fn is nil.
-func NewCapability[In any](fn func(ctx context.Context, in In) (json.RawMessage, error)) *Capability[In] {
+// NewRawLoader returns a [KindRawLoader] function, a protocol-level read such
+// as a GraphQL executor. fn returns JSON that Go doesn't describe, so its
+// output is unknown in TypeScript, where the app types it. The server treats
+// it like any other loader. NewRawLoader panics if fn is nil.
+func NewRawLoader[In any](fn func(ctx context.Context, in In) (json.RawMessage, error), opts ...FuncOption) *Func[In, json.RawMessage] {
 	if fn == nil {
-		panic("gosolid[GS707]: NewCapability: nil function")
+		panic("gosolid[GS707]: NewRawLoader: nil function")
 	}
-	return &Capability[In]{fn: fn}
+	return NewFunc(fn, withDefaultKind(KindRawLoader, opts)...)
 }
 
-func (c *Capability[In]) endpoint() capEntry {
-	if c == nil || c.fn == nil {
-		panic("gosolid[GS708]: nil Capability")
-	}
-	return newCapEntry(KindCapability, c.fn)
+// withDefaultKind puts WithKind(k) before opts, so an option in opts wins.
+func withDefaultKind(k FuncKind, opts []FuncOption) []FuncOption {
+	return append([]FuncOption{WithKind(k)}, opts...)
 }
 
-func newCapEntry[In, Out any](kind Kind, fn func(context.Context, In) (Out, error)) capEntry {
-	return capEntry{
-		info: CapabilityInfo{
-			Kind:   kind,
+func (f *Func[In, Out]) endpoint() callEntry {
+	if f == nil || f.fn == nil {
+		panic("gosolid[GS708]: nil Func")
+	}
+	return callEntry{
+		info: CallInfo{
+			Kind:   f.kind,
 			Input:  reflect.TypeFor[In](),
 			Output: reflect.TypeFor[Out](),
 		},
@@ -145,7 +175,7 @@ func newCapEntry[In, Out any](kind Kind, fn func(context.Context, In) (Out, erro
 			if err := decodeInput(raw, &in, limits); err != nil {
 				return nil, fmt.Errorf("%w for %q: %w", ErrBadInput, name, err)
 			}
-			return fn(ctx, in)
+			return f.fn(ctx, in)
 		},
 	}
 }

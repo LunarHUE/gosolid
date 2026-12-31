@@ -54,12 +54,12 @@ globalThis.__render = (req) => {
 `
 
 const routesJSON = `{"version":1,"routes":[
-  {"id":"stream","path":"/stream","params":[],"module":"s","layouts":[],"meta":{},"data":{"slow":{"capability":"slow"}}},
+  {"id":"stream","path":"/stream","params":[],"module":"s","layouts":[],"meta":{},"data":{"slow":{"call":"slow"}}},
   {"id":"denied","path":"/denied","params":[],"module":"d","layouts":[],"meta":{},"data":{}},
-  {"id":"failing","path":"/failing","params":[],"module":"f","layouts":[],"meta":{},"data":{"fails":{"capability":"fails"}}},
+  {"id":"failing","path":"/failing","params":[],"module":"f","layouts":[],"meta":{},"data":{"fails":{"call":"fails"}}},
   {"id":"count","path":"/count","params":[],"module":"c","layouts":[],"meta":{},"data":{}},
   {"id":"throw","path":"/throw","params":[],"module":"t","layouts":[],"meta":{},"data":{}},
-  {"id":"hang","path":"/hang","params":[],"module":"h","layouts":[],"meta":{},"data":{"block":{"capability":"block"}}}
+  {"id":"hang","path":"/hang","params":[],"module":"h","layouts":[],"meta":{},"data":{"block":{"call":"block"}}}
 ]}`
 
 // stack is an App rendering through an ipc.Client with a worker.Run on

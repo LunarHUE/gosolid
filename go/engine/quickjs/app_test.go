@@ -27,7 +27,7 @@ func TestErrPoolBusyIsBusy(t *testing.T) {
 
 // appRoutes declares the data hostileBundle's /slow page loads.
 const appRoutes = `{"version":1,"routes":[
-  {"id":"slow","path":"/slow","params":[],"module":"s","layouts":[],"meta":{},"data":{"block":{"capability":"block"}}},
+  {"id":"slow","path":"/slow","params":[],"module":"s","layouts":[],"meta":{},"data":{"block":{"call":"block"}}},
   {"id":"count","path":"/count","params":[],"module":"c","layouts":[],"meta":{},"data":{}}
 ]}`
 
@@ -93,7 +93,7 @@ func TestAppRedirectAndEngineFailure(t *testing.T) {
 			__goFetch(0, "to").catch(pages[req.url.slice(1)]).then(() => __hostDone(), (e) => __hostDone(e));
 		};
 	`
-	const route = `{"id":"p","path":"/{page}","params":["page"],"module":"p","layouts":[],"meta":{},"data":{"to":{"capability":"to"}}}`
+	const route = `{"id":"p","path":"/{page}","params":["page"],"module":"p","layouts":[],"meta":{},"data":{"to":{"call":"to"}}}`
 	for page, want := range map[string]string{
 		"uncaught": "",
 		"memory":   "out of memory",

@@ -20,7 +20,7 @@
       "meta": {},
       "data": {
         "page": {
-          "capability": "docs.page",
+          "call": "docs.page",
           "input": { "slug": { "$param": "slug" } }
         }
       }
@@ -36,7 +36,7 @@
       },
       "data": {
         "summary": {
-          "capability": "machine.get",
+          "call": "machine.get",
           "input": { "id": { "$param": "id" } }
         }
       }
@@ -52,11 +52,11 @@
       },
       "data": {
         "$layout[2].orgs": {
-          "capability": "org.list",
+          "call": "org.list",
           "input": {}
         },
         "members": {
-          "capability": "org.members",
+          "call": "org.members",
           "input": { "page": { "$search": "page" } },
           "optional": true
         }
@@ -71,7 +71,7 @@
       "meta": {},
       "data": {
         "popular": {
-          "capability": "docs.popular",
+          "call": "docs.popular",
           "input": {}
         }
       }

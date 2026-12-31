@@ -22,11 +22,11 @@ import (
 // key, and a not-found page with data of its own.
 const failureRoutes = `{"version":1,"routes":[
   {"id":"item","path":"/items/{id}","params":["id"],"module":"i","layouts":["l"],"meta":{},
-   "data":{"$layout[0].org":{"capability":"org"},
-           "item":{"capability":"item"},
-           "extra":{"capability":"extra","optional":true}}},
-  {"id":"other","path":"/other","params":[],"module":"o","layouts":[],"meta":{},"data":{"side":{"capability":"side"}}},
-  {"id":"not-found","path":"/404","params":[],"module":"nf","layouts":[],"meta":{},"data":{"popular":{"capability":"popular"}}}
+   "data":{"$layout[0].org":{"call":"org"},
+           "item":{"call":"item"},
+           "extra":{"call":"extra","optional":true}}},
+  {"id":"other","path":"/other","params":[],"module":"o","layouts":[],"meta":{},"data":{"side":{"call":"side"}}},
+  {"id":"not-found","path":"/404","params":[],"module":"nf","layouts":[],"meta":{},"data":{"popular":{"call":"popular"}}}
 ]}`
 
 // failureApp returns an app whose loaders fail with fails[name], and whose
@@ -114,7 +114,7 @@ func TestUnencodableRequiredData(t *testing.T) {
 		"panic": func(context.Context) (any, error) { panic("loader bug") },
 	} {
 		app := mustNew(t, gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(
-			`{"version":1,"routes":[{"id":"p","path":"/p","params":[],"module":"p","layouts":[],"meta":{},"data":{"n":{"capability":"n"}}}]}`,
+			`{"version":1,"routes":[{"id":"p","path":"/p","params":[],"module":"p","layouts":[],"meta":{},"data":{"n":{"call":"n"}}}]}`,
 		)}}), gosolid.WithRuntime(&scriptRuntime{calls: []string{"n"}}))
 		app.Handle("n", gosolid.NewLoaderNoInput(load))
 		if rec := serve(t, app, http.MethodGet, "/p"); rec.Code != http.StatusInternalServerError || rec.Body.String() != "n=error;" {
@@ -162,12 +162,12 @@ func TestDataFailureFrames(t *testing.T) {
 // same rule. The page and /same share the tenant rule.
 const notFoundContextRoutes = `{"version":1,"routes":[
   {"id":"machine","path":"/machines/{id}","params":["id"],"module":"m","layouts":[],"meta":{},
-   "data":{"m":{"capability":"m"},"extra":{"capability":"extra","optional":true}}},
-  {"id":"plain","path":"/plain/{id}","params":["id"],"module":"p","layouts":[],"meta":{},"data":{"m":{"capability":"m"}}},
-  {"id":"tenant","path":"/orgs/{id}","params":["id"],"module":"o","layouts":[],"meta":{"tenant":"org"},"data":{"m":{"capability":"m"}}},
-  {"id":"flagged","path":"/flagged/{id}","params":["id"],"module":"f","layouts":[],"meta":{"flags":"page"},"data":{"m":{"capability":"m"}}},
-  {"id":"same","path":"/same/{id}","params":["id"],"module":"s","layouts":[],"meta":{"flags":"404"},"data":{"m":{"capability":"m"}}},
-  {"id":"not-found","path":"/404","params":[],"module":"nf","layouts":[],"meta":{"flags":"404"},"data":{"popular":{"capability":"popular"}}}
+   "data":{"m":{"call":"m"},"extra":{"call":"extra","optional":true}}},
+  {"id":"plain","path":"/plain/{id}","params":["id"],"module":"p","layouts":[],"meta":{},"data":{"m":{"call":"m"}}},
+  {"id":"tenant","path":"/orgs/{id}","params":["id"],"module":"o","layouts":[],"meta":{"tenant":"org"},"data":{"m":{"call":"m"}}},
+  {"id":"flagged","path":"/flagged/{id}","params":["id"],"module":"f","layouts":[],"meta":{"flags":"page"},"data":{"m":{"call":"m"}}},
+  {"id":"same","path":"/same/{id}","params":["id"],"module":"s","layouts":[],"meta":{"flags":"404"},"data":{"m":{"call":"m"}}},
+  {"id":"not-found","path":"/404","params":[],"module":"nf","layouts":[],"meta":{"flags":"404"},"data":{"popular":{"call":"popular"}}}
 ]}`
 
 // notFoundContextApp's m finds nothing unless the test says otherwise. flags

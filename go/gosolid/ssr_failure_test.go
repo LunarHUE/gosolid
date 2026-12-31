@@ -19,7 +19,7 @@ import (
 
 const searchRoutes = `{"version":1,"routes":[
   {"id":"search","path":"/search","params":[],"module":"s","layouts":[],"meta":{},
-   "data":{"d0":{"capability":"length","input":{"q":{"$search":"q"}}}}}
+   "data":{"d0":{"call":"length","input":{"q":{"$search":"q"}}}}}
 ]}`
 
 // A query input over MaxBodyBytes is the client's fault: 413 and WARN, not

@@ -73,7 +73,7 @@ func TestMatchSharesNothing(t *testing.T) {
 	r := route("project", "/projects/{id}", "id")
 	r.Layouts = []string{"root.tsx"}
 	r.Meta = map[string]json.RawMessage{"tag": json.RawMessage(`"page"`)}
-	r.Data = map[string]gosolid.DataDescriptor{"p": {Capability: "project.get", Input: json.RawMessage(`{"id":{"$param":"id"}}`)}}
+	r.Data = map[string]gosolid.DataDescriptor{"p": {Call: "project.get", Input: json.RawMessage(`{"id":{"$param":"id"}}`)}}
 	mx := mustMatcher(t, manifest(r), gosolid.LayoutMeta("root.tsx", map[string]json.RawMessage{"tenant": json.RawMessage(`"acme"`)}))
 
 	rm, ok, err := mx.Match("/projects/p1")

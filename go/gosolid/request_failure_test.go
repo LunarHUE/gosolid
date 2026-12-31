@@ -22,7 +22,7 @@ import (
 // and /guarded runs the guard middleware.
 const eventRoutes = `{"version":1,"routes":[
   {"id":"page","path":"/page","params":[],"module":"p","layouts":[],"meta":{},
-   "data":{"d0":{"capability":"first"},"d1":{"capability":"second"},"opt":{"capability":"first","optional":true}}},
+   "data":{"d0":{"call":"first"},"d1":{"call":"second"},"opt":{"call":"first","optional":true}}},
   {"id":"items","path":"/items/{id}","params":["id"],"module":"i","layouts":[],"meta":{},"data":{}},
   {"id":"guarded","path":"/guarded","params":[],"module":"g","layouts":[],"meta":{"guard":true},"data":{}}
 ]}`

@@ -266,7 +266,7 @@ func checkJSONDepth(b []byte, maxDepth int) error {
 	return nil
 }
 
-// isInputTooLarge reports whether err says a capability's input was over
+// isInputTooLarge reports whether err says a server function's input was over
 // Limits.MaxBodyBytes. The client sent that input, in the URL. A loader that
 // gets ErrBodyTooLarge from its own [DecodeStrictJSON] call lacks ErrBadInput
 // and fails like any other.
@@ -274,7 +274,7 @@ func isInputTooLarge(err error) bool {
 	return errors.Is(err, ErrBadInput) && errors.Is(err, ErrBodyTooLarge)
 }
 
-// decodeInput decodes a capability input or middleware rule. Empty input
+// decodeInput decodes a server function input or middleware rule. Empty input
 // leaves v at its zero value.
 func decodeInput(raw json.RawMessage, v any, limits Limits) error {
 	if len(bytes.TrimSpace(raw)) == 0 {

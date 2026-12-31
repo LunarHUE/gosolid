@@ -121,10 +121,10 @@ type MiddlewareStep struct {
 // LoaderTiming is one loader's run within a [RequestEvent].
 type LoaderTiming struct {
 	// Key is the route's data key, "" for a loader the SSR runtime called.
-	Key        string
-	Capability string
-	Duration   time.Duration
-	OK         bool
+	Key      string
+	Call     string
+	Duration time.Duration
+	OK       bool
 	// ErrCode is what the client saw when OK is false. It is "" for a loader
 	// that redirected the request.
 	ErrCode ErrorCode
@@ -316,7 +316,7 @@ func (ev RequestEvent) attrs() []slog.Attr {
 	if len(ev.Loaders) > 0 {
 		loaders := make([]map[string]any, len(ev.Loaders))
 		for i, l := range ev.Loaders {
-			m := map[string]any{"capability": l.Capability, "ms": ms(l.Duration), "ok": l.OK}
+			m := map[string]any{"call": l.Call, "ms": ms(l.Duration), "ok": l.OK}
 			if l.Key != "" {
 				m["key"] = l.Key
 			}

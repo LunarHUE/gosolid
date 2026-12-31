@@ -374,9 +374,9 @@ func (w *worker) hostDone(arg string) (string, error) {
 }
 
 // hostFetch starts a loader goroutine for __goFetch(view, key). JS names
-// only the view and the data key; the DataFunc picks the capability and
+// only the view and the data key; the DataFunc picks the server function and
 // its input from Go's own route match, so nothing JS passes reaches a
-// capability as input.
+// server function as input.
 func (w *worker) hostFetch(arg string) (string, error) {
 	st := w.st
 	if st == nil {

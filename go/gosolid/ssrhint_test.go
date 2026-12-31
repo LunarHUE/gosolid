@@ -70,7 +70,7 @@ func TestDiagnoseRenderError(t *testing.T) {
 			wantCode: "GS822",
 			wantKind: "web",
 			wantGlob: "fetch",
-			wantSub:  []string{"Go capability"},
+			wantSub:  []string{"Go server function"},
 		},
 		{
 			name:     "web Intl",

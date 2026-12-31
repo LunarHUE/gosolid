@@ -112,7 +112,7 @@ func optionalSplat(id, path, param string) gosolid.RouteEntry {
 	r := route(id, path, param)
 	r.OptionalSplat = true
 	r.Data = map[string]gosolid.DataDescriptor{
-		"page": {Capability: "docs.page", Input: json.RawMessage(`{"slug":{"$param":"` + param + `"}}`)},
+		"page": {Call: "docs.page", Input: json.RawMessage(`{"slug":{"$param":"` + param + `"}}`)},
 	}
 	return r
 }
@@ -319,10 +319,10 @@ func metaString(m map[string]json.RawMessage) string {
 func TestDataParamBinding(t *testing.T) {
 	r := route("log", "/m/{id}/logs/{line}", "id", "line")
 	r.Data = map[string]gosolid.DataDescriptor{
-		"summary": {Capability: "machine.get", Input: json.RawMessage(`{"id":{"$param":"id"}}`)},
-		"line": {Capability: "log.line", Input: json.RawMessage(
+		"summary": {Call: "machine.get", Input: json.RawMessage(`{"id":{"$param":"id"}}`)},
+		"line": {Call: "log.line", Input: json.RawMessage(
 			`{"where":{"machine":{"$param":"id"},"at":[{"$param":"line"},1.50,"x"]},"big":12345678901234567890,"lit":{"$param":"id","x":1},"n":null}`)},
-		"fleet": {Capability: "fleet.summary"},
+		"fleet": {Call: "fleet.summary"},
 	}
 	mx := mustMatcher(t, manifest(r))
 	rm, ok, err := mx.Match("/m/m%201/logs/9")
@@ -336,7 +336,7 @@ func TestDataParamBinding(t *testing.T) {
 	if rm.Data[0].Key != "fleet" || rm.Data[1].Key != "line" || rm.Data[2].Key != "summary" {
 		t.Errorf("order = %s %s %s", rm.Data[0].Key, rm.Data[1].Key, rm.Data[2].Key)
 	}
-	if rm.Data[0].Input != nil || rm.Data[0].Capability != "fleet.summary" {
+	if rm.Data[0].Input != nil || rm.Data[0].Call != "fleet.summary" {
 		t.Errorf("no-input descriptor = %+v", rm.Data[0])
 	}
 	// A two-key object with $param is a literal; numbers keep their text.
@@ -344,14 +344,14 @@ func TestDataParamBinding(t *testing.T) {
 	if got := string(rm.Data[1].Input); got != wantLine {
 		t.Errorf("line input = %s\nwant %s", got, wantLine)
 	}
-	if got := string(rm.Data[2].Input); got != `{"id":"m 1"}` || rm.Data[2].Capability != "machine.get" {
-		t.Errorf("summary = %s %s", rm.Data[2].Capability, got)
+	if got := string(rm.Data[2].Input); got != `{"id":"m 1"}` || rm.Data[2].Call != "machine.get" {
+		t.Errorf("summary = %s %s", rm.Data[2].Call, got)
 	}
 }
 
 func TestDataParamValueIsData(t *testing.T) {
 	r := route("m", "/m/{id}", "id")
-	r.Data = map[string]gosolid.DataDescriptor{"x": {Capability: "c", Input: json.RawMessage(`{"id":{"$param":"id"}}`)}}
+	r.Data = map[string]gosolid.DataDescriptor{"x": {Call: "c", Input: json.RawMessage(`{"id":{"$param":"id"}}`)}}
 	mx := mustMatcher(t, manifest(r))
 	rm, _, err := mx.Match(`/m/%22%7D%2C%22admin%22%3Atrue%2C%22a%22%3A%7B%22`)
 	if err != nil {
@@ -366,7 +366,7 @@ func TestDataParamValueIsData(t *testing.T) {
 func TestDataMissingParam(t *testing.T) {
 	// Validate refuses a reference to a param the path lacks...
 	r := route("m", "/m/{id}", "id")
-	r.Data = map[string]gosolid.DataDescriptor{"x": {Capability: "c", Input: json.RawMessage(`{"a":[{"$param":"nope"}]}`)}}
+	r.Data = map[string]gosolid.DataDescriptor{"x": {Call: "c", Input: json.RawMessage(`{"a":[{"$param":"nope"}]}`)}}
 	if _, err := gosolid.NewMatcher(manifest(r)); err == nil || !strings.Contains(err.Error(), "nope") {
 		t.Errorf("unknown param ref: %v", err)
 	}
@@ -374,7 +374,7 @@ func TestDataMissingParam(t *testing.T) {
 	// ...and the not-found route has no params at all, so any reference
 	// there fails when the matcher is built.
 	nf := route(gosolid.NotFoundRouteID, "/{path...}", "path")
-	nf.Data = map[string]gosolid.DataDescriptor{"x": {Capability: "c", Input: json.RawMessage(`{"p":{"$param":"path"}}`)}}
+	nf.Data = map[string]gosolid.DataDescriptor{"x": {Call: "c", Input: json.RawMessage(`{"p":{"$param":"path"}}`)}}
 	if _, err := gosolid.NewMatcher(manifest(nf)); !errors.Is(err, gosolid.ErrMissingParam) {
 		t.Errorf("not-found param ref: %v", err)
 	}
@@ -387,7 +387,7 @@ func TestNotFound(t *testing.T) {
 
 	nf := route(gosolid.NotFoundRouteID, "/_not-found")
 	nf.Layouts = []string{"root.tsx"}
-	nf.Data = map[string]gosolid.DataDescriptor{"nav": {Capability: "nav.links", Input: json.RawMessage(`{"limit":5}`)}}
+	nf.Data = map[string]gosolid.DataDescriptor{"nav": {Call: "nav.links", Input: json.RawMessage(`{"limit":5}`)}}
 	mx := mustMatcher(t, manifest(route("index", "/"), nf),
 		gosolid.LayoutMeta("root.tsx", map[string]json.RawMessage{"tenant": json.RawMessage(`{}`)}))
 

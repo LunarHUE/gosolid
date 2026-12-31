@@ -283,13 +283,13 @@ func (*chainRuntime) Close() error { return nil }
 const chainRoutes = `{"version":1,"routes":[
   {"id":"machine","path":"/machines/{id}","params":["id"],"module":"m","layouts":[],
    "meta":{"auth":{"session":"required"},"peek":{"surface":"peek"}},
-   "data":{"m":{"capability":"machine.get","input":{"id":{"$param":"id"}}}}},
+   "data":{"m":{"call":"machine.get","input":{"id":{"$param":"id"}}}}},
   {"id":"admin","path":"/admin","params":[],"module":"a","layouts":[],"meta":{"auth":{"session":"forbidden"}},"data":{}},
   {"id":"external","path":"/sso","params":[],"module":"s","layouts":[],"meta":{"guard":{"mode":"external"}},"data":{}},
   {"id":"broken","path":"/broken","params":[],"module":"b","layouts":[],"meta":{"auth":{"session":"secret-rule-text","x":1}},"data":{}},
   {"id":"typo","path":"/typo","params":[],"module":"t","layouts":[],"meta":{"athu":{}},"data":{}},
   {"id":"fail","path":"/fail","params":[],"module":"f","layouts":[],"meta":{"guard":{"mode":"fail"}},"data":{}},
-  {"id":"open","path":"/open","params":[],"module":"o","layouts":[],"meta":{},"data":{"m":{"capability":"machine.get"}}},
+  {"id":"open","path":"/open","params":[],"module":"o","layouts":[],"meta":{},"data":{"m":{"call":"machine.get"}}},
   {"id":"not-found","path":"/404","params":[],"module":"nf","layouts":[],"meta":{"auth":{"session":"required"}},"data":{}}
 ]}`
 
@@ -410,8 +410,8 @@ func TestColdLoadMiddlewarePerView(t *testing.T) {
 // a view without middleware gets an empty map in its place.
 func TestColdLoadContextsKeepViewsApart(t *testing.T) {
 	const routes = `{"version":1,"routes":[
-		{"id":"/orgs/[org]","path":"/orgs/{org}","params":["org"],"module":"o","layouts":[],"meta":{"tenant":true},"data":{"m":{"capability":"ping"}}},
-		{"id":"/plain","path":"/plain","params":[],"module":"p","layouts":[],"meta":{},"data":{"m":{"capability":"ping"}}}
+		{"id":"/orgs/[org]","path":"/orgs/{org}","params":["org"],"module":"o","layouts":[],"meta":{"tenant":true},"data":{"m":{"call":"ping"}}},
+		{"id":"/plain","path":"/plain","params":[],"module":"p","layouts":[],"meta":{},"data":{"m":{"call":"ping"}}}
 	]}`
 	rt := &chainRuntime{}
 	app := mustNew(t, gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(routes)}}), gosolid.WithRuntime(rt))
@@ -527,7 +527,7 @@ func TestRenderRouteClientMetaOnly(t *testing.T) {
 func TestMiddlewareServerAndClientValues(t *testing.T) {
 	routes := `{"version":1,"routes":[
   {"id":"me","path":"/me","params":[],"module":"m","layouts":[],"meta":{"auth":{},"tenant":{}},
-   "data":{"m":{"capability":"me"}}}
+   "data":{"m":{"call":"me"}}}
 ]}`
 	auth := gosolid.NewMiddleware(func(context.Context, *http.Request, struct{}) (session, string, error) {
 		return session{Token: "tok-s3cret", User: "ada"}, "ada", nil

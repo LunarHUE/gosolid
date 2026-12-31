@@ -15,7 +15,7 @@ import (
 	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
-// parallelRuntime loads the data of every capability in calls at once, then writes
+// parallelRuntime loads the data of every server function in calls at once, then writes
 // "ok" once each has returned. With late set, it writes and flushes first
 // and calls the loaders after, as a <Loading> boundary would.
 type parallelRuntime struct {
@@ -52,7 +52,7 @@ func responseApp(t *testing.T, caps []string, rt gosolid.Runtime, mw gosolid.Int
 	t.Helper()
 	data := map[string]any{}
 	for i, c := range caps {
-		data["d"+strconv.Itoa(i)] = map[string]any{"capability": c}
+		data["d"+strconv.Itoa(i)] = map[string]any{"call": c}
 	}
 	meta := map[string]any{}
 	if mw != nil {

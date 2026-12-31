@@ -131,7 +131,7 @@ func TestSSRReportsErrorsOnEncodedPaths(t *testing.T) {
 	const page = "<!doctype html><html><body>ok</body></html>"
 	cause := errors.New("the cause")
 	dist := fstest.MapFS{"routes.json": {Data: []byte(`{"version": 1, "routes": [
-		{"id": "item", "path": "/items/{id}", "params": ["id"], "module": "i.tsx", "layouts": [], "meta": {}, "data": {"item": {"capability": "item"}}}
+		{"id": "item", "path": "/items/{id}", "params": ["id"], "module": "i.tsx", "layouts": [], "meta": {}, "data": {"item": {"call": "item"}}}
 	]}`)}}
 	for _, tt := range []struct {
 		name   string

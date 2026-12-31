@@ -641,7 +641,7 @@ func TestPreludeIgnoresSwappedBuiltins(t *testing.T) {
 	rt := hostileRuntime(t, quickjs.Config{})
 	loader := func(_ context.Context, _ int, name string) (any, error) {
 		if name != "echo" {
-			return nil, errors.New("no such capability")
+			return nil, errors.New("no such server function")
 		}
 		return map[string]string{"a": "<b>"}, nil
 	}

@@ -48,7 +48,7 @@ type RouteEntry struct {
 	// layouts' rules included. The map doesn't keep the order routes.json
 	// lists the keys in, which is the order their middlewares run in.
 	Meta map[string]json.RawMessage `json:"meta"`
-	// Data maps a key to the capability that loads it. A key of the form
+	// Data maps a key to the server function that loads it. A key of the form
 	// "$layout[i].name" belongs to the layout Layouts[i], which gets it as
 	// its own data prop "name"; see [LayoutDataKey]. Other keys starting
 	// with "$" are reserved.
@@ -60,8 +60,8 @@ type RouteEntry struct {
 // the first value of the page query param ("" when absent), and any other
 // JSON value passes through unchanged.
 type DataDescriptor struct {
-	Capability string          `json:"capability"`
-	Input      json.RawMessage `json:"input,omitempty"`
+	Call  string          `json:"call"`
+	Input json.RawMessage `json:"input,omitempty"`
 	// Optional keeps a failure of the key on its own data read. Without it
 	// a failed key fails the page: a cold render answers 404 when it found
 	// nothing and 500 or the loader's own status otherwise.
@@ -138,8 +138,8 @@ func (m *RouteManifest) Validate() error {
 			} else if level >= len(r.Layouts) {
 				return fmt.Errorf("route %q: data %q: the route has %d layouts", r.ID, key, len(r.Layouts))
 			}
-			if !validName(d.Capability) {
-				return fmt.Errorf("route %q: data %q: invalid capability name %q", r.ID, key, d.Capability)
+			if !validName(d.Call) {
+				return fmt.Errorf("route %q: data %q: invalid call name %q", r.ID, key, d.Call)
 			}
 			if err := checkRefs(d.Input, params); err != nil {
 				return fmt.Errorf("route %q: data %q: %w", r.ID, key, err)
