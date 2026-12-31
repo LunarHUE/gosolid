@@ -608,7 +608,7 @@ describe("head", () => {
     view.dispose();
   });
 
-  it("drops the managed meta on a route without head and keeps the title", async () => {
+  it("drops the managed meta on a route without head and puts the document's title back", async () => {
     const own = userMeta();
     const page = createMemoryHistory(["/list"]);
     const view = mount({ page });
@@ -617,7 +617,7 @@ describe("head", () => {
     await page.push("/plain");
     await settle();
     expect(managed()).toEqual([]);
-    expect(document.title).toBe("List a");
+    expect(document.title).toBe("");
     expect(own.isConnected).toBe(true);
     view.dispose();
   });
@@ -656,7 +656,7 @@ describe("head", () => {
     await settle();
     expect(managedLinks()).toEqual([]);
     expect(managed()).toEqual([]);
-    expect(document.title).toBe("b | Acme");
+    expect(document.title).toBe("");
     view.dispose();
   });
 });

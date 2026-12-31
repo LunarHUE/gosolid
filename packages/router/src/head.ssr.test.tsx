@@ -1,7 +1,8 @@
 // The head of a page whose loaders the shell doesn't wait for otherwise, through createServerEntry.
-import type { JSX } from "@solidjs/web";
+import { renderToString, useHead, type JSX } from "@solidjs/web";
 import { createMemo, Loading, NotReadyError } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
+import { headTags } from "./head.js";
 import { cap, optional, type DataRead, type HeadDescriptor } from "./index.js";
 import type { RouteModule } from "./router.js";
 import { createServerEntry } from "./server.js";
@@ -381,5 +382,39 @@ describe("a head that throws once a loader it waited for fails", () => {
     expect(bodyOf(seen.html)).toBe(bodyOf(bare.html));
     expect(logged(log)).toEqual([expect.any(TypeError)]);
     log.mockRestore();
+  });
+});
+
+const Tags = (props: { readonly title: string }): JSX.Element => {
+  useHead(() => headTags({ title: props.title }));
+  return <p />;
+};
+
+// applyHead reads these attributes to put the document's own title back.
+describe("the document's own <title> under a route's", () => {
+  it("stays in data-dhf", () => {
+    const html = renderToString(() => (
+      <html>
+        <head>
+          <title>{'Acme & "Co"'}</title>
+        </head>
+        <body>
+          <Tags title="Reports" />
+        </body>
+      </html>
+    ));
+    expect(/<title[^>]*>[^<]*<\/title>/.exec(html)?.[0]).toMatch(/^<title(?= )(?=[^>]* data-dh="title")(?=[^>]* data-dhf="Acme &amp; &quot;Co&quot;")[^>]*>Reports<\/title>$/);
+  });
+
+  it("has no data-dhf when the document has none", () => {
+    const html = renderToString(() => (
+      <html>
+        <head />
+        <body>
+          <Tags title="Reports" />
+        </body>
+      </html>
+    ));
+    expect(html).toContain('<title data-dh="title">Reports</title>');
   });
 });
