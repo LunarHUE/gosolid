@@ -201,3 +201,94 @@ describe("applyHead", () => {
     expect(hrefs(doc)).toEqual(["/new.css", "/a.css", "/b.css"]);
   });
 });
+
+const parse = (head: string): Document => new DOMParser().parseFromString(`<head>${head}</head>`, "text/html");
+
+/** The document the server sends for a route titled `title`. head.ssr.test.tsx checks these tags against Solid's. */
+function serve(own: string | undefined, title: string | undefined): Document {
+  if (title === undefined) return parse(own === undefined ? "" : `<title>${own}</title>`);
+  return parse(`<title data-dh="title"${own === undefined ? "" : ` data-dhf="${own}"`}>${title}</title>`);
+}
+
+describe("the title applyHead leaves", () => {
+  const string: HeadDescriptor = { titleTemplate: "%s | Acme" };
+  const withTitle: HeadDescriptor = { title: "Acme", titleTemplate: "%s | Acme" };
+  const withDefault: HeadDescriptor = { titleTemplate: (title) => (title === undefined ? "Acme" : `${title} | Acme`) };
+  const pages: { readonly [path: string]: HeadDescriptor | undefined } = { "/reports": { title: "Reports" }, "/activity": undefined, "/bare": { titleTemplate: null } };
+
+  // The setups of issue #403.
+  describe.each([
+    ["a string template, no <title> in Document", string, undefined, { "/activity": "", "/bare": "" }],
+    ["a string template and a <title> in Document", string, "Acme", { "/activity": "Acme", "/bare": "Acme" }],
+    ["a root title and a string template", withTitle, undefined, { "/activity": "Acme", "/bare": "Acme" }],
+    ["a function template with a default", withDefault, undefined, { "/activity": "Acme", "/bare": "" }],
+    ["a function template and another <title> in Document", withDefault, "Plain", { "/activity": "Acme", "/bare": "Plain" }],
+    ["no root head and a <title> in Document", undefined, "Acme", { "/activity": "Acme", "/bare": "Acme" }],
+  ])("with %s", (_setup, root, own, untitled) => {
+    const headAt = (path: string): HeadDescriptor | undefined => mergeHeads([root, pages[path]]);
+    const cold = (path: string): Document => {
+      const doc = serve(own, headAt(path)?.title);
+      applyHead(doc, headAt(path));
+      return doc;
+    };
+
+    it.each(Object.entries(untitled))("is the cold load's on a navigation to %s", (path, expected) => {
+      expect(cold(path).title).toBe(expected);
+      const doc = cold("/reports");
+      const reports = doc.title;
+      expect(reports).toMatch(/^Reports/);
+      // There and back twice, so the title put back isn't taken for a route's.
+      for (let i = 0; i < 2; i += 1) {
+        applyHead(doc, headAt(path));
+        expect(doc.title).toBe(expected);
+        applyHead(doc, headAt("/reports"));
+        expect(doc.title).toBe(reports);
+      }
+    });
+
+    it("is the cold load's when the visit starts on an untitled route", () => {
+      const doc = cold("/activity");
+      applyHead(doc, headAt("/reports"));
+      applyHead(doc, headAt("/bare"));
+      expect(doc.title).toBe(untitled["/bare"]);
+      applyHead(doc, headAt("/activity"));
+      expect(doc.title).toBe(untitled["/activity"]);
+    });
+  });
+
+  it("goes back to the document's when a route without any head follows", () => {
+    const doc = serve("Acme", "Reports");
+    applyHead(doc, { title: "Reports" });
+    applyHead(doc, undefined);
+    expect(doc.title).toBe("Acme");
+  });
+
+  it("goes back to the document's after the app changed a route's title", () => {
+    const doc = serve("Acme", "Inbox");
+    applyHead(doc, { title: "Inbox" });
+    doc.title = "(3) Inbox";
+    applyHead(doc, undefined);
+    expect(doc.title).toBe("Acme");
+  });
+
+  it("stays as the app set it while no route sets one", () => {
+    const doc = serve("Acme", undefined);
+    applyHead(doc, undefined);
+    doc.title = "The app's";
+    applyHead(doc, { meta: [] });
+    expect(doc.title).toBe("The app's");
+  });
+
+  it("is kept apart for each document", () => {
+    const [a, b] = [serve("A", undefined), serve("B", undefined)];
+    for (const doc of [a, b]) applyHead(doc, { title: "Reports" });
+    for (const doc of [a, b]) applyHead(doc, undefined);
+    expect([a.title, b.title]).toEqual(["A", "B"]);
+  });
+
+  it("adds no <title> to a document that never had one", () => {
+    const doc = serve(undefined, undefined);
+    applyHead(doc, undefined);
+    expect(doc.querySelector("title")).toBeNull();
+  });
+});

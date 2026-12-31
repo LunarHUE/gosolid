@@ -140,16 +140,44 @@ function create<Name extends "meta" | "link">(doc: Document, tag: Name, attribut
   return node;
 }
 
+interface TitleState {
+  /** The `<title>` the document has when no route sets one. */
+  readonly initial: string;
+  /** Whether the last head applied set the title. */
+  titled: boolean;
+}
+
+const titleStates = new WeakMap<Document, TitleState>();
+
+// Solid's server marks a title from `useHead` with data-dh, and keeps the text
+// of the `<title>` it replaced, if the document had one, in data-dhf.
+function initialTitle(doc: Document): string {
+  const served = doc.head.querySelector("title[data-dh]");
+  return served === null ? doc.title : (served.getAttribute("data-dhf") ?? "");
+}
+
+function applyTitle(doc: Document, title: string | undefined): void {
+  let state = titleStates.get(doc);
+  if (state === undefined) {
+    state = { initial: initialTitle(doc), titled: false };
+    titleStates.set(doc, state);
+  }
+  // From one untitled head to the next, the title may be one the app set itself.
+  const next = title ?? (state.titled ? state.initial : undefined);
+  state.titled = title !== undefined;
+  if (next !== undefined && doc.title !== next) doc.title = next;
+}
+
 /**
- * Sets the title, when `head` has one, and swaps the managed `<meta>` and
+ * Sets the title and swaps the managed `<meta>` and
  * `<link>` tags for those in `head`. A link that stays keeps its node, so a
  * stylesheet isn't fetched again. Links end up in the order of `head`, except
  * that a stylesheet never moves, since that would fetch it again. A route
- * without `head` leaves the title as it is and drops the managed tags of the
- * route before it.
+ * without `head` drops the managed tags of the route before it. One without a
+ * title puts back the document's own `<title>`, as a cold load of it shows.
  */
 export function applyHead(doc: Document, head: HeadDescriptor | undefined): void {
-  if (head?.title !== undefined && doc.title !== head.title) doc.title = head.title;
+  applyTitle(doc, head?.title);
   for (const node of Array.from(doc.head.querySelectorAll(`meta[${MANAGED_ATTR}]`))) node.remove();
   for (const meta of head?.meta ?? []) doc.head.append(create(doc, "meta", meta));
   const stale = new Set(doc.head.querySelectorAll<HTMLLinkElement>(`link[${MANAGED_ATTR}]`));
