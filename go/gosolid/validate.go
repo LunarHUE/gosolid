@@ -34,7 +34,7 @@ func (a *App) guardIngress(w http.ResponseWriter, r *http.Request) bool {
 	if uri == "" {
 		uri = r.URL.RequestURI()
 	}
-	if len(uri) > a.limits.MaxURLLength {
+	if a.urlTooLong(r, uri) {
 		http.Error(w, http.StatusText(http.StatusRequestURITooLong), http.StatusRequestURITooLong)
 		return false
 	}
