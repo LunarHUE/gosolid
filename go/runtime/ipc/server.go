@@ -10,6 +10,7 @@ import (
 	"net"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/lunarhue/gosolid/go/gosolid"
@@ -22,8 +23,10 @@ var ErrServerClosed = errors.New("ipc: server closed")
 // ServerConfig configures a [Server]. Zero fields take the defaults their
 // docs name.
 type ServerConfig struct {
-	// Logger gets protocol errors and connections that fail their hello.
-	// Defaults to slog.Default().
+	// Logger gets protocol errors and connections that fail their hello,
+	// at warn level. A client that closes its connection before sending
+	// any of its hello, as a dial-and-close probe does, is logged at debug
+	// level. Defaults to slog.Default().
 	Logger *slog.Logger
 	// MaxFrameBytes caps the payload of a frame a client may send.
 	// Defaults to [DefaultMaxFrameBytes].
@@ -234,7 +237,11 @@ func (s *Server) serveConn(sc *serverConn) {
 		s.wg.Done()
 	}()
 	if err := sc.wc.handshake(s.cfg.HandshakeTimeout); err != nil {
-		if !s.isShutdown() {
+		switch {
+		case s.isShutdown():
+		case hungUp(err):
+			s.log.Debug("ipc: client closed before hello", "err", err)
+		default:
 			s.log.Warn("ipc: hello failed", "err", err)
 		}
 		return
@@ -261,6 +268,17 @@ func (s *Server) serveConn(sc *serverConn) {
 			return
 		}
 	}
+}
+
+// hungUp reports whether a handshake failed because the client closed the
+// connection, and not partway through a frame. Which error that gives
+// depends on when it closed: a write after it gets EPIPE, and a read gets
+// EOF, or ECONNRESET when the client never read the server's hello.
+func hungUp(err error) bool {
+	if errors.Is(err, errPartialFrame) {
+		return false
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)
 }
 
 // start begins the render in f. It reports false when the connection
