@@ -53,7 +53,7 @@ export interface GoGoSolidOptions {
   /**
    * Codegen before each build. `true`, the default, runs `gosolid gen` in
    * `dir` on `pkg`, through `go run` when `gosolid` isn't on the `PATH`, and
-   * writes `.gosolid/capabilities.gen.d.ts`. An object runs the same command
+   * writes `.gosolid/server.d.ts`. An object runs the same command
    * on another package or into another file. A string is a shell command run
    * from the Vite root instead. `false` turns it off.
    */
@@ -64,7 +64,7 @@ export interface GoGoSolidOptions {
 export interface GoGenOptions {
   /** The package `gosolid gen` analyzes, relative to `dir`. Defaults to the `go` option's `pkg`. */
   readonly pkg?: string;
-  /** The file it writes, relative to the Vite root. Defaults to `.gosolid/capabilities.gen.d.ts`. */
+  /** The file it writes, relative to the Vite root. Defaults to `.gosolid/server.d.ts`. */
   readonly out?: string;
 }
 
@@ -189,7 +189,7 @@ export function devUrlFor(address: AddressInfo): string {
 }
 
 /** The file `gosolid gen` writes in the generated folder. */
-export const CAPABILITIES_FILE = "capabilities.gen.d.ts";
+export const SERVER_TYPES_FILE = "server.d.ts";
 
 /** The binary the supervisor builds, relative to `dir`. */
 export const SERVER_BINARY = join(".gosolid", "tmp", process.platform === "win32" ? "server.exe" : "server");
@@ -556,7 +556,7 @@ export function nodeGoDeps(
  * closes or the process gets SIGINT or SIGTERM. The Go server's JSON log
  * and the supervisor's own lines print through Vite's logger, without its
  * timestamp, formatted with `log`. `gosolid gen` writes
- * capabilities.gen.d.ts into `generatedDir`, beside routes.gen.d.ts, so it
+ * server.d.ts into `generatedDir`, beside routes.gen.d.ts, so it
  * lands in the same place with or without a src/ folder.
  */
 export function installGoDev(
@@ -603,7 +603,7 @@ export function installGoDev(
     const go: ResolvedGoOptions = { ...options, goflags: await reportedGoflags(options, used.run) };
     if (closed) return;
     const devUrl = devUrlFor(address);
-    const genOut = resolveGenOut(root, go, resolve(root, generatedDir, CAPABILITIES_FILE));
+    const genOut = resolveGenOut(root, go, resolve(root, generatedDir, SERVER_TYPES_FILE));
     // Only the package graph's folders are watched, each on its own, rather
     // than handing all of go.dir to Vite's recursive watcher.
     const goWatcher = createGoWatcher({

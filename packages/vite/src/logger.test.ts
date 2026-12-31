@@ -46,8 +46,8 @@ const data = record({
   data_ms: 13,
   middleware: [{ name: "auth", ms: 1, outcome: "next" }],
   loaders: [
-    { key: "summary", capability: "machine.get", ms: 12, ok: true },
-    { key: "logs", capability: "logs.list", ms: 3, ok: false, code: "timeout" },
+    { key: "summary", call: "machine.get", ms: 12, ok: true },
+    { key: "logs", call: "logs.list", ms: 3, ok: false, code: "timeout" },
   ],
 });
 

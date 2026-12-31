@@ -33,7 +33,7 @@ function fakeDeps(options: { gosolid?: boolean } = {}) {
   const state: { buildFails: boolean; genOutput: string; buildGate?: Promise<void> | undefined; stale: StopResult } = {
     buildFails: false,
     stale: { outcome: "missing" },
-    genOutput: "unchanged /app/web/.gosolid/capabilities.gen.d.ts\n",
+    genOutput: "unchanged /app/web/.gosolid/server.d.ts\n",
   };
   const deps: GoDevDeps = {
     hasGosolid: () => options.gosolid ?? true,
@@ -136,7 +136,7 @@ const options = (overrides: Partial<ResolvedGoOptions> = {}) => ({
   root: "/app/web",
   go: go({ dir: "/app", args: ["--addr", "127.0.0.1:8080"], ...overrides }),
   devUrl: "http://127.0.0.1:5174",
-  genOut: "/app/web/.gosolid/capabilities.gen.d.ts",
+  genOut: "/app/web/.gosolid/server.d.ts",
   delay: 1,
 });
 
@@ -165,13 +165,13 @@ describe("createGoDev", () => {
     ]);
 
     log.length = 0;
-    state.genOutput = "wrote /app/web/.gosolid/capabilities.gen.d.ts\n";
+    state.genOutput = "wrote /app/web/.gosolid/server.d.ts\n";
     dev.trigger("/app/app.go");
     dev.trigger("/app/other.go");
     await dev.idle();
     expect(info()).toEqual([
       "info \n  go    ○ rebuilding (../app.go)...",
-      "info   go    ✓ gen .gosolid/capabilities.gen.d.ts in Nms",
+      "info   go    ✓ gen .gosolid/server.d.ts in Nms",
       "info   go    ✓ restarted in Nms",
     ]);
     await dev.close();
@@ -228,7 +228,7 @@ describe("createGoDev", () => {
     await dev.idle();
     const binary = join("/app", SERVER_BINARY);
     expect(log.filter((line) => !line.startsWith("info"))).toEqual([
-      "run gosolid gen --pkg . --out /app/web/.gosolid/capabilities.gen.d.ts",
+      "run gosolid gen --pkg . --out /app/web/.gosolid/server.d.ts",
       `stopStale ${join("/app", PID_FILE)}`,
       `run go build -tags=gosolid_dev -ldflags=-s -w -o ${binary} .`,
       `start ${binary} --addr 127.0.0.1:8080`,
@@ -251,7 +251,7 @@ describe("createGoDev", () => {
   });
 
   it("runs gosolid gen on the package and into the file an object names", async () => {
-    expect(await firstCommand({ pkg: "./webui" }, true)).toBe("run gosolid gen --pkg ./webui --out /app/web/.gosolid/capabilities.gen.d.ts");
+    expect(await firstCommand({ pkg: "./webui" }, true)).toBe("run gosolid gen --pkg ./webui --out /app/web/.gosolid/server.d.ts");
     expect(await firstCommand({ out: "types/caps.gen.d.ts" }, false)).toBe(
       "run go run github.com/lunarhue/gosolid/go/cmd/gosolid gen --pkg cmd/api --out /app/web/types/caps.gen.d.ts",
     );
@@ -309,7 +309,7 @@ describe("createGoDev", () => {
   });
 
   it("falls back to go run, a custom command, or no codegen", async () => {
-    expect(await firstCommand(true, false)).toBe("run go run github.com/lunarhue/gosolid/go/cmd/gosolid gen --pkg cmd/api --out /app/web/.gosolid/capabilities.gen.d.ts");
+    expect(await firstCommand(true, false)).toBe("run go run github.com/lunarhue/gosolid/go/cmd/gosolid gen --pkg cmd/api --out /app/web/.gosolid/server.d.ts");
     expect(await firstCommand("make gen", true)).toBe("run make gen");
     expect(await firstCommand(false, true)).toBe(`run go build -tags=gosolid_dev -ldflags=-s -w -o ${join("/app", SERVER_BINARY)} ./cmd/api`);
   });
@@ -325,7 +325,7 @@ describe("createGoDev", () => {
     dev.trigger();
     await dev.idle();
     expect(log.filter((line) => !line.startsWith("info"))).toEqual([
-      "run gosolid gen --pkg . --out /app/web/.gosolid/capabilities.gen.d.ts",
+      "run gosolid gen --pkg . --out /app/web/.gosolid/server.d.ts",
       `run go build -tags=gosolid_dev -ldflags=-s -w -o ${join("/app", SERVER_BINARY)} .`,
       "stop 0",
       `start ${join("/app", SERVER_BINARY)} --addr 127.0.0.1:8080`,
@@ -399,7 +399,7 @@ describe("createGoDev", () => {
     const dev = createGoDev(options({ external: "http://127.0.0.1:2345" }), deps);
     dev.trigger();
     await dev.idle();
-    expect(log.filter((line) => !line.startsWith("info"))).toEqual(["run gosolid gen --pkg . --out /app/web/.gosolid/capabilities.gen.d.ts"]);
+    expect(log.filter((line) => !line.startsWith("info"))).toEqual(["run gosolid gen --pkg . --out /app/web/.gosolid/server.d.ts"]);
     expect(log.some((line) => line.includes("building"))).toBe(false);
     expect(started).toEqual([]);
     await dev.close();
@@ -419,7 +419,7 @@ describe("createGoDev", () => {
       "/app/dist/z.go",
       "/app/.git/a.go",
       "/app/web/src/page.tsx",
-      "/app/web/.gosolid/capabilities.gen.d.ts",
+      "/app/web/.gosolid/server.d.ts",
     ].filter((file) => dev.matches(file));
     expect(matched).toEqual(["/app/main.go", "/app/internal/x.go", "/app/templates/a/page.tmpl"]);
   });

@@ -191,7 +191,7 @@ function timingParts(mode: LogTimings, fields: Fields): string[] {
   if (shell > 0) parts.push(`shell: ${formatMs(shell)}`);
   if (mode === "detailed") {
     for (const loader of records(fields.get("loaders"))) {
-      const name = str(loader.get("key") ?? loader.get("capability"));
+      const name = str(loader.get("key") ?? loader.get("call"));
       const code = loader.get("code");
       parts.push(code === undefined ? `${name}: ${formatMs(num(loader.get("ms")))}` : `${name}: ${str(code)}`);
     }

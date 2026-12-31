@@ -7,19 +7,19 @@ import type { ScannedRoute, ScannedRoutes } from "./routes.js";
 /** A JSON value. */
 export type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };
 
-/** Stands for a matched route param in a capability's input. */
+/** Stands for a matched route param in a server function's input. */
 export interface ParamRef {
   readonly $param: string;
 }
 
-/** Stands for a query param in a capability's input. `query("page")` returns one. */
+/** Stands for a query param in a server function's input. `query("page")` returns one. */
 export interface QueryRef {
   readonly $search: string;
 }
 
-/** One `data` entry of a route: which capability loads it, and with what input. */
+/** One `data` entry of a route: which server function loads it, and with what input. */
 export interface DataDescriptor {
-  readonly capability: string;
+  readonly call: string;
   readonly input: { readonly [key: string]: JsonValue | ParamRef | QueryRef };
   /** Set by `optional()`: a failure of the key doesn't fail the page. */
   readonly optional?: true;
@@ -65,7 +65,7 @@ export interface RouteModuleExports {
  */
 export type ReadRouteModule = (module: string) => RouteModuleExports | undefined;
 
-// The Go server accepts middleware and capability names of this form.
+// The Go server accepts middleware and server function names of this form.
 const validName = /^[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z][A-Za-z0-9_-]*)*$/;
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => {
@@ -143,17 +143,17 @@ function readData(module: string, data: unknown, params: readonly string[], pref
     const where = `${module}: data.${key}`;
     if (key === "") throw new Error(`gosolid[GS307]: ${module}: data has an empty key.`);
     if (key.startsWith("$")) throw new Error(`gosolid[GS308]: ${where}: keys starting with "$" are reserved.`);
-    if (!isRecord(descriptor) || typeof descriptor.capability !== "string" || !isRecord(descriptor.input)) {
-      throw new Error(`gosolid[GS309]: ${where} must be { capability, input }, as cap() returns.`);
+    if (!isRecord(descriptor) || typeof descriptor.call !== "string" || !isRecord(descriptor.input)) {
+      throw new Error(`gosolid[GS309]: ${where} must be { call, input }, as call() returns.`);
     }
-    if (!validName.test(descriptor.capability)) {
-      throw new Error(`gosolid[GS310]: ${where}: "${descriptor.capability}" is not a valid capability name.`);
+    if (!validName.test(descriptor.call)) {
+      throw new Error(`gosolid[GS310]: ${where}: "${descriptor.call}" is not a valid call name.`);
     }
     if (descriptor.optional !== undefined && descriptor.optional !== true) {
       throw new Error(`gosolid[GS309]: ${where}: optional must be true or left out, as optional() sets it.`);
     }
     const input = Object.entries(descriptor.input).map(([field, value]) => [field, toJson(value, `${where}.input.${field}`, params)] as const);
-    return [prefix + key, { capability: descriptor.capability, input: Object.fromEntries(input), ...(descriptor.optional === true ? { optional: true as const } : {}) }];
+    return [prefix + key, { call: descriptor.call, input: Object.fromEntries(input), ...(descriptor.optional === true ? { optional: true as const } : {}) }];
   });
 }
 

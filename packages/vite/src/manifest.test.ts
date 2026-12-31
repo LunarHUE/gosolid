@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import {
-  cap,
+  call,
   param,
   query,
   type DataDescriptor,
@@ -28,7 +28,7 @@ const dataKey = v.pipe(
   v.check((key) => !key.startsWith("$") || /^\$layout\[(?:0|[1-9]\d*)\]\../s.test(key)),
 );
 const descriptor: v.GenericSchema<DataDescriptor> = v.strictObject({
-  capability: v.string(),
+  call: v.string(),
   input: v.record(v.string(), v.union([paramRef, searchRef, json])),
   optional: v.exactOptional(v.literal(true)),
 });
@@ -57,12 +57,12 @@ const modules =
 
 const appFiles = ["page.tsx", "layout.tsx", "docs/[[...slug]]/page.tsx", "(authed)/layout.tsx", "(authed)/machines/[id]/page.tsx", "(authed)/orgs/layout.tsx", "(authed)/orgs/page.tsx", "not-found.tsx"];
 const appModules = modules({
-  "src/routes/docs/[[...slug]]/page.tsx": { data: { page: { capability: "docs.page", input: { slug: param("slug") } } } },
+  "src/routes/docs/[[...slug]]/page.tsx": { data: { page: { call: "docs.page", input: { slug: param("slug") } } } },
   "src/routes/(authed)/layout.tsx": { meta: { auth: { session: "required" } } },
-  "src/routes/(authed)/machines/[id]/page.tsx": { data: { summary: { capability: "machine.get", input: { id: param("id") } } } },
-  "src/routes/(authed)/orgs/layout.tsx": { data: { orgs: { capability: "org.list", input: {} } } },
-  "src/routes/(authed)/orgs/page.tsx": { data: { members: { capability: "org.members", input: { page: query("page") }, optional: true } } },
-  "src/routes/not-found.tsx": { data: { popular: { capability: "docs.popular", input: {} } } },
+  "src/routes/(authed)/machines/[id]/page.tsx": { data: { summary: { call: "machine.get", input: { id: param("id") } } } },
+  "src/routes/(authed)/orgs/layout.tsx": { data: { orgs: { call: "org.list", input: {} } } },
+  "src/routes/(authed)/orgs/page.tsx": { data: { members: { call: "org.members", input: { page: query("page") }, optional: true } } },
+  "src/routes/not-found.tsx": { data: { popular: { call: "docs.popular", input: {} } } },
 });
 
 const withoutIds = (m: RouteManifest) => m.routes.map((route) => ({ ...route, id: "" }));
@@ -72,21 +72,21 @@ const build = (files: string[], route: Route, module = "src/routes/page.tsx") =>
 
 describe("buildRouteManifest", () => {
   it("leaves a read adapter out", () => {
-    // This package registers no capabilities, so cap() takes no name here.
+    // This package registers no server functions, so call() takes no name here.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    const declare = cap as (name: string, input: unknown, adapter: () => unknown) => DataDescriptor;
+    const declare = call as (name: string, input: unknown, adapter: () => unknown) => DataDescriptor;
     const machine = declare("graphql", { query: "{ total }" }, () => ({ total: () => 1 }));
     const manifest = build(["page.tsx"], { data: { machine } });
-    expect(manifest.routes[0]?.data).toStrictEqual({ machine: { capability: "graphql", input: { query: "{ total }" } } });
+    expect(manifest.routes[0]?.data).toStrictEqual({ machine: { call: "graphql", input: { query: "{ total }" } } });
     expect(JSON.parse(serializeRouteManifest(manifest))).toStrictEqual(manifest);
   });
 
-  it("writes an empty input for a cap() call without one", () => {
-    // This package registers no capabilities, so cap() takes no name here.
+  it("writes an empty input for a call() call without one", () => {
+    // This package registers no server functions, so call() takes no name here.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    const declare = cap as (name: string, input?: undefined, adapter?: () => unknown) => DataDescriptor;
+    const declare = call as (name: string, input?: undefined, adapter?: () => unknown) => DataDescriptor;
     const data = { left: declare("site.info"), undef: declare("site.info", undefined), adapted: declare("site.info", undefined, () => 1) };
-    const site = { capability: "site.info", input: {} };
+    const site = { call: "site.info", input: {} };
     expect(build(["page.tsx"], { data }).routes[0]?.data).toStrictEqual({ left: site, undef: site, adapted: site });
   });
 
@@ -158,15 +158,15 @@ describe("buildRouteManifest", () => {
     const manifest = buildRouteManifest(
       scanned,
       modules({
-        "src/routes/layout.tsx": { data: { viewer: { capability: "viewer.get", input: {} } } },
-        "src/routes/[org]/layout.tsx": { data: { viewer: { capability: "org.get", input: { id: param("org"), tab: query("tab") } } } },
-        "src/routes/[org]/page.tsx": { data: { fleet: { capability: "fleet.list", input: { limit: 20, tags: ["a"], nested: { x: null } } } } },
+        "src/routes/layout.tsx": { data: { viewer: { call: "viewer.get", input: {} } } },
+        "src/routes/[org]/layout.tsx": { data: { viewer: { call: "org.get", input: { id: param("org"), tab: query("tab") } } } },
+        "src/routes/[org]/page.tsx": { data: { fleet: { call: "fleet.list", input: { limit: 20, tags: ["a"], nested: { x: null } } } } },
       }),
     );
     expect(manifest.routes[0]?.data).toEqual({
-      "$layout[0].viewer": { capability: "viewer.get", input: {} },
-      "$layout[1].viewer": { capability: "org.get", input: { id: { $param: "org" }, tab: { $search: "tab" } } },
-      fleet: { capability: "fleet.list", input: { limit: 20, tags: ["a"], nested: { x: null } } },
+      "$layout[0].viewer": { call: "viewer.get", input: {} },
+      "$layout[1].viewer": { call: "org.get", input: { id: { $param: "org" }, tab: { $search: "tab" } } },
+      fleet: { call: "fleet.list", input: { limit: 20, tags: ["a"], nested: { x: null } } },
     });
     expect(v.parse(manifestSchema, manifest)).toEqual(manifest);
   });
@@ -193,48 +193,48 @@ describe("buildRouteManifest", () => {
     const input: unknown = JSON.parse('{"__proto__": {"polluted": true}}');
     const manifest = buildRouteManifest(
       routesFromFiles(["page.tsx"], "src/routes"),
-      modules({ "src/routes/page.tsx": { data: { x: { capability: "x.get", input } } } }),
+      modules({ "src/routes/page.tsx": { data: { x: { call: "x.get", input } } } }),
     );
-    expect(JSON.stringify(manifest.routes[0]?.data)).toBe('{"x":{"capability":"x.get","input":{"__proto__":{"polluted":true}}}}');
+    expect(JSON.stringify(manifest.routes[0]?.data)).toBe('{"x":{"call":"x.get","input":{"__proto__":{"polluted":true}}}}');
     expect(Object.getPrototypeOf(manifest.routes[0]?.data.x?.input)).toBe(Object.prototype);
   });
 });
 
 describe("buildRouteManifest errors", () => {
   it("refuses an optional other than true", () => {
-    expect(() => build(["page.tsx"], { data: { x: { capability: "x.get", input: {}, optional: false } } })).toThrow(
+    expect(() => build(["page.tsx"], { data: { x: { call: "x.get", input: {}, optional: false } } })).toThrow(
       "gosolid[GS309]: src/routes/page.tsx: data.x: optional must be true or left out, as optional() sets it.",
     );
   });
 
   it("refuses a $param the route doesn't have", () => {
-    expect(() => build(["page.tsx"], { data: { x: { capability: "x.get", input: { id: { $param: "id" } } } } })).toThrow(
+    expect(() => build(["page.tsx"], { data: { x: { call: "x.get", input: { id: { $param: "id" } } } } })).toThrow(
       'src/routes/page.tsx: data.x.input.id refers to the param "id", but the route has no params.',
     );
     expect(() =>
-      build(["[org]/page.tsx"], { data: { x: { capability: "x.get", input: { id: { $param: "id" } } } } }, "src/routes/[org]/page.tsx"),
+      build(["[org]/page.tsx"], { data: { x: { call: "x.get", input: { id: { $param: "id" } } } } }, "src/routes/[org]/page.tsx"),
     ).toThrow("but the route has the params org.");
   });
 
   it("refuses a layout $param the route doesn't have", () => {
     const scanned = routesFromFiles(["layout.tsx", "page.tsx"], "src/routes");
-    const exports = { data: { org: { capability: "org.get", input: { id: { $param: "org" } } } } };
+    const exports = { data: { org: { call: "org.get", input: { id: { $param: "org" } } } } };
     expect(() => buildRouteManifest(scanned, modules({ "src/routes/layout.tsx": exports }))).toThrow(
       'src/routes/layout.tsx: data.org.input.id refers to the param "org", but the route has no params.',
     );
   });
 
   it("refuses reserved keys and empty search names", () => {
-    expect(() => build(["page.tsx"], { data: { $x: { capability: "x.get", input: {} } } })).toThrow(
+    expect(() => build(["page.tsx"], { data: { $x: { call: "x.get", input: {} } } })).toThrow(
       'src/routes/page.tsx: data.$x: keys starting with "$" are reserved.',
     );
-    expect(() => build(["page.tsx"], { data: { x: { capability: "x.get", input: { q: { $search: "" } } } } })).toThrow(
+    expect(() => build(["page.tsx"], { data: { x: { call: "x.get", input: { q: { $search: "" } } } } })).toThrow(
       "data.x.input.q reads a query param with an empty name",
     );
   });
 
   it("refuses a $param on the not-found route", () => {
-    const exports = { data: { x: { capability: "x.get", input: { id: { $param: "path" } } } } };
+    const exports = { data: { x: { call: "x.get", input: { id: { $param: "path" } } } } };
     expect(() => build(["not-found.tsx"], exports, "src/routes/not-found.tsx")).toThrow("but the route has no params");
   });
 
@@ -245,18 +245,18 @@ describe("buildRouteManifest errors", () => {
     expect(() => build(["page.tsx"], { meta: { auth: new Date(0) } })).toThrow("meta.auth is an object that isn't plain");
   });
 
-  it("refuses bad middleware and capability names", () => {
+  it("refuses bad middleware and call names", () => {
     expect(() => build(["page.tsx"], { meta: { "1auth": true } })).toThrow('meta key "1auth" is not a valid middleware name');
-    expect(() => build(["page.tsx"], { data: { x: { capability: "machine get", input: {} } } })).toThrow(
-      '"machine get" is not a valid capability name',
+    expect(() => build(["page.tsx"], { data: { x: { call: "machine get", input: {} } } })).toThrow(
+      '"machine get" is not a valid call name',
     );
   });
 
   it("refuses malformed exports", () => {
     expect(() => build(["page.tsx"], { meta: [] })).toThrow("route.meta must be a plain object");
     expect(() => build(["page.tsx"], { data: "x" })).toThrow("route.data must be a plain object");
-    expect(() => build(["page.tsx"], { data: { x: { capability: "x.get" } } })).toThrow("data.x must be { capability, input }");
-    expect(() => build(["page.tsx"], { data: { "": { capability: "x.get", input: {} } } })).toThrow("data has an empty key");
+    expect(() => build(["page.tsx"], { data: { x: { call: "x.get" } } })).toThrow("data.x must be { call, input }");
+    expect(() => build(["page.tsx"], { data: { "": { call: "x.get", input: {} } } })).toThrow("data has an empty key");
   });
 
   it("refuses a route that isn't a plain object, and the old meta and data exports", () => {
