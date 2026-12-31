@@ -29,9 +29,9 @@ beforeAll(async () => {
         load: (id) =>
           id === entry
             ? [
-                `import { setDefaultLocale } from ${JSON.stringify(src("core.ts"))};`,
+                `import { setDefaultLocale, setDefaultTimeZone } from ${JSON.stringify(src("core.ts"))};`,
                 ...["list-format.ts", "relative-time-format.ts", "display-names.ts"].map((file) => `import ${JSON.stringify(src(file))};`),
-                "globalThis.setDefaultLocale = setDefaultLocale;",
+                "Object.assign(globalThis, { setDefaultLocale, setDefaultTimeZone });",
               ].join("\n")
             : undefined,
       },
@@ -238,5 +238,54 @@ describe("two scripts of one language (#278)", () => {
   it("does the same for bs, uz and az", () => {
     const formatted = ssr({ locales: ["en", "bs", "bs-Cyrl", "uz", "uz-Cyrl", "az", "az-Cyrl"] }, ["bs-BA", "uz-UZ", "az-AZ", "bs-Cyrl", "uz-Cyrl", "az-Cyrl"].map(month));
     expect(formatted).toEqual(["septembar", "Sentabr", "sentyabr", "септембар", "сентябр", "Сентјабр"]);
+  });
+});
+
+const message = (code: string): string => `(() => { try { ${code}; } catch (error) { return error.name + ": " + error.message; } })()`;
+const inZone = (zone: string): string => `new Intl.DateTimeFormat("en", { timeZone: "${zone}", timeStyle: "short" })`;
+const hours = (tag: string, options: string): string => `new Intl.DateTimeFormat("${tag}", { timeZone: "UTC", ${options} }).format(new Date("2026-03-05T09:00Z"))`;
+
+describe("time zones without data (#395)", () => {
+  it("names the zone and suggests timeZones: 'all'", () => {
+    const errors = ssr({ locales: ["en"], timeZones: "golden" }, [
+      message(inZone("Europe/Kyiv")),
+      message(inZone("Europe/Kyiv").replace("new ", "")),
+      message(`setDefaultTimeZone("Europe/Kyiv")`),
+    ]);
+    for (const error of errors) {
+      expect(error).toMatch(/^RangeError: Invalid timeZoneName: "Europe\/Kyiv" is not a valid IANA time zone, or its data is not bundled\./);
+      expect(error).toContain('timeZones: "all"');
+    }
+  });
+
+  it("keeps other errors, zones and the constructor's identity", () => {
+    expect(
+      ssr({ locales: ["en"], timeZones: "golden" }, [
+        message(`new Intl.DateTimeFormat("en", { calendar: "!" })`),
+        message(`new Intl.DateTimeFormat("en", null)`).replace(' + ": " + error.message', ""),
+        `${inZone("America/New_York")}.format(${day})`,
+        `${inZone("America/New_York")} instanceof Intl.DateTimeFormat`,
+        `${inZone("America/New_York")}.constructor === Intl.DateTimeFormat`,
+        `Intl.DateTimeFormat("en", { timeZone: "UTC" }) instanceof Intl.DateTimeFormat`,
+        "Intl.DateTimeFormat.name",
+      ]),
+    ).toEqual(["RangeError: Malformed calendar", "TypeError", "7:00\u202fAM", true, true, true, "DateTimeFormat"]);
+  });
+});
+
+describe("differences the README lists", () => {
+  it("formats a same-day range over a clock change with the start's zone (#398)", () => {
+    expect(
+      ssr({ locales: ["en"], timeZones: "golden" }, [
+        `new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit", timeZone: "Europe/Berlin", timeZoneName: "short" })
+          .formatRange(new Date("2026-03-29T00:30Z"), new Date("2026-03-29T02:30Z")).replace(/\\s/g, " ")`,
+      ]),
+    ).toEqual(["1:30 – 4:30 AM GMT+1"]);
+  });
+
+  it("formats French and numeric hours as the README says (#404)", () => {
+    expect(
+      ssr({ locales: ["fr", "de"] }, [hours("fr", `hour: "numeric"`), hours("de", `hour: "numeric", minute: "2-digit"`)]),
+    ).toEqual(["09", "09:00"]);
   });
 });

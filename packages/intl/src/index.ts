@@ -15,9 +15,19 @@ export interface GoSolidIntlOptions {
   readonly locales: readonly string[];
   /** Default locale when callers omit one. Defaults to `locales[0]`. */
   readonly defaultLocale?: string;
-  /** Time zone dataset: `"golden"` (default, ~45 common zones), `"all"` (full IANA), or `false` (UTC offsets only). */
+  /**
+   * Time zone data for SSR. `"golden"` (default) has 247 zones and leaves out
+   * some real ones, such as `Europe/Kyiv` and `America/Argentina/Buenos_Aires`,
+   * which throw a `RangeError`. `"all"` has every IANA zone. `false` has UTC
+   * and fixed offsets only.
+   */
   readonly timeZones?: IntlTimeZones;
-  /** Default IANA time zone for `Intl.DateTimeFormat`. Defaults to `"UTC"`. */
+  /**
+   * Default IANA time zone for `Intl.DateTimeFormat` and `toLocaleString()`
+   * during SSR only. Browsers keep the visitor's own zone, and `Date` methods
+   * such as `getHours()` don't change. `timeZones` must have its data, or the
+   * build fails. Defaults to `"UTC"`.
+   */
   readonly defaultTimeZone?: string;
   /** Optional extra `Intl` constructors to include. */
   readonly extras?: readonly IntlExtra[];

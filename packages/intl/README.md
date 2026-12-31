@@ -23,6 +23,7 @@ export default defineConfig({
         locales: ["en", "de"],
         defaultLocale: "en",
         timeZones: "golden", // "golden" (default) | "all" | false
+        defaultTimeZone: "UTC", // SSR only
       },
     }),
     solid({ ssr: true }),
@@ -40,7 +41,16 @@ Only the Gregorian and ISO 8601 calendars are available. FormatJS formats any ot
 
 This also affects locales whose default calendar isn't Gregorian, with no option set. For July 1, 2026, `toLocaleDateString("th")` gives `1/7/2026` on the server and `1/7/2569` in a browser, and `fa` differs the same way. If you want Gregorian dates, ask for `th-u-ca-gregory` or `fa-u-ca-gregory`, and both sides use that calendar. Otherwise render the dates with `<ClientOnly>`.
 
-FormatJS and the browser can carry different CLDR versions, so a string may still differ in its spaces or punctuation, for example a narrow no-break space before `PM`. `Intl.DateTimeFormat.prototype.formatRange()` also differs when the options leave out the day or the month, such as `{ day: "numeric" }` or `{ month: "short", hour: "numeric" }`. Browsers add the missing date fields there and FormatJS doesn't, so ask for the fields you want to see.
+FormatJS and the browser can carry different CLDR versions, so a string may still differ in its spaces or punctuation, for example a narrow no-break space before `PM`. Hours can differ in more than that:
+
+- French hours without minutes lose their unit. `{ hour: "numeric" }` gives `09` on the server and `09 h` in Chromium 161, for `fr` and `fr-CA`. FormatJS has CLDR 49, which dropped the `h`, and Chromium 161 has CLDR 48. No option brings it back, so format the hour in a Go loader or render it with `<ClientOnly>` if the two must match.
+- `{ hour: "numeric", minute: "2-digit" }` keeps a leading zero in many locales with a 24-hour clock, including `de`, `fr`, `pt-PT` and `en-GB`. The server gives `09:00` and Chromium `9:00`, with or without seconds. This isn't a CLDR difference: FormatJS keeps the width in the locale's pattern, and Chromium uses the one you asked for. For the same digits on both sides, use `"2-digit"` for both fields, `"numeric"` for both, or `timeStyle: "short"`.
+
+The page keeps the server's text after hydration, with no warning.
+
+`Intl.DateTimeFormat.prototype.formatRange()` also differs when the options leave out the day or the month, such as `{ day: "numeric" }` or `{ month: "short", hour: "numeric" }`. Browsers add the missing date fields there and FormatJS doesn't, so ask for the fields you want to see.
+
+A `formatRange()` within one day that crosses a clock change has one time zone name for both ends. The server shows the start's, as ECMA-402 specifies, and Chromium shows the end's. On March 29, 2026 in `Europe/Berlin`, with `timeZoneName: "short"`, the server gives `1:30 – 4:30 AM GMT+1` and Chromium `1:30 – 4:30 AM GMT+2`. With `timeZoneName: "shortOffset"`, Chromium leaves the zone out of any range within one day. If a range can cross a clock change, call `format()` on the start and the end separately.
 
 When you request seconds without an hour, FormatJS can render `00:00` where browsers render `0`. Japanese date ranges with a time zone name can also use a different pattern.
 
@@ -53,6 +63,20 @@ A region without data of its own uses the data in its script, so `zh-TW` loads T
 When you bundle two scripts of a language, such as `sr` and `sr-Latn`, `sr-RS` stays in Cyrillic whatever the order of `locales`. Some constructors may need additional locale files. For example, `sr-Cyrl-ME` with `sr-Latn` also loads `sr-Cyrl` and `sr-Latn-ME`.
 
 `defaultLocale` is what every constructor uses when a call names no locale, or one that isn't bundled. Its data is always bundled, so `defaultLocale: "en-GB"` with `locales: ["en"]` adds `en-GB`.
+
+## Time zones
+
+`timeZones` picks the time zone data in `ssr.js`:
+
+- `"golden"`, the default, has 247 zones. With their aliases it accepts 326 of the 418 zones Node 24 lists.
+- `"all"` has every IANA zone. It added 133 kB to one app's `ssr.js`, or 19 kB gzipped.
+- `false` has only UTC and fixed offsets such as `+02:00`.
+
+`"golden"` leaves out some zones with many users: `Europe/Kyiv`, `America/Argentina/Buenos_Aires`, `Asia/Yangon`, `America/Indiana/Indianapolis` and `America/Nuuk`, among others. Formatting in one of them throws a `RangeError` that names the zone. Uncaught during a server render, it fails the page with a 500. Use `"all"` if visitors or data can bring any zone.
+
+`defaultTimeZone` is the zone `Intl.DateTimeFormat` and `toLocaleString()` use during SSR when a call names none. It defaults to `"UTC"`. The build fails if the name is invalid or `timeZones` has no data for it.
+
+It has no effect in the browser, which uses the visitor's zone, or on `Date` methods such as `getHours()`, which stay in the server's zone. With `defaultTimeZone: "Asia/Tokyo"`, noon UTC renders as `9:00:00 PM` on the server and formats as `7:00:00 AM` in a browser in New York. To show the same time on both sides, pass `timeZone` in each call.
 
 ## Sorting strings
 

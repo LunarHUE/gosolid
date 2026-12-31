@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import type { GoSolidIntlOptions, IntlExtra } from "./index.js";
+import type { GoSolidIntlOptions, IntlExtra, IntlTimeZones } from "./index.js";
 import { baseLocale, likelyScript, localeCandidates, orderLocaleData } from "./locale-tags.js";
+import { hasTimeZone } from "./time-zones.js";
 
 const require = createRequire(import.meta.url);
 
@@ -49,6 +50,18 @@ function resolveLocaleData(pkg: string, locales: readonly string[]): string[] {
   });
 }
 
+const timeZoneFile = (timeZones: Exclude<IntlTimeZones, false>): string => require.resolve(`@formatjs/intl-datetimeformat/add-${timeZones}-tz.js`);
+
+/** Throws when `ssr.js` would fail to load because `timeZones` has no data for `defaultTimeZone`. */
+function checkDefaultTimeZone(defaultTimeZone: string, timeZones: IntlTimeZones): void {
+  if (hasTimeZone(defaultTimeZone, timeZones === false ? undefined : timeZoneFile(timeZones))) return;
+  const zone = JSON.stringify(defaultTimeZone);
+  if (timeZones !== "all" && hasTimeZone(defaultTimeZone, timeZoneFile("all"))) {
+    throw new Error(`@lunarhue/gosolid-intl: defaultTimeZone ${zone} has no data with timeZones: ${JSON.stringify(timeZones)}. Set timeZones: "all" to bundle it.`);
+  }
+  throw new Error(`@lunarhue/gosolid-intl: defaultTimeZone ${zone} is not a valid IANA time zone`);
+}
+
 /** Resolved module paths to bundle into `virtual:gosolid/intl`. */
 export interface ResolvedIntlModules {
   /** Side-effect data modules (CLDR locale data and time zone tables) in load order. */
@@ -84,16 +97,14 @@ export function resolveIntlModules(options: GoSolidIntlOptions): ResolvedIntlMod
   const dataModules = packages.flatMap((pkg) => resolveLocaleData(pkg, locales));
 
   const timeZones = options.timeZones ?? "golden";
-  if (timeZones === "golden") {
-    dataModules.push(require.resolve("@formatjs/intl-datetimeformat/add-golden-tz.js"));
-  } else if (timeZones === "all") {
-    dataModules.push(require.resolve("@formatjs/intl-datetimeformat/add-all-tz.js"));
-  }
+  if (timeZones !== false) dataModules.push(timeZoneFile(timeZones));
+  const defaultTimeZone = options.defaultTimeZone ?? "UTC";
+  checkDefaultTimeZone(defaultTimeZone, timeZones);
 
   return {
     dataModules,
     defaultLocale,
-    defaultTimeZone: options.defaultTimeZone ?? "UTC",
+    defaultTimeZone,
     extras,
   };
 }

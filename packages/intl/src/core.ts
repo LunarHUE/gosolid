@@ -5,6 +5,7 @@ import { NumberFormat } from "@formatjs/intl-numberformat";
 import { PluralRules } from "@formatjs/intl-pluralrules";
 import { installRangeYears } from "./date-time-range.js";
 import { baseLocale, localeCandidates } from "./locale-tags.js";
+import { nameTimeZone } from "./time-zone-error.js";
 
 interface MutableIntl {
   getCanonicalLocales?: unknown;
@@ -34,6 +35,24 @@ export function ensureIntlObject(): MutableIntl {
   return host.Intl;
 }
 
+// `Intl.DateTimeFormat`, with the time zone in the error for one it can't format.
+const NamedDateTimeFormat = new Proxy(DateTimeFormat, {
+  apply(target, receiver, args: unknown[]): unknown {
+    try {
+      return Reflect.apply(target, receiver, args);
+    } catch (error) {
+      throw nameTimeZone(error, args[1]);
+    }
+  },
+  construct(target, args: unknown[], newTarget): object {
+    try {
+      return Reflect.construct(target, args, newTarget);
+    } catch (error) {
+      throw nameTimeZone(error, args[1]);
+    }
+  },
+});
+
 /**
  * Installs the core ECMA-402 constructors onto `globalThis.Intl` without
  * patching frozen built-in prototypes (GoSolid's QuickJS prelude installs
@@ -45,7 +64,8 @@ export function installCore(): void {
   intl.Locale = Locale;
   intl.PluralRules = PluralRules;
   intl.NumberFormat = NumberFormat;
-  intl.DateTimeFormat = DateTimeFormat;
+  intl.DateTimeFormat = NamedDateTimeFormat;
+  Object.defineProperty(DateTimeFormat.prototype, "constructor", { value: NamedDateTimeFormat, writable: true, enumerable: false, configurable: true });
   installRangeYears();
   setDefaultTimeZone("UTC");
 }
@@ -122,7 +142,12 @@ export function setDefaultTimeZone(timeZone: string): void {
   const dtf = intl.DateTimeFormat;
   if (typeof dtf === "function") {
     const fn: unknown = Reflect.get(dtf, "__setDefaultTimeZone");
-    if (typeof fn === "function") Reflect.apply(fn, dtf, [timeZone]);
+    if (typeof fn !== "function") return;
+    try {
+      Reflect.apply(fn, dtf, [timeZone]);
+    } catch (error) {
+      throw nameTimeZone(error, { timeZone });
+    }
   }
 }
 
