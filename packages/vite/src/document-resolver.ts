@@ -1,6 +1,6 @@
 // Resolves the imports Document reaches exactly as the server bundle will,
 // while the browser build, which comes first, is starting.
-import { BuildEnvironment, createBuilder, createLogger, type Plugin, type ResolvedConfig, type Rolldown, type ViteBuilder } from "vite";
+import { build, BuildEnvironment, createBuilder, createLogger, type Plugin, type ResolvedConfig, type Rolldown, type ViteBuilder } from "vite";
 
 /** Resolves an import with every plugin of a build. */
 export type Resolve = (specifier: string, importer: string) => Promise<Rolldown.ResolvedId | null>;
@@ -8,6 +8,9 @@ export type Resolve = (specifier: string, importer: string) => Promise<Rolldown.
 // Named by itself, since the plugin that calls this is one of the server's too.
 const SELF = "lunarhue:gosolid";
 const ENTRY = "\0gosolid:document-resolver";
+
+/** What the function `withServerResolve` gives resolves to the app's root, which root-relative globs start from. */
+export const ROOT = "\0gosolid:root";
 
 // The builder of each browser environment. Module state, since Vite gives
 // every environment its own copy of the plugins.
@@ -49,7 +52,8 @@ export async function withServerResolve<T>(client: { readonly getTopLevelConfig:
     resolveId: { order: "pre", handler: (id) => (id === ENTRY ? id : undefined) },
     load: { order: "pre", handler: () => ({ code: "", moduleType: "js" }) },
     async buildStart() {
-      done = { value: await use((specifier, importer) => this.resolve(specifier, importer, { skipSelf: true })) };
+      const root: Rolldown.ResolvedId = { id: config.root, external: false, moduleSideEffects: false, meta: {} };
+      done = { value: await use(async (specifier, importer) => (specifier === ROOT ? root : this.resolve(specifier, importer, { skipSelf: true }))) };
     },
   };
   // Vite 8.0 reads rollupOptions. Both names must point at the empty entry.
@@ -71,4 +75,47 @@ export async function withServerResolve<T>(client: { readonly getTopLevelConfig:
   await (builder ?? (await createBuilder({ configFile: false, logLevel: "silent" }))).build(environment);
   if (done === undefined) throw new Error("gosolid: the search for Document's files didn't run.");
   return done.value;
+}
+
+/**
+ * What the `import.meta.glob` call written as `call` in the module `importer`
+ * imports eagerly, in order. Vite expands it, in a build of the call alone
+ * that loads no app file and writes nothing. `resolve` resolves a pattern
+ * that starts with an alias.
+ */
+export async function globImports(call: string, importer: string, root: string, resolve: (pattern: string) => Promise<string | undefined>): Promise<readonly string[]> {
+  let found: readonly string[] = [];
+  const expand: Plugin = {
+    name: "lunarhue:gosolid-document-globs",
+    enforce: "pre",
+    resolveId: {
+      order: "pre",
+      async handler(id, from) {
+        if (from === undefined) return id;
+        // What a glob matches is always relative. Anything else is a pattern Vite asks for first.
+        return id.startsWith(".") ? { id, external: true } : resolve(id);
+      },
+    },
+    load: { order: "pre", handler: (id) => (id === importer ? `export default ${call};` : undefined) },
+    // Not collected in resolveId, which runs for every import at once and so in any order.
+    moduleParsed({ id, importedIds }) {
+      if (id === importer) found = importedIds;
+    },
+  };
+  try {
+    await build({
+      root,
+      configFile: false,
+      envDir: false,
+      publicDir: false,
+      logLevel: "silent",
+      css: { postcss: {} },
+      plugins: [expand],
+      build: { write: false, rolldownOptions: { input: importer } },
+    });
+  } catch {
+    // The real build reports a call Vite can't read.
+    return [];
+  }
+  return found;
 }
