@@ -290,7 +290,8 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 // load too, under the context of missing's chain for the view, which
 // [notFoundContextKey] gives the runtime. The value is encoded here, so observe hears of every way a
 // declared key can fail, unless the render was canceled. An error the runtime
-// gets matches [RedirectError] only when the response can still redirect.
+// gets matches [RedirectError] only when the response can still redirect, and
+// [LoaderErrorCode] maps it to the code the loader's [LoaderTiming] has.
 func (a *App) viewData(matches []ViewMatch, ctxs []context.Context, missing *notFoundChains, observe func(view int, d ResolvedData, err error) (redirected bool)) DataFunc {
 	return func(ctx context.Context, view int, key string) (any, error) {
 		if view < 0 || view >= len(matches) {
@@ -337,6 +338,10 @@ func (a *App) viewData(matches []ViewMatch, ctxs []context.Context, missing *not
 					// Unsafe, or too late. %v hides the redirect from the
 					// runtime, so it logs a failure like any other.
 					err = fmt.Errorf("redirect not sent: %v", err) //nolint:errorlint // See above.
+				}
+				if l.ErrCode == ErrCodeTimeout && LoaderErrorCode(err) != ErrCodeTimeout {
+					// The loader's own error doesn't say that time ran out.
+					err = fmt.Errorf("%w: %w", context.DeadlineExceeded, err)
 				}
 			}
 		}

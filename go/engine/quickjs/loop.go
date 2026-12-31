@@ -190,7 +190,12 @@ func newRenderState(ctx context.Context, data gosolid.DataFunc, out *output, log
 func (w *worker) render(ctx context.Context, arg []byte, st *renderState) error {
 	w.st = st
 	defer func() {
-		st.cancel()
+		// Once ctx has ended, it cancels the loaders itself. Canceling them here
+		// could come first, and they would see Canceled instead of
+		// DeadlineExceeded after a timeout.
+		if ctx.Err() == nil {
+			st.cancel()
+		}
 		w.st = nil
 	}()
 	timer := time.NewTimer(time.Hour)
@@ -387,13 +392,8 @@ func (w *worker) hostFetch(arg string) (string, error) {
 			res.payload, err = safeJSON(v)
 		}
 		if err != nil {
-			code := errorCode(err)
-			// A redirect is the loader's answer, not a failure. The app sends it.
-			var redirect *gosolid.RedirectError
-			if !errors.As(err, &redirect) && (code != gosolid.ErrCodeTimeout || ctx.Err() == nil) {
-				log.ErrorContext(ctx, "quickjs: loader failed", "view", call.View, "key", call.Key, "code", code, "err", err)
-			}
-			res.payload = []byte(code)
+			logLoaderError(ctx, log, call.View, call.Key, err)
+			res.payload = []byte(errorCode(err))
 		} else {
 			res.ok = true
 		}
@@ -412,6 +412,29 @@ func callData(ctx context.Context, data gosolid.DataFunc, view int, key string) 
 		}
 	}()
 	return data(ctx, view, key)
+}
+
+// logLoaderError logs a failed loader with the code gosolid's telemetry
+// reports for it, at the levels /_data uses: Error for loader_failed, and Warn
+// for the other codes and for an input over Limits.MaxBodyBytes, which the
+// client sent. A loader that failed after its render was canceled, because the
+// client left or the page ended without it, is a Debug record.
+func logLoaderError(ctx context.Context, log *slog.Logger, view int, key string, err error) {
+	// A redirect is the loader's answer, not a failure. The app sends it.
+	var redirect *gosolid.RedirectError
+	if errors.As(err, &redirect) || (errorCode(err) == gosolid.ErrCodeTimeout && ctx.Err() != nil) {
+		return
+	}
+	code := gosolid.LoaderErrorCode(err)
+	tooLarge := errors.Is(err, gosolid.ErrBadInput) && errors.Is(err, gosolid.ErrBodyTooLarge)
+	level := slog.LevelError
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled):
+		level = slog.LevelDebug
+	case code != gosolid.ErrCodeLoaderFailed || tooLarge:
+		level = slog.LevelWarn
+	}
+	log.Log(ctx, level, "quickjs: loader failed", "view", view, "key", key, "code", code, "err", err)
 }
 
 // errorCode maps a loader error to the code the page sees. A canceled
