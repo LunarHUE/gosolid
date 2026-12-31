@@ -38,7 +38,7 @@ import { adoptLayouts, createSharedDataCache, type DataCacheEntry, type SharedDa
 import { getClientCapability } from "./capabilities.js";
 import { createHydrated } from "./client-only.js";
 import { hrefOf, updateHistory, type BeforeLeaveListener, type BeforeLeaveOptions, type HistoryLocation, type RouterHistory } from "./history.js";
-import { afterShell, DataLoadError, errorCode, pageStays, urlsAhead, type DataLoadResult } from "./data-client.js";
+import { afterShell, DataLoadError, errorCode, loadDocument, pageStays, urlsAhead, type DataLoadResult } from "./data-client.js";
 import { applyHead, headTags, mergeHeads } from "./head.js";
 import {
   appendSearch,
@@ -460,7 +460,8 @@ export interface RouterProviderProps {
   /**
    * A data load a view holds ended in a redirect frame, such as an expired
    * session's `/login?next=...`. Defaults to replacing the view's location
-   * with `location`. Pass one to show a sign-in dialog or save a draft first;
+   * with `location`, or to loading it in full when no route matches it, as for
+   * a page a plain Go handler serves. Pass one to show a sign-in dialog or save a draft first;
    * the view then stays where it is. It sees the same loads `onStatus` does.
    */
   readonly onRedirect?: ((location: string, path: string) => void) | undefined;
@@ -830,6 +831,11 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
       if (props.onRedirect) {
         props.onRedirect(location, path);
         return false;
+      }
+      // Go serves what no route here matches, as with a plain handler beside the app.
+      if (router.match(resolvePath(location, "/").pathname) === undefined) {
+        loadDocument(location, true);
+        return true;
       }
       void history.replace(location);
       return false;

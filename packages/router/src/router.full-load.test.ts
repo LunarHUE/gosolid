@@ -329,3 +329,51 @@ describe("revalidate() in a page load for a new build", () => {
     expect(settled).not.toHaveBeenCalled();
   });
 });
+
+describe("a redirect to a path no route matches", () => {
+  it("loads that page in full, in the entry of the link", async () => {
+    const app = await mount();
+    await app.history.push("/app");
+    await settle();
+    expect(loads).toEqual([{ how: "replace", to: "/signin?next=1", asks: false }]);
+    expect(app.shows()).toBe("order");
+  });
+
+  it("does so for a loader's redirect too", async () => {
+    const app = await mount();
+    await app.history.push("/late");
+    await settle();
+    expect(loads).toEqual([{ how: "replace", to: "/signin?next=1", asks: false }]);
+  });
+
+  it("keeps the URL on the page on screen when the user cancels it", async () => {
+    guardUnload();
+    const app = await mount();
+    await app.history.push("/app");
+    await vi.waitFor(() => expect(loads).toEqual([{ how: "assign", to: "/signin?next=1", asks: true }]));
+    expect(here()).toBe("/order");
+    expect(app.history.location().pathname).toBe("/order");
+    expect(app.shows()).toBe("order");
+  });
+
+  it("rejects a revalidation when the user cancels it", async () => {
+    guardUnload();
+    await mount();
+    server.expired = true;
+    await expect(captured.revalidator?.revalidate()).rejects.toMatchObject({ name: "DataLoadError" });
+    expect(loads).toEqual([{ how: "replace", to: "/signin?next=1", asks: true }]);
+  });
+
+  it("stays in the app for a route, and leaves it all to onRedirect", async () => {
+    const app = await mount();
+    await app.history.push("/moved");
+    await settle();
+    expect(app.shows()).toBe("plain");
+
+    const own = await mount("/plain");
+    await own.history.push("/app");
+    await settle();
+    expect(own.onRedirect).toHaveBeenCalledExactlyOnceWith("/signin?next=1", "/app");
+    expect(loads).toEqual([]);
+  });
+});
