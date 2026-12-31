@@ -104,11 +104,21 @@ Alternatively, add `gosolid.WithCSPNonce()` to the options for `gosolid.New`. It
 ```go
 if nonce := gosolid.CSPNonce(ctx); nonce != "" {
     gosolid.ResponseHeader(ctx).Set("Content-Security-Policy",
-        "script-src 'nonce-"+nonce+"' 'strict-dynamic'")
+        "script-src 'nonce-"+nonce+"' 'strict-dynamic'; style-src 'self' 'nonce-"+nonce+"'")
 }
 ```
 
 The application owns the policy. Use a fresh, unpredictable [nonce for each response](https://www.w3.org/TR/CSP3/#security-nonces). Avoid serving cached HTML with a reused nonce. GoSolid passes it to Solid's streaming renderer, the hydration bootstrap, module preloads and entry scripts. `<Head />` also writes it into `<meta property="csp-nonce">`, where Vite reads it for the chunks a `<Link>` preloads in the browser, so a policy without `'strict-dynamic'` works too. For your own scripts in a custom `Document`, use `<script nonce={props.nonce} src="/analytics.js" />`. Without either option the document has no nonce.
+
+The `<link rel="stylesheet">` tags `<Head />` writes have no nonce. If your policy sets `style-src`, or a `default-src` that covers styles, give it both sources: `style-src 'self' 'nonce-...'`. `'self'` allows the stylesheet links, and the nonce allows the `<style>` tags Vite adds in dev. With only one of them, dev and production differ:
+
+| `style-src` | Dev | Production |
+| --- | --- | --- |
+| `'nonce-...'` | works once JavaScript runs, since Vite adds its own `<style>` | the browser blocks the page's stylesheets |
+| `'self'` | the browser blocks Vite's `<style>` tags | works |
+| `'self' 'nonce-...'` | works | works |
+
+If your stylesheets come from another origin, such as a CDN, add that origin too.
 
 ## Entries
 
