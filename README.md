@@ -329,6 +329,16 @@ its 404. Proxied and rewritten requests, static files and `/_data` are never
 redirected. Redirect, rewrite and proxy rules see the path as the browser sent
 it, so with `TrailingSlashAlways` write a rule for a page's path with the slash.
 
+A redirect rule also turns off the policy's 308 to the path it matches. With
+only `WithRedirect("/old", "/new", http.StatusFound)`, `/old` goes to `/new` but
+`/old/` still serves the old page with a 200, or a 404 if no route matches it.
+To redirect both, register both:
+
+```go
+gosolid.WithRedirect("/old", "/new", http.StatusFound),
+gosolid.WithRedirect("/old/", "/new", http.StatusFound),
+```
+
 Under `TrailingSlashPreserve` each spelling loads and caches its own data, since
 middleware sees the path the browser asked for. Set a canonical `<link>` if
 search engines should index one of them.

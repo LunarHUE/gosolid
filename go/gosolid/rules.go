@@ -332,6 +332,14 @@ type rewriteRule struct {
 // "/docs/" and "/docs/a/b" but not "/docs". Literals compare with the
 // unescaped request path.
 //
+// A rule for "/old" alone leaves "/old/" serving the old page, or a 404 if
+// no route matches it. The rule doesn't match "/old/", and
+// [WithTrailingSlash] skips its usual 308 to a path that a redirect rule
+// matches, so the two can't loop. Register both spellings to redirect both:
+//
+//	gosolid.WithRedirect("/old", "/new", http.StatusFound)
+//	gosolid.WithRedirect("/old/", "/new", http.StatusFound)
+//
 // to is a path starting with "/" or an absolute http or https URL. Its
 // path may use the wildcards of from as {name} or {name...}, both of which
 // insert the matched text as it was escaped in the request:
