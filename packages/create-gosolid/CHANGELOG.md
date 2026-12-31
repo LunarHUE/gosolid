@@ -1,5 +1,11 @@
 # @lunarhue/create-gosolid
 
+## 0.3.6
+
+### Patch Changes
+
+- [#415](https://github.com/LunarHUE/gosolid/pull/415) [`c88420b`](https://github.com/LunarHUE/gosolid/commit/c88420b3f2b6edf8b09f6095847f02458535ea9e) Thanks [@tristendillon](https://github.com/tristendillon)! - `typecheck` in a new app now passes on a clean checkout. It runs `gosolid gen` and `gosolid-vite types` before `tsc`, so you no longer need to build first, and the app's README explains the order.
+
 ## 0.3.5
 
 No changes in this release.

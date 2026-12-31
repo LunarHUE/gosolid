@@ -1,5 +1,11 @@
 # @lunarhue/gosolid-intl
 
+## 0.3.6
+
+### Patch Changes
+
+- [#412](https://github.com/LunarHUE/gosolid/pull/412) [`4bb66e4`](https://github.com/LunarHUE/gosolid/commit/4bb66e47d840ed7d8b91a54912915e8b86f98d70) Thanks [@tristendillon](https://github.com/tristendillon)! - A `defaultTimeZone` that is invalid, or that `timeZones` has no data for, now fails the build instead of the server's startup. The SSR error for a time zone without data names the zone and suggests `timeZones: "all"`. The docs now cover `defaultTimeZone`, the zones `"golden"` leaves out, and more formatting differences from browsers.
+
 ## 0.3.5
 
 ### Patch Changes
