@@ -15,6 +15,9 @@
 // several locales, needs both engine limits raised:
 //
 //	gosolid-ssr -bundle dist/ssr.js -socket /run/myapp/ssr.sock -memory-limit 64MiB -heap-watermark 48MiB
+//
+// With -collator, the bundle gets an Intl.Collator, and localeCompare sorts in
+// locale order. See package engine/quickjs/collator.
 package main
 
 import (
@@ -32,6 +35,7 @@ import (
 	"time"
 
 	"github.com/lunarhue/gosolid/go/engine/quickjs"
+	"github.com/lunarhue/gosolid/go/engine/quickjs/collator"
 	"github.com/lunarhue/gosolid/go/runtime/ipc/worker"
 )
 
@@ -58,6 +62,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		socketMode      = fl.String("socket-mode", "0600", "socket file mode, in octal")
 		poolSize        = fl.Int("pool-size", 0, "most QuickJS engines at once (default GOMAXPROCS)")
 		fresh           = fl.Bool("fresh-context", false, "give every render a new engine, so no JS state outlives a request")
+		useCollator     = fl.Bool("collator", false, "give the bundle an Intl.Collator, so localeCompare sorts in locale order")
 		renderTimeout   = fl.Duration("render-timeout", 0, "bound on one render, loaders included (default 5s)")
 		shutdownTimeout = fl.Duration("shutdown-timeout", 10*time.Second, "how long renders in flight may run after SIGTERM")
 		logLevel        = fl.String("log-level", "info", "debug, info, warn or error")
@@ -94,11 +99,16 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		log.Error("gosolid-ssr: read bundle", "err", err)
 		return 1
 	}
+	var coll quickjs.Collator
+	if *useCollator {
+		coll = collator.New()
+	}
 	err = worker.Run(ctx, worker.Config{
 		QuickJS: quickjs.Config{
 			Bundle:                 src,
 			PoolSize:               *poolSize,
 			FreshContextPerRequest: *fresh,
+			Collator:               coll,
 			Limits: quickjs.Limits{
 				MemoryLimitBytes:          uint64(memoryLimit),
 				RenderTimeout:             *renderTimeout,

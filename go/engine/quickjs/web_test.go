@@ -849,7 +849,7 @@ func TestLocaleCompareWithoutCollator(t *testing.T) {
 				t.Errorf("got %d missing-Intl warnings, want %d, logs: %q", n, tt.intlWarns, got)
 			}
 			if tt.collatorWarns > 0 {
-				for _, want := range []string{"no Intl.Collator", "code-unit order", "hydration", "clicks", "Sort in a Go loader"} {
+				for _, want := range []string{"no Intl.Collator", "code-unit order", "hydration", "clicks", "quickjs.WithCollator(collator.New())", "gosolid-ssr -collator", "sort in a Go loader"} {
 					if !strings.Contains(got, want) {
 						t.Errorf("warning lacks %q, logs: %q", want, got)
 					}

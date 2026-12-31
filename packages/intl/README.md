@@ -80,9 +80,36 @@ It has no effect in the browser, which uses the visitor's zone, or on `Date` met
 
 ## Sorting strings
 
-This package does not include `Intl.Collator`, so `localeCompare()` ignores its locale and options during SSR and compares strings in code-unit order: `Zoe`, `apple`, `Äpfel`. Browsers use the locale's order. Calls that pass a locale log one warning per QuickJS engine. Calls without one fall back silently.
+This package does not include `Intl.Collator`. Without one, `localeCompare()` ignores its locale and options during SSR and compares strings in code-unit order: `Zoe`, `apple`, `Äpfel`. Browsers use the locale's order. Calls that pass a locale log one warning per QuickJS engine. Calls without one fall back silently.
 
-If a component sorts with `localeCompare()`, the server and the browser can disagree. The page can keep the server's order after hydration, and a click in a `<For>` list can select the wrong item. Sort in a Go loader and render the list in that order, without sorting it again in the client.
+If a component sorts with `localeCompare()`, the server and the browser can then disagree. The page can keep the server's order after hydration, and a click in a `<For>` list can select the wrong item.
+
+To sort in the locale's order during SSR, turn on the collator in the Go module. It works with or without this package, and its tables stay out of `ssr.js` and the QuickJS heap:
+
+```go
+import (
+	"github.com/lunarhue/gosolid/go/engine/quickjs"
+	"github.com/lunarhue/gosolid/go/engine/quickjs/collator"
+	"github.com/lunarhue/gosolid/go/gosolid"
+)
+
+gosolid.WithRuntimeFactory(quickjs.Factory(quickjs.Config{}, quickjs.WithCollator(collator.New())))
+```
+
+With the stock worker, pass `gosolid-ssr -collator`.
+
+`Intl.Collator` and `localeCompare()` then take the standard locales and options. Importing the package adds about 1.6 MB to a stripped Go binary. Apps that don't import it don't link the tables.
+
+The order can still differ from the browser's in a few cases:
+
+- The tables are from CLDR 23, so a locale whose rules changed since then, such as Latvian, sorts some letters differently.
+- Latin sorts before other scripts in every locale. Browsers put Cyrillic first for `ru`, for example.
+- `usage: "search"` compares like `"sort"`. The `collation` values are `phonebk` for `de`, `phonetic` for `ln`, and `pinyin` and `stroke` for `zh`. Others are ignored.
+- A call that names no locale, or one the collator doesn't support, uses `en`. The collator doesn't read `defaultLocale`, so pass the locale in each call.
+
+For an order that is the same on both sides whatever the locale, sort in a Go loader and render the list in that order, without sorting it again in the client.
+
+Without this package, the collator is the only thing on `Intl`. Code that checks for `Intl` and then uses `Intl.NumberFormat` fails there.
 
 ## Changing case
 
