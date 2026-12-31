@@ -1,5 +1,17 @@
 # @lunarhue/gosolid-vite
 
+## 0.3.6
+
+### Patch Changes
+
+- [#413](https://github.com/LunarHUE/gosolid/pull/413) [`aa24183`](https://github.com/LunarHUE/gosolid/commit/aa2418372e24e0b27e7e43cc0ae56d881e42b9f9) Thanks [@tristendillon](https://github.com/tristendillon)! - Emit the assets and stylesheets that the root layout's `Document` reaches through an eager `import.meta.glob`, in its own body or in a component only it renders. In production their URLs were 404s.
+
+- [#422](https://github.com/LunarHUE/gosolid/pull/422) [`cde1cd5`](https://github.com/LunarHUE/gosolid/commit/cde1cd55af7e38f41f272181749ff3c7bb34985f) Thanks [@tristendillon](https://github.com/tristendillon)! - `cap("site.info")` no longer needs `{}` when the capability takes no input, as with `gosolid.NewLoaderNoInput`. Passing `search` to a route without `route.search` now fails with a type error that names `RouteHasNoSearchSchema`, and the hover text on `RouteId` says to link an optional catch-all by its full id, such as `"/docs/[[...slug]]"`.
+
+- [#412](https://github.com/LunarHUE/gosolid/pull/412) [`4bb66e4`](https://github.com/LunarHUE/gosolid/commit/4bb66e47d840ed7d8b91a54912915e8b86f98d70) Thanks [@tristendillon](https://github.com/tristendillon)! - A `defaultTimeZone` that is invalid, or that `timeZones` has no data for, now fails the build instead of the server's startup. The SSR error for a time zone without data names the zone and suggests `timeZones: "all"`. The docs now cover `defaultTimeZone`, the zones `"golden"` leaves out, and more formatting differences from browsers.
+
+- [#416](https://github.com/LunarHUE/gosolid/pull/416) [`32bd4b6`](https://github.com/LunarHUE/gosolid/commit/32bd4b6c229e086d79fd74dc99a1a87b53c9644b) Thanks [@tristendillon](https://github.com/tristendillon)! - Serve `public/` files whose names contain a literal `#` or `?`, such as `h#q.txt`, in dev instead of answering 404.
+
 ## 0.3.5
 
 ### Patch Changes

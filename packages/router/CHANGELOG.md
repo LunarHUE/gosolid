@@ -1,5 +1,17 @@
 # @lunarhue/gosolid
 
+## 0.3.6
+
+### Patch Changes
+
+- [#423](https://github.com/LunarHUE/gosolid/pull/423) [`a520185`](https://github.com/LunarHUE/gosolid/commit/a5201854449295871391e061c7b3a240cf4c0ea7) Thanks [@tristendillon](https://github.com/tristendillon)! - Render pages whose loader data holds a string with hundreds of thousands of `<`, U+2028 or U+2029 characters, such as 1.5 MB of HTML. The server render ran out of QuickJS's default 32 MiB of memory and answered 500.
+
+- [#422](https://github.com/LunarHUE/gosolid/pull/422) [`cde1cd5`](https://github.com/LunarHUE/gosolid/commit/cde1cd55af7e38f41f272181749ff3c7bb34985f) Thanks [@tristendillon](https://github.com/tristendillon)! - `cap("site.info")` no longer needs `{}` when the capability takes no input, as with `gosolid.NewLoaderNoInput`. Passing `search` to a route without `route.search` now fails with a type error that names `RouteHasNoSearchSchema`, and the hover text on `RouteId` says to link an optional catch-all by its full id, such as `"/docs/[[...slug]]"`.
+
+- [#421](https://github.com/LunarHUE/gosolid/pull/421) [`a6be1db`](https://github.com/LunarHUE/gosolid/commit/a6be1db772810aa9f6baa17e0d589dcf223d256c) Thanks [@tristendillon](https://github.com/tristendillon)! - Navigating to a route without a title now puts back the document's own `<title>`, or clears it when `Document` has none, as a cold load of that route shows. `document.title` used to keep the previous route's title.
+
+- [#424](https://github.com/LunarHUE/gosolid/pull/424) [`1d68d36`](https://github.com/LunarHUE/gosolid/commit/1d68d363450dcf96842f57388f014f98bc595288) Thanks [@tristendillon](https://github.com/tristendillon)! - Cancelling the browser's "Leave site?" prompt when a new build loads a page in full keeps the URL on the page on screen, and `revalidate()` rejects instead of resolving without new data. A `useBeforeLeave` listener that agreed to a navigation is no longer followed by a second prompt from the browser. A middleware or loader redirect to a path no route matches, such as a plain Go handler's `/signin`, loads that page in full instead of showing a blank or not-found page. A `<Link preload="viewport">` preloads its new target when its params change. With the matching Go release, a `<Link>` also opens every page URL within `Limits.MaxURLLength`, which used to answer 414 when the URL had many escaped characters.
+
 ## 0.3.5
 
 ### Patch Changes

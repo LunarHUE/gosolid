@@ -1,5 +1,9 @@
 # @lunarhue/gosolid-cli
 
+## 0.3.6
+
+No changes in this release.
+
 ## 0.3.5
 
 ### Patch Changes
