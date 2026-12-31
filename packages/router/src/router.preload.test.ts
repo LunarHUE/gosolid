@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Link preload modes, usePreload(), and preloads the middleware turns away.
 import { Dynamic, render, type JSX } from "@solidjs/web";
-import { createComponent, flush, merge, type Component } from "solid-js";
+import { createComponent, createSignal, flush, merge, type Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cap, clearClientCapabilities, defineClientCapability, defineRoute, param, query, type DataRead } from "./index.js";
 import {
@@ -147,6 +147,12 @@ async function sleep(ms: number): Promise<void> {
 }
 
 /** An IntersectionObserver the test makes report visibility. */
+function gate<T>() {
+  const slot: { resolve?: (value: T) => void } = {};
+  const promise = new Promise<T>((resolve) => (slot.resolve = resolve));
+  return { promise, resolve: (value: T) => slot.resolve?.(value) };
+}
+
 class FakeObserver {
   static readonly made: FakeObserver[] = [];
   readonly observed: Element[] = [];
@@ -252,6 +258,48 @@ describe("preload=intent", () => {
   });
 });
 
+/** A viewport link to `/machines/<id>`, where `go` sets the id. */
+async function retargeted() {
+  vi.stubGlobal("IntersectionObserver", FakeObserver);
+  const [id, setId] = createSignal("m1");
+  const { fetch, paths } = fakeFetch();
+  const chunk = gate<RouteModule>();
+  const container = document.createElement("div");
+  const dispose = render(
+    () =>
+      createComponent(RouterProvider, {
+        routes: [{ id: "/machines/[id]", path: "/machines/{id}", page: () => chunk.promise }],
+        cache: createSharedDataCache({ fetch }),
+        get children() {
+          return createComponent(Link<"/machines/[id]">, {
+            to: "/machines/[id]",
+            preload: "viewport",
+            get params() {
+              return { id: id() };
+            },
+          });
+        },
+      }),
+    container,
+  );
+  await settle();
+  return {
+    paths,
+    chunk,
+    dispose,
+    go: async (next: string) => {
+      setId(next);
+      await settle();
+    },
+    /** Reports the link's place to the observer that watches it, if any. */
+    report: async (visible: boolean) => {
+      const observer = FakeObserver.made.at(-1);
+      if (observer?.disconnected === false) observer.report(visible);
+      await settle();
+    },
+  };
+}
+
 describe("preload=viewport", () => {
   it("preloads once the link is visible and disconnects", async () => {
     vi.stubGlobal("IntersectionObserver", FakeObserver);
@@ -277,6 +325,48 @@ describe("preload=viewport", () => {
     await sleep(80);
     expect(app.preloads()).toEqual(["/machines/m1"]);
     app.dispose();
+  });
+
+  describe("when the target changes on a mounted link", () => {
+    it("preloads the new target once the link is in view, and each target once", async () => {
+      const app = await retargeted();
+      app.chunk.resolve(machinePage);
+      await app.report(true);
+      expect(app.paths).toEqual(["/machines/m1"]);
+
+      await app.go("m2");
+      await app.report(false);
+      expect(app.paths).toEqual(["/machines/m1"]);
+      await app.report(true);
+      expect(app.paths).toEqual(["/machines/m1", "/machines/m2"]);
+
+      await app.go("m1");
+      await app.report(true);
+      expect(app.paths).toEqual(["/machines/m1", "/machines/m2"]);
+      app.dispose();
+      expect(FakeObserver.made.every(({ disconnected }) => disconnected)).toBe(true);
+    });
+
+    it("preloads the new target while the one before still loads", async () => {
+      const app = await retargeted();
+      await app.report(true);
+      await app.go("m2");
+      await app.report(true);
+      expect(app.paths).toEqual(["/machines/m1", "/machines/m2"]);
+      app.dispose();
+    });
+
+    it("stops watching for a target it no longer has", async () => {
+      const app = await retargeted();
+      await app.go("m2");
+      await app.report(true);
+      expect(app.paths).toEqual(["/machines/m2"]);
+      await app.go("m3");
+      await app.go("m2");
+      await app.report(true);
+      expect(app.paths).toEqual(["/machines/m2"]);
+      app.dispose();
+    });
   });
 
   it("disconnects when the link unmounts before it shows", async () => {

@@ -326,7 +326,7 @@ export interface ViewHandle {
 /**
  * When a `<Link>` loads its route ahead of a click. `intent` loads chunks and
  * data once the pointer rests on it or it takes focus, `viewport` once it
- * scrolls into view, and `chunks` loads only the route's chunks on intent.
+ * scrolls into view, once more for each new target it gets while mounted, and `chunks` loads only the route's chunks on intent.
  * False never preloads.
  */
 export type PreloadMode = "intent" | "viewport" | "chunks" | false;
@@ -2767,6 +2767,9 @@ export function Link<const Route extends NavigateTo>(props: LinkProps<Route>): J
   let running = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let observer: IntersectionObserver | undefined;
+  let anchored: HTMLAnchorElement | undefined;
+  // The targets a viewport preload has loaded.
+  const shown = new Set<string>();
 
   const preload = (chunks: boolean): void => {
     if (running) return;
@@ -2794,19 +2797,32 @@ export function Link<const Route extends NavigateTo>(props: LinkProps<Route>): J
       preload(now === "chunks");
     }, wait);
   };
-  const watch = (anchor: HTMLAnchorElement): void => {
-    if (untrack(mode) !== "viewport" || typeof IntersectionObserver === "undefined") return;
+  const unwatch = (): void => {
+    observer?.disconnect();
+    observer = undefined;
+  };
+  // Waits for the link to be in view with a target it hasn't loaded yet. A new
+  // observer reports at once, in the next frame, where the link is. So a
+  // visible link that gets several targets in one frame loads only the last.
+  const watch = (): void => {
+    if (anchored === undefined || typeof IntersectionObserver === "undefined") return;
+    if (untrack(mode) !== "viewport" || shown.has(untrack(target))) return unwatch();
+    if (observer !== undefined) return;
     observer = new IntersectionObserver((entries) => {
       if (!entries.some((entry) => entry.isIntersecting)) return;
-      observer?.disconnect();
-      observer = undefined;
-      preload(false);
+      unwatch();
+      const to = untrack(target);
+      shown.add(to);
+      // Not through `preload`, which drops a target while the one before loads.
+      router.preloadPath(to).catch(noop);
     });
-    observer.observe(anchor);
+    observer.observe(anchored);
   };
+  // Transparent and only in the browser, so it takes no hydration id.
+  if (!isServer) createEffect(() => (mode() === "viewport" ? target() : undefined), watch, { transparent: true });
   onCleanup(() => {
     cancel();
-    observer?.disconnect();
+    unwatch();
   });
   const className = (): JSX.AnchorHTMLAttributes<HTMLAnchorElement>["class"] => {
     const own = props.class;
@@ -2880,7 +2896,8 @@ export function Link<const Route extends NavigateTo>(props: LinkProps<Route>): J
         untrack(() => adopt(anchor));
         const own: unknown = props.ref;
         for (const fn of Array.isArray(own) ? own : [own]) if (isFunction(fn)) fn(anchor);
-        watch(anchor);
+        anchored = anchor;
+        watch();
       },
     }),
   );
