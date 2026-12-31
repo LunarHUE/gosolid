@@ -6,6 +6,7 @@
 //
 // Written with createComponent instead of JSX, like router.ts.
 import { Hydration, isDev, NoHydration, renderToStream, type JSX } from "@solidjs/web";
+import type { SerializerPlugin, SerovalNode } from "@solidjs/web/serialization";
 import { createComponent, type Component } from "solid-js";
 import { createSharedDataCache } from "./cache.js";
 import { DocumentContext, el, Head, headAssets, Scripts, type ClientAssets, type DocumentProps, type DocumentState } from "./document.js";
@@ -170,6 +171,127 @@ const LEFT_BOUNDARY = /<template id="\w+" e><\/template>|\(e=>\{[^"]*?\}\)\("pl-
 // memory for a new Error here either.
 const NULLISH_ERROR = "the render threw null or undefined; QuickJS throws null when it runs out of memory (quickjs.Limits.MemoryLimitBytes)";
 const EMPTY_RENDER = "the render ended without writing a page";
+
+// seroval, Solid's serializer, escapes these three with global regex replaces.
+// QuickJS keeps every match until such a replace ends, so a string with a few
+// hundred thousand of them runs it out of memory. `replaceAll` with a string
+// keeps none. Shorter strings can't hold enough matches to matter.
+const REGEX_ESCAPED = /[<\u2028\u2029]/;
+const LARGE_STRING_LENGTH = 16_384;
+
+// Every character seroval escapes, spelled as it spells them. The backslash
+// goes first, so it doesn't escape the others' backslashes.
+const STRING_ESCAPES = [
+  ["\\", "\\\\"],
+  ['"', '\\"'],
+  ["\n", "\\n"],
+  ["\r", "\\r"],
+  ["\b", "\\b"],
+  ["\t", "\\t"],
+  ["\f", "\\f"],
+  ["<", "\\x3C"],
+  ["\u2028", "\\u2028"],
+  ["\u2029", "\\u2029"],
+] as const;
+
+/** A string `largeStringPlugins` serializes instead of seroval. */
+class LargeString {
+  constructor(readonly value: string) {}
+}
+
+/**
+ * Returns a function that swaps the large strings in a value for
+ * `LargeString`s. It copies the arrays and plain objects that hold one, since
+ * the page renders from the originals. Equal strings get the same box, and an
+ * object the same copy each time, so seroval sends each once: Solid serializes
+ * a loader's value both for the cache and for the view that reads it.
+ */
+function largeStringBoxer(): (value: unknown) => unknown {
+  const strings = new Map<string, LargeString>();
+  const copies = new WeakMap<object, object>();
+  const open = new Set<object>();
+  const box = (value: unknown): unknown => {
+    if (typeof value === "string") {
+      if (value.length < LARGE_STRING_LENGTH || !REGEX_ESCAPED.test(value)) return value;
+      const large = strings.get(value) ?? new LargeString(value);
+      strings.set(value, large);
+      return large;
+    }
+    // Seroval freezes the client's copy of a frozen object, which ours would lose.
+    if (typeof value !== "object" || value === null || !Object.isExtensible(value)) return value;
+    if (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype) return value;
+    const known = copies.get(value);
+    if (known !== undefined) return known;
+    if (open.has(value)) throw new Error("gosolid: cyclic value");
+    open.add(value);
+    let copy: object | undefined;
+    for (const key of Object.keys(value)) {
+      const item: unknown = Reflect.get(value, key);
+      const boxed = box(item);
+      if (boxed === item) continue;
+      copy ??= Array.isArray(value) ? value.slice() : { ...value };
+      Reflect.set(copy, key, boxed);
+    }
+    open.delete(value);
+    if (copy !== undefined) copies.set(value, copy);
+    return copy ?? value;
+  };
+  return (value) => {
+    try {
+      return box(value);
+    } catch {
+      // A cycle or a getter that throws. Seroval handles or reports those.
+      open.clear();
+      return value;
+    }
+  };
+}
+
+// For the parts of a serializer plugin a render never calls.
+function unused(): never {
+  throw new Error("gosolid: unreachable serializer plugin call");
+}
+
+/**
+ * Serializer plugins that write large strings without a regex replace, for one
+ * render. The browser gets plain strings, and a page without a large string
+ * is the same with or without them.
+ */
+function largeStringPlugins(): SerializerPlugin[] {
+  const box = largeStringBoxer();
+  // Seroval offers plugins no strings or arrays, so this boxes them in what the
+  // promise around a loader's value resolves to. Seroval subscribes to a promise
+  // right after no plugin claims it, and only that one `then` sees the boxes.
+  // Claiming the promise instead would add a reference to every page's data.
+  const promises: SerializerPlugin = {
+    tag: "gosolid/promise",
+    test: (value) => {
+      if (value instanceof Promise && Object.isExtensible(value) && !Object.hasOwn(value, "then")) {
+        const then: Promise<unknown>["then"] = (resolve, reject) => {
+          Reflect.deleteProperty(value, "then");
+          return value.then(resolve && ((result: unknown) => resolve(box(result))), reject);
+        };
+        // Not an assignment: QuickJS's frozen Promise.prototype would refuse it.
+        // oxlint-disable-next-line unicorn/no-thenable
+        void Object.defineProperty(value, "then", { value: then, configurable: true });
+      }
+      return false;
+    },
+    parse: { stream: unused },
+    serialize: unused,
+    deserialize: unused,
+  };
+  const strings: SerializerPlugin<LargeString, { value: SerovalNode & { readonly source: string } }> = {
+    tag: "gosolid/string",
+    test: (value) => value instanceof LargeString,
+    parse: {
+      stream: ({ value }) => ({ value: { t: -1, source: STRING_ESCAPES.reduce((text, [char, escape]) => text.replaceAll(char, escape), value) } }),
+    },
+    serialize: (node) => `"${node.value.source}"`,
+    deserialize: unused,
+  };
+  return [promises, strings];
+}
 
 /**
  * Installs `__render` on the host for Go's QuickJS runtime, and returns it.
@@ -374,6 +496,7 @@ export function createServerEntry(options: ServerEntryOptions): (req: RenderRequ
         {
           ...(req.nonce ? { nonce: req.nonce } : {}),
           ...(manifest === undefined ? {} : { manifest }),
+          plugins: largeStringPlugins(),
           // A render that fails before the shell ends without writing anything.
           onError: (error, { handling }) => {
             reported = { error };
