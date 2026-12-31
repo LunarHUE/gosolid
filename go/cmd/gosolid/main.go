@@ -25,14 +25,15 @@ type command struct {
 	name    string
 	summary string
 	run     func(args []string, stdout, stderr io.Writer) int
+	flags   bool // takes flags, so run prints full usage for -h
 }
 
 func commands() []command {
 	return []command{
-		{"gen", "write capabilities.gen.d.ts from the app's registrations", runGen},
-		{"stop", "stop the dev server the Vite plugin started", runStop},
-		{"version", "print the version", runVersion},
-		{"help", "print usage, or help for one command", runHelp},
+		{"gen", "write capabilities.gen.d.ts from the app's registrations", runGen, true},
+		{"stop", "stop the dev server the Vite plugin started", runStop, true},
+		{"version", "print the version", runVersion, false},
+		{"help", "print usage, or help for one command", runHelp, false},
 	}
 }
 
@@ -81,6 +82,10 @@ func runHelp(args []string, stdout, stderr io.Writer) int {
 	case 1:
 		for _, c := range commands() {
 			if c.name == args[0] {
+				if c.flags {
+					// Requested help goes to stdout, unlike <command> -h.
+					return c.run([]string{"-h"}, stdout, stdout)
+				}
 				_, _ = fmt.Fprintf(stdout, "gosolid %s: %s\n", c.name, c.summary)
 				return 0
 			}
