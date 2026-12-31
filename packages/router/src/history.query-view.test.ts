@@ -262,6 +262,68 @@ function beforeUnloadBlocked(): boolean {
   return event.defaultPrevented;
 }
 
+describe("canGoBack of a query view", () => {
+  it("is false on the entry that opened the view, and true after a push inside it until Back", async () => {
+    const parent = createMemoryHistory(["/list"]);
+    const view = createQueryViewHistory(parent, "p");
+    expect(view.canGoBack?.()).toBe(false);
+    await view.push("/a");
+    expect(view.canGoBack?.()).toBe(false);
+    await view.push("/b");
+    expect(view.canGoBack?.()).toBe(true);
+    await view.replace("/c");
+    expect(view.canGoBack?.()).toBe(true);
+    view.go(-1);
+    expect(view.path()).toBe("/a");
+    expect(view.canGoBack?.()).toBe(false);
+    view.go(1);
+    expect(view.canGoBack?.()).toBe(true);
+  });
+
+  it("knows nothing before a view that a direct load opened", async () => {
+    const parent = createMemoryHistory(["/list?p=/a", "/list?p=/b"]);
+    const view = createQueryViewHistory(parent, "p");
+    expect(view.canGoBack?.()).toBe(false);
+    await view.push("/c");
+    expect(view.canGoBack?.()).toBe(true);
+  });
+
+  it.each([false, true])("starts over when the view closes and opens again, with replace %s", async (replace) => {
+    const parent = createMemoryHistory(["/list"]);
+    const view = createQueryViewHistory(parent, "p");
+    await view.push("/a");
+    await view.push("/b");
+    await view.close({ replace });
+    expect(view.canGoBack?.()).toBe(false);
+    await (replace ? view.replace("/c") : view.push("/c"));
+    expect(view.canGoBack?.()).toBe(false);
+    await view.push("/d");
+    expect(view.canGoBack?.()).toBe(true);
+  });
+
+  it("is true again after Back reopens the view on an entry with one before it", async () => {
+    const parent = createMemoryHistory(["/list"]);
+    const view = createQueryViewHistory(parent, "p");
+    await view.push("/a");
+    await view.push("/b");
+    await view.close();
+    view.go(-1);
+    expect(view.path()).toBe("/b");
+    expect(view.canGoBack?.()).toBe(true);
+  });
+
+  it("is false where Back would move only the page", async () => {
+    const parent = createMemoryHistory(["/list"]);
+    const view = createQueryViewHistory(parent, "p");
+    await view.push("/a");
+    await view.push("/b");
+    await parent.push("/other?p=/b");
+    expect(view.canGoBack?.()).toBe(false);
+    await view.push("/c");
+    expect(view.canGoBack?.()).toBe(true);
+  });
+});
+
 describe("createQueryViewHistory over the browser history", () => {
   let parent: RouterHistory | undefined;
 
@@ -290,6 +352,23 @@ describe("createQueryViewHistory over the browser history", () => {
     await forward;
     expect(view.path()).toBe("/machines/m1");
     expect(seen).toEqual(["/machines/m1", "closed", "/machines/m1"]);
+  });
+
+  it("forgets the entries before a reload", async () => {
+    window.history.replaceState(null, "", "/list");
+    parent = createBrowserHistory();
+    const before = createQueryViewHistory(parent, "p");
+    await before.push("/a");
+    await before.push("/b");
+    expect(before.canGoBack?.()).toBe(true);
+    parent.dispose();
+
+    parent = createBrowserHistory();
+    const view = createQueryViewHistory(parent, "p");
+    expect(view.path()).toBe("/b");
+    expect(view.canGoBack?.()).toBe(false);
+    await view.push("/c");
+    expect(view.canGoBack?.()).toBe(true);
   });
 
   it("asks before the tab closes only while the view is open and its listener's when says so", async () => {

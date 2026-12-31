@@ -187,6 +187,9 @@ export const browserHistories = new WeakMap<RouterHistory, () => Promise<void> |
  */
 export const serverLocations = new WeakMap<RouterHistory, (location: HistoryLocation) => HistoryLocation>();
 
+/** The histories whose entries are another history's too, with one state for both. */
+export const sharedEntries = new WeakSet<RouterHistory>();
+
 const viewsByHistory = new WeakMap<RouterHistory, Set<() => boolean>>();
 
 /** Tells the scroll manager about a view that follows `history`. `loading` is whether a navigation of it still loads. Returns a function that removes it. */
