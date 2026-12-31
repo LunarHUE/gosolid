@@ -1,6 +1,6 @@
 ---
 name: gosolid
-description: Build, debug and change GoSolid apps, where Solid 2.0 pages render in a Go server through QuickJS. Use when code imports @lunarhue/gosolid, @lunarhue/gosolid/router, @lunarhue/gosolid-vite or github.com/lunarhue/gosolid/go/gosolid; when editing file-system routes (page.tsx, page.client.tsx, layout.tsx, error.tsx, not-found.tsx, [param], [...splat], [[...optional]], (group)), export const route = defineRoute({ meta, search, data, head }), cap(), optional(), param(), query(), .gosolid/capabilities.gen.d.ts or other .gosolid/ types; when wiring app.Handle, app.Use, NewLoader, NewMiddleware, WithRedirect, WithRewrite or WithProxy in Go; or when a build, dev server, test or log shows an error starting with gosolid[GSnnn], such as gosolid[GS101] or gosolid[GS901].
+description: Build, debug and change GoSolid apps, where Solid 2.0 pages render in a Go server through QuickJS. Use when code imports @lunarhue/gosolid, @lunarhue/gosolid/router, @lunarhue/gosolid-vite or github.com/lunarhue/gosolid/go/gosolid; when editing file-system routes (page.tsx, page.client.tsx, layout.tsx, error.tsx, not-found.tsx, [param], [...splat], [[...optional]], (group)), export const route = defineRoute({ meta, search, data, head }), call(), optional(), param(), query(), .gosolid/server.d.ts or other .gosolid/ types; when wiring app.Handle, app.Use, NewLoader, NewMiddleware, WithRedirect, WithRewrite or WithProxy in Go; or when a build, dev server, test or log shows an error starting with gosolid[GSnnn], such as gosolid[GS101] or gosolid[GS901].
 ---
 
 # GoSolid
@@ -10,9 +10,9 @@ This file says how the pieces fit and where to look. It does not list the API. R
 ## Mental model
 
 1. Routes are files under `src/routes/`. A folder is a URL segment: `[id]` is a param, `[...rest]` a splat, `[[...rest]]` a splat that also matches the folder above it (`params.rest` is `""` there), `(group)` adds no segment. Each folder can hold `page.tsx` (or `page.client.tsx`), `layout.tsx`, `error.tsx`, and at the top `not-found.tsx`.
-2. A route module exports its component plus one `route` object from `defineRoute({ meta, search, data, head })`: `meta` (middleware rules), `search` (a schema), `data` (`cap()` calls naming Go capabilities) and `head` (typed `<head>` tags). Every key is optional. A module that still exports `meta` or `data` on its own fails the build (GS311).
+2. A route module exports its component plus one `route` object from `defineRoute({ meta, search, data, head })`: `meta` (middleware rules), `search` (a schema), `data` (`call()` entries naming Go server functions) and `head` (typed `<head>` tags). Every key is optional. A module that still exports `meta` or `data` on its own fails the build (GS311).
 3. `@lunarhue/gosolid-vite` scans the routes, writes `.gosolid/` route types, and on `vite build` writes `dist/routes.json`, the client assets and `ssr.js`.
-4. `gosolid gen` reads the Go `app.Handle` / `app.Use` calls and writes `.gosolid/capabilities.gen.d.ts`, so `cap("name", input)` is typed from the Go structs. A third argument, `cap("name", input, (read, input) => ...)`, is a read adapter: `props.data` and `head` get what it returns instead of a `DataRead`.
+4. `gosolid gen` reads the Go `app.Handle` / `app.Use` calls and writes `.gosolid/server.d.ts`, so `call("name", input)` is typed from the Go structs. A third argument, `call("name", input, (read, input) => ...)`, is a read adapter: `props.data` and `head` get what it returns instead of a `DataRead`.
 5. The Go binary embeds `dist/`. On a page request it runs the route's middleware, runs the loaders the route declares, and renders `ssr.js` in QuickJS, streaming slow loaders in later.
 6. The root `src/routes/layout.tsx` is the whole app shell. Its default export renders once around the page and every `<RouterView>` it holds, and stays mounted across navigations. Its optional `export function Document` renders `<html>` around `#app` on the server only. There is no `root.tsx` or `app.tsx` (GS413), and no entry files unless the app writes its own.
 7. Solid hydrates `#app` in the browser. Client navigations fetch `/_data?path=...`, an NDJSON stream of `match`, `context`, `data`, then `done` frames, or a lone `redirect` or `status` frame when middleware denies the request. A loader's same-origin redirect ends the stream with a `redirect` frame. A second `context` frame is for `not-found.tsx`, when it has middleware of its own and a required loader found nothing.
@@ -26,7 +26,7 @@ Each pair is the wrong way, then the right way.
 
 **Server bundle runs in QuickJS, not Node or a browser.**
 - Wrong: `import fs from "node:fs"`, reading `window` at module scope, or reading `window` inside the first function of Solid 2's `createEffect(compute, effect)` (Solid 2 runs `compute` during SSR via `serverEffect`). (GS103, GS806, GS820, GS821, GS822)
-- Right: put server work in a Go capability. Put browser side effects in `onSettled()` or the second function of `createEffect()`; wrap inline browser-only JSX in `<ClientOnly>`; guard branches with `isServer` from `@solidjs/web`; put browser-only components in `x.client.tsx` files, or a whole page in `page.client.tsx`. Use Solid's `createUniqueId()` (not `crypto.randomUUID()`) for hydrated DOM IDs.
+- Right: put server work in a Go server function. Put browser side effects in `onSettled()` or the second function of `createEffect()`; wrap inline browser-only JSX in `<ClientOnly>`; guard branches with `isServer` from `@solidjs/web`; put browser-only components in `x.client.tsx` files, or a whole page in `page.client.tsx`. Use Solid's `createUniqueId()` (not `crypto.randomUUID()`) for hydrated DOM IDs.
 
 **The document is the root layout's `Document`, not the layout.**
 - Wrong: rendering `<html>` in the root layout's default export, or reactive state in `Document`. Hydration covers `#app` only, and `Document` never runs in the browser.
@@ -37,17 +37,17 @@ Each pair is the wrong way, then the right way.
 - Right: `import Chart from "./chart.client"`, which the Vite plugin turns into a `clientOnly()` component: `<Chart series={s} fallback={<Skeleton />} />` and `Chart.preload()`. Also `clientOnly()` with your own loader, a `page.client.tsx` route, or `import type` for types only. In a `.client` module or the client entry the same import is static and renders at once. Write `./list.client.tsx`, with the extension, for the component's own types, such as a generic's. In a barrel, import the default and then `export { Chart }`. `tsconfig.json` needs `allowArbitraryExtensions`; `*.d.client.ts` files are generated.
 
 **`route.meta` and `route.data` must be JSON.**
-- Wrong: `data = { user: cap("user.get", { id: props.id }) }`, `Date` objects, functions, `undefined`. (GS301 to GS310)
-- Right: `cap("user.get", { id: param("id"), page: query("page") })`. The build evaluates these exports once; they can't read props.
+- Wrong: `data = { user: call("user.get", { id: props.id }) }`, `Date` objects, functions, `undefined`. (GS301 to GS310)
+- Right: `call("user.get", { id: param("id"), page: query("page") })`. The build evaluates these exports once; they can't read props.
 
-**Every capability exists on both sides.**
-- Wrong: adding `cap("orders.list", {})` in a page with no Go handler. (GS814, GS812)
-- Right: `app.Handle("orders.list", gosolid.NewLoader(...))` in Go, run `gosolid gen`, then use `cap()`. Middleware named in `meta` needs `app.Use`. (GS815)
+**Every server function exists on both sides.**
+- Wrong: adding `call("orders.list", {})` in a page with no Go handler. (GS814, GS812)
+- Right: `app.Handle("orders.list", gosolid.NewLoader(...))` in Go, run `gosolid gen`, then use `call()`. Middleware named in `meta` needs `app.Use`. (GS815)
 - Names: dot-separated parts of letters, digits, `_` and `-`, each starting with a letter. Register each once; Go panics otherwise. (GS7xx)
 
 **Loaders are required unless wrapped in `optional()`.**
 - Wrong: `if (props.data.machine.error()) throw ...` in a page, or an unwrapped key for a side panel whose failure would replace the whole page.
-- Right: return `gosolid.ErrNotFound` from Go and let the router show `not-found.tsx` with a 404; any other error shows the nearest `error.tsx` with a 500. Write `metrics: optional(cap(...))` when the page works without the key, and read `props.data.metrics.error()` there. A key that decides the status must be read outside `<Loading>` or in `head`, since the status goes out with the shell.
+- Right: return `gosolid.ErrNotFound` from Go and let the router show `not-found.tsx` with a 404; any other error shows the nearest `error.tsx` with a 500. Write `metrics: optional(call(...))` when the page works without the key, and read `props.data.metrics.error()` there. A key that decides the status must be read outside `<Loading>` or in `head`, since the status goes out with the shell.
 
 **Loader errors reach the client as opaque codes.**
 - Wrong: showing the Go error text, or matching on `error.message`.
@@ -74,7 +74,7 @@ Each pair is the wrong way, then the right way.
 - Right: a sync Valibot, Zod or ArkType schema as `route.search`, read with `props.search()` or `useSearchParam`, and changed with `navigate(".", { search: (prev) => ({ ...prev, page: 2 }) })` or `<Link to="." search={...}>`.
 
 **Generated files are outputs.**
-- Wrong: editing `.gosolid/**` (including `capabilities.gen.d.ts`) or `dist/routes.json`.
+- Wrong: editing `.gosolid/**` (including `server.d.ts`) or `dist/routes.json`.
 - Right: change the Go registrations or route files and rebuild. `import type { PageProps } from "./$types"` resolves through `rootDirs` in `tsconfig.json`.
 
 **Solid 2.0 is not Solid 1.x.** Don't restate or guess its rules. Read `node_modules/solid-js/skills/solid-2.0/SKILL.md` (and `solid-2.0-cheatsheet/`, `reactivity-diagnostics/` next to it) before writing components.
@@ -84,7 +84,7 @@ Each pair is the wrong way, then the right way.
 Read these instead of trusting memory. Paths are from the app root; in a pnpm monorepo, look under the app's own `node_modules`.
 
 TypeScript API, with doc comments:
-- `node_modules/@lunarhue/gosolid/dist/index.d.ts`: route authoring (`defineRoute`, `cap`, `param`, `query`, `clientOnly`, wire types).
+- `node_modules/@lunarhue/gosolid/dist/index.d.ts`: route authoring (`defineRoute`, `call`, `param`, `query`, `clientOnly`, wire types).
 - `node_modules/@lunarhue/gosolid/dist/router.d.ts`: `<Link>`, `useNavigate`, `useSearchParam`, `useParams`, views, guards, revalidation.
 - `node_modules/@lunarhue/gosolid/dist/server.d.ts` and `client.d.ts`: `createServerEntry`, `<Head>`, `<Scripts>`, `DocumentProps`, `hydrateApp`.
 - `node_modules/@lunarhue/gosolid/dist/data.d.ts`: the data client, `DataLoadError`, NDJSON parsing.
@@ -94,7 +94,7 @@ TypeScript API, with doc comments:
 Generated for this app:
 - `.gosolid/types/<folder>/$types.d.ts`: `PageProps`, `LayoutProps`, `ErrorProps`, `NotFoundProps` per folder, and `RouteId` for a folder with a page.
 - `.gosolid/routes.gen.d.ts`: the route registry that types `href()`, `<Link>`, `RouteMeta<R>` and `RouteContract<R>`.
-- `.gosolid/capabilities.gen.d.ts`: capability names, inputs and outputs from Go.
+- `.gosolid/server.d.ts`: server function names, inputs and outputs from Go.
 - `dist/routes.json`: what Go loads, after `vite build`.
 
 Go:
@@ -104,7 +104,7 @@ Go:
 
 Commands (the scaffold's `package.json` has them as `dev` and `build`):
 - `vite`: dev server; with the plugin's `go` option it also builds and restarts the Go server.
-- `go run github.com/lunarhue/gosolid/go/cmd/gosolid gen`: rewrites `.gosolid/capabilities.gen.d.ts` from Go.
+- `go run github.com/lunarhue/gosolid/go/cmd/gosolid gen`: rewrites `.gosolid/server.d.ts` from Go.
 - `go run github.com/lunarhue/gosolid/go/cmd/gosolid stop`: stops a dev Go server a killed `vite` left holding its port. `vite` does this itself on start.
 - `vite build && go build`: `dist/` first, because the Go binary embeds it.
 

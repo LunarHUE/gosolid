@@ -8,9 +8,9 @@ Bun process in production.
 - **Streaming SSR from Go.** The first chunk flushes right away. Each Go loader
   that resolves flushes its HTML fragment and hydration data into the same
   response. The browser hydrates from that data and fetches nothing again.
-- **Go capabilities, typed in TypeScript.** You register loaders, middleware
-  and protocol adapters in Go. `gosolid gen` writes `capabilities.gen.d.ts`, so
-  a route that asks for `cap("machine.get", { id })` gets Go's input and output
+- **Go server functions, typed in TypeScript.** You register loaders, middleware
+  and protocol adapters in Go. `gosolid gen` writes `server.d.ts`, so
+  a route that asks for `call("machine.get", { id })` gets Go's input and output
   types. Middleware narrows `props.context` per route group: inside
   `(authed)/`, `props.context.auth.viewer` is a non-null `Viewer`.
 - **An SPA after the first load.** Later navigations stay client-side and pull
@@ -74,7 +74,7 @@ export default defineConfig({
 });
 ```
 
-The Go side embeds the Vite build, registers capabilities, and serves the app.
+The Go side embeds the Vite build, registers server functions, and serves the app.
 `*gosolid.App` is an `http.Handler`.
 
 ```go
@@ -125,16 +125,16 @@ func main() {
 }
 ```
 
-A route asks for Go data with `defineRoute` and `cap`. `gosolid gen` typed
+A route asks for Go data with `defineRoute` and `call`. `gosolid gen` typed
 `site.info` from the Go registration, and the plugin writes `./$types`.
 
 ```tsx
 // src/routes/page.tsx
-import { cap, defineRoute } from "@lunarhue/gosolid";
+import { call, defineRoute } from "@lunarhue/gosolid";
 import type { PageProps } from "./$types";
 
 export const route = defineRoute({
-  data: { site: cap("site.info", {}) },
+  data: { site: call("site.info", {}) },
   head: ({ data }) => ({ title: data.site.data()?.name ?? "Home" }),
 });
 
@@ -153,7 +153,7 @@ with `-tags=gosolid_dev` and set `go.external` or
 `GOSOLID_GO_SERVER=http://127.0.0.1:8080`. Vite then proxies to that server
 without building or starting Go; set `go.gen: false` to own codegen yourself,
 or `go.gen: { pkg: "./webui" }` to point `gosolid gen` at a sub-package. The
-Go CLI provides `gosolid gen` (which writes `.gosolid/capabilities.gen.d.ts`
+Go CLI provides `gosolid gen` (which writes `.gosolid/server.d.ts`
 with `--dir`, `--pkg`, `--out` and `--watch`), `gosolid stop` (which stops a
 dev server Vite left running, as `.gosolid/tmp/server.pid` records it, and
 leaves the PID alone if it now runs another program) and `gosolid version`.
@@ -571,7 +571,7 @@ Apps from `create-gosolid` have an `AGENTS.md` that points at both. To install t
 | --- | --- |
 | [examples/basic](examples/basic) | Public and signed-in route groups, Go auth middleware, fast and slow streaming loaders, search params, a leave guard and `head`. The `e2e/` suite runs against its binary. |
 | [examples/tailwind](examples/tailwind) | Tailwind CSS v4 through `@tailwindcss/vite`, styled on first paint in dev and production. |
-| [examples/peek-graphql](examples/peek-graphql) | Detail pages in stacked peek drawers kept in `?p=`, a GraphQL capability adapter, and a backend that runs in process or behind an HTTP API. |
+| [examples/peek-graphql](examples/peek-graphql) | Detail pages in stacked peek drawers kept in `?p=`, a GraphQL adapter, and a backend that runs in process or behind an HTTP API. |
 
 ## Packages
 

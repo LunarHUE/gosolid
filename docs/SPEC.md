@@ -1,6 +1,6 @@
 # GoSolid — Architecture Specification
 
-> A Solid 2.0 meta-framework centered around **Go as the single server binary**: streaming SSR, deterministic Go auth and data capabilities, automatic Go → TypeScript typegen, and a composable SPA router — with **no second Node or Bun process** in production.
+> A Solid 2.0 meta-framework centered around **Go as the single server binary**: streaming SSR, deterministic Go auth and data server functions, automatic Go → TypeScript typegen, and a composable SPA router — with **no second Node or Bun process** in production.
 
 ---
 
@@ -8,15 +8,15 @@
 
 ### Principles
 1. **One Go binary, zero extra daemons.** Deploying a Go backend alongside a Node/Bun SSR server doubles your operational surface: two runtimes to patch, two auth/session boundaries, double JSON serialization, and 100–300 MB of extra RAM just to concatenate HTML. In GoSolid, Go owns HTTP/TLS, routing, auth/RBAC, data execution, and static assets. Embedded `quickjs-ng` (CGO) runs *only* pure ES2023 Solid 2.0 JSX-to-HTML rendering — never Node I/O, database drivers, or auth logic.
-2. **Streaming SSR on cold loads, SPA from then on.** Initial page loads stream real Solid 2.0 HTML and hydration data directly from Go so users get fast first paint and SEO with zero client refetch. Subsequent navigations stay client-side over Go's streaming `/_data` NDJSON endpoint — or a capability's own client cache and live transport (such as a GraphQL client, SSE, or WebSockets).
-3. **Go owns *how*; TypeScript declares *what*.** Go registers pluggable **Capabilities** (data loaders and protocol adapters) and **Middlewares**; TypeScript routes declare metadata, search schemas, and data requirements using plain declarative exports. Static `go/types` codegen bridges the two with full compile-time type safety and zero runtime reflection.
+2. **Streaming SSR on cold loads, SPA from then on.** Initial page loads stream real Solid 2.0 HTML and hydration data directly from Go so users get fast first paint and SEO with zero client refetch. Subsequent navigations stay client-side over Go's streaming `/_data` NDJSON endpoint — or a server function's own client cache and live transport (such as a GraphQL client, SSE, or WebSockets).
+3. **Go owns *how*; TypeScript declares *what*.** Go registers pluggable **Server Functions** (data loaders and protocol adapters) and **Middlewares**; TypeScript routes declare metadata, search schemas, and data requirements using plain declarative exports. Static `go/types` codegen bridges the two with full compile-time type safety and zero runtime reflection.
 4. **Required loaders by default, inline handling on request.** A failed loader puts `not-found.tsx` or the nearest `error.tsx` in the page's place and sets the status. A key wrapped in `optional()` keeps its failure on its own read instead. Every data handle exposes reactive `data()`, `status()`, `error()`, and `retry()`. Components can render co-located skeletons, stale-while-revalidate states, and inline retry banners without tearing down persistent layouts or duplicating shells. `<Errored>` remains available as an uncaught-exception crash net.
 5. **Composable multi-view routing.** Opinionated UI patterns (split panes, slide-over detail drawers, intercepting modals) are *not* baked into the router core. Instead, core exposes `<RouterView>`, `<RouterProvider>`, and Go's `ResolveViews` hook so apps can compose multiple independent routed surfaces with parallel SSR, shared client caching, and standard Solid `useContext()`.
 
 ### Non-Goals
 - **Server Actions / Mutations in `0.1.x`** — kept focused on reads, middleware, streaming SSR, hydration, and SPA navigation first; mutations sit cleanly behind standard Go HTTP handlers or your existing API until added in a later release.
 - **V8-isolate edge platforms (Cloudflare Workers / Deno Deploy)** — GoSolid targets Linux binaries and containers (bare metal, VMs, Cloud Run, Fly.io, AWS Lambda).
-- **Coupling to a specific database, ORM, or API protocol** — GraphQL, gRPC, SQL, and REST are thin userland capability adapters, not framework dependencies.
+- **Coupling to a specific database, ORM, or API protocol** — GraphQL, gRPC, SQL, and REST are thin userland server function adapters, not framework dependencies.
 
 ---
 
@@ -61,11 +61,11 @@ sequenceDiagram
 
 ### SPA Navigation
 1. User clicks `<Link>` (or calls `navigate()`).
-2. Client router runs `beforeLeave` listeners, aborts any in-flight `/_data` request, updates `history.pushState` (with monotonic `__idx`), and opens `GET /_data?path=...` (unless a capability opts into its own client transport).
-3. Go runs the **exact same `meta` middleware chain** and data capabilities:
+2. Client router runs `beforeLeave` listeners, aborts any in-flight `/_data` request, updates `history.pushState` (with monotonic `__idx`), and opens `GET /_data?path=...` (unless a server function opts into its own client transport).
+3. Go runs the **exact same `meta` middleware chain** and data server functions:
    - Auth failure returns a structured control frame (`{ "redirect": "/login?next=..." }` or `{ "status": 403 }`) before any route match metadata is sent. The client renders a status stop through the view's `status` component or `useViewStatus()`.
    - Otherwise, Go streams NDJSON lines (`{"key", "ok", "data"|"error"}`) as each goroutine finishes, cancelling all goroutines immediately if the client disconnects.
-4. Client feeds each payload into the capability's `hydrate` hook (or route store) and renders inside the persistent layout shell without a full reload.
+4. Client feeds each payload into the server function's `hydrate` hook (or route store) and renders inside the persistent layout shell without a full reload.
 
 ---
 
@@ -81,10 +81,10 @@ type Runtime interface {
 // DataFunc loads the data the route of req.Views[view] declares under key.
 type DataFunc func(ctx context.Context, view int, key string) (any, error)
 ```
-- **Go resolves SSR data:** `RenderRequest.Routes` carries the route ID and params Go matched for each view, and the runtime asks for data by `(view, key)`. Go looks up the capability and binds its input (`$param`, and `$search` from the request's query for the view on the request's own path) from its own `routes.json`, then runs it under that view's middleware context. JS never names a capability or supplies arbitrary inputs.
+- **Go resolves SSR data:** `RenderRequest.Routes` carries the route ID and params Go matched for each view, and the runtime asks for data by `(view, key)`. Go looks up the server function and binds its input (`$param`, and `$search` from the request's query for the view on the request's own path) from its own `routes.json`, then runs it under that view's middleware context. JS never names a server function or supplies arbitrary inputs.
 - **Default engine:** `quickjs-ng` (CGO, C amalgamation isolated in `go/engine/quickjs/clib` so normal Go edits rebuild in ~2 s).
 - **Swappable backends:** Any JS runtime or out-of-process transport (such as a Unix-socket worker) can implement `Runtime` without changing framework or application code.
-- **Out-of-process SSR (`go/runtime/ipc`):** A Go server built with `CGO_ENABLED=0` (FIPS, hardened images) renders through `ipc.Client`, a pure-Go `Runtime` that talks to a QuickJS worker process (`cmd/gosolid-ssr`, or your own `main` calling `runtime/ipc/worker.Run`) over a Unix socket. Frames are length-prefixed (`uint32` length, type, render sequence number) with a per-side size cap (16 MiB by default) checked before any allocation. One connection carries one render at a time: the worker streams `chunk` frames that the client writes and flushes as they arrive, and sends `fetch {view, key}` frames that the client answers by running the app's own `DataFunc`, so loaders, middleware context and telemetry never leave the app server. `done` or `error` ends the render. Errors keep their busy flag (503 with `Retry-After`) and their `context`/`ErrUnknownCapability`/`ErrUndeclaredCapability` sentinels. When the worker times out before the client (5 s and 10 s by default), `Render` returns an error matching `context.DeadlineExceeded`, but the contexts of loaders still running end with `context.Canceled`. When the client's own `RenderTimeout` passes first, they end with `context.DeadlineExceeded`. The client cancels by closing the connection, pools connections, and retries once on a new connection when one breaks before the worker answers. The worker listens on a socket path or on systemd socket-activated sockets (`LISTEN_FDS`), supports `FreshContextPerRequest`, and shuts down gracefully on `SIGTERM`.
+- **Out-of-process SSR (`go/runtime/ipc`):** A Go server built with `CGO_ENABLED=0` (FIPS, hardened images) renders through `ipc.Client`, a pure-Go `Runtime` that talks to a QuickJS worker process (`cmd/gosolid-ssr`, or your own `main` calling `runtime/ipc/worker.Run`) over a Unix socket. Frames are length-prefixed (`uint32` length, type, render sequence number) with a per-side size cap (16 MiB by default) checked before any allocation. One connection carries one render at a time: the worker streams `chunk` frames that the client writes and flushes as they arrive, and sends `fetch {view, key}` frames that the client answers by running the app's own `DataFunc`, so loaders, middleware context and telemetry never leave the app server. `done` or `error` ends the render. Errors keep their busy flag (503 with `Retry-After`) and their `context`/`ErrUnknownCall`/`ErrUndeclaredCall` sentinels. When the worker times out before the client (5 s and 10 s by default), `Render` returns an error matching `context.DeadlineExceeded`, but the contexts of loaders still running end with `context.Canceled`. When the client's own `RenderTimeout` passes first, they end with `context.DeadlineExceeded`. The client cancels by closing the connection, pools connections, and retries once on a new connection when one breaks before the worker answers. The worker listens on a socket path or on systemd socket-activated sockets (`LISTEN_FDS`), supports `FreshContextPerRequest`, and shuts down gracefully on `SIGTERM`.
 - **Extensions (`quickjs.Config.Extensions`):** `quickjs.DefineExtension(name, fn)` packages Go host methods and JS prelude code. Methods are typed JSON (`quickjs.HandleSync`/`HandleAsync[In, Out]`) or raw bytes (`Ext.HandleSyncRaw`/`HandleAsyncRaw`), and live under `"<name>.<method>"`, so two extensions can both register `run`. Each `Ext.Prelude` runs after the built-in Web globals and before lockdown, wrapped as `(function (host) { ... })` with a `host` bound to its own extension (`callSync`, `call`, `callSyncRaw`, `callRaw`, `defineGlobal`). Handlers get the render's context, or one bounded by `RenderTimeout` at module scope. Invalid or duplicate extension and method names fail `quickjs.New`.
 - **Crypto (`quickjs.Config.Crypto`):** `crypto.getRandomValues` and `crypto.randomUUID` read from a pluggable `quickjs.Crypto` (default `crypto/rand`), so snapshot tests can be deterministic. `crypto.subtle.digest` computes SHA-1/256/384/512 with the Go standard library, or with the `Crypto` value when it implements `quickjs.DigestCrypto` (for example to refuse SHA-1). Other `crypto.subtle` methods reject with `NotSupportedError` unless an extension prelude installs them; lockdown freezes `crypto` and `crypto.subtle` afterward.
 - **URL hosts:** `new URL()` maps internationalized hosts as browsers do, with nontransitional UTS #46 and NFC, so `https://ｅxample。com` is `https://example.com` in both. The mapping runs in Go, with `golang.org/x/net/idna`. A host it rejects, or one with a non-ASCII label over 256 characters, throws a `TypeError`. An ASCII host is only lowercased. The tables are Unicode 17 when Go 1.27 or newer builds the app. Go 1.26 has Unicode 15 tables, so a host with a character added in Unicode 15.1 or later, or with U+1806, throws there though browsers accept it.
@@ -92,7 +92,7 @@ type DataFunc func(ctx context.Context, view int, key string) (any, error)
 - **Console context:** `console.*` calls during a render log through `quickjs.Config.Logger` with the render's `context.Context` (`context.Background()` at module scope), so an `slog.Handler` can correlate SSR output with the request, for example by trace ID. Loader-failure logs carry the same context.
 - **Safety:** `ctx.Done()` triggers `JS_SetInterruptHandler` to halt runaway JS; errored or cancelled engines are discarded from the pool. Optional `.qjsb` bytecode precompilation (`quickjs.Compile`) avoids re-parsing `ssr.js` on startup or in fresh-context mode.
 
-### Registering Capabilities & Middlewares
+### Registering Server Functions & Middlewares
 ```go
 //go:embed all:dist
 var dist embed.FS
@@ -139,8 +139,8 @@ app.Handle("org.summary", gosolid.NewLoaderNoInput(func(ctx context.Context) (Or
     return store.OrgSummary(ctx)
 }))
 
-// 3. Generic protocol capability (wire-typed; TS layers richer types such as GraphQL)
-app.Handle("graphql", gosolid.NewCapability(func(ctx context.Context, in GQLInput) (json.RawMessage, error) {
+// 3. Raw loader for a protocol (wire-typed; TS layers richer types such as GraphQL)
+app.Handle("graphql", gosolid.NewRawLoader(func(ctx context.Context, in GQLInput) (json.RawMessage, error) {
     return gqlExec.Execute(ctx, in.Query, in.Variables)
 }))
 
@@ -151,7 +151,7 @@ app.ResolveViews(func(r *http.Request) []gosolid.ViewRequest { ... })
 mux.Handle("/", app)
 ```
 
-- **Registration:** `Handle` and `Use` panic on an invalid or duplicate name, matching `http.ServeMux.Handle`. `Endpoint` (`*Loader`, `*Capability`) and `Interceptor` (`*Middleware`) are sealed interfaces so only the `New*` constructors produce them.
+- **Registration:** `Handle` and `Use` panic on an invalid or duplicate name, matching `http.ServeMux.Handle`. `Endpoint` (`*Func`) and `Interceptor` (`*Middleware`) are sealed interfaces so only the `New*` constructors produce them. `NewLoader`, `NewLoaderNoInput` and `NewRawLoader` are shorthands for `NewFunc`, which takes the kind as an option: `gosolid.NewFunc(fn, gosolid.WithKind(gosolid.KindRawLoader))`.
 - **Stopping a request:** A middleware returns `(s, c, nil)` to continue, or an error to stop. `gosolid.Redirect(path)` (same-origin path only), `gosolid.ExternalRedirect(url)` (absolute `http`/`https`, no userinfo), and `gosolid.Status(code)` (4xx/5xx) return `*RedirectError` / `*StatusError`; an unsafe target or code wraps `ErrBadRedirect` / `ErrBadStatus` and fails the request. `/_data` redirect frames hold only same-origin paths, so on a client navigation `ExternalRedirect` from middleware is logged as `GS817` and sent as status 500, and from a loader it fails its key with `loader_failed`. Hand-built `RedirectError`/`StatusError` values are re-checked by the framework. Any other error is logged server-side and exposed to the client only as a safe error code.
 - **The request a middleware sees:** On `/_data`, `r` is a clone whose `URL` and `RequestURI` hold the target page's path and query, so a login redirect's `next` is the same on a cold load and a client navigation. Other headers are the `/_data` request's own. Browsers send `Sec-Fetch-Dest: document` for a page load and `empty` for the router's `/_data` fetch. The header is advisory: other clients can forge it or leave it out, and browsers omit it on plain HTTP outside localhost.
 - **Page status and headers from loaders:** A loader that returns `gosolid.Status(code)` (or `gosolid.ErrNotFound`, which matches `Status(404)` via `errors.Is`) or a redirect during a cold render — before the runtime writes the shell's first byte — sets the page's HTTP status or answers `302` with no body. The shell waits until reads outside `<Loading>` and reads in `route.head` settle, so their loader errors always land in time; other reads inside `<Loading>` settle after headers are sent. `gosolid.ResponseHeader(ctx)` safely collects headers (`Cache-Control`, `Vary`, `Set-Cookie`) from middlewares and parallel loaders and writes them with the response (dropping framing headers such as `Content-Type` and `Location`). `Add` keeps the values an `http.Handler` around the app already set, and `Set` replaces them. On `/_data`, middleware runs before writing any status or `match` frame, loader headers are not forwarded, `Status(404)` fails its key with `not_found`, and a same-origin redirect ends the stream with a `redirect` frame.
@@ -179,11 +179,11 @@ mux.Handle("/", app)
 ## 4. Codegen & Vite Build Pipeline
 
 ### Go → TypeScript (`gosolid gen`)
-GoSolid generates **`.gosolid/capabilities.gen.d.ts`** directly from Go source using `go/types` — without running user code, starting a server, or connecting to a database. That means fresh clones and CI pipelines can run `gosolid gen` right before linting and typechecking:
-- **Static analysis:** Inspects `gosolid.NewLoader[In, Out]`, `gosolid.NewCapability[In]`, and `gosolid.NewMiddleware[Rule, Server, Client]` registrations in the Go package named by `--dir` and `--pkg` (both default to `.`), writing `--out` (default `.gosolid/capabilities.gen.d.ts`, beside `routes.gen.d.ts`). Only `Rule` and `Client` become TypeScript; `Server` never leaves Go, and a `NoClient` middleware emits only its rule type. Preserves `json` tags and Go doc comments as JSDoc, and only rewrites the file when content changes.
+GoSolid generates **`.gosolid/server.d.ts`** directly from Go source using `go/types` — without running user code, starting a server, or connecting to a database. That means fresh clones and CI pipelines can run `gosolid gen` right before linting and typechecking:
+- **Static analysis:** Inspects `*gosolid.Func[In, Out]` registrations (from `NewFunc`, `NewLoader`, `NewLoaderNoInput` or `NewRawLoader`) and `gosolid.NewMiddleware[Rule, Server, Client]` registrations in the Go package named by `--dir` and `--pkg` (both default to `.`), writing `--out` (default `.gosolid/server.d.ts`, beside `routes.gen.d.ts`). Only `Rule` and `Client` become TypeScript; `Server` never leaves Go, and a `NoClient` middleware emits only its rule type. Preserves `json` tags and Go doc comments as JSDoc, and only rewrites the file when content changes.
 - **Ways to run:** Standalone (`gosolid gen`), watch mode (`gosolid gen --watch`), automatically via `@lunarhue/gosolid-vite` before each Go rebuild in dev (`go.gen`), or as a pre-build hook in an existing Go watcher (`air`, `Makefile`, etc.). The programmatic `go/codegen.Generate` API is also available.
 - **What `gosolid gen --watch` watches:** Every `.go` file under `--dir` except `*_test.go`. It skips folders named `.git`, `node_modules`, `.gosolid` or `dist` at any depth, even when the package imports Go code from them, and doesn't follow symlinks. `--dir` itself may have one of those names. One-shot `gosolid gen` still reads packages in skipped folders, so an edit there shows up at the next regeneration. The Vite plugin's watcher follows `go list -deps` instead and does watch such packages.
-- **`ServerCapabilities`:** Maps each loader/capability name to `{ input, output }`.
+- **`ServerCalls`:** Maps each server function name to `{ kind, input, output }`, where `kind` is `"loader"` or `"raw_loader"`.
 - **Nil slices and maps:** `encoding/json` writes them as `null`, so `[]T` becomes `T[] | null` and `map[string]T` becomes `Record<string, T> | null`. `omitempty` and `omitzero` make the field optional as well. `omitempty` leaves out nil and empty slices, and `omitzero` leaves out only nil ones. Components read them with `value ?? []`.
 - **String unions:** `gosolid:"enum=open|closed"` on a string field emits `"open" | "closed"`, on loader inputs and outputs as well as middleware rules. Without it a named string type is `string`. The tag changes only the types, and Go doesn't check values against it. On `[]Status` or `*Status`, `gosolid gen` fails with `gosolid enum applies only to string fields`.
 - **`ServerMiddleware`:** Maps each middleware name (`auth`, `tenant`, `flags`, etc.) to its `rule` type and its **rule-narrowed `context` type**. For example, `{ session: "required" }` narrows `props.context.auth.viewer` to non-null `Viewer` (guaranteed present on frame 0), while `{ session: "optional" }` types it as `Viewer | null`. Go declares this with `gosolid` struct tags:
@@ -211,7 +211,7 @@ Scans `src/routes/` with first-class **route groups** (`(authed)/`, `(public)/`,
    - Routes inside `(authed)/` automatically receive non-null `props.context.auth.viewer: Viewer`; routes outside `(authed)/` get a compile error if they try to read it.
    - Completely middleware-agnostic: adding any custom Go middleware (`tenant`, `flags`, `org`, etc.) flows down its route group automatically with zero framework changes.
    - Layouts can wrap `{props.children}` in standard Solid 2.0 contexts (e.g., `<ViewerContext value={() => props.context.auth.viewer}>`) so deeply nested components read typed server context without prop drilling.
-3. **`dist/routes.json`** — static route table, merged `meta` policies, and declared `data` capability descriptors consumed by Go.
+3. **`dist/routes.json`** — static route table, merged `meta` policies, and declared `data` server function descriptors consumed by Go.
 4. **`dist/ssr.js`** (`generate: "ssr"`, `hydratable: true`) + **`dist/client/`** (`generate: "dom"`, `hydratable: true`, code-split per route).
 
 The root `src/routes/layout.tsx` is the app shell, and the plugin generates both entries from it. Its default export renders once above the page view and any `<RouterView>` it holds, and stays mounted across navigations. Its optional `export function Document(props: DocumentProps)` renders `<html>`, `<head>` and `<body>` around `<div id="app">` on the server, outside hydration; the plugin strips it from the client bundle. Without it the server renders a default document. The browser hydrates `#app` only, unless the plugin's `unsafeHydrateDocument: true` asks it to hydrate the whole `document`, with the root layout rendering `<html>` itself.
@@ -225,7 +225,7 @@ The root `src/routes/layout.tsx` is the app shell, and the plugin generates both
 // src/routes/(authed)/projects/[id]/page.tsx
 import { Show } from "solid-js";
 import * as v from "valibot";
-import { cap, defineRoute, optional, param } from "@lunarhue/gosolid";
+import { call, defineRoute, optional, param } from "@lunarhue/gosolid";
 import { gql } from "@/lib/gql";
 import { ProjectQuery } from "@/gql/project";
 import type { PageProps } from "./$types";
@@ -239,7 +239,7 @@ export const route = defineRoute({
     tab: v.optional(v.picklist(["overview", "activity", "settings"]), "overview"),
   }),
   data: {
-    summary: cap("project.get", { id: param("id") }),
+    summary: call("project.get", { id: param("id") }),
     // The page shows its own banner when this one fails.
     detail: optional(gql(ProjectQuery, { id: param("id") })),
   },
@@ -266,20 +266,20 @@ export default function ProjectPage(props: PageProps) {
 }
 ```
 
-### Navigation, Search & Client Capabilities
+### Navigation, Search & Call Hooks
 - **Typed `<Link>`, `href()`, `navigate()`:** Keyed off `RouteRegistry`; required `params` are enforced at compile time, and `search` is checked against the target route's `route.search` Standard Schema when present.
 - **Component-local search params:** `useSearchParam("q", schema)` lets any component read and update a query parameter without hoisting every local filter to the route file.
-- **Client capability hooks:** Apps that use a normalized client cache or live subscription transport (GraphQL, WebSockets, SSE) can hook into hydration and SPA updates per capability name:
+- **Call hooks:** Apps that use a normalized client cache or live subscription transport (GraphQL, WebSockets, SSE) can hook into hydration and SPA updates per server function name:
   ```ts
-  defineClientCapability("graphql", {
+  defineCallHooks("graphql", {
     hydrate(input, payload) { clientCache.seed(input.query, input.variables, payload); },
     subscribe(input) { return clientCache.createQuery(input.query, input.variables); }, // optional, browser only
   });
   ```
-- **Read adapters:** `cap(name, input, adapter)` sets the interface one declaration gives its page, layout and `head`: `CapabilityRef<Name, Read>` carries `Read` through `defineRoute` into `InferData`. Without an adapter `Read` is `DataRead<Output>`.
+- **Read adapters:** `call(name, input, adapter)` sets the interface one declaration gives its page, layout and `head`: `CallRef<Name, Read>` carries `Read` through `defineRoute` into `InferData`. Without an adapter `Read` is `DataRead<Output>`.
   - The adapter is `(read, input) => Read`. `read` is the router's `DataRead` of the key and `input` the bound input. It runs on the server and in the browser.
   - It sits on the descriptor under a symbol, so `routes.json` and the `/_data` contract don't change.
-  - GoSolid seeds `read`, moves it to the new data on each navigation or revalidation, and disposes the adapter's owner when the view stops showing the call (key, adapter, capability and resolved input).
+  - GoSolid seeds `read`, moves it to the new data on each navigation or revalidation, and disposes the adapter's owner when the view stops showing the call (key, adapter, server function and resolved input).
   - The app owns its cache, stream sharing, freshness and held data. Core knows nothing of GraphQL.
 
 ---
@@ -292,7 +292,7 @@ Rather than baking opinionated modal or drawer UI into the router core, GoSolid 
 - **Client (`<RouterProvider>` + `<RouterView>`):** Mount any number of `<RouterView name="..." history={...} skipLayout={...} />` instances inside a shared `<RouterProvider cache={sharedDataCache}>`.
   - Each view can run over its own history adapter (for example, main pathname history for the primary page and query-parameter history such as `?drawer=/projects/p1` for an overlay).
   - Every `<RouterView>` renders as a normal Solid subtree inside `<RouterProvider>`, so standard Solid `useContext()` works everywhere inside each view.
-  - Because views share `sharedDataCache` (and any registered client capability caches), promoting a drawer or modal to a full page is instant with zero refetch.
+  - Because views share `sharedDataCache` (and any client caches fed by call hooks), promoting a drawer or modal to a full page is instant with zero refetch.
 - **Go (`app.ResolveViews`):** On cold loads, `ResolveViews(r)` inspects the incoming request and returns the list of `ViewRequest` targets to match. Go runs middleware and data loaders for all views in parallel and passes all matched views into a single SSR pass. A view beside the page on a path `ResolveViews` left out, or in an app without one, renders its `fallback` and mounts once `/_data` sends its middleware context, so it never sees the page's. Each rendered view records its route id through the hydration channel, and `hydrateApp` loads those routes' modules before hydrating, whatever history the view follows.
 - **Go (`app.Match`):** A resolver can look up any path with `app.Match(path)`, which returns the matched route (ID and pattern), unescaped `Params`, merged `Meta` and `ParentPath`: the nearest path above it that another route matches, with escaped param values kept (`/projects/a%20b` for `/projects/a%20b/edit`). That lets an app decide views from route metadata without a second route table in Go. For example, a bare visit to a route whose meta marks it as an overlay can render its parent as the `"page"` view and the route itself as an `"overlay"` view. Match reads the same routes as page requests: `routes.json` in production, and in dev the manifest the App refreshes from Vite before it calls the resolver. Core gives meta keys no meaning here; the app's resolver does.
 - **Types (`AppMeta`):** Apps can attach arbitrary route-level metadata purely in TypeScript via module augmentation:
@@ -340,7 +340,7 @@ gosolid({
 ```
 
 Once Vite is listening, the plugin:
-- runs `gosolid gen` (from `PATH`, or via `go run github.com/lunarhue/gosolid/go/cmd/gosolid gen`) into `.gosolid/capabilities.gen.d.ts`, adding `go.tags` to the `-tags` in `GOFLAGS`, which it reads once with `go env` so flags saved by `go env -w` count;
+- runs `gosolid gen` (from `PATH`, or via `go run github.com/lunarhue/gosolid/go/cmd/gosolid gen`) into `.gosolid/server.d.ts`, adding `go.tags` to the `-tags` in `GOFLAGS`, which it reads once with `go env` so flags saved by `go env -w` count;
 - builds the Go package with `-tags=gosolid_dev,<GOFLAGS tags>,<go.tags>` to `<dir>/.gosolid/tmp/server` and starts it with `GOSOLID_DEV=http://127.0.0.1:<port>` and `GOSOLID_LOG_FORMAT=json`;
 - watches the `.go` files (excluding `*_test.go`) of the local packages `go list -deps` reports for `pkg` and `gen.pkg`, each package folder non-recursively and even when it is named `dist`, plus their `//go:embed` files (skipping those under `.git`, `node_modules`, `.gosolid` or `dist` in `dir`), `go.mod`, `go.sum`, `go.work` and `go.watch` (skipping `.gitignore`d folders and never following symlinks), refreshing that list after every rebuild, re-running codegen and cleanly restarting the Go process on changes (keeping the old server alive if a build fails);
 - stops the Go server when Vite exits or receives `SIGINT`/`SIGTERM`;
@@ -360,14 +360,14 @@ Production builds do not use the `go` option: `gosolid gen && vite build && go b
 
 ## 8. Security & DoS Isolation (Default-On Invariants)
 
-GoSolid eliminates the root cause of server-side JS deserialization RCEs structurally: Go owns all HTTP parsing, routing, and auth before QuickJS ever wakes up, and JS never deserializes untrusted wire protocols or invokes arbitrary capabilities. Every untrusted boundary enforces hard default-on limits (`gosolid.Limits` and `quickjs.Limits`):
+GoSolid eliminates the root cause of server-side JS deserialization RCEs structurally: Go owns all HTTP parsing, routing, and auth before QuickJS ever wakes up, and JS never deserializes untrusted wire protocols or invokes arbitrary server functions. Every untrusted boundary enforces hard default-on limits (`gosolid.Limits` and `quickjs.Limits`):
 
 1. **HTTP / Routing / Multi-View Boundary (`go/gosolid`):**
    - `MaxURLLength` (8 KB), `MaxQueryParams` (64), `MaxViewsPerRequest` (8, enforced *after* `ResolveViews` to prevent multi-view query amplification).
    - Path & redirect hygiene: rejects control chars, path traversal (`..` after unescaping), and scheme-relative open redirects (`//evil.com`) in `/_data?path=...`, `gosolid.Redirect`, and every `Location` a `WithRedirect` rule builds from request values (an escaped `%2F%2Fevil.com` in a wildcard included). Rewritten paths pass the same `ValidatePath` check.
    - Default security headers: `X-Content-Type-Options: nosniff` on `/_data` and `/_client/*`; strict `application/x-ndjson; charset=utf-8` on `/_data`.
-2. **`/_data` Wire & Capability Boundary (`go/gosolid`):**
-   - **Zero client-chosen capabilities:** `/_data?path=...` matches strictly against static `routes.json` and runs *only* the capabilities declared for that route, with inputs bound solely from matched route params or validated search params.
+2. **`/_data` Wire & Server Function Boundary (`go/gosolid`):**
+   - **Zero client-chosen server functions:** `/_data?path=...` matches strictly against static `routes.json` and runs *only* the server functions declared for that route, with inputs bound solely from matched route params or validated search params.
    - **Strict decoding:** `MaxBodyBytes` (1 MB via `http.MaxBytesReader`), `DisallowUnknownFields()`, max JSON nesting depth (32), and trailing-token rejection.
    - **Deadlines & redaction:** `DataTimeout` (15 s) plus `r.Context()` cancellation on client disconnect. `DataTimeout` covers `/_data` only. Loaders on a cold load run under `RenderTimeout` instead: `quickjs.Limits.RenderTimeout` or `gosolid-ssr -render-timeout` (5 s), plus `ipc.ClientConfig.RenderTimeout` (10 s) when rendering out of process. With the defaults a 6 s loader succeeds on `/_data` and fails a cold load. For one deadline on both, use `context.WithTimeout` inside the loader. Internal Go errors are logged server-side only and never leaked in client error frames (`not_found`, `loader_failed`, `timeout`, `forbidden`).
    - **Pluggable `StreamCodec`:** Ships NDJSON by default (0 KB client decoder, zero Go deps, HTTP/1.1–3 compatible) behind an internal `StreamCodec` interface.
@@ -376,7 +376,7 @@ GoSolid eliminates the root cause of server-side JS deserialization RCEs structu
    - **Compile headroom:** `quickjs.Compile` and `quickjs.New` parse `ssr.js` into bytecode in a throwaway engine capped at the larger of 256 MB and `MemoryLimitBytes`, then free it. Parsing a large unminified dev bundle takes several times the memory of the bytecode it emits, and the bundle is the app's own build output, so the per-engine cap applies only once the bytecode runs.
    - **Slow-client isolation:** `__hostWrite` queues chunks into a bounded non-blocking buffer drained by a copier goroutine under a rolling per-write deadline (`RenderTimeout`), so a stalled client never pins a QuickJS engine in the pool.
    - **Fail-fast backpressure:** `PoolAcquireTimeout` (1 s) returns `503 Service Unavailable` (`Retry-After`) instead of queuing unbounded goroutines or starving `/healthz` and `/api/*`.
-   - **Go-resolved `__goFetch(view, key)`:** JS names only a view index and data key; Go resolves the capability and input from `routes.json` under that view's middleware context, so a compromised render cannot call another capability or forge inputs.
+   - **Go-resolved `__goFetch(view, key)`:** JS names only a view index and data key; Go resolves the server function and input from `routes.json` under that view's middleware context, so a compromised render cannot call another server function or forge inputs.
 4. **Cross-Request Isolation & Hydration XSS:**
    - Locked host globals, locked pure-computation Web Platform globals (`URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `crypto.getRandomValues`/`randomUUID`/`subtle.digest`, `atob`/`btoa`, `DOMException`, `Event`/`CustomEvent`/`EventTarget`, `AbortController`/`AbortSignal`, `structuredClone`, `performance`, `Date`, `queueMicrotask`, `WeakRef`, `FinalizationRegistry`, `setInterval`/`clearInterval`, `reportError`), and frozen prototypes (`Object.prototype`, `Array.prototype`, `Date.prototype`, etc., plus all added Web classes, and the `Date` constructor) in the QuickJS prelude at boot. Network/I/O globals (`fetch`, `Request`, `Response`, Streams) and browser/DOM globals (`window`, `document`, `navigator`, `self`, etc.) remain strictly undefined.
    - `AbortSignal` follows the DOM standard's order: an abort marks every `AbortSignal.any()` signal made from the source as aborted, then removes the source's `{ signal }` listeners, then runs its `abort` listeners. An `AbortSignal.any()` signal with an `abort` listener stays alive while a source can still abort it. One difference from a browser: a module-scope source stops keeping such a signal alive when the render that added the listener ends, so listeners don't pile up in a pooled engine.
@@ -422,7 +422,7 @@ gosolid/
 │   ├── cmd/gosolid/           # CLI (`gosolid gen`, `gosolid stop`)
 │   ├── cmd/gosolid-ssr/       # SSR worker process for CGO_ENABLED=0 app servers (needs cgo)
 │   ├── gosolid/               # Core Go SDK (`import "github.com/lunarhue/gosolid/go/gosolid"`, zero CGO)
-│   ├── codegen/               # Go -> capabilities.gen.d.ts analyzer/emitter
+│   ├── codegen/               # Go -> server.d.ts analyzer/emitter
 │   ├── engine/
 │   │   └── quickjs/           # quickjs-ng Runtime + pool + event loop
 │   │       └── clib/          # Isolated quickjs-ng C amalgamation (~2 s incremental Go builds)
