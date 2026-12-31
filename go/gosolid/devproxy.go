@@ -130,9 +130,18 @@ func (d *devServer) start(a *App) {
 		ModifyResponse: func(resp *http.Response) error {
 			// Vite calls archive.tar.gz in public/ an encoded archive.tar,
 			// and the browser would unpack it.
-			if p := resp.Request.URL.Path; strings.HasPrefix(p, devPublicPath+"/") && isCompressed(p) {
+			p := resp.Request.URL.Path
+			if !strings.HasPrefix(p, devPublicPath+"/") {
+				return nil
+			}
+			if isCompressed(p) {
 				resp.Header.Del("Content-Encoding")
 				resp.Header.Set("Content-Type", cmp.Or(contentType(p), "application/octet-stream"))
+			}
+			// The plugin sends a file Vite can't find, such as h#q.css,
+			// without a type.
+			if ctype := contentType(p); ctype != "" && resp.StatusCode == http.StatusOK && resp.Header.Get("Content-Type") == "" {
+				resp.Header.Set("Content-Type", ctype)
 			}
 			return nil
 		},
