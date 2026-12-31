@@ -23,7 +23,7 @@ export const route = defineRoute({
 
 A page or layout declares everything Go and the router read about it in one `route` export. `defineRoute` returns its argument unchanged and only checks types: `meta` holds Go middleware rules and `AppMeta`, `search` the query schema, `data` the capability calls and `head` the `<head>` tags. Each key is optional. `head` takes its `data` and `search` types from the keys beside it, so it needs no annotations.
 
-`param("id")` stands for the matched route param. `query("page")` stands for the `page` query param of the URL, its first value or `""`, so `cap("machine.list", { page: query("page") })` loads `/machines?page=2` with `{ page: "2" }`. Either fits any string field of the input, including optional fields and values nested in objects or arrays. A route whose data reads `query()` params loads again when one of them changes. Any other query param, such as a client-side filter, doesn't reach `/_data`, with one exception: a navigation that starts before the route's chunk is in sends the whole query, since the router doesn't know yet which params the data reads. Middleware shouldn't rely on seeing such a param there.
+`param("id")` stands for the matched route param. `query("page")` stands for the `page` query param of the URL, its first value or `""`, so `cap("machine.list", { page: query("page") })` loads `/machines?page=2` with `{ page: "2" }`. Go gets that text as it is in the URL, not what `route.search` makes of it (see [Search params](#search-params)). Either fits any string field of the input, including optional fields and values nested in objects or arrays. A route whose data reads `query()` params loads again when one of them changes. Any other query param, such as a client-side filter, doesn't reach `/_data`, with one exception: a navigation that starts before the route's chunk is in sends the whole query, since the router doesn't know yet which params the data reads. Middleware shouldn't rely on seeing such a param there.
 
 On a direct page load, middleware sees the page's whole query, and so does the middleware of a drawer or any other view beside the page. On a route with `meta`, if that query has parameters the view's loaders omit, the router keeps the server-rendered data and context with that query. For example, switching from `?tenant=a` to `?tenant=b` discards the server result for A. To have the next request include B, declare `query("tenant")` as a loader input.
 
@@ -315,6 +315,8 @@ import { href } from "@lunarhue/gosolid";
 href("/machines/[id]", { params: { id: "m1" }, search: { tab: "logs" } }); // "/machines/m1?tab=logs"
 ```
 
+The id keeps the brackets of the route's folders. An optional catch-all's is `"/docs/[[...slug]]"`, and `"/docs"` is a type error. `href("/docs/[[...slug]]")` gives `/docs`. See [File routes](../vite/README.md#file-routes).
+
 These hrefs follow the app's trailing-slash policy, which Go sets with `gosolid.WithTrailingSlash`: under `always`, `href("/machines")` is `/machines/`. There is nothing to configure here. Call `href()` where you render, since a call at module scope can run before the policy is known. An app that writes `__render` by hand passes `req.trailingSlash` to `<RouterProvider trailingSlash>` on the server.
 
 ### Route contracts
@@ -429,7 +431,19 @@ export default function MachinePage(props: PageProps) {
 }
 ```
 
-`href()`, `<Link>` and `useNavigate()` check `search` against the target route's schema.
+`href()`, `<Link>` and `useNavigate()` check `search` against the target route's schema. A route without `route.search` takes no `search` keys there, even if its `data` reads `query("q")`, and passing one is a type error that names `RouteHasNoSearchSchema`. Declare every param you link with in `route.search`.
+
+TypeScript reads the param types from the schema's `~standard.types`. The libraries above set it. A schema you write by hand needs it too: without it the schema still validates, but `props.search()` and `useSearchParam()` give `unknown`.
+
+`query()` in `route.data` skips `route.search`. Go gets the first value in the URL, or `""` without one, and never a default. With `status: v.optional(v.picklist(["all", "open"]), "all")` in the schema and `query("status")` in the data:
+
+| URL | `props.search().status` | Go's input |
+| --- | --- | --- |
+| `?status=open` | `"open"` | `"open"` |
+| `?status=bogus` | `"all"` | `"bogus"` |
+| no `status` | `"all"` | `""` |
+
+So check the value in the Go loader as well, and apply the same default there.
 
 To change the query of the page on screen, such as for pagination or a sort order, pass `.` as the route. The view keeps its pathname and params. `search` replaces the query, or as a function gets the current one and returns the next. Keys it sets to `undefined`, `null` or `""` drop out of the URL:
 
@@ -443,11 +457,13 @@ void navigate(".", { search: (prev) => ({ ...prev, sort: "desc", cursor: undefin
 void navigate(".", { search: (prev) => ({ ...prev, q }), view: "peek" });
 ```
 
-`prev` holds the params the page's schema reads, parsed, and every other param of the URL as a string, so `{ ...prev }` keeps `utm_source` and the like. With `.` it is typed as `{ readonly [key: string]: unknown }`. A route id takes an updater too, and there `prev` and the result are typed with that route's search. Without `search`, `.` keeps the query, and the hash is only what `hash` says. A `<Link>` builds its href from the location its view shows, on the server and in the browser, and follows it. With Go's `WithRewrite` the server renders the rewritten URL. The link switches to the browser URL during hydration. `navigate()` starts from the view's history entry, so two calls in a row both count. While an async `beforeLeave` listener decides on the first, a second `navigate(".")` waits, then starts from the result. A second call with a route id doesn't wait: it overtakes the first, which resolves to false, even if its `search` is an updater.
+`prev` holds the params the page's schema reads, parsed, and every other param of the URL as a string, so `{ ...prev }` keeps `utm_source` and the like. Parsed means with the schema's defaults filled in, so an updater that spreads `prev` writes those into the URL. If `status` defaults to `"all"`, `search={(prev) => ({ ...prev, q: "x" })}` links to `?status=all&q=x`. Set `status: undefined` in the result to leave it out. A plain object, `search={{ q: "x" }}`, writes only its own keys. With `.`, `prev` is typed as `{ readonly [key: string]: unknown }`. A route id takes an updater too, and there `prev` and the result are typed with that route's search. Without `search`, `.` keeps the query, and the hash is only what `hash` says. A `<Link>` builds its href from the location its view shows, on the server and in the browser, and follows it. With Go's `WithRewrite` the server renders the rewritten URL. The link switches to the browser URL during hydration. `navigate()` starts from the view's history entry, so two calls in a row both count. While an async `beforeLeave` listener decides on the first, a second `navigate(".")` waits, then starts from the result. A second call with a route id doesn't wait: it overtakes the first, which resolves to false, even if its `search` is an updater.
 
 The router writes a `Date` in `search` as its ISO string, such as `2026-01-15T00:00:00.000Z`, so the schema has to accept one: `v.pipe(v.string(), v.toDate())` does, `v.isoDate()` alone doesn't. A param that a page's own updater passes along unchanged keeps the text it had in the URL. An invalid `Date` is left out.
 
 `?tag=red` can mean one string or a list of one. The schema gets the string first and, if it rejects that, `["red"]`, so `v.optional(v.array(v.string()), [])` reads one value or several. This retry also applies when a cross-field check reports an error on that key. If your schema accepts both forms, check both in the rule. A schema that swallows the error itself, with Valibot's `v.fallback` or Zod's `.catch`, never sees the array. Give the array a default instead.
+
+A param that repeats, as in `?q=a&q=b`, reaches the schema as `["a", "b"]`. A schema for one string rejects that, so `v.optional(v.string())` reads `undefined`, while `query("q")` sends Go `"a"`.
 
 A filter that only one component cares about doesn't have to live in the route file. `useSearchParam` reads and writes one param of the view the component is in:
 
