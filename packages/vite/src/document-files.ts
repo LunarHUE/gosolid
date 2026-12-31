@@ -5,8 +5,10 @@
 // without loading a module into the browser build, and lists those files for
 // the layout to import instead.
 import { parseSync } from "vite";
+import { type AstNode, eachChild, identName, isNode, nodesIn } from "./ast.js";
 import { moduleSide } from "./boundaries.js";
 import { isStylesheet } from "./dev.js";
+import { globImports, ROOT } from "./document-resolver.js";
 
 /** How `documentFiles` finds and reads modules. */
 export interface DocumentGraph {
@@ -32,6 +34,17 @@ type Names = ReadonlySet<string> | true;
 interface Import {
   readonly source: string;
   readonly names: Names;
+}
+
+/** An `import.meta.glob` call, which imports `names` from every file it matches. */
+interface Glob {
+  readonly call: string;
+  readonly names: Names;
+}
+
+interface Reached {
+  readonly imports: readonly Import[];
+  readonly globs: readonly Glob[];
 }
 
 type Statement = ReturnType<typeof parseSync>["program"]["body"][number];
@@ -61,8 +74,27 @@ function declared(node: Statement | Declaration, code: string): readonly string[
   return [];
 }
 
-/** The imports that `wanted` of a module's exports reach, in source order, with the names they read. */
-function reachedImports({ code, body }: Module, wanted: Names): Import[] {
+const isGlob = ({ type, callee }: AstNode): boolean =>
+  type === "CallExpression" && isNode(callee) && callee.type === "MemberExpression" && isNode(callee.object) && callee.object.type === "MetaProperty" && identName(callee.property) === "glob";
+
+// The names a glob call reads from each file: its `import` option, or every one.
+function globNames(call: AstNode): Names {
+  const options = nodesIn(call.arguments)[1];
+  for (const { key, value } of nodesIn(options?.properties)) {
+    const name = isNode(key) && key.type === "Literal" ? key.value : identName(key);
+    if (name === "import" && isNode(value) && typeof value.value === "string" && value.value !== "*") return new Set([value.value]);
+  }
+  return true;
+}
+
+function globCalls(node: object): AstNode[] {
+  const calls: AstNode[] = [];
+  eachChild(node, (child) => calls.push(...(isGlob(child) ? [child] : globCalls(child))));
+  return calls;
+}
+
+/** The imports and globs that `wanted` of a module's exports reach, in source order, with the names they read. */
+function reachedImports({ code, body }: Module, wanted: Names): Reached {
   const wants = (name: string): boolean => wanted === true || wanted.has(name);
 
   // Every word in the statements that run anyway or export what is wanted,
@@ -82,6 +114,13 @@ function reachedImports({ code, body }: Module, wanted: Names): Import[] {
     for (const name of names) waiting.set(name, [...(waiting.get(name) ?? []), text]);
   };
   const roots: string[] = [];
+  // Whether each statement with a glob is reached, asked once `reached` is complete.
+  const globbing: { readonly calls: readonly AstNode[]; readonly runs: () => boolean }[] = [];
+  const glob = (statement: Statement, runs: () => boolean): void => {
+    const calls = code.includes("import.meta") ? globCalls(statement) : [];
+    if (calls.length > 0) globbing.push({ calls, runs });
+  };
+  const anyReached = (names: readonly string[]) => (): boolean => names.some((name) => reached.has(name));
   for (const statement of body) {
     if (statement.type === "ImportDeclaration" || statement.type === "ExportAllDeclaration") continue;
     if (statement.type === "ExportNamedDeclaration") {
@@ -90,15 +129,20 @@ function reachedImports({ code, body }: Module, wanted: Names): Import[] {
       if (statement.declaration === null) continue;
       const names = declared(statement.declaration, code);
       wait(names, statement);
+      glob(statement, anyReached(names));
       roots.push(...names.filter(wants));
     } else if (statement.type === "ExportDefaultDeclaration") {
       const { declaration } = statement;
-      if (declaration.type === "FunctionDeclaration" || declaration.type === "ClassDeclaration") wait(declared(declaration, code), statement);
+      const names = declaration.type === "FunctionDeclaration" || declaration.type === "ClassDeclaration" ? declared(declaration, code) : [];
+      wait(names, statement);
+      glob(statement, () => wants("default") || anyReached(names)());
       if (wants("default")) roots.push(...words(code.slice(statement.start, statement.end)));
     } else {
       const names = declared(statement, code);
       wait(names, statement);
-      if (names.length === 0 || wanted === true) roots.push(...words(code.slice(statement.start, statement.end)));
+      const runs = names.length === 0 || wanted === true;
+      glob(statement, () => runs || anyReached(names)());
+      if (runs) roots.push(...words(code.slice(statement.start, statement.end)));
     }
   }
   add(roots);
@@ -122,15 +166,18 @@ function reachedImports({ code, body }: Module, wanted: Names): Import[] {
       imports.push({ source: statement.source.value, names: new Set(names) });
     }
   }
-  return imports;
+  const globs = globbing.flatMap(({ calls, runs }) =>
+    calls.map((call) => ({ call: code.slice(call.start, call.end), names: runs() ? globNames(call) : new Set<string>() })),
+  );
+  return { imports, globs };
 }
 
 /**
  * The stylesheets and assets `Document` in `layout`, whose source is `code`,
- * reaches through static imports. Plain stylesheets count wherever they are
- * imported, CSS modules and assets only where something reads them. As in dev,
- * the stylesheets of `*.server` modules don't count, and what `*.client`
- * modules import is the browser's own.
+ * reaches through static imports and eager `import.meta.glob` calls. Plain
+ * stylesheets count wherever they are imported, CSS modules and assets only
+ * where something reads them. As in dev, the stylesheets of `*.server` modules
+ * don't count, and what `*.client` modules import is the browser's own.
  */
 export async function documentFiles(code: string, layout: string, graph: DocumentGraph): Promise<DocumentFiles> {
   const unread = new Set<string>();
@@ -142,6 +189,16 @@ export async function documentFiles(code: string, layout: string, graph: Documen
       modules.set(file, text === undefined ? undefined : parse(text, file));
     }
     return modules.get(file);
+  };
+  const expand = async (globs: readonly Glob[], importer: string): Promise<Import[]> => {
+    if (globs.length === 0) return [];
+    const root = (await graph.resolve(ROOT, importer))?.id;
+    if (root === undefined) return [];
+    const resolve = async (pattern: string): Promise<string | undefined> => (await graph.resolve(pattern, importer))?.id;
+    const found = await Promise.all(
+      globs.map(async ({ call, names }) => (await globImports(call, importer, root, resolve)).map((source) => ({ source, names }))),
+    );
+    return found.flat();
   };
   const follow = async ({ source, names }: Import, importer: string, seen: Set<string>, files: Set<string>): Promise<void> => {
     if (framework.test(source)) return;
@@ -173,12 +230,25 @@ export async function documentFiles(code: string, layout: string, graph: Documen
     seen.add(key);
     const module = load(file);
     if (module === undefined) return;
-    // In order, since the order of stylesheets is their cascade.
+    const { imports, globs } = reachedImports(module, names);
+    // In order, since the order of stylesheets is their cascade. Vite puts what a glob imports first.
     // oxlint-disable-next-line no-await-in-loop
-    for (const next of reachedImports(module, names)) await follow(next, file, seen, files);
+    for (const next of [...(await expand(globs, file)), ...imports]) await follow(next, file, seen, files);
   };
   const imports = new Map<string, readonly string[]>();
-  for (const entry of reachedImports(parse(code, layout), new Set(["Document"]))) {
+  const module = parse(code, layout);
+  const reached = reachedImports(module, new Set(["Document"]));
+  // A glob has no import of its own to stand behind, so its files go with the
+  // layout's first import that binds a name.
+  const first = module.body.find((statement) => statement.type === "ImportDeclaration" && statement.specifiers.length > 0);
+  if (first?.type === "ImportDeclaration") {
+    const files = new Set<string>();
+    const read = reached.globs.filter(({ names }) => names === true || names.size > 0);
+    // oxlint-disable-next-line no-await-in-loop
+    for (const entry of await expand(read, layout)) await follow(entry, layout, new Set(), files);
+    if (files.size > 0) imports.set(first.source.value, [...files]);
+  }
+  for (const entry of reached.imports) {
     // An import Document doesn't read stays in the browser build as it is.
     if (entry.names !== true && entry.names.size === 0) continue;
     const files = new Set<string>(imports.get(entry.source));

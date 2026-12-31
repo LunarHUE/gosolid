@@ -65,6 +65,9 @@ interface Built {
   readonly files: readonly string[];
 }
 
+// The names of the SVG files in dist/client, without their hashes.
+const svgs = (app: Built): string[] => app.files.filter((name) => name.endsWith(".svg")).map((name) => name.replace(/-.*/, ""));
+
 // Everything Document renders exists, and "/" is styled by it once.
 const complete = (app: Built): void => {
   expect(app.get(app.document["icon"])).toContain("ICON");
@@ -266,6 +269,76 @@ describe("production CSS and assets", { timeout: 60_000 }, () => {
       expect(app.get(app.document["icon"])).toContain("ICON");
       expect(app.js).not.toContain("SECRET");
       expect(colors(app.cascade("/"))).toEqual(["#00f"]);
+    });
+
+    describe("through import.meta.glob (#405)", () => {
+      const globbed = {
+        ...files,
+        "src/routes/icons/a.svg": icon("INLINE A"),
+        "src/routes/icons/b.svg": icon("INLINE B"),
+        "src/ui/icons/banner.svg": icon("BANNER"),
+        "src/ui/unused/unused.svg": icon("UNUSED"),
+      };
+      const eager = `{ eager: true, import: "default" }`;
+
+      it("emits the assets of a call inside Document", async () => {
+        const app = await build({
+          ...globbed,
+          "src/routes/layout.ts": `${head}${layout}export function Document() {\n  const icons = import.meta.glob<string>("./icons/*.svg", {\n    eager: true,\n    import: "default",\n  });\n  return { head: typeof Head, a: icons["./icons/a.svg"], b: icons["./icons/b.svg"] };\n}\n`,
+        });
+        expect(app.get(app.document["a"])).toContain("INLINE A");
+        expect(app.get(app.document["b"])).toContain("INLINE B");
+        expect(app.js).not.toContain("createServerEntry");
+      });
+
+      it("emits the assets of a component only Document renders, and not those it leaves out", async () => {
+        const app = await build({
+          ...globbed,
+          "src/ui/banner.ts": `const icons = import.meta.glob<string>("./icons/*.svg", ${eager});\nconst unused = import.meta.glob<string>("./unused/*.svg", ${eager});\nexport const Banner = () => ({ icon: icons["./icons/banner.svg"] });\nexport const Unused = () => unused;\n`,
+          "src/routes/layout.ts": documentWith("Banner", "../ui/banner.ts"),
+        });
+        expect(app.get(app.document["icon"])).toContain("BANNER");
+        expect(svgs(app)).toEqual(["banner"]);
+      });
+
+      it.each([
+        ["a root-relative pattern", `"/src/ui/icons/*.svg", ${eager}`],
+        ["an alias", `"@/ui/icons/*.svg", ${eager}`],
+        ["a base", `"./*.svg", { eager: true, import: "default", base: "/src/ui/icons" }`],
+        ["a query", `"../ui/icons/*.svg", { eager: true, import: "default", query: "?url" }`],
+        ["negated patterns", `["../ui/**/*.svg", "!**/unused/**"], ${eager}`],
+      ])("matches %s as Vite does", async (_, args) => {
+        const app = await build(
+          { ...globbed, "src/routes/layout.ts": `${head}${layout}export const Document = () => ({ head: typeof Head, icon: Object.values(import.meta.glob<string>(${args}))[0] });\n` },
+          srcAlias,
+        );
+        expect(app.get(app.document["icon"])).toContain("BANNER");
+        expect(svgs(app)).toEqual(["banner"]);
+      });
+
+      it("follows the modules it matches to their CSS and assets", async () => {
+        const app = await build({
+          ...files,
+          "src/ui/parts/shell.ts": `import styles from "../../document.module.css";\nimport icon from "../../icon.svg";\nexport const Shell = () => ({ body: styles.body, icon });\n`,
+          "src/ui/shell.ts": `const parts = import.meta.glob<() => object>("./parts/*.ts", { eager: true, import: "Shell" });\nexport const shell = () => parts["./parts/shell.ts"]?.();\n`,
+          "src/routes/layout.ts": documentWith("shell", "../ui/shell.ts"),
+        });
+        complete(app);
+        expect(svgs(app)).toEqual(["bg", "icon"]);
+      });
+
+      it("links the stylesheets it matches in Vite's order, and nothing for a lazy call", async () => {
+        const names = ["a", "b", "c", "d", "e", "f"];
+        const app = await build({
+          ...globbed,
+          ...Object.fromEntries(names.map((name, i) => [`src/ui/css/${name}.css`, `.${name} { color: #10203${i} }`])),
+          "src/ui/shell.css": ".shell { color: teal }",
+          "src/ui/shell.ts": `import "./shell.css";\nconst sheets = import.meta.glob("./css/*.css", { eager: true });\nconst lazy = import.meta.glob("./unused/*.svg");\nexport const shell = () => ({ sheets: Object.keys(sheets).length, lazy: Object.keys(lazy).length });\n`,
+          "src/routes/layout.ts": documentWith("shell", "../ui/shell.ts"),
+        });
+        expect(colors(app.cascade("/"))).toEqual([...names.map((_, i) => `#10203${i}`), "teal", "#00f"]);
+        expect(svgs(app)).toEqual([]);
+      });
     });
 
     // An app's own path resolver, which starts over with the path it found.
