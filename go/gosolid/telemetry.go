@@ -63,7 +63,8 @@ type RequestEvent struct {
 	// before it wrote anything reports 500, although the client got no
 	// response. One that panicked later keeps the status it wrote, which
 	// net/http may still have been buffering, so the client may not have
-	// seen it.
+	// seen it. When the client left before the handler wrote anything, Status
+	// is 200 and Aborted is set.
 	Status int
 	// Bytes counts the response body bytes written.
 	Bytes int64
@@ -100,8 +101,8 @@ type RequestEvent struct {
 	// handler. A panic with an error wraps it, so errors.Is finds
 	// [http.ErrAbortHandler] when the handler cut the response off on
 	// purpose, as a [WithProxy] rule does when its upstream breaks off. When
-	// the client went away first, such an abort sets only Aborted. Err's
-	// text never reaches the client.
+	// the client went away first, such an abort sets only Aborted, and so does
+	// a page render the client left. Err's text never reaches the client.
 	Err error
 }
 

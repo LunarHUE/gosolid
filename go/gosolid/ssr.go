@@ -45,6 +45,12 @@ func isRedirectFailure(err error) bool {
 	return errors.As(err, &re) || redirectFailure.MatchString(err.Error())
 }
 
+// clientGone reports whether the client hung up on r. A deadline that an outer
+// handler put on the request is the server's doing and doesn't count.
+func clientGone(r *http.Request) bool {
+	return errors.Is(r.Context().Err(), context.Canceled)
+}
+
 // rewrittenKey marks the context of a request a [WithRewrite] rule changed.
 type rewrittenKey struct{}
 
@@ -66,9 +72,13 @@ type rewrittenKey struct{}
 // loader that fails before the runtime writes its first byte can set the
 // page's status. A redirect answers 302 with no body. When a required key of
 // the first view fails, Status(404) answers 404, any other status stop its
-// own code, and every other error 500, each with the page the runtime
-// rendered for the failure. An optional key, or one of another view, leaves
-// the status alone. A failure after the first byte can't change the response.
+// own code, an input over Limits.MaxBodyBytes 413, and every other error 500,
+// each with the page the runtime rendered for the failure. An optional key,
+// or one of another view, leaves the status alone. A failure after the first
+// byte can't change the response.
+//
+// A render that ends because the client hung up isn't a failure. It writes
+// nothing more and only leaves a debug record.
 func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	t := traceFrom(r.Context())
 	t.claim(KindSSR, "")
@@ -142,6 +152,10 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 		t.update(func(ev *RequestEvent) { ev.Middleware = mwDur })
 		if err != nil {
 			t.stop(err)
+			if clientGone(r) {
+				a.logger.DebugContext(ctx, "gosolid: client left during middleware", "path", r.URL.Path, "err", err)
+				return
+			}
 			headers.apply(w.Header())
 			a.writeChainError(w, r, err)
 			return
@@ -182,8 +196,13 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	err = rt.Render(ctx, req, data, rw)
 	renderDur := time.Since(renderStart)
 	t.update(func(ev *RequestEvent) { ev.Render = renderDur })
+	// A render that ran out of time first is still the server's failure.
+	if err != nil && clientGone(r) && !errors.Is(err, context.DeadlineExceeded) {
+		a.logger.DebugContext(ctx, "gosolid: client left during render", "path", r.URL.Path, "err", err)
+		return
+	}
 	stop := missing.stopped()
-	if stop != nil && rw.committed {
+	if stop != nil && rw.committed && !clientGone(r) {
 		// The shell is out. A later client retry may not see the same error.
 		var redirect *RedirectError
 		var status *StatusError
@@ -217,6 +236,15 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 		// gets the redirect all the same.
 		a.logger.DebugContext(ctx, "gosolid: render stopped by a loader redirect", "path", r.URL.Path, "err", err)
 		rw.commit()
+		return
+	}
+	if !rw.committed && rw.control.inputTooLarge() && redirectFailure.MatchString(err.Error()) {
+		// The page can't render without the data of the loader whose input
+		// was too large, and has no error page of its own.
+		a.logger.WarnContext(ctx, "gosolid: render stopped by an oversized input", "path", r.URL.Path, "err", err)
+		w.Header().Del("Content-Type")
+		headers.apply(w.Header())
+		http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
 		return
 	}
 	if !busy && a.dev != nil {
@@ -280,7 +308,8 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 // load too, under the context of missing's chain for the view, which
 // [notFoundContextKey] gives the runtime. The value is encoded here, so observe hears of every way a
 // declared key can fail, unless the render was canceled. An error the runtime
-// gets matches [RedirectError] only when the response can still redirect.
+// gets matches [RedirectError] only when the response can still redirect, and
+// [LoaderErrorCode] maps it to the code the loader's [LoaderTiming] has.
 func (a *App) viewData(matches []ViewMatch, ctxs []context.Context, missing *notFoundChains, observe func(view int, d ResolvedData, err error) (redirected bool)) DataFunc {
 	return func(ctx context.Context, view int, key string) (any, error) {
 		if view < 0 || view >= len(matches) {
@@ -327,6 +356,10 @@ func (a *App) viewData(matches []ViewMatch, ctxs []context.Context, missing *not
 					// Unsafe, or too late. %v hides the redirect from the
 					// runtime, so it logs a failure like any other.
 					err = fmt.Errorf("redirect not sent: %v", err) //nolint:errorlint // See above.
+				}
+				if l.ErrCode == ErrCodeTimeout && LoaderErrorCode(err) != ErrCodeTimeout {
+					// The loader's own error doesn't say that time ran out.
+					err = fmt.Errorf("%w: %w", context.DeadlineExceeded, err)
 				}
 			}
 		}

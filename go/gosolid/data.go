@@ -413,7 +413,7 @@ func (a *App) loaderFailed(ctx context.Context, r *http.Request, d ResolvedData,
 	code := dataErrorCode(ctx, err)
 	if r.Context().Err() == nil {
 		level := slog.LevelError
-		if code != ErrCodeLoaderFailed {
+		if code != ErrCodeLoaderFailed || isInputTooLarge(err) {
 			level = slog.LevelWarn
 		}
 		a.logger.Log(ctx, level, "gosolid: /_data loader failed", "key", d.Key, "capability", d.Capability, "code", code, "err", err)

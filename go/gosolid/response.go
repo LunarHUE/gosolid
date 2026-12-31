@@ -176,8 +176,9 @@ func (f *loaderFailure) before(other *loaderFailure) bool {
 // observe records that the loader of d failed with err for the view at
 // index view. A redirect counts from any view and key, and the first one
 // wins. Any other failure counts only for a required key of the first view:
-// a status stop sets its status, and the rest is a 500. It reports whether err
-// is a redirect that came in time for the response to honor one.
+// a status stop sets its status, an input over Limits.MaxBodyBytes is a 413,
+// and the rest is a 500. It reports whether err is a redirect that came in
+// time for the response to honor one.
 func (c *renderControl) observe(view int, d ResolvedData, err error) (redirected bool) {
 	var re *RedirectError
 	if errors.As(err, &re) && re.validate() == nil {
@@ -201,6 +202,8 @@ func (c *renderControl) observe(view int, d ResolvedData, err error) (redirected
 	var se *StatusError
 	if errors.As(err, &se) && se.validate() == nil {
 		f.status = se.Code
+	} else if isInputTooLarge(err) {
+		f.status = http.StatusRequestEntityTooLarge
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -217,6 +220,13 @@ func (c *renderControl) seal() (status int, location string) {
 	c.sealed = true
 	c.mu.Unlock()
 	return c.get()
+}
+
+// inputTooLarge reports whether the page answers 413 for a loader's input.
+func (c *renderControl) inputTooLarge() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.location == "" && c.failed != nil && isInputTooLarge(c.failed.err)
 }
 
 // cause returns the error of the loader that makes the page a 5xx, or nil.
