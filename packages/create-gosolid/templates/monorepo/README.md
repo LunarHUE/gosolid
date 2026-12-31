@@ -38,6 +38,24 @@ bun run start
 `bun run build` writes `bin/server`, a single binary with the frontend
 embedded. It needs no Node or Bun at runtime.
 
+## Type-check
+
+```sh
+bun run typecheck
+```
+
+It works on a clean checkout, before any build. `.gosolid/` is gitignored, so
+the script in `apps/web` first writes the types `tsc` reads, in this order:
+
+1. `gosolid gen` writes the loader types from the Go code.
+2. `gosolid-vite types` writes the route types, such as `./$types`.
+3. `tsc` checks the app.
+
+`packages/ui` has no generated types, so its script only runs `tsc`.
+
+Run the `go get` and `bun install` steps above first. To run `tsc` on its
+own, such as in an editor task, run steps 1 and 2 before it.
+
 ## Test
 
 ```sh

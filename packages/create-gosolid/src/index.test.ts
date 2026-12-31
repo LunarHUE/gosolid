@@ -161,6 +161,9 @@ const monorepoFiles = [
   "packages/ui/tsconfig.json",
 ];
 
+/** Generates what tsc reads first, so it passes on a clean checkout. */
+const typecheck = "go run github.com/lunarhue/gosolid/go/cmd/gosolid gen && gosolid-vite types && tsc -p tsconfig.json";
+
 describe("base", () => {
   it("writes the default app", async () => {
     expect(await run(["my-app"])).toBe(0);
@@ -176,6 +179,7 @@ describe("base", () => {
     expect(Object.keys(pkg.devDependencies ?? {})).toEqual(["@lunarhue/gosolid-vite", "@solidjs/vite-plugin", "typescript", "vite"]);
     expect(pkg.scripts?.["dev"]).toBe("vite");
     expect(pkg.scripts?.["build"]).toContain("gosolid gen && vite build");
+    expect(pkg.scripts?.["typecheck"]).toBe(typecheck);
     expect(read("my-app/tsconfig.json")).not.toContain("customConditions");
 
     expect(read("my-app/go.mod")).toBe("module my-app\n\ngo 1.26.0\n");
@@ -210,6 +214,8 @@ describe("base", () => {
     expect(tsconfig.include).toEqual(["*.ts", "*.tsx", "routes", "components", ".gosolid/*.d.ts"]);
     // gosolid gen writes .gosolid/capabilities.gen.d.ts with or without src/.
     expect(manifest(join(cwd, "flat/package.json")).scripts?.["build"]).toContain("gosolid gen && vite build");
+    // The gosolid-vite CLI defaults to src/routes and doesn't read vite.config.ts.
+    expect(manifest(join(cwd, "flat/package.json")).scripts?.["typecheck"]).toBe(typecheck.replace("types", "types --routes routes"));
     expect(read("flat/.gitignore")).not.toContain("capabilities.gen");
     expect(read("flat/app.go")).not.toContain("src/");
     expect(read("flat/README.md")).toContain("`routes/` holds the pages");
@@ -257,6 +263,7 @@ describe("monorepo", () => {
 
     const web = parse(get(out, "apps/web/package.json"));
     expect(web.name).toBe("@acme/web");
+    expect(web.scripts?.["typecheck"]).toBe(typecheck);
     expect(web.dependencies?.["@acme/ui"]).toBe(pm === "npm" ? "*" : "workspace:*");
     expect(web.dependencies?.["@lunarhue/gosolid"]).toBe(versions["@lunarhue/gosolid"]);
     expect(Object.keys(web.dependencies ?? {})).toEqual(Object.keys(web.dependencies ?? {}).toSorted());

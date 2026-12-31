@@ -1,5 +1,6 @@
 // Creates one app for each template, topology and add-on combination that
-// changes the output, all at once, and checks each the way CI checks the
+// changes the output, all at once. It runs each app's own typecheck script
+// before anything is generated, then checks the app the way CI checks the
 // examples: gosolid gen, vite build, tsc, oxlint, go vet, go build and go
 // test. Only the first step, which builds the SDK, may download Go modules, and
 // only those the module cache lacks. Each app links its npm dependencies to the
@@ -17,6 +18,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createApp, layoutFor, type CreateOptions } from "../src/index.js";
+import { linkGosolidVite } from "./link-bin.js";
 
 const pkg = dirname(dirname(fileURLToPath(import.meta.url)));
 const repo = dirname(dirname(pkg));
@@ -73,6 +75,7 @@ function linkModules(root: string, workspaces: readonly string[]): void {
     mkdirSync(dirname(link), { recursive: true });
     symlinkSync(local.get(name) ?? installedPackage(name), link, "dir");
   }
+  linkGosolidVite(root);
 }
 
 interface Step {
@@ -118,6 +121,8 @@ function stepsFor(root: string, variant: (typeof variants)[number], gosolid: str
   const steps: Step[] = [
     // The command the CLI prints, at the version go.mod replaces. It adds go.sum.
     { name: "go get", command: "go", args: ["get", "github.com/lunarhue/gosolid/go@v0.0.0"], cwd: root },
+    // The app's own script, on a clean checkout: no .gosolid/ and no build yet.
+    { name: "typecheck script", command: "bun", args: ["run", "typecheck"], cwd: app },
     { name: "gosolid gen", command: gosolid, args: ["gen"], cwd: app },
     { name: "vite build", command: bin("vite"), args: ["build", "--logLevel", "warn"], cwd: app },
     { name: "tsc", command: bin("tsc"), args: ["-p", "tsconfig.json"], cwd: app },

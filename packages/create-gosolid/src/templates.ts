@@ -294,7 +294,8 @@ function splitApi(files: Map<string, string>, template: TemplateShape): void {
 
 /**
  * Moves routes/ from src/ into the app's folder, so routesDir is the only
- * setting the Vite plugin needs. Generated types live in .gosolid/ either way.
+ * setting the Vite plugin needs, and --routes the only one its CLI needs.
+ * Generated types live in .gosolid/ either way.
  */
 function dropSrc(files: Map<string, string>, layout: TargetLayout): void {
   const prefix = layout.appDir === "." ? "" : `${layout.appDir}/`;
@@ -310,6 +311,8 @@ function dropSrc(files: Map<string, string>, layout: TargetLayout): void {
     files.set(path, content.replaceAll("src/routes", "routes"));
   }
   replaceIn(files, layout.viteConfig, "gosolid({ ", 'gosolid({ routesDir: "routes", ');
+  // The CLI doesn't read vite.config.ts, so it needs the folder too.
+  replaceIn(files, layout.appPackageJson, "gosolid-vite types", "gosolid-vite types --routes routes");
   // The template's include, which names src/.
   const include = ["*.ts", "*.tsx", "routes", ...(layout.appDir === "." ? [layout.uiDir] : []), ".gosolid/*.d.ts"];
   replaceIn(files, `${prefix}tsconfig.json`, '"include": ["src", "vite.config.ts", ".gosolid/*.d.ts"]', `"include": ${JSON.stringify(include).replaceAll(",", ", ")}`);

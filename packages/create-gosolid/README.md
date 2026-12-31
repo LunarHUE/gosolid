@@ -115,8 +115,9 @@ command line refuses it. The build copies `topologies/` and `addons/` to
 
 `bun run check:templates` (after `bun run build`) creates one app for each
 template, topology and add-on combination that changes the output, side by
-side in a temp folder, and runs `gosolid gen`, `vite build`, `tsc`, `oxlint`,
-`go vet`, `go build` and `go test` on each. It links this checkout's
+side in a temp folder. On each it runs the app's own `typecheck` script
+before anything is generated, then `gosolid gen`, `vite build`, `tsc`,
+`oxlint`, `go vet`, `go build` and `go test`. It links this checkout's
 `node_modules` and `go/`, and downloads only the SDK's Go modules, when the
 module cache lacks them. `bun run smoke` installs a few of them from packed
 tarballs, the way a user would.
