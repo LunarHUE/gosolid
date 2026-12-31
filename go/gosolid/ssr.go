@@ -45,6 +45,12 @@ func isRedirectFailure(err error) bool {
 	return errors.As(err, &re) || redirectFailure.MatchString(err.Error())
 }
 
+// clientGone reports whether the client hung up on r. A deadline that an outer
+// handler put on the request is the server's doing and doesn't count.
+func clientGone(r *http.Request) bool {
+	return errors.Is(r.Context().Err(), context.Canceled)
+}
+
 // rewrittenKey marks the context of a request a [WithRewrite] rule changed.
 type rewrittenKey struct{}
 
@@ -70,6 +76,9 @@ type rewrittenKey struct{}
 // each with the page the runtime rendered for the failure. An optional key,
 // or one of another view, leaves the status alone. A failure after the first
 // byte can't change the response.
+//
+// A render that ends because the client hung up isn't a failure. It writes
+// nothing more and only leaves a debug record.
 func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	t := traceFrom(r.Context())
 	t.claim(KindSSR, "")
@@ -143,6 +152,10 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 		t.update(func(ev *RequestEvent) { ev.Middleware = mwDur })
 		if err != nil {
 			t.stop(err)
+			if clientGone(r) {
+				a.logger.DebugContext(ctx, "gosolid: client left during middleware", "path", r.URL.Path, "err", err)
+				return
+			}
 			headers.apply(w.Header())
 			a.writeChainError(w, r, err)
 			return
@@ -183,8 +196,13 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 	err = rt.Render(ctx, req, data, rw)
 	renderDur := time.Since(renderStart)
 	t.update(func(ev *RequestEvent) { ev.Render = renderDur })
+	// A render that ran out of time first is still the server's failure.
+	if err != nil && clientGone(r) && !errors.Is(err, context.DeadlineExceeded) {
+		a.logger.DebugContext(ctx, "gosolid: client left during render", "path", r.URL.Path, "err", err)
+		return
+	}
 	stop := missing.stopped()
-	if stop != nil && rw.committed {
+	if stop != nil && rw.committed && !clientGone(r) {
 		// The shell is out. A later client retry may not see the same error.
 		var redirect *RedirectError
 		var status *StatusError
