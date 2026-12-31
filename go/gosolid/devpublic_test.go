@@ -89,3 +89,28 @@ func TestDevPublicFiles(t *testing.T) {
 		t.Errorf("GET /__gosolid/public/plain.svg = %d", rec.Code)
 	}
 }
+
+// This covers what Go asks Vite for. Vite 8's own public/ middleware decodes
+// with decodeURI, which keeps %23, so it still answers 404 for a "#" name.
+func TestDevPublicFilesLiteralPercentAndHash(t *testing.T) {
+	vite := publicVite(t, "/sale-50%.txt", "/a%zz.txt", "/pct-%41.txt", "/100%25.txt", "/%61bout", "/h#q.txt", "/d%#/a%.txt",
+		"/about", "/back\\slash.txt", "/.env%", "/../secret%.txt")
+	app := mustNew(t, gosolid.WithDevProxy(vite.URL))
+	for _, target := range []string{
+		"/sale-50%25.txt", "/a%25zz.txt", "/pct-%2541.txt", "/100%2525.txt", "/%2561bout", "/h%23q.txt", "/d%25%23/a%25.txt",
+	} {
+		rec := serve(t, app, http.MethodGet, target)
+		if rec.Code != http.StatusOK || rec.Body.String() != "public:/__gosolid/public"+target {
+			t.Errorf("GET %s = %d %q", target, rec.Code, rec.Body.String())
+		}
+	}
+	// The static route still wins, and unsafe paths stay unserved.
+	for _, target := range []string{
+		"/about", "/%61bout", "/back%5Cslash.txt", "/.env%25", "/../secret%25.txt",
+		"/%2e%2e/secret%25.txt", "/..%2fsecret%25.txt",
+	} {
+		if rec := serve(t, app, http.MethodGet, target); strings.Contains(rec.Body.String(), "public:") {
+			t.Errorf("GET %s came from public/", target)
+		}
+	}
+}
