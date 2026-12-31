@@ -452,7 +452,10 @@ describe("createServerEntry", () => {
 // Runs the page's inline scripts, as a browser does, then `read` with the
 // loader values they hand to hydration as `values`.
 async function hydrated(html: string, read: string): Promise<unknown> {
-  const scripts = [...html.matchAll(/<script>([^]*?)<\/script>/g)].map(([, body]) => body);
+  const scripts = html
+    .split("<script>")
+    .slice(1)
+    .map((rest) => rest.slice(0, rest.indexOf("</script>")));
   const setup = "var self = globalThis, window = self, document = { addEventListener() {}, getElementById() {}, querySelector() {} };";
   const result: unknown = await runInNewContext(`${setup}${scripts.join("\n")};_$HY.r["gosolid:data:/"].then(({ values }) => ${read})`);
   return result;
