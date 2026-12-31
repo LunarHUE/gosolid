@@ -17,6 +17,7 @@ import {
   type RouteManifest,
   type QueryRef,
 } from "./index.js";
+import { READ_ADAPTER } from "./internal.js";
 
 const contractDir = new URL("../../../contract/", import.meta.url);
 const contract = (file: string): string => readFileSync(new URL(file, contractDir), "utf8");
@@ -260,6 +261,8 @@ describe("frame schema", () => {
   });
 });
 
+const read = (): string => "read";
+
 describe("authoring helpers", () => {
   it("defineRoute returns its argument", () => {
     const route = { meta: { auth: { session: "required" } }, data: { list: cap("machine.list", { limit: 10 }) }, head: { title: "Machines" } } as const;
@@ -269,6 +272,13 @@ describe("authoring helpers", () => {
   it("cap and param build the descriptor routes.json holds", () => {
     expect(cap("machine.get", { id: param("id") })).toEqual({ capability: "machine.get", input: { id: { $param: "id" } } });
     expect(cap("machine.get", { id: "m1" })).toEqual({ capability: "machine.get", input: { id: "m1" } });
+  });
+
+  it("cap sends {} when the capability takes no input", () => {
+    for (const ref of [cap("site.info"), cap("site.info", undefined), cap("site.info", {}), cap("site.info", undefined, read)]) {
+      expect(JSON.parse(JSON.stringify(ref))).toEqual({ capability: "site.info", input: {} });
+    }
+    expect(cap("site.info", undefined, read)[READ_ADAPTER]).toBe(read);
   });
 
   it("optional marks the descriptor and keeps the rest of it", () => {

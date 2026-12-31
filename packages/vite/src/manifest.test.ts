@@ -81,6 +81,15 @@ describe("buildRouteManifest", () => {
     expect(JSON.parse(serializeRouteManifest(manifest))).toStrictEqual(manifest);
   });
 
+  it("writes an empty input for a cap() call without one", () => {
+    // This package registers no capabilities, so cap() takes no name here.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    const declare = cap as (name: string, input?: undefined, adapter?: () => unknown) => DataDescriptor;
+    const data = { left: declare("site.info"), undef: declare("site.info", undefined), adapted: declare("site.info", undefined, () => 1) };
+    const site = { capability: "site.info", input: {} };
+    expect(build(["page.tsx"], { data }).routes[0]?.data).toStrictEqual({ left: site, undef: site, adapted: site });
+  });
+
   it("emits the contract's routes.json, ids aside", () => {
     const manifest = buildRouteManifest(routesFromFiles(appFiles, "src/routes"), appModules);
     const fixture = v.parse(manifestSchema, contract);
