@@ -1,5 +1,7 @@
 import { existsSync } from "node:fs";
+import { DateTimeFormat } from "@formatjs/intl-datetimeformat";
 import { describe, expect, it } from "vitest";
+import type { IntlTimeZones } from "./index.js";
 import { resolveIntlModules } from "./resolve.js";
 
 // The locale data tags `locales` load from `pkg`, in order.
@@ -10,6 +12,9 @@ const loaded = (locales: readonly string[], pkg = "intl-numberformat", defaultLo
   });
 
 const countWithDefault = (defaultLocale: string): number => resolveIntlModules({ locales: ["en"], defaultLocale, timeZones: false }).dataModules.length;
+
+const resolveZone = (defaultTimeZone: string, timeZones?: IntlTimeZones): string =>
+  resolveIntlModules({ locales: ["en"], defaultTimeZone, ...(timeZones === undefined ? {} : { timeZones }) }).defaultTimeZone;
 
 describe("resolveIntlModules", () => {
   it("resolves core locale data and golden timezones by default", () => {
@@ -108,6 +113,27 @@ describe("resolveIntlModules", () => {
     for (const locale of ["und", "und-US", "und-Hant-TW", "und-u-nu-latn"]) expect(loaded([locale])).toEqual(["und"]);
     expect(loaded(["en", "sr", "sr-Latn", "und"])).toEqual(["en", "und", "sr-Cyrl", "sr-Latn"]);
     expect(resolveIntlModules({ locales: ["en"], defaultLocale: "und" }).defaultLocale).toBe("und");
+  });
+
+  it("rejects a default time zone the bundled data doesn't have", () => {
+    expect(() => resolveZone("Europe/Kyiv")).toThrow('defaultTimeZone "Europe/Kyiv" has no data with timeZones: "golden". Set timeZones: "all"');
+    expect(() => resolveZone("Asia/Tokyo", false)).toThrow('defaultTimeZone "Asia/Tokyo" has no data with timeZones: false. Set timeZones: "all"');
+    for (const timeZones of ["golden", "all", false] as const) {
+      expect(() => resolveZone("Not/AZone", timeZones)).toThrow('defaultTimeZone "Not/AZone" is not a valid IANA time zone');
+      expect(() => resolveZone("", timeZones)).toThrow('defaultTimeZone "" is not a valid IANA time zone');
+      for (const zone of ["UTC", "etc/utc", "+02:00", "Etc/GMT-3"]) expect(resolveZone(zone, timeZones)).toBe(zone);
+    }
+    // A link, and a name in another case.
+    for (const zone of ["Asia/Calcutta", "asia/tokyo"]) expect(resolveZone(zone)).toBe(zone);
+    expect(resolveZone("Europe/Kyiv", "all")).toBe("Europe/Kyiv");
+  });
+
+  it("leaves FormatJS's own time zones as they were", () => {
+    const { tzData, __defaultTimeZone: defaultTimeZone } = DateTimeFormat;
+    resolveIntlModules({ locales: ["en"], defaultTimeZone: "Asia/Tokyo" });
+    expect(DateTimeFormat.tzData).toBe(tzData);
+    // oxlint-disable-next-line no-underscore-dangle -- FormatJS's name for it.
+    expect(DateTimeFormat.__defaultTimeZone).toBe(defaultTimeZone);
   });
 
   it("rejects empty locales and unknown locale tags", () => {
