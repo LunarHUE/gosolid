@@ -58,6 +58,32 @@ describe("useNavigate", () => {
   });
 });
 
+describe("navigate.back", () => {
+  it("takes a destination checked like href", () => {
+    const navigate = useNavigate();
+    expectTypeOf(navigate.canGoBack).toEqualTypeOf<() => boolean>();
+    expectTypeOf(navigate.back()).toEqualTypeOf<Promise<boolean>>();
+    void navigate.back("/");
+    void navigate.back("/guides/[[...slug]]");
+    void navigate.back({ to: "/machines/[id]", params: { id: "m1" }, search: { tab: "logs" }, hash: "top" });
+    void navigate.back({ to: ".", search: {} });
+    // @ts-expect-error no such route
+    void navigate.back("/nope");
+    // @ts-expect-error no such route
+    void navigate.back({ to: "/nope" });
+    // @ts-expect-error the route needs its params
+    void navigate.back("/machines/[id]");
+    // @ts-expect-error the route needs its params
+    void navigate.back({ to: "/machines/[id]" });
+    // @ts-expect-error id is missing
+    void navigate.back({ to: "/machines/[id]", params: {} });
+    // @ts-expect-error not a tab
+    void navigate.back({ to: "/machines/[id]", params: { id: "m1" }, search: { tab: "metrics" } });
+    // @ts-expect-error a click handler has to call it
+    expectTypeOf(navigate.back).toExtend<(event: MouseEvent) => void>();
+  });
+});
+
 describe("typed search", () => {
   it("rejects search keys on a route whose schema has none", () => {
     const navigate = useNavigate();

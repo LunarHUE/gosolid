@@ -84,6 +84,32 @@ describe("createBrowserHistory", () => {
     expect(updates[2]?.previous.pathname).toBe("/b");
   });
 
+  it("can go back only to entries it has seen since the page loaded", async () => {
+    expect(history.canGoBack?.()).toBe(false);
+    await history.push("/a");
+    expect(history.canGoBack?.()).toBe(true);
+    await history.replace("/b");
+    expect(history.canGoBack?.()).toBe(true);
+
+    // A reload keeps the browser's entries, but nothing says what they are.
+    history.dispose();
+    history = createBrowserHistory();
+    expect(history.location()).toMatchObject({ pathname: "/b", idx: 1 });
+    expect(history.canGoBack?.()).toBe(false);
+    await history.push("/c");
+    expect(history.canGoBack?.()).toBe(true);
+
+    let popped = nextPop();
+    history.go(-2);
+    await popped;
+    expect(history.location().idx).toBe(0);
+    expect(history.canGoBack?.()).toBe(false);
+    popped = nextPop();
+    history.go(1);
+    await popped;
+    expect(history.canGoBack?.()).toBe(true);
+  });
+
   it("reads __idx back on popstate", async () => {
     await history.push("/a");
     await history.push("/b");
@@ -974,6 +1000,16 @@ describe.each([
 });
 
 describe("createMemoryHistory", () => {
+  it("can go back while an entry comes before", async () => {
+    const memory = createMemoryHistory(["/a"]);
+    expect(memory.canGoBack?.()).toBe(false);
+    await memory.push("/b");
+    expect(memory.canGoBack?.()).toBe(true);
+    memory.go(-1);
+    expect(memory.canGoBack?.()).toBe(false);
+    expect(createMemoryHistory(["/a", "/b"]).canGoBack?.()).toBe(true);
+  });
+
   it("starts on the last entry", () => {
     const history = createMemoryHistory(["/", "/machines?page=2"]);
     expect(history.location()).toEqual({ pathname: "/machines", search: "?page=2", hash: "", state: undefined, idx: 1 });

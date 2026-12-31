@@ -23,10 +23,13 @@ import {
   type InferData,
   type InferSearch,
   type JsonValue,
+  type NoSearch,
   type ParamRef,
   type QueryRef,
+  type RouteBack,
   type StandardSchemaV1,
 } from "./index.js";
+import type { RouteModule } from "./router.js";
 
 // Generic over the name, as an app's own helper is.
 const wrap = <Name extends CapabilityName>(name: Name, input: BoundInput<CapabilityInput<Name>>): CapabilityRef<Name> => cap(name, input);
@@ -302,5 +305,42 @@ describe("DataStreamFrame", () => {
     const badCode: DataError = { code: "EOF" };
     void noCode;
     void badCode;
+  });
+});
+
+describe("route.back", () => {
+  it("takes a destination checked like href", () => {
+    expectTypeOf(defineRoute({ back: "/" }).back).toEqualTypeOf<RouteBack<NoSearch> | undefined>();
+    defineRoute({ back: { to: "/machines/[id]", params: { id: "m1" }, search: { tab: "logs" } } });
+    // @ts-expect-error no such route
+    defineRoute({ back: "/nope" });
+    // @ts-expect-error the route needs its params
+    defineRoute({ back: "/machines/[id]" });
+    // @ts-expect-error the route needs its params
+    defineRoute({ back: { to: "/machines/[id]" } });
+    // @ts-expect-error not a tab
+    defineRoute({ back: { to: "/machines/[id]", params: { id: "m1" }, search: { tab: "metrics" } } });
+  });
+
+  it("takes a function of the match", () => {
+    defineRoute({
+      search: v.object({ from: v.optional(v.string()) }),
+      back: ({ params, search }) => {
+        expectTypeOf(params).toEqualTypeOf<{ readonly id: string; readonly path: string; readonly slug: string }>();
+        expectTypeOf(search).toEqualTypeOf<{ from?: string | undefined }>();
+        return search.from === undefined ? undefined : { to: "/machines/[id]", params: { id: params.id } };
+      },
+    });
+    // @ts-expect-error no route has the param
+    defineRoute({ back: ({ params }) => ({ to: "/machines/[id]", params: { id: params.nope } }) });
+    // @ts-expect-error no such route
+    defineRoute({ back: () => ({ to: "/nope" }) });
+    // @ts-expect-error the route needs its params
+    defineRoute({ back: () => ({ to: "/machines/[id]" }) });
+  });
+
+  it("fits the router's RouteModule", () => {
+    const route = defineRoute({ back: ({ params }) => ({ to: "/machines/[id]", params: { id: params.id } }) });
+    expectTypeOf<{ default: () => null; route: typeof route }>().toExtend<RouteModule>();
   });
 });

@@ -762,7 +762,7 @@ It takes the loaded component's props plus `fallback`. The server renders `fallb
 
 The router keeps its own history over the browser's. Each entry gets a `__idx` in `history.state`, so the router knows how far Back or Forward went and can save scroll positions per entry. If other code replaces that state, as a scroll spy calling `history.replaceState(null, "", "#part")` does, the router finds the entry's position with the browser's Navigation API. In a browser without it, the router goes by the URL, which can't tell every case apart, so pass `history.state` along instead of `null`.
 
-A history of your own may leave out `update`. Search param writes then call its `push` or `replace` at once. If you wrap a history as `{ ...history, replace }`, the copied `update` calls the original's `replace` and not yours. Wrap `update` too, or leave it out:
+A history of your own may leave out `canGoBack` and `update`. Without `canGoBack`, `navigate.back()` always takes its fallback. Without `update`, search param writes call its `push` or `replace` at once. If you wrap a history as `{ ...history, replace }`, the copied `update` calls the original's `replace` and not yours. Wrap `update` too, or leave it out:
 
 ```ts
 const { update: _, ...rest } = history;
@@ -786,6 +786,41 @@ createScrollManager({
 ```
 
 The scroll manager puts the page back where it was on Back and Forward and starts a push at the top or the `#hash` target. While the views on its history load, it keeps aiming until the page is long enough or the target exists, for up to a second after they finish. It stops as soon as the user scrolls, in the window or in an element. On the history from `createBrowserHistory`, the first manager that isn't `disabled` also saves positions in `sessionStorage`, so they survive a reload and Back to an entry of an earlier page load. A peek view passes `disabled: true`, or a `shouldScroll` hook, so opening it doesn't move the page behind it. `createMemoryHistory` does the same without a window, for server rendering and tests.
+
+### Going back in a view
+
+A drawer or a nested settings page often has a Back button of its own. After a direct load of `/settings/tokens/new` there may be nothing to go back to, or only another site. `navigate.back()` goes back in the history when the view knows the entry before, and otherwise replaces the entry with a destination the route names:
+
+```tsx
+// src/routes/teams/[team]/tokens/new/page.tsx
+export const route = defineRoute({
+  back: ({ params }) => ({ to: "/teams/[team]/tokens", params: { team: params.team } }),
+});
+
+function BackButton() {
+  const navigate = useNavigate();
+  return <button onClick={() => void navigate.back()}>{navigate.canGoBack() ? "Back" : "All tokens"}</button>;
+}
+```
+
+`navigate.canGoBack()` is reactive. It reads the nearest view, else `page`:
+
+- On the browser's history it is true once the page has seen an earlier entry since it loaded. After a direct load or a reload it is false until the next push.
+- In a query view it is true when the entry before shows another path in the same view, and the view has been open since. It is false on the entry that opened the view, and where Back would move only the page behind it.
+- On a memory history it is true while an entry comes before.
+- On a history of your own without a `canGoBack` method it is false.
+
+When it is true, `navigate.back()` calls `history.go(-1)`. If a `beforeLeave` listener blocks that, the view stays where it is and no fallback runs. When it is false, the view goes to the first of these, with a `replace` that the listeners can block too:
+
+1. The argument, as in `navigate.back("/settings")`.
+2. The page's `route.back`.
+3. The `route.back` of its nearest layout that has one.
+
+Without any of them, or in a closed view, nothing happens and it resolves to false. It also resolves to false when a listener blocks the replace. For a real Back it resolves to true at once, before the listeners decide. In a query view, the replace keeps the page's path, its other params, its hash and the entry's history state. The browser's own Back button works as before.
+
+A destination is the id of a route that needs no params, or `{ to, params, search, hash }`, checked like `href()`. `to: "."` keeps the view's path, so `{ to: ".", search: {} }` clears its query. `route.back` may also be a function of `{ params, search }`. If it returns `undefined`, the next layout decides. `params` has every param name in the app, since a route file's types don't know its own path, so read only those in the file's path. `search` is the query as the page's schema parses it, and in a layout it has no typed keys.
+
+TypeScript reports a circular type, TS7022, when two routes' `back` each give the other's `search`, or a route's gives its own by id. Use `"."` for a route's own search, or pass one of the two to `navigate.back()` instead.
 
 ### Leaving a page
 

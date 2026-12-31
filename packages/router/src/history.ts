@@ -8,7 +8,7 @@
 // project without the DOM lib, such as the Go server's render bundle, can
 // type-check it.
 import { navigationPath } from "./canonical.js";
-import { browserHistories, serverLocations } from "./internal.js";
+import { browserHistories, serverLocations, sharedEntries } from "./internal.js";
 import { parseQuery, resolvePath } from "./query.js";
 
 /** One entry of a history. */
@@ -142,6 +142,13 @@ export interface RouterHistory {
    * that always has an entry.
    */
   closed?(): boolean;
+  /**
+   * Whether the entry before the current one is known to be this history's
+   * own, so `go(-1)` stays in it. False after a direct load or a reload, when
+   * nothing tells what comes before. `navigate.back()` asks it, and takes a
+   * history that leaves it out to have no known entry before.
+   */
+  canGoBack?(): boolean;
 }
 
 /** Settings for createBrowserHistory. */
@@ -384,6 +391,9 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
   // browser has moved and `current` hasn't.
   let at = current.idx;
   let away = false;
+  // The lowest index the page has been at since it loaded. It has seen, or
+  // could go Back to, every entry from there to the current one.
+  let first = current.idx;
 
   const path = (location: Pick<HistoryLocation, "pathname" | "search">): string => location.pathname + location.search;
   // Copied, since an entry's index is live and turns -1 when replaceState swaps it.
@@ -429,6 +439,7 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
 
   function commit(update: HistoryUpdate): void {
     current = update.location;
+    first = Math.min(first, current.idx);
     away = false;
     registry.notify(update);
   }
@@ -445,6 +456,7 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
   // Restore the displayed page in place if the browser cannot return to its entry.
   function stayHere(): void {
     current = { ...current, idx: at };
+    first = Math.min(first, at);
     native.replaceState(stamp(at, current.state), "", hrefOf(current));
     arrive(at);
   }
@@ -591,6 +603,7 @@ export function createBrowserHistory(options: BrowserHistoryOptions = {}): Route
 
   const history: RouterHistory = {
     location: () => current,
+    canGoBack: () => current.idx > first,
     ...writes,
     go(delta) {
       native.go(delta);
@@ -668,6 +681,7 @@ export function createMemoryHistory(initialEntries: readonly string[] = ["/"]): 
 
   return {
     location: () => at(index),
+    canGoBack: () => index > 0,
     ...writes,
     go(delta) {
       const location = entries[index + delta];
@@ -739,6 +753,10 @@ function safePath(path: string): boolean {
  * or closes the open view. On a close, `event.location` is
  * `event.previous`. `dispose()` removes what it added to `parent` and
  * leaves `parent` running.
+ *
+ * `canGoBack()` is true when the entry before shows another path of the view,
+ * and the view has been open since. It is false on the entry that opened the
+ * view, after a load, and where Back would move only the page.
  */
 export function createQueryViewHistory(parent: RouterHistory, param: string): QueryViewHistory {
   const stops = new Set<() => void>();
@@ -794,6 +812,20 @@ export function createQueryViewHistory(parent: RouterHistory, param: string): Qu
 
   const closed = (): boolean => pathAt(parent.location()) === undefined;
 
+  // What the view showed at each of the parent's entries seen since the page
+  // loaded. Entries of one opening of the view share a `run`.
+  const seen = new Map<number, { readonly path: string | undefined; readonly run: object }>();
+  const note = (at: HistoryLocation, run: object): void => void seen.set(at.idx, { path: pathAt(at), run });
+  note(parent.location(), {});
+  own(
+    parent.listen(({ action, location: to, previous }) => {
+      const from = seen.get(previous.idx);
+      const run = from !== undefined && from.path !== undefined && pathAt(to) !== undefined ? from.run : {};
+      // Back and Forward to an entry seen before find it as it was.
+      if (action !== "pop" || seen.get(to.idx)?.path !== pathAt(to)) note(to, run);
+    }),
+  );
+
   const history: QueryViewHistory = {
     location,
     push: async (to, state) => parent.push(open(to), state),
@@ -834,6 +866,12 @@ export function createQueryViewHistory(parent: RouterHistory, param: string): Qu
     },
     path: () => pathAt(parent.location()),
     closed,
+    canGoBack() {
+      const { idx } = parent.location();
+      const now = seen.get(idx);
+      const before = seen.get(idx - 1);
+      return !closed() && before?.path !== undefined && before.run === now?.run && before.path !== now.path;
+    },
     href: open,
     async close(options) {
       if (closed()) return true;
@@ -842,6 +880,7 @@ export function createQueryViewHistory(parent: RouterHistory, param: string): Qu
     },
   };
   // The view's hash is part of the param, which the server does get.
+  sharedEntries.add(history);
   if (serverLocations.has(parent)) serverLocations.set(history, (entry) => ({ ...entry, state: undefined }));
   return history;
 }
