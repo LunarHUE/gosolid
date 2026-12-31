@@ -10,6 +10,11 @@
 // Under systemd socket activation it serves the sockets systemd passes and
 // ignores -socket. SIGINT or SIGTERM stops it after the renders in flight
 // finish, or after -shutdown-timeout.
+//
+// A bundle with a large heap, such as one with gosolid-intl data for
+// several locales, needs both engine limits raised:
+//
+//	gosolid-ssr -bundle dist/ssr.js -socket /run/myapp/ssr.sock -memory-limit 64MiB -heap-watermark 48MiB
 package main
 
 import (
@@ -43,6 +48,10 @@ func main() {
 func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl := flag.NewFlagSet("gosolid-ssr", flag.ContinueOnError)
 	fl.SetOutput(stderr)
+	limits := quickjs.DefaultLimits()
+	memoryLimit, heapWatermark := byteSize(limits.MemoryLimitBytes), byteSize(limits.HeapRecycleWatermarkBytes)
+	fl.Var(&memoryLimit, "memory-limit", "most heap one QuickJS engine may use, as a `size` in bytes or with a KiB, MiB or GiB suffix")
+	fl.Var(&heapWatermark, "heap-watermark", "most heap an engine may keep after a render and still be reused, as a `size` like -memory-limit's")
 	var (
 		bundle          = fl.String("bundle", "", "path of the SSR bundle, dist/ssr.js (required)")
 		socket          = fl.String("socket", "", "Unix socket path to listen on, unless systemd passes sockets")
@@ -90,7 +99,11 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			Bundle:                 src,
 			PoolSize:               *poolSize,
 			FreshContextPerRequest: *fresh,
-			Limits:                 quickjs.Limits{RenderTimeout: *renderTimeout},
+			Limits: quickjs.Limits{
+				MemoryLimitBytes:          uint64(memoryLimit),
+				RenderTimeout:             *renderTimeout,
+				HeapRecycleWatermarkBytes: uint64(heapWatermark),
+			},
 		},
 		Socket:          *socket,
 		SocketMode:      fs.FileMode(mode),
