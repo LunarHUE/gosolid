@@ -1,4 +1,4 @@
-import { cap, defineRoute } from "@lunarhue/gosolid";
+import { call, defineRoute } from "@lunarhue/gosolid";
 import { Card } from "@gosolid-app/ui";
 import type { PageProps } from "./$types";
 
@@ -6,7 +6,7 @@ export const route = defineRoute({
   // Go runs the site.info loader from app.go before the page renders, on the
   // server for the first load and through /_data after that.
   data: {
-    site: cap("site.info", {}),
+    site: call("site.info", {}),
   },
   head: ({ data }) => ({
     title: data.site.data()?.name ?? "gosolid-app",

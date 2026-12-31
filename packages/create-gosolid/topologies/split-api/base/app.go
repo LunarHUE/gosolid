@@ -24,15 +24,15 @@ type APIStatus struct {
 	Status string `json:"status"`
 }
 
-// register adds the app's capabilities. gosolid gen reads these calls and
-// writes their types to .gosolid/capabilities.gen.d.ts, so cap("site.info", {}) in
+// register adds the app's server functions. gosolid gen reads these calls and
+// writes their types to .gosolid/server.d.ts, so call("site.info", {}) in
 // a route knows what it returns.
 func register(app *gosolid.App) {
 	api := newAPIClient(os.Getenv("API_URL"))
 	app.Handle("site.info", gosolid.NewLoaderNoInput(func(context.Context) (SiteInfo, error) {
 		return SiteInfo{Name: "gosolid-app", GoVersion: runtime.Version()}, nil
 	}))
-	// A loader that reads your API. A page calls it with cap("api.status", {}).
+	// A loader that reads your API. A page calls it with call("api.status", {}).
 	app.Handle("api.status", gosolid.NewLoaderNoInput(func(ctx context.Context) (APIStatus, error) {
 		var status APIStatus
 		err := api.get(ctx, "/healthz", &status)

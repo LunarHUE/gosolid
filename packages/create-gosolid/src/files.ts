@@ -80,7 +80,7 @@ export function skipped(path: string): boolean {
   if (parts.some((part) => skippedDirs.has(part))) return true;
   // `go get` writes go.sum for the release the app installs.
   if (base === "go.sum") return true;
-  if (base.endsWith(".tsbuildinfo") || base === "capabilities.gen.ts" || base.endsWith(".d.client.ts")) return true;
+  if (base.endsWith(".tsbuildinfo") || base.endsWith(".d.client.ts")) return true;
   // dist/ holds a build. Only the .gitkeep files that let go:embed compile stay.
   return parts.slice(0, -1).includes("dist") && base !== ".gitkeep";
 }

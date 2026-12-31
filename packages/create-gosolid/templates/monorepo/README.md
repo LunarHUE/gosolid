@@ -19,7 +19,7 @@ and rebuilds it when a `.go` file changes. Open the URL Vite prints.
   GoSolid imports.
 - `apps/api/main.go` mounts the API and the web UI on one mux. Its
   `inProcessBackend` hands the web UI the API's data with a function call.
-- `apps/web/app.go` registers the Go loaders pages read with `cap()`. They
+- `apps/web/app.go` registers the Go loaders pages read with `call()`. They
   get their data from the `Backend` that `webui.New` takes.
 - `apps/web/src/routes/` holds the pages: `page.tsx` is `/`, `layout.tsx`
   wraps every page, and `not-found.tsx` answers paths no route matches.

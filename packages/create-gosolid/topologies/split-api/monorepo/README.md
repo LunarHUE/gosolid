@@ -23,7 +23,7 @@ changes. Open the URL Vite prints.
   `CGO_ENABLED=0 go build ./apps/api` works and it deploys on its own.
 - `apps/web/backend.go` is the web server's HTTP client for the API. Set
   `API_URL` to point it somewhere other than `http://127.0.0.1:8081`.
-- `apps/web/app.go` registers the Go loaders pages read with `cap()`.
+- `apps/web/app.go` registers the Go loaders pages read with `call()`.
 - `apps/web/src/routes/` holds the pages: `page.tsx` is `/`, `layout.tsx`
   wraps every page, and `not-found.tsx` answers paths no route matches.
   To change `<html>`, `<head>` or `<body>`, export `function Document`
