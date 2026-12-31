@@ -1,9 +1,10 @@
 // Creates apps with the built CLI and builds them the way a new user would:
-// install, `build` (gosolid gen, vite build, go build), `typecheck`, then
-// go vet and go test, which runs ssr_test.go against the build. The
-// apps install @lunarhue/gosolid and @lunarhue/gosolid-vite from tarballs
-// of this checkout, and go.mod points at its go/ folder, so the check runs
-// before a release. Needs Go, Bun and the network for third-party packages.
+// install, `typecheck` before anything is generated, `build` (gosolid gen,
+// vite build, go build), `typecheck` again on the build's output, then go vet
+// and go test, which runs ssr_test.go against the build. The apps install
+// @lunarhue/gosolid and @lunarhue/gosolid-vite from tarballs of this
+// checkout, and go.mod points at its go/ folder, so the check runs before a
+// release. Needs Go, Bun and the network for third-party packages.
 // scripts/verify-templates.ts checks more combinations, faster and offline.
 //
 //   bun run build && bun packages/create-gosolid/scripts/smoke.ts
@@ -60,6 +61,8 @@ try {
     run("go", ["mod", "edit", `-replace=github.com/lunarhue/gosolid/go=${join(repo, "go")}`], root);
     run("go", ["get", "github.com/lunarhue/gosolid/go@v0.0.0"], root);
     run("bun", ["install"], root);
+    // A clean checkout has no .gosolid/, so typecheck must generate it.
+    run("bun", ["run", "typecheck"], root);
     run("bun", ["run", "build"], root);
     run("bun", ["run", "typecheck"], root);
     run("go", ["vet", "./..."], root);
