@@ -57,6 +57,29 @@ declare module "@lunarhue/gosolid" {
 }
 ```
 
+### Types from Go
+
+A nil Go slice or map encodes as JSON `null`, so its generated type includes `null`:
+
+| Go field | TypeScript | Nil | Empty |
+| --- | --- | --- | --- |
+| `[]T` | `T[] \| null` | `null` | `[]` |
+| `map[string]T` | `Record<string, T> \| null` | `null` | `{}` |
+| `[]T` with `omitempty` | `?: T[] \| null` | left out | left out |
+| `[]T` with `omitzero` | `?: T[] \| null` | left out | `[]` |
+
+Default it where you read it, as in `<For each={props.data.list.data()?.items ?? []}>`. That covers a nil slice, a field left out and a read without a value.
+
+A Go string type with constants generates `string`. To get a union, list the values in a `gosolid` tag:
+
+```go
+type Order struct {
+	Status Status `json:"status" gosolid:"enum=open|closed"` // "open" | "closed"
+}
+```
+
+The tag works on loader inputs, loader outputs and middleware rules. It changes only the type: Go doesn't check the values it receives or sends against the list, so validate an input in the loader. It goes on string fields. On a `[]Status` or `*Status` field, `gosolid gen` fails with `gosolid enum applies only to string fields`.
+
 ## The root layout and the document
 
 The root `src/routes/layout.tsx` is the root layout. Its default export wraps every route, the not-found route included, and renders once, above the page and above any `<RouterView>` it holds. A navigation, in the page or in a secondary view, never unmounts it, so providers, CSS imports and drawers go there. The file is optional: without it the app gets a passthrough layout.
@@ -158,6 +181,26 @@ const cache = createSharedDataCache();
 A view without `history` follows the provider's. The generated entries give the provider a memory history at the request URL on the server and the browser's history on the client. A `<RouterView>` inside another view, such as a drawer in the root layout, never renders the root layout a second time, and leaves the head alone unless it gets `head`.
 
 A view with no route for the path renders the `not-found` route, the one `not-found.tsx` makes, unless it has a `notFound` component of its own. Each layout and the page sit in the error boundary of their nearest `error.tsx`. An `error.tsx` catches what renders below its own folder's layout, so when a page or nested layout throws, the error view renders in its place and the layouts above it stay. The error view gets `error`, `params` and `reset`. `reset()` loads the route's failed data keys again and renders the boundary's content again.
+
+`error` is `unknown`, since a component can throw anything. When a required loader failed it is a `DataLoadError`. Narrow it before you read `code`:
+
+```tsx
+// src/routes/error.tsx
+import { DataLoadError } from "@lunarhue/gosolid/data";
+import type { ErrorProps } from "./$types";
+
+export default function ErrorView(props: ErrorProps) {
+  const code = () => (props.error instanceof DataLoadError ? props.error.code : undefined);
+  return (
+    <div role="alert">
+      <p>{code() === "forbidden" ? "You can't see this." : "Something went wrong."}</p>
+      <button onClick={() => props.reset()}>Try again</button>
+    </div>
+  );
+}
+```
+
+When a component threw, `error` is the value it threw, with one exception. On a cold load in production it is `Error("Internal Server Error")`, whatever the component threw, so the original message stays off the page. Don't pick what to show by a render error's class or message.
 
 ### When a loader fails
 
