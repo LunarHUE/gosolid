@@ -38,7 +38,7 @@ import { adoptLayouts, createSharedDataCache, type DataCacheEntry, type SharedDa
 import { getClientCapability } from "./capabilities.js";
 import { createHydrated } from "./client-only.js";
 import { hrefOf, updateHistory, type BeforeLeaveListener, type BeforeLeaveOptions, type HistoryLocation, type RouterHistory } from "./history.js";
-import { afterShell, DataLoadError, errorCode, type DataLoadResult } from "./data-client.js";
+import { afterShell, DataLoadError, errorCode, loadDocument, pageStays, urlsAhead, type DataLoadResult } from "./data-client.js";
 import { applyHead, headTags, mergeHeads } from "./head.js";
 import {
   appendSearch,
@@ -326,7 +326,7 @@ export interface ViewHandle {
 /**
  * When a `<Link>` loads its route ahead of a click. `intent` loads chunks and
  * data once the pointer rests on it or it takes focus, `viewport` once it
- * scrolls into view, and `chunks` loads only the route's chunks on intent.
+ * scrolls into view, once more for each new target it gets while mounted, and `chunks` loads only the route's chunks on intent.
  * False never preloads.
  */
 export type PreloadMode = "intent" | "viewport" | "chunks" | false;
@@ -374,7 +374,9 @@ export interface Router {
    * again, and one the middleware stopped with a status asks again. A redirect
    * frame, such as an expired session's, moves the view there. Resolves when
    * every view has its new data or moved. A call that a later one overtakes
-   * resolves with the later one.
+   * resolves with the later one. When the answer is a full page load, as for a
+   * server on another build, it rejects with a `DataLoadError` if the user
+   * cancels that load, and otherwise the page goes away first.
    *
    * `path` may hold spaces and non-ASCII characters raw or percent-encoded.
    * It is decoded once, so a param that can hold `/`, `?`, `#` or `%` has to
@@ -458,7 +460,8 @@ export interface RouterProviderProps {
   /**
    * A data load a view holds ended in a redirect frame, such as an expired
    * session's `/login?next=...`. Defaults to replacing the view's location
-   * with `location`. Pass one to show a sign-in dialog or save a draft first;
+   * with `location`, or to loading it in full when no route matches it, as for
+   * a page a plain Go handler serves. Pass one to show a sign-in dialog or save a draft first;
    * the view then stays where it is. It sees the same loads `onStatus` does.
    */
   readonly onRedirect?: ((location: string, path: string) => void) | undefined;
@@ -823,7 +826,20 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
     },
     load,
     onStatus: (status, path) => props.onStatus?.(status, path),
-    redirect: (location, path, history) => (props.onRedirect ? props.onRedirect(location, path) : void history.replace(location)),
+    trip: createTrip(),
+    redirect: (location, path, history) => {
+      if (props.onRedirect) {
+        props.onRedirect(location, path);
+        return false;
+      }
+      // Go serves what no route here matches, as with a plain handler beside the app.
+      if (router.match(resolvePath(location, "/").pathname) === undefined) {
+        loadDocument(location, true);
+        return true;
+      }
+      void history.replace(location);
+      return false;
+    },
     register(view) {
       views.set(view.name, view);
       bump();
@@ -833,6 +849,11 @@ export function RouterProvider(props: RouterProviderProps): JSX.Element {
       };
     },
   };
+
+  if (!isServer) {
+    urlsAhead.add(router.trip.ahead);
+    onCleanup(() => urlsAhead.delete(router.trip.ahead));
+  }
 
   const hot = untrack(() => props.hot);
   if (hot !== undefined && !isServer) {
@@ -856,6 +877,89 @@ interface InternalView extends ViewHandle {
   held(): readonly string[];
   /** Reads a query string with the schema of the page on screen. Reactive. */
   readSearch(search: string): ReadSearch;
+}
+
+/**
+ * The moves of the page's URL that no view shows yet. The URL moves first and
+ * the views follow once their data is in, so until then it is ahead of what is
+ * on screen. A trip starts at the page that is on screen and ends when every
+ * view has landed.
+ */
+interface Trip {
+  /** The page's URL left `previous`. */
+  depart(history: RouterHistory, previous: HistoryLocation): void;
+  /** `attempt` is on its way. */
+  join(attempt: object): void;
+  joined(attempt: object): boolean;
+  /** `attempt` ended. The trip goes on when it `leaves` for a full page load. */
+  land(attempt: object, leaves?: boolean): void;
+  /** The number of the trip a move made now belongs to. */
+  next(): number;
+  /** Whether trip `number` is under way. */
+  underWay(number: number): boolean;
+  /** Whether the URL is on its way back to the page on screen. */
+  returning(): boolean;
+  /** What takes the URL back, or undefined when it isn't ahead. See `urlsAhead`. */
+  readonly ahead: () => (() => Promise<boolean>) | undefined;
+}
+
+// How long to wait for the browser to get back to an entry.
+const RETURN_MS = 1000;
+
+function createTrip(): Trip {
+  const flying = new Set<object>();
+  let number = 0;
+  let from: { readonly history: RouterHistory; readonly origin: HistoryLocation } | undefined;
+  let returning = false;
+  const under = (): boolean => from !== undefined && flying.size > 0;
+
+  async function takeBack(history: RouterHistory, origin: HistoryLocation): Promise<boolean> {
+    returning = true;
+    try {
+      const delta = origin.idx - history.location().idx;
+      if (delta !== 0) {
+        const arrived = new Promise<void>((resolve) => {
+          const stop = history.listen(() => done());
+          const timer = setTimeout(() => done(), RETURN_MS);
+          const done = (): void => {
+            stop();
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+        history.go(delta);
+        await arrived;
+      }
+      // Moves since may have taken the place of the page's entry.
+      if (hrefOf(history.location()) !== hrefOf(origin)) await history.replace(hrefOf(origin), origin.state);
+      return delta === 0;
+    } finally {
+      returning = false;
+      from = undefined;
+    }
+  }
+
+  return {
+    depart(history, previous) {
+      if (returning || under()) return;
+      from = { history, origin: previous };
+      number += 1;
+    },
+    join: (attempt) => void flying.add(attempt),
+    joined: (attempt) => flying.has(attempt),
+    land(attempt, leaves = false) {
+      if (flying.delete(attempt) && flying.size === 0 && !leaves) from = undefined;
+    },
+    next: () => (under() ? number : number + 1),
+    underWay: (other) => from !== undefined && other === number,
+    returning: () => returning,
+    ahead: () => {
+      if (from === undefined || !under()) return undefined;
+      const { history, origin } = from;
+      const at = history.location();
+      return at.idx === origin.idx && hrefOf(at) === hrefOf(origin) ? undefined : () => takeBack(history, origin);
+    },
+  };
 }
 
 interface InternalRouter extends Router {
@@ -891,8 +995,9 @@ interface InternalRouter extends Router {
   preloadDelay(): number;
   load(source: RouteModuleSource): RouteModule | Promise<RouteModule>;
   onStatus(status: number, path: string): void;
-  /** Follows a redirect frame of a load `history`'s view holds. */
-  redirect(location: string, path: string, history: RouterHistory): void;
+  /** Follows a redirect frame of a load `history`'s view holds. Returns whether that loads another page in full. */
+  redirect(location: string, path: string, history: RouterHistory): boolean;
+  readonly trip: Trip;
   register(view: InternalView): () => void;
 }
 
@@ -1551,13 +1656,16 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   }
 
   // A load of `entry` the middleware stopped: follows the redirect, or shows
-  // the status in place of `resolved`'s page.
-  function halt(outcome: DataLoadResult, entry: DataCacheEntry, resolved: ViewState): void {
-    if (outcome.kind === "redirect") router.redirect(outcome.location, entry.path, history);
-    else if (outcome.kind === "status") {
+  // the status in place of `resolved`'s page. Returns whether the browser is
+  // to load a page in full instead, as for a redirect to one that isn't the
+  // app's, or for another build, which the cache has started by now.
+  function halt(outcome: DataLoadResult, entry: DataCacheEntry, resolved: ViewState): boolean {
+    if (outcome.kind === "redirect") return router.redirect(outcome.location, entry.path, history);
+    if (outcome.kind === "status") {
       router.onStatus(outcome.status, entry.path);
       commit(stoppedState(resolved, outcome.status));
     }
+    return outcome.kind === "skew";
   }
 
   const contextAt = (entry: DataCacheEntry | undefined, pathname = ""): Context | undefined => router.contextAt(entry, pathname, secondary);
@@ -1783,24 +1891,52 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     const before = attempt;
     let end = noop;
     const ended = new Promise<void>((done) => (end = done));
-    const own: Attempt = { ended, end };
+    const own: Attempt = { ended, end, quiet };
     attempt = own;
+    // A revalidation moves nothing, unless it takes over a move.
+    if (!quiet || (before !== undefined && router.trip.joined(before))) router.trip.join(own);
     const run = show(own, location, started, quiet);
     if (before !== undefined) {
       if (quiet || (own.path !== undefined && own.path === before.path)) before.next = run;
       // After `run` acquired its entry, so one they share stays.
       abandon(before);
+      router.trip.land(before);
       before.end();
     }
     return run;
   }
 
+  // Follows a move of the history. One back to the page still on screen, after
+  // the browser was to load the next one in full, only ends what was loading.
+  function follow(location: HistoryLocation): void {
+    const shown = current.status !== "loading" && current.status !== "closed" && hrefOf(current.location) === hrefOf(location);
+    if (!router.trip.returning() || !shown) {
+      // Whoever asked for a revalidation hears that its page load was cancelled.
+      navigate(location).catch((error: unknown) => {
+        if (!(error instanceof DataLoadError)) throw error;
+      });
+      return;
+    }
+    navId += 1;
+    const ending = attempt;
+    attempt = undefined;
+    loading = false;
+    setPending(undefined);
+    if (ending === undefined) return;
+    abandon(ending);
+    router.trip.land(ending);
+    if (ending.quiet) ending.next = loadCancelled();
+    ending.end();
+  }
+
   async function show(own: Attempt, location: HistoryLocation, started: ReturnType<typeof resolve> | undefined, quiet: boolean): Promise<void> {
     const id = navId;
     const overtaken = (): boolean => id !== navId;
+    let leaves = false;
     try {
       if (closed()) {
         commit(bare(location, "closed"));
+        router.trip.land(own);
         return;
       }
       if (!quiet) {
@@ -1836,20 +1972,27 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       } finally {
         unwatch?.();
       }
+      if (overtaken()) return await own.next;
+      const stopped = answered?.stopped ?? late;
       // Without an answer the browser is loading the page in full. The next navigation lets go of the entry.
-      if (overtaken() || answered === undefined) return await own.next;
-      const { resolved } = answered;
-      const stopped = answered.stopped ?? late;
-      // A route the middleware turned away never renders: the view follows a
-      // redirect, and a status shows in its place.
-      if (stopped !== undefined) {
+      if (answered === undefined) leaves = true;
+      else if (stopped !== undefined) {
+        // A route the middleware turned away never renders: the view follows a
+        // redirect, and a status shows in its place.
         abandon(own);
-        if (entry !== undefined) halt(stopped, entry, resolved);
-        return;
+        leaves = entry !== undefined && halt(stopped, entry, answered.resolved);
       }
+      if (answered === undefined || stopped !== undefined) {
+        if (!quiet || !leaves || overtaken()) return;
+        // The new data comes with the page load, unless the user cancels that.
+        await Promise.race([loadCancelled(), own.ended]);
+        return await own.next;
+      }
+      const { resolved } = answered;
       // The view holds the entry from here on.
       own.entry = undefined;
       commit(resolved);
+      router.trip.land(own);
       // The page shows from the first answer on; it is pending until the last.
       if (entry !== undefined) await Promise.race([loadEnded(entry), own.ended]);
       if (overtaken()) return await own.next;
@@ -1857,6 +2000,7 @@ export function RouterView(props: RouterViewProps): JSX.Element {
       abandon(own);
       throw error;
     } finally {
+      router.trip.land(own, leaves);
       if (!overtaken()) {
         loading = false;
         setPending(undefined);
@@ -1921,20 +2065,22 @@ export function RouterView(props: RouterViewProps): JSX.Element {
   };
   // The server ran a view's middleware on the page's query. When that changes,
   // a view beside the page lets go of the data, though its own location stays.
-  const unlistenPage = pageHistory().listen(() => {
+  const unlistenPage = pageHistory().listen((update) => {
+    router.trip.depart(pageHistory(), update.previous);
     const stale = current.served && !router.handsOver(pageHistory().location());
     if (pageHistory() === history || !(stale || oneQuery(current.entry))) return;
     if (stale) commit(bare(history.location(), "loading"));
     void navigate(history.location());
   });
   const unregister = router.register(view);
-  const unlisten = history.listen((update) => void navigate(update.location));
+  const unlisten = history.listen((update) => follow(update.location));
   const untrackView = isServer ? noop : trackView(history, () => loading);
   onCleanup(() => {
     navId += 1;
     if (!isServer) setPending(undefined);
     if (attempt !== undefined) {
       abandon(attempt);
+      router.trip.land(attempt);
       attempt.end();
     }
     unlisten();
@@ -2280,9 +2426,17 @@ interface Attempt {
   entry?: DataCacheEntry | undefined;
   /** The one that overtook it, when that loads the page it was to show. */
   next?: Promise<void>;
+  /** Whether it is a revalidation. */
+  readonly quiet: boolean;
   /** Resolves once another overtook it or the view unmounted. */
   readonly ended: Promise<void>;
   readonly end: () => void;
+}
+
+/** Rejects once the user has kept the page that was to load again. */
+async function loadCancelled(): Promise<void> {
+  await pageStays();
+  throw new DataLoadError("network_error", "the page load that was to bring new data was cancelled");
 }
 
 /** Waits for the entry's load to end, and for any that a retry replaced it with. */
@@ -2478,14 +2632,36 @@ export interface UseBeforeLeaveOptions extends BeforeLeaveOptions {
  * ```
  */
 export function useBeforeLeave(listener: BeforeLeaveListener, options?: UseBeforeLeaveOptions): void {
-  const router = useRouter();
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  const router = useRouter() as InternalRouter;
+  const { trip } = router;
   const nearest = useView();
+  // The trip the listener agreed to. The browser needn't ask again when that
+  // ends in a full page load.
+  let agreed: number | undefined;
+  const ask: BeforeLeaveListener = (event) => {
+    if (trip.returning()) return undefined;
+    agreed = undefined;
+    let blocked = false;
+    const agree = (): undefined => {
+      if (!blocked) agreed = trip.next();
+    };
+    const waiting = listener({
+      ...event,
+      preventDefault: () => {
+        blocked = true;
+        return event.preventDefault();
+      },
+    });
+    return waiting instanceof Promise ? waiting.then(agree) : agree();
+  };
+  const guard: BeforeLeaveOptions = { when: () => !(agreed !== undefined && trip.underWay(agreed)) && (options?.when?.() ?? true) };
   const found = isServer ? undefined : untrack(() => findView(router, nearest, options?.view));
-  if (found !== undefined) onCleanup(found.history.beforeLeave(listener, options));
+  if (found !== undefined) onCleanup(found.history.beforeLeave(ask, guard));
   // onSettled takes a hydration id, so the server and a hydrating browser
   // call it whether or not the view is there yet.
   if (found === undefined || isHydrating()) {
-    onSettled(() => (found === undefined ? targetView(router, nearest, options?.view).history.beforeLeave(listener, options) : undefined));
+    onSettled(() => (found === undefined ? targetView(router, nearest, options?.view).history.beforeLeave(ask, guard) : undefined));
   }
 }
 
@@ -2767,6 +2943,9 @@ export function Link<const Route extends NavigateTo>(props: LinkProps<Route>): J
   let running = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let observer: IntersectionObserver | undefined;
+  let anchored: HTMLAnchorElement | undefined;
+  // The targets a viewport preload has loaded.
+  const shown = new Set<string>();
 
   const preload = (chunks: boolean): void => {
     if (running) return;
@@ -2794,19 +2973,32 @@ export function Link<const Route extends NavigateTo>(props: LinkProps<Route>): J
       preload(now === "chunks");
     }, wait);
   };
-  const watch = (anchor: HTMLAnchorElement): void => {
-    if (untrack(mode) !== "viewport" || typeof IntersectionObserver === "undefined") return;
+  const unwatch = (): void => {
+    observer?.disconnect();
+    observer = undefined;
+  };
+  // Waits for the link to be in view with a target it hasn't loaded yet. A new
+  // observer reports at once, in the next frame, where the link is. So a
+  // visible link that gets several targets in one frame loads only the last.
+  const watch = (): void => {
+    if (anchored === undefined || typeof IntersectionObserver === "undefined") return;
+    if (untrack(mode) !== "viewport" || shown.has(untrack(target))) return unwatch();
+    if (observer !== undefined) return;
     observer = new IntersectionObserver((entries) => {
       if (!entries.some((entry) => entry.isIntersecting)) return;
-      observer?.disconnect();
-      observer = undefined;
-      preload(false);
+      unwatch();
+      const to = untrack(target);
+      shown.add(to);
+      // Not through `preload`, which drops a target while the one before loads.
+      router.preloadPath(to).catch(noop);
     });
-    observer.observe(anchor);
+    observer.observe(anchored);
   };
+  // Transparent and only in the browser, so it takes no hydration id.
+  if (!isServer) createEffect(() => (mode() === "viewport" ? target() : undefined), watch, { transparent: true });
   onCleanup(() => {
     cancel();
-    observer?.disconnect();
+    unwatch();
   });
   const className = (): JSX.AnchorHTMLAttributes<HTMLAnchorElement>["class"] => {
     const own = props.class;
@@ -2880,7 +3072,8 @@ export function Link<const Route extends NavigateTo>(props: LinkProps<Route>): J
         untrack(() => adopt(anchor));
         const own: unknown = props.ref;
         for (const fn of Array.isArray(own) ? own : [own]) if (isFunction(fn)) fn(anchor);
-        watch(anchor);
+        anchored = anchor;
+        watch();
       },
     }),
   );

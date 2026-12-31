@@ -172,16 +172,138 @@ function isAbortError(error: unknown): boolean {
 }
 
 // The globals as this module uses them, undefined where they don't exist.
-declare const location: { readonly href: string; assign(url: string): void; reload(): void } | undefined;
+declare const location: { readonly href: string; assign(url: string): void; replace(url: string): void; reload(): void } | undefined;
 declare const fetch: ((url: string, init: DataFetchInit) => Promise<DataResponse>) | undefined;
 
-/** A full page load of `path`, in a browser. Does nothing elsewhere. */
-export function hardNavigate(path: string): void {
+interface UnloadEvent {
+  readonly defaultPrevented: boolean;
+  readonly returnValue: unknown;
+}
+
+declare const window:
+  | {
+      addEventListener(type: "beforeunload", listener: (event: UnloadEvent) => void): void;
+      removeEventListener(type: "beforeunload", listener: (event: UnloadEvent) => void): void;
+      dispatchEvent(event: UnloadEvent): boolean;
+    }
+  | undefined;
+declare const document: { createEvent(type: "BeforeUnloadEvent"): UnloadEvent & { initEvent(type: string, bubbles: boolean, cancelable: boolean): void } } | undefined;
+
+/**
+ * One function per router. It tells whether the URL is ahead of the page on
+ * screen, as while a navigation loads, by returning what takes the URL back.
+ * That resolves to whether the URL is in the same history entry as before.
+ */
+export const urlsAhead = new Set<() => (() => Promise<boolean>) | undefined>();
+
+const asks = (event: UnloadEvent): boolean => event.defaultPrevented || (event.returnValue !== "" && typeof event.returnValue === "string");
+
+let probing = false;
+
+// Whether the browser would ask before it leaves the page. The page's own
+// listeners decide that, so they get to see the event once more.
+function wouldAsk(): boolean {
+  if (typeof window !== "object" || typeof document !== "object") return false;
+  const event = document.createEvent("BeforeUnloadEvent");
+  event.initEvent("beforeunload", false, true);
+  probing = true;
+  try {
+    window.dispatchEvent(event);
+  } finally {
+    probing = false;
+  }
+  return asks(event);
+}
+
+// How long a page that is still here counts as staying, in ticks, so the time
+// a prompt is open uses up one tick and not all of them. A page that nothing
+// held back is only waiting for the server.
+const TICK_MS = 100;
+const STAY_TICKS = 10;
+const LEAVE_TICKS = 300;
+
+let staying: Promise<void> | undefined;
+let ticks = STAY_TICKS;
+
+function onBeforeUnload(event: UnloadEvent): void {
+  if (!probing) ticks = asks(event) ? STAY_TICKS : LEAVE_TICKS;
+}
+
+/**
+ * Resolves once the page turns out to stay though a page load was started, as
+ * when the user cancels the browser's prompt. No event tells that, so it waits
+ * a second after the prompt for the page to go away.
+ */
+export function pageStays(): Promise<void> {
+  staying ??= new Promise((resolve) => {
+    ticks = STAY_TICKS;
+    const tick = (): void => {
+      ticks -= 1;
+      if (ticks > 0) {
+        setTimeout(tick, TICK_MS);
+        return;
+      }
+      if (typeof window === "object") window.removeEventListener("beforeunload", onBeforeUnload);
+      staying = undefined;
+      resolve();
+    };
+    setTimeout(tick, TICK_MS);
+  });
+  return staying;
+}
+
+/** The last page load, and when the browser was done asking about it, where it asks at once. */
+let last: { readonly path: string; readonly at: number } | undefined;
+
+function startLoad(path: string, replace: boolean): void {
   if (typeof location !== "object") return;
+  void pageStays();
+  if (typeof window === "object") {
+    // Last in line, so it sees what the page's own listeners made of the event.
+    window.removeEventListener("beforeunload", onBeforeUnload);
+    window.addEventListener("beforeunload", onBeforeUnload);
+  }
   // The router moves the URL first. Assigning one that has a hash to the same
   // page would only scroll.
   if (new URL(path, location.href).href.split("#")[0] === location.href.split("#")[0]) location.reload();
+  else if (replace) location.replace(path);
   else location.assign(path);
+  last = { path, at: Date.now() };
+}
+
+let returning = false;
+
+/**
+ * A full page load of `path`, in a browser. Does nothing elsewhere. With
+ * `replace`, it takes the place of the current history entry.
+ *
+ * The router may have moved the URL already, while the page before is still on
+ * screen. If the browser is going to ask before it leaves, the URL goes back to
+ * that page first, so a user who cancels has the URL of what they see.
+ */
+export function loadDocument(path: string, replace = false): void {
+  if (typeof location !== "object" || returning) return;
+  const takeBack = [...urlsAhead].map((ahead) => ahead()).find((found) => found !== undefined);
+  if (takeBack === undefined) {
+    // Each view that finds out asks for the same load. One prompt is enough.
+    if (last?.path !== path || Date.now() - last.at > TICK_MS * STAY_TICKS) startLoad(path, replace);
+    return;
+  }
+  if (!wouldAsk()) {
+    startLoad(path, replace);
+    return;
+  }
+  returning = true;
+  const go = (sameEntry: boolean): void => {
+    returning = false;
+    startLoad(path, sameEntry);
+  };
+  void takeBack().then(go, () => go(replace));
+}
+
+/** `loadDocument` as a `VersionSkewHandler`. */
+export function hardNavigate(path: string): void {
+  loadDocument(path);
 }
 
 function globalFetch(url: string, init: DataFetchInit): Promise<DataResponse> {

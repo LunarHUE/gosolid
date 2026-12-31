@@ -24,6 +24,9 @@ const DevBuildID = "dev"
 // levels, as in "0,1", whose data the client already has: their loaders
 // don't run and their keys get no frames.
 //
+// The page URL in path has Limits.MaxURLLength to itself, measured before it
+// was escaped for this query, as on a full load of the page. A longer one gets 414.
+//
 // A missing, repeated or unsafe path or skip gets 400 {"error":"bad_path"}, and a
 // path no route matches gets 404 {"error":"no_route"}, unless the manifest
 // has a not-found route: then the stream is that route's, sent with status

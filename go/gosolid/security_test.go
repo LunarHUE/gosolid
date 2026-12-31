@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -64,6 +65,58 @@ func TestIngressURLTooLong(t *testing.T) {
 	}
 	if rec := serve(t, h, http.MethodGet, "/"+strings.Repeat("a", 8190)); rec.Code != http.StatusOK {
 		t.Errorf("URL at the limit = %d", rec.Code)
+	}
+}
+
+// A page URL that loads in full also loads through /_data, which carries it
+// escaped once more.
+func TestDataURLBudgetMatchesPage(t *testing.T) {
+	routes := gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(dataRoutes)}})
+	page := func(length int, unit string) string {
+		const base = "/plain?q="
+		n := (length - len(base)) / len(unit)
+		return base + strings.Repeat(unit, n) + strings.Repeat("a", length-len(base)-n*len(unit))
+	}
+	for _, limit := range []int{200, 8192} {
+		h, _ := newGuardedHandler(t, routes, gosolid.WithLimits(gosolid.Limits{MaxURLLength: limit}))
+		for _, unit := range []string{"a", "%C3%A9", "+", "%25"} {
+			for _, tc := range []struct{ length, want int }{
+				{limit - 10, http.StatusOK},
+				{limit, http.StatusOK},
+				{limit + 1, http.StatusRequestURITooLong},
+			} {
+				target := page(tc.length, unit)
+				if rec := serve(t, h, http.MethodGet, target); rec.Code != tc.want {
+					t.Errorf("limit %d, %d bytes of %q: page = %d, want %d", limit, tc.length, unit, rec.Code, tc.want)
+				}
+				if rec := serve(t, h, http.MethodGet, "/_data?path="+url.QueryEscape(target)+"&skip=0"); rec.Code != tc.want {
+					t.Errorf("limit %d, %d bytes of %q: /_data = %d, want %d", limit, tc.length, unit, rec.Code, tc.want)
+				}
+			}
+		}
+	}
+}
+
+func TestDataURLRestIsLimited(t *testing.T) {
+	h, _ := newGuardedHandler(t)
+	long := strings.Repeat("a", 8193)
+	for _, target := range []string{
+		"/_data?path=/&skip=" + long,
+		"/_data?path=/&path=" + long,
+		"/_data?other=" + long,
+		"/_data?path=" + strings.Repeat("%", 8193),
+		"/_data?path=" + strings.Repeat("%61", 8193),
+		"/_data?path=" + strings.Repeat("%61", 100_000),
+	} {
+		// Built by hand: NewRequest refuses a bad escape.
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_data", http.NoBody)
+		r.URL.RawQuery = strings.TrimPrefix(target, "/_data?")
+		r.RequestURI = target
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != http.StatusRequestURITooLong {
+			t.Errorf("%.40s... (%d bytes) = %d, want 414", target, len(target), rec.Code)
+		}
 	}
 }
 
