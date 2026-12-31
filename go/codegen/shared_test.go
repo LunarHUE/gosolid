@@ -10,6 +10,7 @@ import (
 
 	"github.com/lunarhue/gosolid/go/codegen"
 	"github.com/lunarhue/gosolid/go/codegen/testdata/analyze/embedded"
+	"github.com/lunarhue/gosolid/go/codegen/testdata/analyze/generics"
 	"github.com/lunarhue/gosolid/go/codegen/testdata/analyze/integrated"
 	"github.com/lunarhue/gosolid/go/codegen/testdata/analyze/recursive"
 	"github.com/lunarhue/gosolid/go/codegen/testdata/analyze/wire"
@@ -24,6 +25,7 @@ func TestSharedFixtures(t *testing.T) {
 		register func(*gosolid.App)
 	}{
 		{"embedded", embedded.Register},
+		{"generics", generics.Register},
 		{"integrated", integrated.Register},
 		{"recursive", recursive.Register},
 		{"wire", wire.Register},

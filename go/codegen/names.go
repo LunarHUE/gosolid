@@ -8,10 +8,13 @@ import (
 )
 
 // A patch release must not move an exported name from one Go type to
-// another. Releases up to 0.3.3 named types by a hash of their shape, and
+// another, and neither may a change to a type's fields. Releases up to 0.3.3 named types by a hash of their shape, and
 // they gave each Go type the same shape for inputs and outputs. namer works
 // out the names those releases would write for an app, by reducing its types
-// the old way, and stores them in [Type.Idents] for the emitter to keep.
+// the old way, and stores them in [Type.Idents] for the emitter to keep. The
+// instances of a generic type are the exception: the hash covered the fields
+// of their type arguments, so a new field could swap two names. Those get the
+// names that tsNames picks.
 
 // goTypes is what namer needs to know about a generator's types.
 type goTypes[T any] struct {
@@ -177,17 +180,23 @@ type oldIdent struct {
 }
 
 // oldIdents names the types in g like releases up to 0.3.3: in order of name,
-// package path and fingerprint.
+// package path and fingerprint. Names that start with type arguments come
+// last, so they don't take one from another type.
 func oldIdents(g *typeGraph) []oldIdent {
-	type key struct{ name, pkgPath, fp string }
+	type key struct {
+		tsName
+		pkgPath, fp string
+	}
 	fps := fingerprints{}
 	types := map[key][]*Type{}
-	for _, t := range g.named() {
-		k := key{exportedBase(t), t.PkgPath, fps.of(t)}
+	named := g.named()
+	names := tsNames(named)
+	for _, t := range named {
+		k := key{names[t], t.PkgPath, fps.of(t)}
 		types[k] = append(types[k], t)
 	}
 	keys := slices.SortedFunc(maps.Keys(types), func(a, b key) int {
-		return cmp.Or(cmp.Compare(a.name, b.name), cmp.Compare(a.pkgPath, b.pkgPath), cmp.Compare(a.fp, b.fp))
+		return cmp.Or(a.compare(b.tsName), cmp.Compare(a.pkgPath, b.pkgPath), cmp.Compare(a.args, b.args), cmp.Compare(a.fp, b.fp))
 	})
 	taken := reservedIdents()
 	out := make([]oldIdent, len(keys))
@@ -215,8 +224,9 @@ type instance struct {
 
 // shapeGroup is the types that share one interface or alias.
 type shapeGroup struct {
-	name, pkgPath string
-	types         []*Type
+	tsName
+	pkgPath string
+	types   []*Type
 	// history orders groups. See [typeGraph.histories].
 	history []string
 	ident   string
@@ -303,7 +313,7 @@ func nameShapes(g *typeGraph) []*shapeGroup {
 	}
 	slices.SortFunc(groups, func(a, b *shapeGroup) int {
 		return cmp.Or(-cmp.Compare(btoi(isPrimary[a]), btoi(isPrimary[b])),
-			cmp.Compare(a.name, b.name), cmp.Compare(a.pkgPath, b.pkgPath),
+			a.compare(b.tsName), cmp.Compare(a.pkgPath, b.pkgPath), cmp.Compare(a.args, b.args),
 			slices.Compare(a.history, b.history))
 	})
 	for _, s := range groups {
@@ -328,6 +338,7 @@ func groupShapes(g *typeGraph, named []*Type) ([]*shapeGroup, map[*Type]*shapeGr
 		shape         string
 	}
 	shapes, written := g.histories(false), g.histories(true)
+	names := tsNames(named)
 	last := func(h []string) string { return h[len(h)-1] }
 	byShape := map[string]*shapeGroup{}
 	byWritten := map[writtenKey]*shapeGroup{}
@@ -335,7 +346,7 @@ func groupShapes(g *typeGraph, named []*Type) ([]*shapeGroup, map[*Type]*shapeGr
 	for _, t := range named {
 		s := byShape[last(shapes[t])]
 		if s == nil {
-			s = &shapeGroup{name: exportedBase(t), pkgPath: t.PkgPath, history: shapes[t]}
+			s = &shapeGroup{tsName: names[t], pkgPath: t.PkgPath, history: shapes[t]}
 			byShape[last(shapes[t])] = s
 		}
 		s.types = append(s.types, t)

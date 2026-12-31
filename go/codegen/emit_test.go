@@ -41,8 +41,8 @@ func TestEmitInterfaceNames(t *testing.T) {
 		"export interface Viewer2 {\n  y: string;\n}",
 		"export interface RRecord {\n",
 		"export interface RGosolidMiddleware {\n",
-		"export interface Page {\n  one: string;\n}",
-		"export interface PPage {\n  two: string;\n}",
+		"export interface AViewerPage {\n  one: string;\n}",
+		"export interface BViewerPage {\n  two: string;\n}",
 		"      private: {\n        inline: string;\n      };\n",
 		"      empty: Record<string, never>;\n",
 	} {

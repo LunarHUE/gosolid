@@ -295,7 +295,7 @@ func (w *typeWalker) typ(t types.Type, addr bool) (*Type, error) {
 	out := &Type{Unaddressable: here.variant == variantNoAddr}
 	if named, ok := t.(*types.Named); ok {
 		obj := named.Obj()
-		out.Name = obj.Name()
+		out.Name = goName(named)
 		if obj.Pkg() != nil {
 			out.PkgPath = obj.Pkg().Path()
 		}
@@ -458,7 +458,7 @@ func (w *typeWalker) fieldType(sf selectedField[types.Type], addr bool) (*Type, 
 	if sf.embedded && !sf.exported {
 		t, out := types.Unalias(sf.typ), &Type{}
 		if named, ok := t.(*types.Named); ok {
-			out.Name, out.PkgPath = named.Obj().Name(), named.Obj().Pkg().Path()
+			out.Name, out.PkgPath = goName(named), named.Obj().Pkg().Path()
 			out.Doc = w.docs.typeDoc(named.Obj())
 			w.names.add(t, out)
 		}
@@ -611,7 +611,7 @@ func goOldShape(t types.Type) oldShape[types.Type] {
 	t = types.Unalias(t)
 	var out oldShape[types.Type]
 	if named, ok := t.(*types.Named); ok {
-		out.name = named.Obj().Name()
+		out.name = goName(named)
 		if named.Obj().Pkg() != nil {
 			out.pkgPath = named.Obj().Pkg().Path()
 		}
