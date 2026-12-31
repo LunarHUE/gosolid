@@ -1,6 +1,7 @@
+import { runInNewContext } from "node:vm";
 import { Dynamic, type JSX } from "@solidjs/web";
 import type { Component } from "solid-js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createMemoryHistory, Link, RouterView, Head as RouterHead, Scripts as RouterScripts, type ClientRoute, type RouteModule } from "./router.js";
 import { createServerEntry, Head, type ClientAssets, type DocumentProps, type RenderRequest, type ServerHost } from "./server.js";
 import { buildHref, cap, param, query, type JsonValue } from "./index.js";
@@ -445,5 +446,81 @@ describe("createServerEntry", () => {
     createServerEntry({ routes, assets, host: recording })(request("/machines/m1"));
     await h.html;
     expect(writes[0]).toMatch(/^<!DOCTYPE html><html[^]*<div id="app">/);
+  });
+});
+
+// Runs the page's inline scripts, as a browser does, then `read` with the
+// loader values they hand to hydration as `values`.
+async function hydrated(html: string, read: string): Promise<unknown> {
+  const scripts = html
+    .split("<script>")
+    .slice(1)
+    .map((rest) => rest.slice(0, rest.indexOf("</script>")));
+  const setup = "var self = globalThis, window = self, document = { addEventListener() {}, getElementById() {}, querySelector() {} };";
+  const result: unknown = await runInNewContext(`${setup}${scripts.join("\n")};_$HY.r["gosolid:data:/"].then(({ values }) => ${read})`);
+  return result;
+}
+
+const Body = (props: { readonly data: { readonly body: { data(): JsonValue | undefined } } }): JSX.Element => <p>{typeof props.data.body.data()}</p>;
+
+function renderBody(data: JsonValue): Promise<string> {
+  const h = host(data);
+  const page: RouteModule = { default: Body, route: { data: { body: cap("plain.get", { id: "body" }) } } };
+  createServerEntry({ routes: [{ id: "/", path: "/", page }], assets, host: h.host })(request("/"));
+  return h.html;
+}
+
+// The serialized body, escaped. Seroval still writes a short one itself.
+async function escaped(text: string): Promise<string> {
+  const found = /\{body:(?:\$R\[\d+\]=)?"((?:[^"\\]|\\.)*)"/.exec(await renderBody(text))?.[1];
+  if (found === undefined) throw new Error("no serialized body");
+  return found;
+}
+
+describe("large strings in loader data", () => {
+  const unit = '\\"\n\r\b\t\f<\u2028\u2029\\x3C\\u2028$&é</script>';
+  const mixed = unit.repeat(10_000);
+
+  // A regex replace over this many matches runs QuickJS out of its default 32 MiB.
+  it.each([
+    ["<", "<".repeat(400_000)],
+    ["U+2028", "\u2028".repeat(400_000)],
+    ["U+2029", "\u2029".repeat(400_000)],
+    ["markup", "<li>item</li>\n".repeat(110_000)],
+    ["every escaped character", mixed],
+    ["a control character", `${"<".repeat(200_000)}\0`],
+  ])("escapes a string dense with %s without a regex replace", async (_name, text) => {
+    const replace = vi.spyOn(String.prototype, "replace");
+    try {
+      const html = await renderBody({ nested: [text] });
+      const dense = replace.mock.contexts.filter((context) => String(context).length >= text.length);
+      expect(dense).toHaveLength(0);
+      expect(html).not.toMatch(/[\u2028\u2029]/);
+      expect(await hydrated(html, "values.body.nested[0]")).toBe(text);
+    } finally {
+      replace.mockRestore();
+    }
+  });
+
+  it.each([unit, `${unit}\u{1F600}\0\ud800`])("escapes a large string as seroval does: %j", async (text) => {
+    expect(await escaped(text.repeat(2_000))).toBe((await escaped(text.repeat(10))).repeat(200));
+  });
+
+  it("leaves a cyclic value to seroval", async () => {
+    const data: { [key: string]: JsonValue } = { text: mixed };
+    data["self"] = data;
+    const html = await renderBody(data);
+    expect(await hydrated(html, "values.body.self === values.body && values.body.text")).toBe(mixed);
+  });
+
+  it.each([
+    ["a bare string", mixed],
+    ["a list", [mixed, "small", mixed]],
+    ["an object", { a: { b: mixed }, n: null }],
+    ["an own __proto__ key", { ["__proto__"]: mixed, a: 1 }],
+  ])("sends %s once and unchanged", async (_name, data) => {
+    const html = await renderBody(data);
+    expect(html.split((await escaped(unit.repeat(10))).repeat(1_000))).toHaveLength(2);
+    expect(await hydrated(html, "JSON.stringify(values.body)")).toBe(JSON.stringify(data));
   });
 });
