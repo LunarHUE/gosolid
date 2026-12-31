@@ -45,6 +45,7 @@ import {
   buildHref,
   formatHash,
   formatSearch,
+  type BackDestination,
   type HrefArgs,
   type HrefOptions,
   type RouteId,
@@ -64,6 +65,7 @@ import {
   routeData,
   routeKey,
   serverLocations,
+  sharedEntries,
   trackView,
   unloadedRoutes,
   type AnyReadAdapter,
@@ -136,6 +138,8 @@ export interface RouteConfig {
    * page merge, outermost first.
    */
   readonly head?: HeadDescriptor | ((args: never) => HeadDescriptor);
+  /** Where `navigate.back()` goes without a known entry to go back to. The page's comes first, then the nearest layout's. */
+  readonly back?: BackDestination | ((args: never) => BackDestination | undefined);
 }
 
 /** What a route's page or layout file exports, as the router reads it. */
@@ -877,6 +881,10 @@ interface InternalView extends ViewHandle {
   held(): readonly string[];
   /** Reads a query string with the schema of the page on screen. Reactive. */
   readSearch(search: string): ReadSearch;
+  /** Whether the history knows the entry before. Reactive. */
+  canGoBack(): boolean;
+  /** The first destination a `route.back` of the route on screen gives, from the page outwards. */
+  back(): BackDestination | undefined;
 }
 
 /**
@@ -1082,6 +1090,16 @@ function headOf(module: RouteModule | undefined, args: object): HeadDescriptor |
   // The args type is the route's own; the router builds them for any route.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   return typeof own === "function" ? own(args as never) : own;
+}
+
+// Where the `route.back` of `module` goes for `args`, the match on screen.
+function backOf(module: RouteModule | undefined, args: object): BackDestination | undefined {
+  const own = module?.route?.back;
+  if (typeof own !== "function") return own;
+  const destination: (args: never) => BackDestination | undefined = own;
+  // The args type is the route's own; the router builds them for any route.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+  return destination(args as never);
 }
 
 const NO_META: MetaInput = {};
@@ -2048,6 +2066,13 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     return contextAt(entry, location.pathname) ?? {};
   };
 
+  const canGoBack = (): boolean => history.canGoBack?.() === true;
+  const [backKnown, setBackKnown] = createSignal(canGoBack(), { ownedWrite: true });
+  // A server render runs once, so it has nothing to run again.
+  const checkBack = (): void => {
+    if (!isServer) setBackKnown(canGoBack());
+  };
+
   const view: InternalView = {
     name,
     history,
@@ -2061,11 +2086,23 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     meta: () => state().meta,
     // A handled redirect can leave the previous state closed while the drawer is open.
     reload: async () => (closed() ? undefined : navigate(history.location(), undefined, true)),
+    canGoBack: () => {
+      backKnown();
+      // The history itself is ahead of the signal until the next flush.
+      return canGoBack();
+    },
+    back: () => {
+      const { layouts, page, params, stoppedParams, location } = current;
+      const args = { params: stoppedParams ?? params, search: readSearch(page?.route?.search, location.search).value };
+      return [...layouts, page].reduceRight<BackDestination | undefined>((found, module) => found ?? backOf(module, args), undefined);
+    },
     held: () => [current.entry, attempt?.entry].flatMap((entry) => entry?.path ?? []),
   };
   // The server ran a view's middleware on the page's query. When that changes,
   // a view beside the page lets go of the data, though its own location stays.
   const unlistenPage = pageHistory().listen((update) => {
+    // A move of the page alone changes what Back does in a view that shares its entries.
+    checkBack();
     router.trip.depart(pageHistory(), update.previous);
     const stale = current.served && !router.handsOver(pageHistory().location());
     if (pageHistory() === history || !(stale || oneQuery(current.entry))) return;
@@ -2073,7 +2110,10 @@ export function RouterView(props: RouterViewProps): JSX.Element {
     void navigate(history.location());
   });
   const unregister = router.register(view);
-  const unlisten = history.listen((update) => follow(update.location));
+  const unlisten = history.listen((update) => {
+    checkBack();
+    follow(update.location);
+  });
   const untrackView = isServer ? noop : trackView(history, () => loading);
   onCleanup(() => {
     navId += 1;
@@ -2507,7 +2547,25 @@ export type NavigateArgs<Route extends NavigateTo, Extra = {}> = Route extends R
  * shows: `navigate(".", { search: (prev) => ({ ...prev, page: 2 }), replace: true })`.
  * Resolves to false if a guard blocked it.
  */
-export type Navigate = <const Route extends NavigateTo>(route: Route, ...args: NavigateArgs<Route, NavigateOptions>) => Promise<boolean>;
+export interface Navigate {
+  <const Route extends NavigateTo>(route: Route, ...args: NavigateArgs<Route, NavigateOptions>): Promise<boolean>;
+  /**
+   * Whether the nearest view, else `page`, has a known entry to go back to.
+   * False after a direct load or a reload, on the entry that opened a query
+   * view, and before the view has mounted. Reactive.
+   */
+  readonly canGoBack: () => boolean;
+  /**
+   * Goes back in the nearest view, else `page`. With a known entry before, it
+   * is `history.go(-1)`. Without one, it replaces the view's entry with
+   * `fallback`, else the page's `route.back`, else the nearest layout's.
+   *
+   * Resolves to true once it has asked the history to go back, which a guard
+   * may still undo: a blocked Back never goes to the fallback. Resolves to
+   * false when there is nowhere to go, or a guard blocked the replace.
+   */
+  readonly back: (fallback?: BackDestination) => Promise<boolean>;
+}
 
 /** NavigateHrefOptions without the route typing. */
 interface UntypedNavigateOptions extends Omit<UntypedHrefOptions, "search"> {
@@ -2522,15 +2580,17 @@ interface Here {
   readonly read: () => { readonly prev: CurrentSearch; readonly raw: ReadSearch["raw"] };
 }
 
+// Every view the router knows is a RouterView's InternalView.
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion
+const internal = (view: ViewHandle): InternalView => view as InternalView;
+
 // `location` of `view`. `prev` is its query as the page parses it laid over
 // the raw one, so params the schema leaves out stay.
 const here = (view: ViewHandle, location: HistoryLocation): Here => ({
   location,
   route: view.matches().at(-1)?.id,
   read: () => {
-    // Every view the router knows is a RouterView's InternalView.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    const { value, raw } = (view as InternalView).readSearch(location.search);
+    const { value, raw } = internal(view).readSearch(location.search);
     return { prev: { ...searchObject(location.search), ...(typeof value === "object" && value !== null ? value : {}) }, raw };
   },
 });
@@ -2585,12 +2645,35 @@ function go(view: ViewHandle, to: string, options: NavigateOptions | undefined):
 /**
  * A typed `navigate(route, { params, search, hash, replace, view })` for the
  * calling component. `.` and a `search` updater start from the history entry
- * the view is at, even one it is still loading.
+ * the view is at, even one it is still loading. `navigate.back()` goes back in
+ * the view, or to a fallback after a direct load.
  */
 export function useNavigate(): Navigate {
   const router = useRouter();
   const nearest = useView();
-  return (route, ...[options]) => {
+  const canGoBack = (): boolean => {
+    const view = findView(router, nearest, undefined);
+    return view !== undefined && internal(view).canGoBack();
+  };
+  const back: Navigate["back"] = async (fallback) => {
+    const view = internal(untrack(() => targetView(router, nearest, undefined)));
+    const { history } = view;
+    if (untrack(() => view.canGoBack())) {
+      history.go(-1);
+      return true;
+    }
+    // A closed view has nothing to go back from, and a replace would open it.
+    if (history.closed?.() === true) return false;
+    const target = fallback ?? untrack(() => view.back());
+    if (target === undefined) return false;
+    // BackDestination is UntypedNavigateOptions with the route's own keys.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
+    const { to, ...options } = (typeof target === "string" ? { to: target } : target) as UntypedNavigateOptions & { readonly to: string };
+    const href = untrack(() => targetHref(to, options, () => here(view, history.location())));
+    // The page beside a query view keeps the state of the entry they share.
+    return history.replace(href, sharedEntries.has(history) ? history.location().state : undefined);
+  };
+  const navigate = <const Route extends NavigateTo>(route: Route, ...[options]: NavigateArgs<Route, NavigateOptions>): Promise<boolean> => {
     // NavigateHrefOptions & NavigateOptions is UntypedNavigateOptions with the route's own keys.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     const untyped = options as (UntypedNavigateOptions & NavigateOptions) | undefined;
@@ -2600,6 +2683,7 @@ export function useNavigate(): Navigate {
     if (route === ".") return updateHistory(view.history, untyped?.replace === true ? "replace" : "push", () => ({ to: target(), state: untyped?.state }));
     return go(view, target(), untyped);
   };
+  return Object.assign(navigate, { canGoBack, back });
 }
 
 /**

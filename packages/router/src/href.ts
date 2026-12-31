@@ -73,6 +73,37 @@ export type HrefArgs<Route extends RouteId, Extra = {}> = {} extends RouteParams
   ? [options?: HrefOptions<Route> & Extra]
   : [options: HrefOptions<Route> & Extra];
 
+/** The ids of the routes that need no params. */
+type PlainRouteId = { [Route in RouteId]: {} extends RouteParams<Route> ? Route : never }[RouteId];
+
+/**
+ * Where `navigate.back()` goes when the view has no known entry to go back to:
+ * the id of a route that needs no params, or `{ to, params, search, hash }`,
+ * checked like `href`. With `to: "."` the view keeps its path, and its query
+ * too unless `search` is given.
+ */
+export type BackDestination =
+  | PlainRouteId
+  | "."
+  | { [Route in RouteId]: { readonly to: Route } & HrefOptions<Route> }[RouteId]
+  | { readonly to: "."; readonly params?: never; readonly search?: { readonly [key: string]: unknown }; readonly hash?: string };
+
+type ParamName<Route extends RouteId> = Route extends RouteId ? (string extends keyof RouteParams<Route> ? never : keyof RouteParams<Route>) : never;
+
+/** What a `route.back` function gets. */
+export interface BackArgs<Search> {
+  /**
+   * The matched params. A route file's types don't know its own id, so every
+   * param name of the app is here. Read only those in the file's own path.
+   */
+  readonly params: { readonly [Name in ParamName<RouteId>]: string };
+  /** The query, parsed with the page's schema. */
+  readonly search: Search;
+}
+
+/** A route's `back`: a destination, or a function of the match that returns one, or undefined for the next layout's. */
+export type RouteBack<Search> = BackDestination | ((args: BackArgs<Search>) => BackDestination | undefined);
+
 /** The parts of HrefOptions `buildHref` reads, without the route typing. */
 export interface UntypedHrefOptions {
   readonly params?: { readonly [name: string]: unknown } | undefined;

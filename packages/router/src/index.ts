@@ -1,8 +1,11 @@
 export {
   buildHref,
   href,
+  type BackArgs,
+  type BackDestination,
   type HrefArgs,
   type HrefOptions,
+  type RouteBack,
   type RouteContract,
   type RouteHasNoSearchSchema,
   type RouteId,
@@ -29,6 +32,7 @@ export {
   type ClientCapabilityInput,
   type ClientCapabilityOutput,
 } from "./capabilities.js";
+import type { RouteBack } from "./href.js";
 import { READ_ADAPTER } from "./internal.js";
 
 // ---------------------------------------------------------------------------
@@ -496,6 +500,12 @@ export interface RouteDefinition<Meta = {}, Search extends StandardSchemaV1 = St
   readonly head?: RouteHead<
     HeadArgs<DataReads<Data>, StandardSchemaV1.InferOutput<Search>, OwnContext<Meta>>
   >;
+  /**
+   * Where `navigate.back()` goes when the view has no known entry to go back
+   * to, as after a direct load. A page's comes before its layouts', and an
+   * inner layout's before an outer one's.
+   */
+  readonly back?: RouteBack<StandardSchemaV1.InferOutput<Search>>;
 }
 
 /**
