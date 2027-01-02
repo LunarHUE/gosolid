@@ -1,5 +1,9 @@
 # @lunarhue/gosolid-intl
 
+## 0.4.0
+
+No changes in this release.
+
 ## 0.3.6
 
 ### Patch Changes

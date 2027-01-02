@@ -1,5 +1,19 @@
 # @lunarhue/gosolid
 
+## 0.4.0
+
+### Minor Changes
+
+- [#432](https://github.com/LunarHUE/gosolid/pull/432) [`ba5881a`](https://github.com/LunarHUE/gosolid/commit/ba5881ae1c2c287013e7afd626d94759d4379d3c) Thanks [@tristendillon](https://github.com/tristendillon)! - `cap()` is now `call()`, and the capability names around it are gone. There are no aliases, so rename them when you upgrade, together with the Go module:
+  
+  - Routes: `cap()` to `call()`, with the same arguments. In `routes.json` a data descriptor's `capability` is now `call`, so rebuild `dist`.
+  - Types: `ServerCapabilities` to `ServerCalls`, `CapabilityName`, `CapabilityInput`, `CapabilityOutput`, `CapabilityNeedsInput`, `CapabilityWithoutInput` and `CapabilityRef` to `CallName`, `CallInput`, `CallOutput`, `CallNeedsInput`, `CallWithoutInput` and `CallRef`, and `CapInput` to `CallArg`.
+  - Client hooks: `defineClientCapability`, `getClientCapability` and `clearClientCapabilities` to `defineCallHooks`, `getCallHooks` and `clearCallHooks`. `ClientCapabilityHooks`, `ClientCapabilityInput` and `ClientCapabilityOutput` to `CallHooks`, `CallHookInput` and `CallHookOutput`.
+  - Codegen: `gosolid gen` writes `.gosolid/server.d.ts`. Delete the old `.gosolid/capabilities.gen.d.ts`, which `tsconfig.json` would otherwise still include.
+  - Go: `NewCapability` to `NewRawLoader`, `App.Capabilities` to `App.Calls`, `CapabilityInfo` to `CallInfo`, `Kind` to `FuncKind`, `KindCapability` to `KindRawLoader`, and `ErrUnknownCapability` and `ErrUndeclaredCapability` to `ErrUnknownCall` and `ErrUndeclaredCall`. `*Loader` and `*Capability` are both `*Func` now, which the new `NewFunc` makes. The `Capability` fields of `DataDescriptor`, `ResolvedData` and `LoaderTiming` are `Call`, and log records use the key `call`.
+
+- [#429](https://github.com/LunarHUE/gosolid/pull/429) [`d2ef562`](https://github.com/LunarHUE/gosolid/commit/d2ef562aeef1b6536ab5e4d4d5edb40f0f0eb710) Thanks [@tristendillon](https://github.com/tristendillon)! - `navigate.back()` goes back inside the nearest view when `navigate.canGoBack()` knows the entry before. After a direct load or a reload it replaces the entry with the destination you pass, else the page's new `route.back`, else its nearest layout's. A leave listener that blocks Back never triggers the fallback, and a query view keeps the page behind it. Destinations are checked against `RouteRegistry`, so an unknown route or a missing param fails to compile. Histories have a new optional `canGoBack()`. `Navigate` now has `back` and `canGoBack`, so a plain function no longer fits the type, as in a test's mock.
+
 ## 0.3.6
 
 ### Patch Changes
