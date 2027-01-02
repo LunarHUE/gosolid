@@ -2,7 +2,7 @@
 //
 // Go owns HTTP, routing, auth and data. A [Runtime] (QuickJS by default, see
 // the engine/quickjs package) only turns a route plus its data into HTML.
-// Apps register typed loaders and capabilities with [App.Handle] and
+// Apps register typed server functions with [App.Handle] and
 // middlewares with [App.Use], then mount the [App] itself on any net/http
 // server, since *App is an [http.Handler].
 //
@@ -26,7 +26,7 @@ type Runtime interface {
 	Close() error
 }
 
-// LoaderFunc runs the capability called name with a JSON-encoded input and
+// LoaderFunc runs the server function called name with a JSON-encoded input and
 // returns a JSON-encodable result. [App.Call] is the LoaderFunc an App hands
 // to its Runtime.
 type LoaderFunc func(ctx context.Context, name string, input json.RawMessage) (any, error)
@@ -34,10 +34,10 @@ type LoaderFunc func(ctx context.Context, name string, input json.RawMessage) (a
 // DataFunc loads the data that the route of req.Views[view] declares under
 // key, such as "summary" or "$layout[0].user", and returns a JSON-encodable
 // result. The runtime names only the view and the key. Go picks the
-// capability and binds its input from its own routes.json, and runs it
+// server function and binds its input from its own routes.json, and runs it
 // under that view's middleware context, so nothing JS sends can change
-// which capability runs or what it gets. A key the route doesn't declare
-// fails with an error wrapping [ErrUndeclaredCapability].
+// which server function runs or what it gets. A key the route doesn't declare
+// fails with an error wrapping [ErrUndeclaredCall].
 type DataFunc func(ctx context.Context, view int, key string) (any, error)
 
 // RenderRequest is everything a Runtime needs to render one response.

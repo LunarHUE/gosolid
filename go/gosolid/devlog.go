@@ -463,7 +463,7 @@ func timingParts(mode string, q devRequest) []string {
 		for _, l := range q.loaders {
 			name := fmt.Sprint(l["key"])
 			if l["key"] == nil {
-				name = fmt.Sprint(l["capability"])
+				name = fmt.Sprint(l["call"])
 			}
 			if code, ok := l["code"]; ok {
 				parts = append(parts, name+": "+fmt.Sprint(code))

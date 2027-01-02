@@ -274,8 +274,8 @@ function splitApi(files: Map<string, string>, template: TemplateShape): void {
     replaceIn(
       files,
       "README.md",
-      "- `app.go` registers the Go loaders pages read with `cap()`.\n",
-      "- `app.go` registers the Go loaders pages read with `cap()`. Its `apiClient`\n  calls your API at `API_URL` (default `http://127.0.0.1:8081`), and the\n  `api.status` loader shows how a page reads from it.\n",
+      "- `app.go` registers the Go loaders pages read with `call()`.\n",
+      "- `app.go` registers the Go loaders pages read with `call()`. Its `apiClient`\n  calls your API at `API_URL` (default `http://127.0.0.1:8081`), and the\n  `api.status` loader shows how a page reads from it.\n",
     );
     return;
   }

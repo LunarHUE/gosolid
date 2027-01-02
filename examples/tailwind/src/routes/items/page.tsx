@@ -1,4 +1,4 @@
-import { cap, defineRoute, query } from "@lunarhue/gosolid";
+import { call, defineRoute, query } from "@lunarhue/gosolid";
 import { Link, useNavigate } from "@lunarhue/gosolid/router";
 import { createMemo, For, Show } from "solid-js";
 import * as v from "valibot";
@@ -16,7 +16,7 @@ export const route = defineRoute({
   // Go filters: ?q= and ?status= go to item.list as its input, and a change to
   // either loads the list again.
   data: {
-    items: cap("item.list", { q: query("q"), status: query("status") }),
+    items: call("item.list", { q: query("q"), status: query("status") }),
   },
   head: { title: "Projects" },
 });

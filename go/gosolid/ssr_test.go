@@ -97,7 +97,7 @@ func (s *scriptRuntime) Render(ctx context.Context, req gosolid.RenderRequest, d
 		res := mustString(v)
 		if err != nil {
 			res = "error"
-			if errors.Is(err, gosolid.ErrUndeclaredCapability) {
+			if errors.Is(err, gosolid.ErrUndeclaredCall) {
 				res = "undeclared"
 			}
 		}
@@ -112,10 +112,10 @@ func (*scriptRuntime) Close() error { return nil }
 
 const ssrRoutes = `{"version":1,"routes":[
   {"id":"machine","path":"/machines/{id}","params":["id"],"module":"m","layouts":[],"meta":{},
-   "data":{"m":{"capability":"machine.get","input":{"id":{"$param":"id"}}}}},
+   "data":{"m":{"call":"machine.get","input":{"id":{"$param":"id"}}}}},
   {"id":"plain","path":"/plain","params":[],"module":"p","layouts":[],"meta":{},"data":{}},
   {"id":"not-found","path":"/404","params":[],"module":"nf","layouts":[],"meta":{},
-   "data":{"q":{"capability":"graphql"}}}
+   "data":{"q":{"call":"graphql"}}}
 ]}`
 
 func newSSRApp(t *testing.T, routes string, rt gosolid.Runtime) *gosolid.App {
@@ -124,7 +124,7 @@ func newSSRApp(t *testing.T, routes string, rt gosolid.Runtime) *gosolid.App {
 	app.Handle("machine.get", gosolid.NewLoader(func(_ context.Context, in machineInput) (machine, error) {
 		return machine{ID: in.ID, Online: true}, nil
 	}))
-	app.Handle("graphql", gosolid.NewCapability(func(context.Context, machineInput) (json.RawMessage, error) {
+	app.Handle("graphql", gosolid.NewRawLoader(func(context.Context, machineInput) (json.RawMessage, error) {
 		return json.RawMessage(`"gql"`), nil
 	}))
 	return app
@@ -197,7 +197,7 @@ func TestRenderDataByViewAndKey(t *testing.T) {
 	rt.calls = []string{"admin.secret"}
 	rec = serve(t, app, http.MethodGet, "/plain")
 	if rec.Body.String() != "admin.secret=undeclared;" || secretCalls != 0 {
-		t.Errorf("undeclared registered capability = %q, ran %d times", rec.Body.String(), secretCalls)
+		t.Errorf("undeclared registered server function = %q, ran %d times", rec.Body.String(), secretCalls)
 	}
 }
 

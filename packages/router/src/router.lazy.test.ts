@@ -89,7 +89,7 @@ const orgLayout: RouteModule = {
     el("h1", { get children() { return show(props.data.org); } }),
     props.children,
   ],
-  route: { data: { org: { capability: "org.get", input: {} } } },
+  route: { data: { org: { call: "org.get", input: {} } } },
 };
 
 const teamLayout: RouteModule = {
@@ -97,13 +97,13 @@ const teamLayout: RouteModule = {
     el("h2", { get children() { return show(props.data.team); } }),
     props.children,
   ],
-  route: { data: { team: { capability: "team.get", input: {} } } },
+  route: { data: { team: { call: "team.get", input: {} } } },
 };
 
 const page: RouteModule = {
   default: (props: { readonly data: { readonly title: DataRead<string>; readonly slow: DataRead<string> } }) =>
     el("p", { get children() { return `${show(props.data.title)}, ${show(props.data.slow)}`; } }),
-  route: { data: { title: { capability: "title.get", input: {} }, slow: { capability: "slow.get", input: {} } } },
+  route: { data: { title: { call: "title.get", input: {} }, slow: { call: "slow.get", input: {} } } },
 };
 
 const ORG = "$layout[0].org";

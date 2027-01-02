@@ -3,7 +3,7 @@ import { renderToString, useHead, type JSX } from "@solidjs/web";
 import { createMemo, Loading, NotReadyError } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { headTags } from "./head.js";
-import { cap, optional, type DataRead, type HeadDescriptor } from "./index.js";
+import { call, optional, type DataRead, type HeadDescriptor } from "./index.js";
 import type { RouteModule } from "./router.js";
 import { createServerEntry } from "./server.js";
 
@@ -63,9 +63,9 @@ async function render(head: ((props: Props) => HeadDescriptor) | HeadDescriptor 
   const { adapter = plain, layout, page = Body, answers = {} } = options;
   const chunks: string[] = [];
   let shell = "";
-  const key = (id: string): ReturnType<typeof cap> => {
-    const call = cap("machine.get", { id }, adapter);
-    return options.optional === true ? optional(call) : call;
+  const key = (id: string): ReturnType<typeof call> => {
+    const machine = call("machine.get", { id }, adapter);
+    return options.optional === true ? optional(machine) : machine;
   };
   const route: RouteModule = { default: page, route: { data: { a: key("a"), b: key("b") }, ...(head === undefined ? {} : { head }) } };
   const outer: RouteModule = { default: (props: { readonly children?: JSX.Element }) => <main>{props.children}</main>, ...(layout === undefined ? {} : { route: { head: layout } }) };

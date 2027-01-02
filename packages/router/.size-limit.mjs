@@ -33,7 +33,7 @@ export default [
     import: {
       "dist/client.js": "{ hydrateApp }",
       "dist/router.js": "{ Link, useNavigate, useSearchParam, useLocation, useParams, useRevalidator }",
-      "dist/index.js": "{ clientOnly, defineClientCapability }",
+      "dist/index.js": "{ clientOnly, defineCallHooks }",
     },
     limit: "20 kB",
     modifyRolldownConfig: browser,

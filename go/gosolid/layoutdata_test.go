@@ -28,23 +28,23 @@ func TestManifestLayoutDataAndSearchRefs(t *testing.T) {
 		return `{"version":1,"routes":[{"id":"r","path":"/r","params":[],"module":"m","layouts":["a","b"],"meta":{},"data":` + data + `}]}`
 	}
 	for _, good := range []string{
-		`{"$layout[0].orgs":{"capability":"org.list"},"$layout[1].orgs":{"capability":"org.list"},"orgs":{"capability":"org.list"}}`,
-		`{"list":{"capability":"machine.list","input":{"page":{"$search":"page"},"q":{"$search":"q"}}}}`,
-		`{"$layout[1].n":{"capability":"n","input":{"tab":{"$search":"tab"}}}}`,
+		`{"$layout[0].orgs":{"call":"org.list"},"$layout[1].orgs":{"call":"org.list"},"orgs":{"call":"org.list"}}`,
+		`{"list":{"call":"machine.list","input":{"page":{"$search":"page"},"q":{"$search":"q"}}}}`,
+		`{"$layout[1].n":{"call":"n","input":{"tab":{"$search":"tab"}}}}`,
 	} {
 		if _, err := gosolid.ParseRouteManifest([]byte(entry(good))); err != nil {
 			t.Errorf("%s: %v", good, err)
 		}
 	}
 	for _, bad := range []string{
-		`{"$layout[2].orgs":{"capability":"org.list"}}`,
-		`{"$layout[01].orgs":{"capability":"org.list"}}`,
-		`{"$layout[-1].orgs":{"capability":"org.list"}}`,
-		`{"$layout[0].":{"capability":"org.list"}}`,
-		`{"$layout[0]orgs":{"capability":"org.list"}}`,
-		`{"$orgs":{"capability":"org.list"}}`,
-		`{"list":{"capability":"machine.list","input":{"page":{"$search":""}}}}`,
-		`{"list":{"capability":"machine.list","input":{"page":{"$search":3}}}}`,
+		`{"$layout[2].orgs":{"call":"org.list"}}`,
+		`{"$layout[01].orgs":{"call":"org.list"}}`,
+		`{"$layout[-1].orgs":{"call":"org.list"}}`,
+		`{"$layout[0].":{"call":"org.list"}}`,
+		`{"$layout[0]orgs":{"call":"org.list"}}`,
+		`{"$orgs":{"call":"org.list"}}`,
+		`{"list":{"call":"machine.list","input":{"page":{"$search":""}}}}`,
+		`{"list":{"call":"machine.list","input":{"page":{"$search":3}}}}`,
 	} {
 		if _, err := gosolid.ParseRouteManifest([]byte(entry(bad))); err == nil {
 			t.Errorf("%s: want error", bad)
@@ -56,11 +56,11 @@ func TestMatchQueryBindsSearch(t *testing.T) {
 	r := route("list", "/machines")
 	r.Layouts = []string{"root"}
 	r.Data = map[string]gosolid.DataDescriptor{
-		"list":            {Capability: "machine.list", Input: json.RawMessage(`{"page":{"$search":"page"},"q":{"$search":"q"},"n":[{"$search":"page"}]}`)},
-		"$layout[0].orgs": {Capability: "org.list"},
+		"list":            {Call: "machine.list", Input: json.RawMessage(`{"page":{"$search":"page"},"q":{"$search":"q"},"n":[{"$search":"page"}]}`)},
+		"$layout[0].orgs": {Call: "org.list"},
 	}
 	nf := route(gosolid.NotFoundRouteID, "/404")
-	nf.Data = map[string]gosolid.DataDescriptor{"q": {Capability: "search", Input: json.RawMessage(`{"q":{"$search":"q"}}`)}}
+	nf.Data = map[string]gosolid.DataDescriptor{"q": {Call: "search", Input: json.RawMessage(`{"q":{"$search":"q"}}`)}}
 	mx := mustMatcher(t, manifest(r, nf))
 
 	m, ok, err := mx.MatchQuery("/machines", url.Values{"page": {"2", "3"}})
@@ -90,10 +90,10 @@ func TestMatchQueryBindsSearch(t *testing.T) {
 
 const layoutRoutes = `{"version":1,"routes":[
   {"id":"members","path":"/orgs/{org}/members","params":["org"],"module":"m","layouts":["root","org"],"meta":{"auth":{"session":"required"}},
-   "data":{"$layout[1].org":{"capability":"org.get","input":{"id":{"$param":"org"}}},
-           "list":{"capability":"members.list","input":{"org":{"$param":"org"},"page":{"$search":"page"}}}}},
+   "data":{"$layout[1].org":{"call":"org.get","input":{"id":{"$param":"org"}}},
+           "list":{"call":"members.list","input":{"org":{"$param":"org"},"page":{"$search":"page"}}}}},
   {"id":"not-found","path":"/404","params":[],"module":"nf","layouts":[],"meta":{},
-   "data":{"q":{"capability":"echo","input":{"v":{"$search":"q"}}}}}
+   "data":{"q":{"call":"echo","input":{"v":{"$search":"q"}}}}}
 ]}`
 
 type echoInput struct {
@@ -251,7 +251,7 @@ func TestDataNotFoundSearch(t *testing.T) {
 	}
 }
 
-func TestRenderAllowsLayoutCapabilities(t *testing.T) {
+func TestRenderAllowsLayoutCalls(t *testing.T) {
 	rt := &scriptRuntime{calls: []string{"$layout[1].org", "list", "q"}}
 	app := mustNew(t, gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(layoutRoutes)}}), gosolid.WithRuntime(rt), gosolid.WithBuildID("b7"))
 	// Go binds every input: the org param, and on SSR too the page query.

@@ -201,7 +201,7 @@ describe("base", () => {
     expect(read("my-app/vite.config.ts")).not.toContain("tailwind");
     expect(read("my-app/README.md")).toMatch(/^# my-app\n/);
     expect(read("my-app/.gitignore")).toContain("\n.gosolid/\n");
-    expect(read("my-app/.gitignore")).not.toContain("capabilities.gen");
+    expect(read("my-app/.gitignore")).not.toContain("server.d");
   });
 
   it("moves src/ into the app with --no-src", async () => {
@@ -212,11 +212,11 @@ describe("base", () => {
     const tsconfig = JSON.parse(read("flat/tsconfig.json")) as { compilerOptions: { rootDirs: string[] }; include: string[] };
     expect(tsconfig.compilerOptions.rootDirs).toEqual(["routes", ".gosolid/types"]);
     expect(tsconfig.include).toEqual(["*.ts", "*.tsx", "routes", "components", ".gosolid/*.d.ts"]);
-    // gosolid gen writes .gosolid/capabilities.gen.d.ts with or without src/.
+    // gosolid gen writes .gosolid/server.d.ts with or without src/.
     expect(manifest(join(cwd, "flat/package.json")).scripts?.["build"]).toContain("gosolid gen && vite build");
     // The gosolid-vite CLI defaults to src/routes and doesn't read vite.config.ts.
     expect(manifest(join(cwd, "flat/package.json")).scripts?.["typecheck"]).toBe(typecheck.replace("types", "types --routes routes"));
-    expect(read("flat/.gitignore")).not.toContain("capabilities.gen");
+    expect(read("flat/.gitignore")).not.toContain("server.d");
     expect(read("flat/app.go")).not.toContain("src/");
     expect(read("flat/README.md")).toContain("`routes/` holds the pages");
   });
@@ -283,7 +283,7 @@ describe("monorepo", () => {
     expect(get(out, "apps/web/app.css")).toBe('@import "tailwindcss";\n@source "../../packages/ui/src";\n');
     expect(get(out, "apps/web/vite.config.ts")).toContain('routesDir: "routes"');
     expect(get(out, "apps/web/tsconfig.json")).toContain('"include": ["*.ts", "*.tsx", "routes", ".gosolid/*.d.ts"]');
-    expect(get(out, ".gitignore")).not.toContain("capabilities.gen");
+    expect(get(out, ".gitignore")).not.toContain("server.d");
     // packages/ui keeps its own src/.
     expect(out.has("packages/ui/src/card.tsx")).toBe(true);
     expect([...out.keys()].filter((path) => path.startsWith("apps/web/src/"))).toEqual([]);
@@ -677,7 +677,6 @@ describe("files", () => {
       ".gosolid/types/$types.d.ts",
       "bin/server",
       "tsconfig.tsbuildinfo",
-      "src/capabilities.gen.ts",
       "apps/web/dist/routes.json",
     ];
     expect(kept.filter((path) => skipped(path))).toEqual([]);

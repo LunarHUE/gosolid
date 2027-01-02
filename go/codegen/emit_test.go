@@ -31,7 +31,7 @@ func TestEmitInterfaceNames(t *testing.T) {
 		codegen.Field{Name: "private", Type: object("example.com/p", "private", str("inline"))},
 		codegen.Field{Name: "empty", Type: object("example.com/p", "Empty")},
 	)
-	got := string(codegen.EmitSchema(codegen.Schema{Capabilities: []codegen.CapabilitySchema{
+	got := string(codegen.EmitSchema(codegen.Schema{Calls: []codegen.CallSchema{
 		{Name: "x", Kind: gosolid.KindLoader, Input: object("", ""), Output: out},
 	}}))
 	for _, want := range []string{
@@ -58,7 +58,7 @@ func TestEmitDocs(t *testing.T) {
 		codegen.Field{Name: "many", Doc: "First.\n\nSecond, with */ inside.", Type: &codegen.Type{Kind: codegen.TypeNumber}},
 	)
 	typ.Doc = "Thing is a thing."
-	got := string(codegen.EmitSchema(codegen.Schema{Capabilities: []codegen.CapabilitySchema{
+	got := string(codegen.EmitSchema(codegen.Schema{Calls: []codegen.CallSchema{
 		{Name: "x", Kind: gosolid.KindLoader, Input: typ, Output: typ},
 	}}))
 	want := "/** Thing is a thing. */\nexport interface Thing {\n" +
@@ -68,7 +68,7 @@ func TestEmitDocs(t *testing.T) {
 		t.Errorf("output lacks\n%s\ngot\n%s", want, got)
 	}
 	if !strings.Contains(got, "input: Thing;\n    output: Thing;") {
-		t.Errorf("capability does not refer to the interface:\n%s", got)
+		t.Errorf("call does not refer to the interface:\n%s", got)
 	}
 }
 
@@ -140,13 +140,13 @@ func TestNarrowingErrors(t *testing.T) {
 	}
 }
 
-func TestNarrowingInCapability(t *testing.T) {
+func TestNarrowingInCall(t *testing.T) {
 	typ := reflect.TypeFor[struct {
 		V *string `json:"v" gosolid:"nonnull=x:y"`
 	}]()
-	reg := fakeRegistry{caps: []gosolid.CapabilityInfo{{Name: "c", Kind: gosolid.KindLoader, Input: typ, Output: typ}}}
+	reg := fakeRegistry{caps: []gosolid.CallInfo{{Name: "c", Kind: gosolid.KindLoader, Input: typ, Output: typ}}}
 	_, err := codegen.Generate(reg)
-	if err == nil || !strings.Contains(err.Error(), `capability "c": field v: gosolid nonnull applies only to middleware context fields`) {
+	if err == nil || !strings.Contains(err.Error(), `call "c": field v: gosolid nonnull applies only to middleware context fields`) {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -157,7 +157,7 @@ func TestEmitRefByName(t *testing.T) {
 	node.Fields = []codegen.Field{{Name: "next", Type: &codegen.Type{
 		Kind: codegen.TypePointer, Elem: &codegen.Type{Kind: codegen.TypeRef, Name: "Node", PkgPath: "example.com/a"},
 	}}}
-	s := codegen.Schema{Capabilities: []codegen.CapabilitySchema{{Name: "node", Kind: gosolid.KindLoader, Output: node}}}
+	s := codegen.Schema{Calls: []codegen.CallSchema{{Name: "node", Kind: gosolid.KindLoader, Output: node}}}
 	if out := string(codegen.EmitSchema(s)); !strings.Contains(out, "next: Node | null;") {
 		t.Errorf("got %s", out)
 	}
@@ -168,7 +168,7 @@ func TestEmitFieldsWithoutType(t *testing.T) {
 		codegen.Field{Name: "quoted", Quoted: true},
 		codegen.Field{Name: "mode", Enum: []string{"on", "off"}},
 	)
-	got := string(codegen.EmitSchema(codegen.Schema{Capabilities: []codegen.CapabilitySchema{
+	got := string(codegen.EmitSchema(codegen.Schema{Calls: []codegen.CallSchema{
 		{Name: "x", Kind: gosolid.KindLoader, Input: object("", ""), Output: out},
 	}}))
 	if !strings.Contains(got, "quoted: string;") || !strings.Contains(got, `mode: "on" | "off";`) {

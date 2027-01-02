@@ -3,7 +3,7 @@ import * as v from "valibot";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import type { Machine } from "./fixtures/app.js";
 import {
-  cap,
+  call,
   defineRoute,
   optional,
   param,
@@ -36,7 +36,7 @@ const dataKey = v.pipe(
   v.check((key) => !key.startsWith("$") || /^\$layout\[(?:0|[1-9]\d*)\]\../s.test(key)),
 );
 const descriptor: v.GenericSchema<DataDescriptor> = v.strictObject({
-  capability: v.string(),
+  call: v.string(),
   input: v.record(v.string(), v.union([paramRef, searchRef, json])),
   optional: v.exactOptional(v.literal(true)),
 });
@@ -265,31 +265,31 @@ const read = (): string => "read";
 
 describe("authoring helpers", () => {
   it("defineRoute returns its argument", () => {
-    const route = { meta: { auth: { session: "required" } }, data: { list: cap("machine.list", { limit: 10 }) }, head: { title: "Machines" } } as const;
+    const route = { meta: { auth: { session: "required" } }, data: { list: call("machine.list", { limit: 10 }) }, head: { title: "Machines" } } as const;
     expect(defineRoute(route)).toBe(route);
   });
 
-  it("cap and param build the descriptor routes.json holds", () => {
-    expect(cap("machine.get", { id: param("id") })).toEqual({ capability: "machine.get", input: { id: { $param: "id" } } });
-    expect(cap("machine.get", { id: "m1" })).toEqual({ capability: "machine.get", input: { id: "m1" } });
+  it("call and param build the descriptor routes.json holds", () => {
+    expect(call("machine.get", { id: param("id") })).toEqual({ call: "machine.get", input: { id: { $param: "id" } } });
+    expect(call("machine.get", { id: "m1" })).toEqual({ call: "machine.get", input: { id: "m1" } });
   });
 
-  it("cap sends {} when the capability takes no input", () => {
-    for (const ref of [cap("site.info"), cap("site.info", undefined), cap("site.info", {}), cap("site.info", undefined, read)]) {
-      expect(JSON.parse(JSON.stringify(ref))).toEqual({ capability: "site.info", input: {} });
+  it("call sends {} when the server function takes no input", () => {
+    for (const ref of [call("site.info"), call("site.info", undefined), call("site.info", {}), call("site.info", undefined, read)]) {
+      expect(JSON.parse(JSON.stringify(ref))).toEqual({ call: "site.info", input: {} });
     }
-    expect(cap("site.info", undefined, read)[READ_ADAPTER]).toBe(read);
+    expect(call("site.info", undefined, read)[READ_ADAPTER]).toBe(read);
   });
 
   it("optional marks the descriptor and keeps the rest of it", () => {
-    expect(optional(cap("machine.get", { id: param("id") }))).toEqual({ capability: "machine.get", input: { id: { $param: "id" } }, optional: true });
-    const typed = Object.assign(cap("machine.get", { id: "m1" }), { document: "query" });
+    expect(optional(call("machine.get", { id: param("id") }))).toEqual({ call: "machine.get", input: { id: { $param: "id" } }, optional: true });
+    const typed = Object.assign(call("machine.get", { id: "m1" }), { document: "query" });
     expect(optional(typed).document).toBe("query");
     expect(typed).not.toHaveProperty("optional");
   });
 
   it("query builds a $search ref", () => {
-    expect(cap("machine.search", { q: query("q"), limit: 5 })).toEqual({ capability: "machine.search", input: { q: { $search: "q" }, limit: 5 } });
+    expect(call("machine.search", { q: query("q"), limit: 5 })).toEqual({ call: "machine.search", input: { q: { $search: "q" }, limit: 5 } });
   });
 
   it("reserves $ data keys but layout keys", () => {

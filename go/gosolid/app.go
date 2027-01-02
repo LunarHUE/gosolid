@@ -27,7 +27,7 @@ const (
 // HeaderBuildID carries the build ID so the client can detect version skew.
 const HeaderBuildID = "X-Build-ID"
 
-// App holds an app's registered loaders, capabilities and middlewares and
+// App holds an app's registered server functions and middlewares and
 // serves them over HTTP. Create one with [New]. *App is an [http.Handler],
 // so mount it with mux.Handle("/", app). Register everything before serving;
 // registration after that is safe but racy in meaning.
@@ -74,7 +74,7 @@ type App struct {
 	trailingSlash TrailingSlash
 
 	mu          sync.RWMutex
-	caps        map[string]capEntry
+	calls       map[string]callEntry
 	middlewares map[string]mwEntry
 	clientMeta  map[string]bool
 	resolve     func(*http.Request) []ViewRequest
@@ -218,7 +218,7 @@ func New(opts ...Option) (*App, error) {
 	a := &App{
 		limits:        DefaultLimits(),
 		logger:        slog.Default(),
-		caps:          map[string]capEntry{},
+		calls:         map[string]callEntry{},
 		middlewares:   map[string]mwEntry{},
 		clientMeta:    map[string]bool{},
 		trailingSlash: TrailingSlashRedirect,
@@ -515,24 +515,24 @@ func loadMatcher(webFS fs.FS) (*Matcher, error) {
 	return parseMatcher(b)
 }
 
-// Handle registers a loader or capability under name, which routes use in
-// cap("name", ...). Handle panics if name is invalid or already registered,
+// Handle registers a server function under name, which routes use in
+// call("name", ...). Handle panics if name is invalid or already registered,
 // the same way [http.ServeMux.Handle] does.
 func (a *App) Handle(name string, e Endpoint) {
 	if e == nil {
 		panic(fmt.Sprintf("gosolid[GS701]: nil endpoint for %q", name))
 	}
 	if !validName(name) {
-		panic(fmt.Sprintf("gosolid[GS702]: invalid capability name %q", name))
+		panic(fmt.Sprintf("gosolid[GS702]: invalid call name %q", name))
 	}
 	entry := e.endpoint()
 	entry.info.Name = name
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if _, dup := a.caps[name]; dup {
-		panic(fmt.Sprintf("gosolid[GS703]: capability %q registered twice", name))
+	if _, dup := a.calls[name]; dup {
+		panic(fmt.Sprintf("gosolid[GS703]: call %q registered twice", name))
 	}
-	a.caps[name] = entry
+	a.calls[name] = entry
 }
 
 // Use registers a middleware under name. A middleware runs only for routes
@@ -559,15 +559,15 @@ func (a *App) Use(name string, m Interceptor) {
 	a.middlewares[name] = entry
 }
 
-// Capabilities lists registered loaders and capabilities sorted by name.
-func (a *App) Capabilities() []CapabilityInfo {
+// Calls lists registered server functions sorted by name.
+func (a *App) Calls() []CallInfo {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	out := make([]CapabilityInfo, 0, len(a.caps))
-	for _, e := range a.caps {
+	out := make([]CallInfo, 0, len(a.calls))
+	for _, e := range a.calls {
 		out = append(out, e.info)
 	}
-	slices.SortFunc(out, func(x, y CapabilityInfo) int { return strings.Compare(x.Name, y.Name) })
+	slices.SortFunc(out, func(x, y CallInfo) int { return strings.Compare(x.Name, y.Name) })
 	return out
 }
 
@@ -583,13 +583,13 @@ func (a *App) Middlewares() []MiddlewareInfo {
 	return out
 }
 
-// Call runs the capability called name. It has the [LoaderFunc] signature.
+// Call runs the server function called name. It has the [LoaderFunc] signature.
 func (a *App) Call(ctx context.Context, name string, input json.RawMessage) (any, error) {
 	a.mu.RLock()
-	e, ok := a.caps[name]
+	e, ok := a.calls[name]
 	a.mu.RUnlock()
 	if !ok {
-		return nil, fmt.Errorf("%w: %q", ErrUnknownCapability, name)
+		return nil, fmt.Errorf("%w: %q", ErrUnknownCall, name)
 	}
 	return e.call(ctx, name, input, a.limits)
 }

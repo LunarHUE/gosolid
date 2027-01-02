@@ -25,13 +25,13 @@ export {
   type ClientOnlyProps,
 } from "./client-only.js";
 export {
-  clearClientCapabilities,
-  defineClientCapability,
-  getClientCapability,
-  type ClientCapabilityHooks,
-  type ClientCapabilityInput,
-  type ClientCapabilityOutput,
-} from "./capabilities.js";
+  clearCallHooks,
+  defineCallHooks,
+  getCallHooks,
+  type CallHooks,
+  type CallHookInput,
+  type CallHookOutput,
+} from "./call-hooks.js";
 import type { RouteBack } from "./href.js";
 import { READ_ADAPTER } from "./internal.js";
 
@@ -39,11 +39,11 @@ import { READ_ADAPTER } from "./internal.js";
 // Registries the app fills in through module augmentation.
 //
 //   declare module "@lunarhue/gosolid" {
-//     interface ServerCapabilities { "machine.get": { input: { id: string }; output: Machine } }
+//     interface ServerCalls { "machine.get": { input: { id: string }; output: Machine } }
 //   }
 //
-// `gosolid gen` writes ServerCapabilities and ServerMiddleware into
-// .gosolid/capabilities.gen.d.ts, and the Vite plugin writes RouteRegistry.
+// `gosolid gen` writes ServerCalls and ServerMiddleware into
+// .gosolid/server.d.ts, and the Vite plugin writes RouteRegistry.
 // AppMeta is the app's own, for route metadata only TypeScript reads.
 // ---------------------------------------------------------------------------
 
@@ -59,9 +59,9 @@ export interface AppMeta {}
 // oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type
 export interface RouteRegistry {}
 
-/** Each Go loader or capability by name, as `{ input; output }`. */
+/** Each Go server function by name, as `{ input; output }`. */
 // oxlint-disable-next-line typescript/no-empty-interface, typescript/no-empty-object-type
-export interface ServerCapabilities {}
+export interface ServerCalls {}
 
 /**
  * Each Go middleware by name, as `{ rule; context }`. `context` is the
@@ -79,23 +79,23 @@ export interface ServerMiddleware {}
 /** A JSON value. */
 export type JsonValue = string | number | boolean | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };
 
-/** Stands for a matched route param in a capability's input. */
+/** Stands for a matched route param in a server function's input. */
 export type ParamRef<Name extends string = string> = {
   readonly $param: Name;
 };
 
-/** Stands for the URL's query param `Name` in a capability's input: its first value, or `""` without one. */
+/** Stands for the URL's query param `Name` in a server function's input: its first value, or `""` without one. */
 export type QueryRef<Name extends string = string> = {
   readonly $search: Name;
 };
 
 /**
- * One `data` entry of a route: which capability loads it, and with what input.
+ * One `data` entry of a route: which server function loads it, and with what input.
  * In routes.json, a layout's keys are `$layout[i].key`, `i` being its index in
  * `layouts`; keys starting with `$` are otherwise reserved.
  */
 export interface DataDescriptor {
-  readonly capability: string;
+  readonly call: string;
   /** A ParamRef is replaced by the matched param and a QueryRef by the query param. Anything else is sent as it is. */
   readonly input: { readonly [key: string]: JsonValue | ParamRef | QueryRef };
   /** Set by `optional()`: a failure stays on the key's own DataRead. Without it, a failed key fails the page. */
@@ -123,7 +123,7 @@ export interface RouteEntry {
   readonly layouts: readonly string[];
   /** Middleware name to the rule this route gives it. */
   readonly meta: { readonly [middleware: string]: JsonValue };
-  /** Data key to the capability that loads it. */
+  /** Data key to the server function that loads it. */
   readonly data: { readonly [key: string]: DataDescriptor };
 }
 
@@ -204,16 +204,16 @@ export type DataStreamFrame = MatchFrame | ContextFrame | DataFrame | DoneFrame 
 // Route authoring.
 // ---------------------------------------------------------------------------
 
-/** The name of a registered capability. */
-export type CapabilityName = Extract<keyof ServerCapabilities, string>;
+/** The name of a registered server function. */
+export type CallName = Extract<keyof ServerCalls, string>;
 
-/** What a capability takes. */
-export type CapabilityInput<Name extends CapabilityName> = ServerCapabilities[Name] extends { readonly input: infer I }
+/** What a server function takes. */
+export type CallInput<Name extends CallName> = ServerCalls[Name] extends { readonly input: infer I }
   ? I
   : never;
 
-/** What a capability returns. */
-export type CapabilityOutput<Name extends CapabilityName> = ServerCapabilities[Name] extends {
+/** What a server function returns. */
+export type CallOutput<Name extends CallName> = ServerCalls[Name] extends {
   readonly output: infer O;
 }
   ? O
@@ -229,27 +229,27 @@ type TakesNoInput<Input> = [Input] extends [never]
       : false
     : false;
 
-/** The name of a capability that takes no input, such as a `gosolid.NewLoaderNoInput` loader. */
-export type CapabilityWithoutInput = {
-  [Name in CapabilityName]: TakesNoInput<CapabilityInput<Name>> extends true ? Name : never;
-}[CapabilityName];
+/** The name of a server function that takes no input, such as a `gosolid.NewLoaderNoInput` loader. */
+export type CallWithoutInput = {
+  [Name in CallName]: TakesNoInput<CallInput<Name>> extends true ? Name : never;
+}[CallName];
 
 declare const needsInput: unique symbol;
 
 /**
- * Named in the type error for a `cap()` call that leaves out an input the
- * capability takes. No value has this type. Pass the input as the second argument.
+ * Named in the type error for a `call()` that leaves out an input the server
+ * function takes. No value has this type. Pass the input as the second argument.
  */
-export interface CapabilityNeedsInput {
+export interface CallNeedsInput {
   readonly [needsInput]: never;
 }
 
-/** The `input` argument of `cap()`: undefined will do when the capability takes none. */
-export type CapInput<Name extends CapabilityName> =
-  | BoundInput<CapabilityInput<Name>>
-  | ([Name] extends [CapabilityWithoutInput] ? undefined : never);
+/** The `input` argument of `call()`: undefined will do when the server function takes none. */
+export type CallArg<Name extends CallName> =
+  | BoundInput<CallInput<Name>>
+  | ([Name] extends [CallWithoutInput] ? undefined : never);
 
-/** A capability's input, where a string field, optional or not, may come from a route param or a query param instead. */
+/** A server function's input, where a string field, optional or not, may come from a route param or a query param instead. */
 export type BoundInput<Input> = {
   readonly [Key in keyof Input]: BoundValue<Input[Key]>;
 };
@@ -257,12 +257,12 @@ export type BoundInput<Input> = {
 type BoundValue<T> = T extends string ? T | ParamRef | QueryRef : T extends object ? BoundInput<T> : T;
 
 /**
- * A call to a capability, as declared in a route's `data`. `Read` is what the
- * route's component and `head` get for the key: a DataRead of the
- * capability's output, or what the declaration's own ReadAdapter returns.
+ * A call to a server function, as declared in a route's `data`. `Read` is what
+ * the route's component and `head` get for the key: a DataRead of the
+ * function's output, or what the declaration's own ReadAdapter returns.
  */
-export interface CapabilityRef<Name extends CapabilityName = CapabilityName, Read = DataRead<CapabilityOutput<Name>>> extends DataDescriptor {
-  readonly capability: Name;
+export interface CallRef<Name extends CallName = CallName, Read = DataRead<CallOutput<Name>>> extends DataDescriptor {
+  readonly call: Name;
   /** Under a symbol, so JSON and routes.json leave it out and a spread keeps it. */
   readonly [READ_ADAPTER]?: (read: never, input: never) => Read;
 }
@@ -280,7 +280,7 @@ export interface CapabilityRef<Name extends CapabilityName = CapabilityName, Rea
  * a value still streaming suspends only what reads it, and start subscriptions
  * in an effect, which never runs on the server.
  */
-export type ReadAdapter<Name extends CapabilityName, Read> = (read: DataRead<CapabilityOutput<Name>>, input: CapabilityInput<Name>) => Read;
+export type ReadAdapter<Name extends CallName, Read> = (read: DataRead<CallOutput<Name>>, input: CallInput<Name>) => Read;
 
 /** Middleware name to rule, plus the app's own AppMeta. */
 export type MetaInput = AppMeta & {
@@ -290,33 +290,33 @@ export type MetaInput = AppMeta & {
 // One overload per argument count, so an error in a call names the argument
 // at fault and not "No overload matches this call".
 /**
- * Declares a call to the Go capability `name`. The page reads it as a DataRead
- * of the capability's output, or as whatever `adapter` returns. A capability
- * that takes no input needs none: `cap("site.info")` sends `{}`.
+ * Declares a call to the Go server function `name`. The page reads it as a
+ * DataRead of the function's output, or as whatever `adapter` returns. A
+ * function that takes no input needs none: `call("site.info")` sends `{}`.
  */
-export function cap<Name extends CapabilityName>(name: Name, input: CapInput<Name>): CapabilityRef<Name>;
-/** Declares a call to a capability that takes no input, and sends `{}`. */
-export function cap<Name extends CapabilityName>(
-  name: Name & ([Name] extends [CapabilityWithoutInput] ? unknown : CapabilityNeedsInput),
-): CapabilityRef<Name>;
-export function cap<Name extends CapabilityName, Read>(
+export function call<Name extends CallName>(name: Name, input: CallArg<Name>): CallRef<Name>;
+/** Declares a call to a server function that takes no input, and sends `{}`. */
+export function call<Name extends CallName>(
+  name: Name & ([Name] extends [CallWithoutInput] ? unknown : CallNeedsInput),
+): CallRef<Name>;
+export function call<Name extends CallName, Read>(
   name: Name,
-  input: CapInput<Name>,
+  input: CallArg<Name>,
   adapter: ReadAdapter<Name, Read>,
-): CapabilityRef<Name, Read>;
-export function cap<Name extends CapabilityName>(
+): CallRef<Name, Read>;
+export function call<Name extends CallName>(
   name: Name,
-  input?: CapInput<Name>,
+  input?: CallArg<Name>,
   adapter?: ReadAdapter<Name, unknown>,
-): CapabilityRef<Name, unknown> {
-  // BoundInput of a JSON-shaped capability input is JSON plus ParamRefs and QueryRefs.
+): CallRef<Name, unknown> {
+  // BoundInput of a JSON-shaped server function input is JSON plus ParamRefs and QueryRefs.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  const call = { capability: name, input: (input === undefined ? {} : input) as DataDescriptor["input"] };
-  return adapter === undefined ? call : { ...call, [READ_ADAPTER]: adapter };
+  const descriptor = { call: name, input: (input === undefined ? {} : input) as DataDescriptor["input"] };
+  return adapter === undefined ? descriptor : { ...descriptor, [READ_ADAPTER]: adapter };
 }
 
 /**
- * Marks a route's `data` entry as optional: `optional(cap("stats.get", {}))`.
+ * Marks a route's `data` entry as optional: `optional(call("stats.get", {}))`.
  * When its loader fails, the page still renders with the response status it
  * would have had, and the key's DataRead has `status() === "error"`.
  *
@@ -330,14 +330,14 @@ export function optional<const Ref extends DataDescriptor>(ref: Ref): Ref & { re
   return { ...ref, optional: true };
 }
 
-/** Stands for the matched route param `name` in a capability's input. */
+/** Stands for the matched route param `name` in a server function's input. */
 export function param<const Name extends string>(name: Name): ParamRef<Name> {
   return { $param: name };
 }
 
 /**
- * Stands for the URL's query param `name` in a capability's input, so
- * `cap("machine.list", { page: query("page") })` loads `/machines?page=2`
+ * Stands for the URL's query param `name` in a server function's input, so
+ * `call("machine.list", { page: query("page") })` loads `/machines?page=2`
  * with `{ page: "2" }`. A route that reads one loads its data again when that
  * param changes; other query params stay on the client.
  */
@@ -454,14 +454,14 @@ export interface DataRead<T> {
   readonly retry: () => void;
 }
 
-/** A route's `data`: data key to the capability that loads it. */
-export type DataInput = { readonly [key: string]: CapabilityRef<CapabilityName, unknown> };
+/** A route's `data`: data key to the server function that loads it. */
+export type DataInput = { readonly [key: string]: CallRef<CallName, unknown> };
 
 /** The reads a page gets for a route's `data`: what each entry's adapter returns, or a DataRead. */
 export type DataReads<Data> = {
-  readonly [Key in keyof Data]: Data[Key] extends CapabilityRef<infer Name, infer Read>
+  readonly [Key in keyof Data]: Data[Key] extends CallRef<infer Name, infer Read>
     ? unknown extends Read
-      ? DataRead<CapabilityOutput<Name>>
+      ? DataRead<CallOutput<Name>>
       : Read
     : never;
 };
@@ -494,7 +494,7 @@ export interface RouteDefinition<Meta = {}, Search extends StandardSchemaV1 = St
   readonly meta?: Meta;
   /** The query schema, any Standard Schema v1. The page reads it as `props.search()`. */
   readonly search?: Search;
-  /** Data key to the Go capability that loads it, as `cap()` returns. */
+  /** Data key to the Go server function that loads it, as `call()` returns. */
   readonly data?: Data;
   /** The route's `<title>`, `<meta>` and `<link>` tags. */
   readonly head?: RouteHead<
@@ -514,7 +514,7 @@ export interface RouteDefinition<Meta = {}, Search extends StandardSchemaV1 = St
  *     export const route = defineRoute({
  *       meta: { auth: { session: "required" } },
  *       search: v.object({ tab: v.optional(v.string(), "overview") }),
- *       data: { machine: cap("machine.get", { id: param("id") }) },
+ *       data: { machine: call("machine.get", { id: param("id") }) },
  *       head: ({ data }) => ({ title: data.machine.data()?.hostname ?? "Machine" }),
  *     });
  *

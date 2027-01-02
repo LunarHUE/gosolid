@@ -42,7 +42,7 @@ func (v *routeVite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		route := func(id, path string) string {
-			return fmt.Sprintf(`{"id":%q,"path":%q,"params":[],"module":"m","layouts":[],"meta":{},"data":{"d":{"capability":"cap"}}}`, id, path)
+			return fmt.Sprintf(`{"id":%q,"path":%q,"params":[],"module":"m","layouts":[],"meta":{},"data":{"d":{"call":"cap"}}}`, id, path)
 		}
 		_, _ = fmt.Fprintf(w, `{"version":1,"routes":[%s,%s,%s,%s]}`,
 			route("/a", "/a"), route("/b", "/b"), route("/c", "/c"), route(gosolid.NotFoundRouteID, "/_not-found"))

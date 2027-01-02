@@ -76,7 +76,7 @@ func TestShellFlushesBeforeSlowLoader(t *testing.T) {
 			atSlow, _ = out.snapshot()
 			return map[string]int{"n": 2}, nil
 		}
-		return nil, gosolid.ErrUnknownCapability
+		return nil, gosolid.ErrUnknownCall
 	}
 	if err := rt.Render(context.Background(), req("/"), loader, out); err != nil {
 		t.Fatal(err)
@@ -185,7 +185,7 @@ func TestGoFetchByViewAndKey(t *testing.T) {
 		called = append(called, call{view, key})
 		mu.Unlock()
 		if key == "secret" {
-			return nil, gosolid.ErrUndeclaredCapability
+			return nil, gosolid.ErrUndeclaredCall
 		}
 		return map[string]int{"n": 7}, nil
 	}
@@ -213,7 +213,7 @@ func TestLoaderErrorCodes(t *testing.T) {
 	rt := newRuntime(t, quickjs.Config{})
 	for err, want := range map[error]string{
 		errors.New("db password is hunter2"): "fail=loader_failed/loader_failed",
-		gosolid.ErrUnknownCapability:         "fail=loader_failed/loader_failed",
+		gosolid.ErrUnknownCall:               "fail=loader_failed/loader_failed",
 		gosolid.ErrNotFound:                  "fail=not_found/not_found",
 		gosolid.Status(http.StatusForbidden): "fail=forbidden/forbidden",
 		context.DeadlineExceeded:             "fail=timeout/timeout",

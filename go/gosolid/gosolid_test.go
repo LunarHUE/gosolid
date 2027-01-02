@@ -72,7 +72,7 @@ func newTestApp(t *testing.T, opts ...gosolid.Option) *gosolid.App {
 		}
 		return machine{ID: in.ID, Online: true}, nil
 	}))
-	app.Handle("graphql", gosolid.NewCapability(func(_ context.Context, in struct{ Query string }) (json.RawMessage, error) {
+	app.Handle("graphql", gosolid.NewRawLoader(func(_ context.Context, in struct{ Query string }) (json.RawMessage, error) {
 		return json.RawMessage(`{"q":` + string(mustJSON(t, in.Query)) + `}`), nil
 	}))
 	app.Use("auth", authMW)
@@ -100,8 +100,8 @@ func TestCall(t *testing.T) {
 		t.Fatalf("Call = %#v", got)
 	}
 
-	if _, err := app.Call(ctx, "nope", nil); !errors.Is(err, gosolid.ErrUnknownCapability) {
-		t.Errorf("unknown capability: err = %v", err)
+	if _, err := app.Call(ctx, "nope", nil); !errors.Is(err, gosolid.ErrUnknownCall) {
+		t.Errorf("unknown call: err = %v", err)
 	}
 	for _, in := range []string{`{"id":"m1","extra":1}`, `{"id":1}`, `{"id":"a"} {}`, `{`} {
 		if _, err := app.Call(ctx, "machine.get", json.RawMessage(in)); !errors.Is(err, gosolid.ErrBadInput) {
@@ -316,11 +316,13 @@ func TestRegistrationPanics(t *testing.T) {
 		"invalid middleware name": func() { app.Use("a b", authMW) },
 		"nil endpoint":            func() { app.Handle("nil.endpoint", nil) },
 		"nil interceptor":         func() { app.Use("nil.mw", nil) },
-		"typed nil loader":        func() { app.Handle("nil.loader", (*gosolid.Loader[struct{}, int])(nil)) },
+		"typed nil loader":        func() { app.Handle("nil.loader", (*gosolid.Func[struct{}, int])(nil)) },
 		"typed nil middleware":    func() { app.Use("nil.typed", (*gosolid.Middleware[struct{}, int, int])(nil)) },
 		"nil loader func":         func() { gosolid.NewLoader[struct{}, int](nil) },
 		"nil no-input func":       func() { gosolid.NewLoaderNoInput[int](nil) },
-		"nil capability func":     func() { gosolid.NewCapability[struct{}](nil) },
+		"nil func":                func() { gosolid.NewFunc[struct{}, int](nil) },
+		"unknown kind":            func() { gosolid.WithKind("action") },
+		"nil raw loader func":     func() { gosolid.NewRawLoader[struct{}](nil) },
 		"nil middleware func":     func() { gosolid.NewMiddleware[struct{}, int, int](nil) },
 	}
 	for name, fn := range cases {
@@ -335,17 +337,54 @@ func TestRegistrationPanics(t *testing.T) {
 	}
 }
 
+func TestFuncKinds(t *testing.T) {
+	text := func(context.Context, struct{}) (string, error) { return "v", nil }
+	raw := func(context.Context, struct{}) (json.RawMessage, error) { return json.RawMessage(`"v"`), nil }
+	asRaw := gosolid.WithKind(gosolid.KindRawLoader)
+	tests := []struct {
+		name string
+		fn   gosolid.Endpoint
+		want gosolid.FuncKind
+	}{
+		{"func", gosolid.NewFunc(text), gosolid.KindLoader},
+		{"func.raw", gosolid.NewFunc(raw, nil, asRaw), gosolid.KindRawLoader},
+		{"loader", gosolid.NewLoader(text), gosolid.KindLoader},
+		{"loader.option", gosolid.NewLoader(raw, asRaw), gosolid.KindRawLoader},
+		{"noinput", gosolid.NewLoaderNoInput(func(context.Context) (string, error) { return "v", nil }), gosolid.KindLoader},
+		{"raw", gosolid.NewRawLoader(raw), gosolid.KindRawLoader},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app := newTestApp(t)
+			app.Handle(tt.name, tt.fn)
+			for _, c := range app.Calls() {
+				if c.Name == tt.name && c.Kind != tt.want {
+					t.Errorf("kind = %q, want %q", c.Kind, tt.want)
+				}
+			}
+			v, err := app.Call(context.Background(), tt.name, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, isRaw := v.(json.RawMessage)
+			if isRaw && string(got) != `"v"` || !isRaw && v != "v" {
+				t.Errorf("value = %v", v)
+			}
+		})
+	}
+}
+
 func TestIntrospection(t *testing.T) {
 	app := newTestApp(t)
-	caps := app.Capabilities()
-	if len(caps) != 2 || caps[0].Name != "graphql" || caps[1].Name != "machine.get" {
-		t.Fatalf("Capabilities = %+v", caps)
+	calls := app.Calls()
+	if len(calls) != 2 || calls[0].Name != "graphql" || calls[1].Name != "machine.get" {
+		t.Fatalf("Calls = %+v", calls)
 	}
-	if caps[0].Kind != gosolid.KindCapability || caps[1].Kind != gosolid.KindLoader {
-		t.Errorf("kinds = %s, %s", caps[0].Kind, caps[1].Kind)
+	if calls[0].Kind != gosolid.KindRawLoader || calls[1].Kind != gosolid.KindLoader {
+		t.Errorf("kinds = %s, %s", calls[0].Kind, calls[1].Kind)
 	}
-	if caps[1].Input.Name() != "machineInput" || caps[1].Output.Name() != "machine" {
-		t.Errorf("machine.get types = %v -> %v", caps[1].Input, caps[1].Output)
+	if calls[1].Input.Name() != "machineInput" || calls[1].Output.Name() != "machine" {
+		t.Errorf("machine.get types = %v -> %v", calls[1].Input, calls[1].Output)
 	}
 	mws := app.Middlewares()
 	if len(mws) != 1 || mws[0].Rule.Name() != "authRule" || mws[0].Server.Name() != "authCtx" || mws[0].Client.Name() != "authCtx" {
@@ -374,9 +413,9 @@ func TestViews(t *testing.T) {
 // renderRoutes declares the "summary" data fakeRuntime loads.
 const renderRoutes = `{"version":1,"routes":[
   {"id":"machine","path":"/machines/{id}","params":["id"],"module":"m","layouts":[],"meta":{},
-   "data":{"summary":{"capability":"machine.get","input":{"id":{"$param":"id"}}}}},
+   "data":{"summary":{"call":"machine.get","input":{"id":{"$param":"id"}}}}},
   {"id":"home","path":"/","params":[],"module":"h","layouts":[],"meta":{},
-   "data":{"summary":{"capability":"machine.get","input":{"id":"m1"}}}}
+   "data":{"summary":{"call":"machine.get","input":{"id":"m1"}}}}
 ]}`
 
 // withRenderRoutes serves renderRoutes.
@@ -549,7 +588,7 @@ func TestParseRouteManifest(t *testing.T) {
 		t.Fatalf("manifest = %+v", m)
 	}
 	r, ok := m.Route("machines-detail")
-	if !ok || r.Path != "/machines/{id}" || r.Data["summary"].Capability != "machine.get" || string(r.Meta["auth"]) == "" {
+	if !ok || r.Path != "/machines/{id}" || r.Data["summary"].Call != "machine.get" || string(r.Meta["auth"]) == "" {
 		t.Errorf("route = %+v", r)
 	}
 	if _, ok := m.Route("nope"); ok {
@@ -575,9 +614,9 @@ func TestParseRouteManifestErrors(t *testing.T) {
 		"params missing":    `{"version":1,"routes":[{"id":"a","path":"/m/{id}","module":"p"}]}`,
 		"repeated param":    `{"version":1,"routes":[{"id":"a","path":"/{x}/{x}","params":["x","x"],"module":"p"}]}`,
 		"bad meta key":      `{"version":1,"routes":[{"id":"a","path":"/","module":"p","meta":{"a b":{}}}]}`,
-		"bad capability":    `{"version":1,"routes":[{"id":"a","path":"/","module":"p","data":{"x":{"capability":""}}}]}`,
-		"unknown param ref": `{"version":1,"routes":[{"id":"a","path":"/{id}","params":["id"],"module":"p","data":{"x":{"capability":"c","input":{"id":{"$param":"nope"}}}}}]}`,
-		"empty data key":    `{"version":1,"routes":[{"id":"a","path":"/","module":"p","data":{"":{"capability":"c"}}}]}`,
+		"bad call name":     `{"version":1,"routes":[{"id":"a","path":"/","module":"p","data":{"x":{"call":""}}}]}`,
+		"unknown param ref": `{"version":1,"routes":[{"id":"a","path":"/{id}","params":["id"],"module":"p","data":{"x":{"call":"c","input":{"id":{"$param":"nope"}}}}}]}`,
+		"empty data key":    `{"version":1,"routes":[{"id":"a","path":"/","module":"p","data":{"":{"call":"c"}}}]}`,
 		"optional no splat": `{"version":1,"routes":[{"id":"a","path":"/a/{x}","params":["x"],"optionalSplat":true,"module":"p"}]}`,
 		"optional static":   `{"version":1,"routes":[{"id":"a","path":"/a","optionalSplat":true,"module":"p"}]}`,
 		"optional conflict": `{"version":1,"routes":[{"id":"a","path":"/a","module":"p"},{"id":"b","path":"/a/{x...}","params":["x"],"optionalSplat":true,"module":"p"}]}`,

@@ -30,12 +30,12 @@ import (
 // {"$search": ...} inputs and a not-found route.
 const fuzzRoutes = `{"version":1,"routes":[
   {"id":"index","path":"/","params":[],"module":"i","layouts":["l0"],"meta":{},
-   "data":{"home":{"capability":"echo"},"$layout[0].nav":{"capability":"echo","input":{"page":{"$search":"page"}}}}},
+   "data":{"home":{"call":"echo"},"$layout[0].nav":{"call":"echo","input":{"page":{"$search":"page"}}}}},
   {"id":"machine","path":"/machines/{id}","params":["id"],"module":"m","layouts":["l0","l1"],"meta":{},
-   "data":{"summary":{"capability":"echo","input":{"id":{"$param":"id"},"tab":{"$search":"tab"}}},
-           "$layout[0].nav":{"capability":"echo"},"$layout[1].org":{"capability":"echo","input":[{"$param":"id"}]}}},
+   "data":{"summary":{"call":"echo","input":{"id":{"$param":"id"},"tab":{"$search":"tab"}}},
+           "$layout[0].nav":{"call":"echo"},"$layout[1].org":{"call":"echo","input":[{"$param":"id"}]}}},
   {"id":"docs","path":"/docs/{rest...}","params":["rest"],"module":"d","layouts":[],"meta":{},
-   "data":{"page":{"capability":"echo","input":{"rest":{"$param":"rest"}}}}},
+   "data":{"page":{"call":"echo","input":{"rest":{"$param":"rest"}}}}},
   {"id":"not-found","path":"/404","params":[],"module":"nf","layouts":[],"meta":{},"data":{}}
 ]}`
 
@@ -59,14 +59,14 @@ func FuzzParseRouteManifest(f *testing.F) {
 	for _, s := range []string{
 		fuzzRoutes,
 		`{"version":1,"routes":[]}`,
-		`{"version":1,"routes":[{"id":"a","path":"/","params":[],"module":"m","layouts":["l"],"meta":{},"data":{"$layout[0].x":{"capability":"c"}}}]}`,
-		`{"version":1,"routes":[{"id":"a","path":"/","params":[],"module":"m","layouts":[],"meta":{},"data":{"$layout[0].x":{"capability":"c"}}}]}`,
-		`{"version":1,"routes":[{"id":"a","path":"/","params":[],"module":"m","layouts":["l"],"meta":{},"data":{"$layout[99999999999999999999].x":{"capability":"c"}}}]}`,
-		`{"version":1,"routes":[{"id":"a","path":"/","params":[],"module":"m","layouts":["l"],"meta":{},"data":{"$layout[-1].x":{"capability":"c"}}}]}`,
-		`{"version":1,"routes":[{"id":"a","path":"/","params":[],"module":"m","layouts":["l"],"meta":{},"data":{"$layout[00].x":{"capability":"c"}}}]}`,
-		`{"version":1,"routes":[{"id":"a","path":"/{id}","params":["id"],"module":"m","layouts":[],"meta":{},"data":{"x":{"capability":"c","input":{"a":[{"$param":"id"},{"$search":"q"},{"$param":"id","x":1}]}}}}]}`,
-		`{"version":1,"routes":[{"id":"a","path":"/","params":[],"module":"m","layouts":[],"meta":{},"data":{"x":{"capability":"c","input":{"$param":"nope"}}}}]}`,
-		`{"version":1,"routes":[{"id":"a","path":"/","params":[],"module":"m","layouts":[],"meta":{},"data":{"x":{"capability":"c","input":{"$search":""}}}}]}`,
+		`{"version":1,"routes":[{"id":"a","path":"/","params":[],"module":"m","layouts":["l"],"meta":{},"data":{"$layout[0].x":{"call":"c"}}}]}`,
+		`{"version":1,"routes":[{"id":"a","path":"/","params":[],"module":"m","layouts":[],"meta":{},"data":{"$layout[0].x":{"call":"c"}}}]}`,
+		`{"version":1,"routes":[{"id":"a","path":"/","params":[],"module":"m","layouts":["l"],"meta":{},"data":{"$layout[99999999999999999999].x":{"call":"c"}}}]}`,
+		`{"version":1,"routes":[{"id":"a","path":"/","params":[],"module":"m","layouts":["l"],"meta":{},"data":{"$layout[-1].x":{"call":"c"}}}]}`,
+		`{"version":1,"routes":[{"id":"a","path":"/","params":[],"module":"m","layouts":["l"],"meta":{},"data":{"$layout[00].x":{"call":"c"}}}]}`,
+		`{"version":1,"routes":[{"id":"a","path":"/{id}","params":["id"],"module":"m","layouts":[],"meta":{},"data":{"x":{"call":"c","input":{"a":[{"$param":"id"},{"$search":"q"},{"$param":"id","x":1}]}}}}]}`,
+		`{"version":1,"routes":[{"id":"a","path":"/","params":[],"module":"m","layouts":[],"meta":{},"data":{"x":{"call":"c","input":{"$param":"nope"}}}}]}`,
+		`{"version":1,"routes":[{"id":"a","path":"/","params":[],"module":"m","layouts":[],"meta":{},"data":{"x":{"call":"c","input":{"$search":""}}}}]}`,
 		`{"version":1,"routes":[{"id":"a","path":"/{a}/{a}","params":["a","a"],"module":"m","layouts":[],"meta":{},"data":{}}]}`,
 		`{"version":1,"routes":[{"id":"a","path":"/{x...}/y","params":["x"],"module":"m","layouts":[],"meta":{},"data":{}}]}`,
 		`{"version":1,"routes":[{"id":"a","path":"/{$}","params":[],"module":"m","layouts":[],"meta":{},"data":{}},{"id":"b","path":"/","params":[],"module":"m","layouts":[],"meta":{},"data":{}}]}`,
@@ -75,9 +75,9 @@ func FuzzParseRouteManifest(f *testing.F) {
 		`{"version":1,"routes":[{"id":"a","path":"/{}","params":[""],"module":"m","layouts":[],"meta":{},"data":{}}]}`,
 		`{"version":1,"routes":[{"id":"a","path":"/{a b}","params":["a b"],"module":"m","layouts":[],"meta":{},"data":{}}]}`,
 		`{"version":1,"routes":[{"id":"a","path":"/x/../y","params":[],"module":"m","layouts":[],"meta":{},"data":{}}]}`,
-		`{"version":1,"routes":[{"id":"not-found","path":"/{id}","params":["id"],"module":"m","layouts":[],"meta":{},"data":{"x":{"capability":"c","input":{"$param":"id"}}}}]}`,
+		`{"version":1,"routes":[{"id":"not-found","path":"/{id}","params":["id"],"module":"m","layouts":[],"meta":{},"data":{"x":{"call":"c","input":{"$param":"id"}}}}]}`,
 		`{"version":1,"routes":[{"id":"a","path":"/","params":[],"module":"m","layouts":[],"meta":{"$bad":1},"data":{}}]}`,
-		`{"version":1,"routes":[{"id":"a","path":"/","params":[],"module":"m","layouts":[],"meta":{},"data":{"x":{"capability":"c","input":` +
+		`{"version":1,"routes":[{"id":"a","path":"/","params":[],"module":"m","layouts":[],"meta":{},"data":{"x":{"call":"c","input":` +
 			strings.Repeat("[", 5000) + strings.Repeat("]", 5000) + `}}}]}`,
 		`{"version":2}`,
 		`{"version":1,"routes":[],"extra":1}`,

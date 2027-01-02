@@ -66,7 +66,7 @@
 // flush, so the shell streams before slow loaders finish. A fetch runs the
 // app's [gosolid.DataFunc] in the client process, so loaders, middleware
 // values and telemetry stay in the app server. The worker never sees a
-// capability name or input.
+// server function name or input.
 //
 // To cancel a render the client closes the connection. The worker sees
 // the read fail and cancels the render's context. After done or error the

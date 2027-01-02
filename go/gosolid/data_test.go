@@ -22,22 +22,22 @@ import (
 
 const dataRoutes = `{"version":1,"routes":[
   {"id":"overview","path":"/","params":[],"module":"o","layouts":[],"meta":{},
-   "data":{"fast":{"capability":"fast"},"slow":{"capability":"slow"}}},
+   "data":{"fast":{"call":"fast"},"slow":{"call":"slow"}}},
   {"id":"machine","path":"/machines/{id}","params":["id"],"module":"m","layouts":[],
    "meta":{"auth":{"session":"required"}},
-   "data":{"summary":{"capability":"machine.get","input":{"id":{"$param":"id"}}}}},
+   "data":{"summary":{"call":"machine.get","input":{"id":{"$param":"id"}}}}},
   {"id":"admin","path":"/admin","params":[],"module":"a","layouts":[],
-   "meta":{"auth":{"session":"forbidden"}},"data":{"secret":{"capability":"count"}}},
+   "meta":{"auth":{"session":"forbidden"}},"data":{"secret":{"call":"count"}}},
   {"id":"failing","path":"/failing","params":[],"module":"f","layouts":[],
-   "meta":{"guard":{"mode":"fail"}},"data":{"secret":{"capability":"count"}}},
+   "meta":{"guard":{"mode":"fail"}},"data":{"secret":{"call":"count"}}},
   {"id":"sso","path":"/sso","params":[],"module":"s","layouts":[],
-   "meta":{"guard":{"mode":"external"}},"data":{"secret":{"capability":"count"}}},
+   "meta":{"guard":{"mode":"external"}},"data":{"secret":{"call":"count"}}},
   {"id":"errors","path":"/errors","params":[],"module":"e","layouts":[],"meta":{},
-   "data":{"missing":{"capability":"missing"},"denied":{"capability":"denied"},
-           "boom":{"capability":"boom"},"panics":{"capability":"panics"},
-           "unencodable":{"capability":"unencodable"},"unregistered":{"capability":"nope.secret"}}},
+   "data":{"missing":{"call":"missing"},"denied":{"call":"denied"},
+           "boom":{"call":"boom"},"panics":{"call":"panics"},
+           "unencodable":{"call":"unencodable"},"unregistered":{"call":"nope.secret"}}},
   {"id":"hang","path":"/hang","params":[],"module":"h","layouts":[],"meta":{},
-   "data":{"ignores":{"capability":"ignores"},"honors":{"capability":"honors"},"quick":{"capability":"quick"}}},
+   "data":{"ignores":{"call":"ignores"},"honors":{"call":"honors"},"quick":{"call":"quick"}}},
   {"id":"plain","path":"/plain","params":[],"module":"p","layouts":[],"meta":{},"data":{}}
 ]}`
 
@@ -417,7 +417,7 @@ func TestDataNoRoute(t *testing.T) {
 	// with status 404, and its middleware runs.
 	routes := `{"version":1,"routes":[
 	  {"id":"not-found","path":"/404","params":[],"module":"nf","layouts":[],"meta":{"auth":{}},
-	   "data":{"hint":{"capability":"hint"}}}]}`
+	   "data":{"hint":{"call":"hint"}}}]}`
 	nf := mustNew(t, gosolid.WithDist(fstest.MapFS{"routes.json": {Data: []byte(routes)}}))
 	nf.Use("auth", authMW)
 	nf.Handle("hint", gosolid.NewLoaderNoInput(func(context.Context) (string, error) { return "try /", nil }))
@@ -445,7 +445,7 @@ func TestDataNoRoute(t *testing.T) {
 func TestDataOptionalSplat(t *testing.T) {
 	routes := `{"version":1,"routes":[
 	  {"id":"docs","path":"/docs/{slug...}","params":["slug"],"optionalSplat":true,"module":"d","layouts":[],"meta":{},
-	   "data":{"page":{"capability":"docs.page","input":{"slug":{"$param":"slug"}}}}}]}`
+	   "data":{"page":{"call":"docs.page","input":{"slug":{"$param":"slug"}}}}}]}`
 	m, err := gosolid.ParseRouteManifest([]byte(routes))
 	if err != nil {
 		t.Fatal(err)
@@ -530,13 +530,13 @@ func TestDataFramesMatchJSONShapes(t *testing.T) {
 const contextRoutes = `{"version":1,"routes":[
   {"id":"org","path":"/org/{orgId}","params":["orgId"],"module":"o","layouts":["l"],
    "meta":{"auth":{"session":"optional"},"org":{}},
-   "data":{"summary":{"capability":"org.get","input":{"id":{"$param":"orgId"}}}}},
+   "data":{"summary":{"call":"org.get","input":{"id":{"$param":"orgId"}}}}},
   {"id":"locked","path":"/locked","params":[],"module":"k","layouts":["l"],
-   "meta":{"auth":{"session":"required"},"org":{}},"data":{"secret":{"capability":"org.get","input":{"id":"x"}}}},
+   "meta":{"auth":{"session":"required"},"org":{}},"data":{"secret":{"call":"org.get","input":{"id":"x"}}}},
   {"id":"banned","path":"/banned","params":[],"module":"b","layouts":["l"],
    "meta":{"auth":{"session":"forbidden"}},"data":{}},
   {"id":"public","path":"/public","params":[],"module":"p","layouts":[],"meta":{},
-   "data":{"summary":{"capability":"org.get","input":{"id":"pub"}}}},
+   "data":{"summary":{"call":"org.get","input":{"id":"pub"}}}},
   {"id":"odd","path":"/odd","params":[],"module":"d","layouts":[],"meta":{"odd":{}},"data":{}}
 ]}`
 

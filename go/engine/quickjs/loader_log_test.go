@@ -49,7 +49,7 @@ func loaderApp(t *testing.T, timeout time.Duration, loader func(context.Context)
 			"ssr.js": {Data: []byte(`globalThis.__render = () => {
 				__goFetch(0, "d0").catch(() => {}).then(() => { __hostWrite("ok"); __hostDone(); });
 			};`)},
-			"routes.json": {Data: []byte(`{"version":1,"routes":[{"id":"p","path":"/","params":[],"module":"p","layouts":[],"meta":{},"data":{"d0":{"capability":"load"}}}]}`)},
+			"routes.json": {Data: []byte(`{"version":1,"routes":[{"id":"p","path":"/","params":[],"module":"p","layouts":[],"meta":{},"data":{"d0":{"call":"load"}}}]}`)},
 		}),
 		gosolid.WithRuntimeFactory(quickjs.Factory(quickjs.Config{
 			PoolSize: 1, Logger: slog.New(handler), Limits: quickjs.Limits{RenderTimeout: timeout},

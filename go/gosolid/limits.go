@@ -21,7 +21,7 @@ type Limits struct {
 	// MaxViewsPerRequest caps the views the resolver may return for one
 	// request, so ?p= style parameters can't multiply the render work.
 	MaxViewsPerRequest int
-	// MaxBodyBytes caps a JSON body or capability input in bytes.
+	// MaxBodyBytes caps a JSON body or server function input in bytes.
 	MaxBodyBytes int64
 	// MaxJSONDepth caps how deeply objects and arrays may nest in JSON input.
 	MaxJSONDepth int

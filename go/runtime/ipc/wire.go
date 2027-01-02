@@ -59,14 +59,16 @@ type wireError struct {
 }
 
 // Error kinds. Each one maps to the sentinel a [RemoteError] unwraps to.
+// The two call kinds keep the names protocol version 1 started with, so a
+// worker and a server of different releases still agree on them.
 const (
-	kindCanceled             = "canceled"
-	kindDeadline             = "deadline"
-	kindUnknownCapability    = "unknown_capability"
-	kindUndeclaredCapability = "undeclared_capability"
-	kindNotFound             = "not_found"
-	kindForbidden            = "forbidden"
-	kindRedirect             = "redirect"
+	kindCanceled       = "canceled"
+	kindDeadline       = "deadline"
+	kindUnknownCall    = "unknown_capability"
+	kindUndeclaredCall = "undeclared_capability"
+	kindNotFound       = "not_found"
+	kindForbidden      = "forbidden"
+	kindRedirect       = "redirect"
 )
 
 // maxErrorMessage caps the message an error carries over the wire.
@@ -81,10 +83,10 @@ func encodeError(err error) *wireError {
 	switch {
 	case errors.As(err, &redirect):
 		w.Kind = kindRedirect
-	case errors.Is(err, gosolid.ErrUnknownCapability):
-		w.Kind = kindUnknownCapability
-	case errors.Is(err, gosolid.ErrUndeclaredCapability):
-		w.Kind = kindUndeclaredCapability
+	case errors.Is(err, gosolid.ErrUnknownCall):
+		w.Kind = kindUnknownCall
+	case errors.Is(err, gosolid.ErrUndeclaredCall):
+		w.Kind = kindUndeclaredCall
 	case errors.Is(err, context.DeadlineExceeded):
 		w.Kind = kindDeadline
 	case errors.Is(err, context.Canceled):
@@ -107,7 +109,7 @@ func encodeError(err error) *wireError {
 // client side, or a failed loader on the worker side. It matches with
 // errors.Is the sentinel the original error matched, among
 // context.Canceled, context.DeadlineExceeded,
-// [gosolid.ErrUnknownCapability], [gosolid.ErrUndeclaredCapability] and
+// [gosolid.ErrUnknownCall], [gosolid.ErrUndeclaredCall] and
 // [gosolid.ErrNotFound], or Status(403) for a 401 or 403 stop, and its Busy method reports a busy runtime, so a [gosolid.App] answers
 // 503 for a worker whose engines are all in use. A loader's redirect matches
 // [gosolid.RedirectError] with errors.As, without its Location: only the app
@@ -135,10 +137,10 @@ func (e *RemoteError) Unwrap() error {
 		return context.Canceled
 	case kindDeadline:
 		return context.DeadlineExceeded
-	case kindUnknownCapability:
-		return gosolid.ErrUnknownCapability
-	case kindUndeclaredCapability:
-		return gosolid.ErrUndeclaredCapability
+	case kindUnknownCall:
+		return gosolid.ErrUnknownCall
+	case kindUndeclaredCall:
+		return gosolid.ErrUndeclaredCall
 	case kindNotFound:
 		return gosolid.ErrNotFound
 	case kindForbidden:

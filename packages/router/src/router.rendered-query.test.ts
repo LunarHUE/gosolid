@@ -5,7 +5,7 @@
 import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, flush, merge, type Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cap, defineRoute, param, query, type DataRead } from "./index.js";
+import { call, defineRoute, param, query, type DataRead } from "./index.js";
 import {
   createMemoryHistory,
   createSharedDataCache,
@@ -21,7 +21,7 @@ import {
 } from "./router.js";
 
 declare module "./index.js" {
-  interface ServerCapabilities {
+  interface ServerCalls {
     readonly "org.get": { readonly input: Record<string, never>; readonly output: string };
     readonly "rows.list": { readonly input: { readonly q: string }; readonly output: string };
   }
@@ -77,8 +77,8 @@ function Rows(props: Props): JSX.Element {
   });
 }
 
-const layoutData = { org: cap("org.get", {}) };
-const rowsData = { rows: cap("rows.list", { q: query("q") }) };
+const layoutData = { org: call("org.get", {}) };
+const rowsData = { rows: call("rows.list", { q: query("q") }) };
 
 function table(meta: boolean): readonly ClientRoute[] {
   const layout: RouteModule = { default: Layout, route: defineRoute({ ...(meta ? { meta: { tenant: {} } } : {}), data: layoutData }) };
@@ -87,7 +87,7 @@ function table(meta: boolean): readonly ClientRoute[] {
   return [
     { id: "/home", path: "/home", layouts, layoutIds, page: { default: () => el("h1", { children: "home" }) } },
     { id: "/rows", path: "/rows", layouts, layoutIds, page: { default: Rows, route: defineRoute({ data: rowsData }) } },
-    { id: "/orgs/[id]", path: "/orgs/{id}", layouts, layoutIds, page: { default: Rows, route: defineRoute({ data: { rows: cap("rows.list", { q: param("id") }) } }) } },
+    { id: "/orgs/[id]", path: "/orgs/{id}", layouts, layoutIds, page: { default: Rows, route: defineRoute({ data: { rows: call("rows.list", { q: param("id") }) } }) } },
   ];
 }
 

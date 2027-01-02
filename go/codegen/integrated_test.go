@@ -42,7 +42,7 @@ func TestIntegratedOutput(t *testing.T) {
 	parent := integrated.Parent{Color: 1, Child: &integrated.Child{Parent: &integrated.Parent{Color: 2}}}
 	handle, number, count := uintptr(7), json.Number("1.5"), integrated.Count(2)
 	tests := []struct {
-		cap  string
+		call string
 		val  any
 		want string
 	}{
@@ -66,11 +66,11 @@ func TestIntegratedOutput(t *testing.T) {
 			t.Fatal(err)
 		}
 		if string(got) != tt.want {
-			t.Errorf("%s: JSON = %s, want %s", tt.cap, got, tt.want)
+			t.Errorf("%s: JSON = %s, want %s", tt.call, got, tt.want)
 		}
 		for name, s := range schemas {
-			if err := conforms(capability(t, s, tt.cap).Output, parseJSON(t, string(got))); err != nil {
-				t.Errorf("%s %s: %s: %v", name, tt.cap, got, err)
+			if err := conforms(callSchema(t, s, tt.call).Output, parseJSON(t, string(got))); err != nil {
+				t.Errorf("%s %s: %s: %v", name, tt.call, got, err)
 			}
 		}
 	}
@@ -79,8 +79,8 @@ func TestIntegratedOutput(t *testing.T) {
 // Go and both generators must agree on which inputs are valid.
 func TestIntegratedInput(t *testing.T) {
 	tests := []struct {
-		cap, input string
-		ok         bool
+		call, input string
+		ok          bool
 	}{
 		{"parent", `{"color":"red","child":{"parent":{"color":"red","child":null}}}`, true},
 		{"parent", `{"color":"red","child":{"parent":{"color":1,"child":null}}}`, false},
@@ -110,14 +110,14 @@ func TestIntegratedInput(t *testing.T) {
 	app := integratedApp(t)
 	schemas := integratedSchemas(t)
 	for _, tt := range tests {
-		err := call(app, tt.cap, tt.input)
+		err := call(app, tt.call, tt.input)
 		if (err == nil) != tt.ok {
-			t.Errorf("%s: Go decodes %s with error %v, want ok = %t", tt.cap, tt.input, err, tt.ok)
+			t.Errorf("%s: Go decodes %s with error %v, want ok = %t", tt.call, tt.input, err, tt.ok)
 		}
 		for name, s := range schemas {
-			err := conforms(capability(t, s, tt.cap).Input, parseJSON(t, tt.input))
+			err := conforms(callSchema(t, s, tt.call).Input, parseJSON(t, tt.input))
 			if (err == nil) != tt.ok {
-				t.Errorf("%s %s: %s: type check says %v, want ok = %t", name, tt.cap, tt.input, err, tt.ok)
+				t.Errorf("%s %s: %s: type check says %v, want ok = %t", name, tt.call, tt.input, err, tt.ok)
 			}
 		}
 	}
@@ -224,7 +224,7 @@ type leveled struct {
 
 func TestEnumOnUnaddressableText(t *testing.T) {
 	gen := func(typ reflect.Type) (string, error) {
-		out, err := codegen.Generate(fakeRegistry{caps: []gosolid.CapabilityInfo{{Name: "x", Kind: gosolid.KindLoader, Output: typ}}})
+		out, err := codegen.Generate(fakeRegistry{caps: []gosolid.CallInfo{{Name: "x", Kind: gosolid.KindLoader, Output: typ}}})
 		return string(out), err
 	}
 	if data, err := json.Marshal(leveled{}); err != nil || string(data) != `{"level":0}` {
@@ -265,17 +265,17 @@ func TestMapKeyDirections(t *testing.T) {
 		{typ: reflect.TypeFor[map[readKey]int](), in: true},
 		{typ: reflect.TypeFor[map[*readKey]int]()},
 	} {
-		gen := func(c gosolid.CapabilityInfo) error {
+		gen := func(c gosolid.CallInfo) error {
 			c.Name, c.Kind = "x", gosolid.KindLoader
-			_, err := codegen.Generate(fakeRegistry{caps: []gosolid.CapabilityInfo{c}})
+			_, err := codegen.Generate(fakeRegistry{caps: []gosolid.CallInfo{c}})
 			return err
 		}
 		goErr := json.Unmarshal([]byte(`{"k":1}`), reflect.New(tt.typ).Interface())
-		if err := gen(gosolid.CapabilityInfo{Input: tt.typ}); (err == nil) != tt.in || (goErr == nil) != tt.in {
+		if err := gen(gosolid.CallInfo{Input: tt.typ}); (err == nil) != tt.in || (goErr == nil) != tt.in {
 			t.Errorf("%s input: gen %v, Go %v, want ok = %t", tt.typ, err, goErr, tt.in)
 		}
 		_, goErr = json.Marshal(reflect.MakeMap(tt.typ).Interface())
-		if err := gen(gosolid.CapabilityInfo{Output: tt.typ}); (err == nil) != tt.out || (goErr == nil) != tt.out {
+		if err := gen(gosolid.CallInfo{Output: tt.typ}); (err == nil) != tt.out || (goErr == nil) != tt.out {
 			t.Errorf("%s output: gen %v, Go %v, want ok = %t", tt.typ, err, goErr, tt.out)
 		}
 	}

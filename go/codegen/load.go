@@ -79,6 +79,7 @@ func typeCheck(fset *token.FileSet, target *listedPackage, files []*ast.File, im
 	info := &types.Info{
 		Types:      map[ast.Expr]types.TypeAndValue{},
 		Uses:       map[*ast.Ident]types.Object{},
+		Defs:       map[*ast.Ident]types.Object{},
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
 	}
 	if _, err := conf.Check(target.ImportPath, fset, files, info); err != nil {

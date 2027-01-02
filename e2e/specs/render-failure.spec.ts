@@ -16,8 +16,8 @@ const thrower = (body: string): string => `export default () => {
 };
 `;
 const RECURSE = "const recurse = (n) => recurse(n + 1) + 1;";
-const withItem = (page: string): string => `import { cap, defineRoute } from "@lunarhue/gosolid";
-export const route = defineRoute({ data: { item: cap("item.get", {}) } });
+const withItem = (page: string): string => `import { call, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { item: call("item.get", {}) } });
 ${page}`;
 const ERROR_PAGE = `export default (props) => <p id="failure">error.tsx: {props.error.message}</p>;
 `;
@@ -125,8 +125,8 @@ export default () => <Errored fallback={(error) => <p id="own">own: {error().mes
 const Broken = () => { ${RECURSE} return <p>{recurse(0)}</p>; };
 export default () => <Errored fallback={(error) => { throw error(); }}><Broken /></Errored>;
 `,
-  "src/routes/guarded/load-fail/page.tsx": `import { cap, defineRoute } from "@lunarhue/gosolid";
-export const route = defineRoute({ data: { item: cap("item.broken", {}) } });
+  "src/routes/guarded/load-fail/page.tsx": `import { call, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { item: call("item.broken", {}) } });
 export default (props) => <p>{props.data.item.data()}</p>;
 `,
 };

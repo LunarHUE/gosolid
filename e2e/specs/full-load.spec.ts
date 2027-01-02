@@ -107,13 +107,13 @@ export default function DraftPage() {
 export const route = defineRoute({ meta: { gate: { to: "/signin" } } });
 export default () => <h1>App page</h1>;
 `,
-  "src/routes/away/page.tsx": `import { cap, defineRoute } from "@lunarhue/gosolid";
-export const route = defineRoute({ data: { away: cap("away", {}) } });
+  "src/routes/away/page.tsx": `import { call, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { away: call("away", {}) } });
 export default (props) => <h1>Away page {props.data.away.data()}</h1>;
 `,
-  "src/routes/search/page.tsx": `import { cap, defineRoute, query } from "@lunarhue/gosolid";
+  "src/routes/search/page.tsx": `import { call, defineRoute, query } from "@lunarhue/gosolid";
 import * as v from "valibot";
-export const route = defineRoute({ search: v.object({ q: v.optional(v.string()) }), data: { count: cap("search", { q: query("q") }) } });
+export const route = defineRoute({ search: v.object({ q: v.optional(v.string()) }), data: { count: call("search", { q: query("q") }) } });
 export default (props) => <h1>Found {props.data.count.data()}</h1>;
 `,
 };

@@ -40,7 +40,7 @@ export interface Shadow {
   value: string;
 }
 
-export interface GosolidCapabilities {
+export interface GosolidCalls {
   "chain": {
     kind: "loader";
     input: Record<string, never>;
@@ -87,6 +87,6 @@ export interface GosolidMiddleware {
 }
 
 declare module "@lunarhue/gosolid" {
-  interface ServerCapabilities extends GosolidCapabilities {}
+  interface ServerCalls extends GosolidCalls {}
   interface ServerMiddleware extends GosolidMiddleware {}
 }

@@ -194,12 +194,12 @@ func buildRenderHint(name, kind, msg string, frames []jsFrame, where string) str
 		case "Buffer":
 			return fmt.Sprintf("Buffer is a Node global not present in QuickJS%s: use Uint8Array, TextEncoder/TextDecoder, or atob/btoa", where)
 		default:
-			return fmt.Sprintf("%s is a Node global not present in QuickJS%s: move server work into a Go capability or use ES modules", name, where)
+			return fmt.Sprintf("%s is a Node global not present in QuickJS%s: move server work into a Go server function or use ES modules", name, where)
 		}
 	case "web":
 		switch name {
 		case "fetch", "Request", "Response":
-			return fmt.Sprintf("%s is not provided in QuickJS SSR%s: declare data in route.data and load it with a Go capability", name, where)
+			return fmt.Sprintf("%s is not provided in QuickJS SSR%s: declare data in route.data and load it with a Go server function", name, where)
 		case "Intl":
 			return fmt.Sprintf("Intl is not included in QuickJS by default%s: format values in Go or enable gosolid({ intl: { locales: [...] } }) with @lunarhue/gosolid-intl", where)
 		default:

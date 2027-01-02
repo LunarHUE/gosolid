@@ -121,7 +121,7 @@ const layout: RouteModule = {
     }),
     props.children,
   ],
-  route: { data: { viewer: { capability: "viewer.get", input: {} } } },
+  route: { data: { viewer: { call: "viewer.get", input: {} } } },
 };
 
 const page: RouteModule = {
@@ -150,7 +150,7 @@ const page: RouteModule = {
       }),
     ];
   },
-  route: { data: { title: { capability: "title.get", input: {} }, flaky: { capability: "flaky.get", input: {}, optional: true } } },
+  route: { data: { title: { call: "title.get", input: {} }, flaky: { call: "flaky.get", input: {}, optional: true } } },
 };
 
 const routes: readonly ClientRoute[] = [

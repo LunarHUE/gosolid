@@ -85,10 +85,10 @@ export default () => <Probe />;
 `,
   // The Loading boundary's HTML streams in late, and reads a location the page looked up.
   "src/routes/late/page.tsx": `import { Loading } from "solid-js";
-import { cap, defineRoute } from "@lunarhue/gosolid";
+import { call, defineRoute } from "@lunarhue/gosolid";
 import { useLocation } from "@lunarhue/gosolid/router";
 import { Probe } from "../../probe";
-export const route = defineRoute({ data: { late: cap("late.get", {}) } });
+export const route = defineRoute({ data: { late: call("late.get", {}) } });
 export default (props) => {
   const location = useLocation();
   return (

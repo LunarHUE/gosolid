@@ -28,7 +28,7 @@ func newTypeGraph(s Schema) *typeGraph {
 		cycles:  map[*Type][]*Type{},
 		output:  map[*Type]bool{},
 	}
-	for _, c := range s.Capabilities {
+	for _, c := range s.Calls {
 		g.walk(c.Input, nil, false)
 		g.walk(c.Output, nil, true)
 	}

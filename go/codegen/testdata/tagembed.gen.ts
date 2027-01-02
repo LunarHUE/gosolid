@@ -22,7 +22,7 @@ export interface Value {
   };
 }
 
-export interface GosolidCapabilities {
+export interface GosolidCalls {
   "plain": {
     kind: "loader";
     input: Record<string, never>;
@@ -49,6 +49,6 @@ export interface GosolidMiddleware {
 }
 
 declare module "@lunarhue/gosolid" {
-  interface ServerCapabilities extends GosolidCapabilities {}
+  interface ServerCalls extends GosolidCalls {}
   interface ServerMiddleware extends GosolidMiddleware {}
 }

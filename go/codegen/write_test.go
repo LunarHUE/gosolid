@@ -11,7 +11,7 @@ import (
 
 func TestWriteFileIfChanged(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "src", "gen", "capabilities.gen.ts")
+	path := filepath.Join(dir, "src", "gen", "server.d.ts")
 
 	write := func(data string, want bool) {
 		t.Helper()

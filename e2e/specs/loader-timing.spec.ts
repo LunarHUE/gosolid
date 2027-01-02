@@ -100,14 +100,14 @@ export default function RootLayout(props) {
   return <p>home</p>;
 }
 `,
-  "src/routes/timed/layout.tsx": `import { cap, defineRoute } from "@lunarhue/gosolid";
-export const route = defineRoute({ data: { name: cap("layout.slow", {}) } });
+  "src/routes/timed/layout.tsx": `import { call, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { name: call("layout.slow", {}) } });
 export default (props) => <>{props.data.name.data() ?? "-"}|{props.children}</>;
 `,
   "src/routes/timed/page.tsx": `import { Loading } from "solid-js";
-import { cap, defineRoute, optional } from "@lunarhue/gosolid";
+import { call, defineRoute, optional } from "@lunarhue/gosolid";
 export const route = defineRoute({
-  data: { slow: cap("page.slow", {}), fast: cap("page.fast", {}), flaky: optional(cap("page.flaky", {})) },
+  data: { slow: call("page.slow", {}), fast: call("page.fast", {}), flaky: optional(call("page.flaky", {})) },
 });
 export default function TimedPage(props) {
   return (
@@ -122,8 +122,8 @@ export default function TimedPage(props) {
   return <p>sibling</p>;
 }
 `,
-  "src/routes/moved/page.tsx": `import { cap, defineRoute } from "@lunarhue/gosolid";
-export const route = defineRoute({ data: { fast: cap("page.fast", {}), moved: cap("page.moved", {}) } });
+  "src/routes/moved/page.tsx": `import { call, defineRoute } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { fast: call("page.fast", {}), moved: call("page.moved", {}) } });
 export default function MovedPage(props) {
   return <p>moved {props.data.fast.data()}</p>;
 }

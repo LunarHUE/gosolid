@@ -30,11 +30,11 @@ const routerConsumer = `
 import type { JSX } from "@solidjs/web";
 import * as v from "valibot";
 import {
-  cap,
+  call,
   ClientOnly,
   clientOnly,
   createHydrated,
-  defineClientCapability,
+  defineCallHooks,
   defineRoute,
   href,
   param,
@@ -87,7 +87,7 @@ export interface Machine {
 }
 
 declare module "@lunarhue/gosolid" {
-  interface ServerCapabilities {
+  interface ServerCalls {
     "machine.get": { input: { id: string }; output: Machine };
   }
   interface ServerMiddleware {
@@ -105,7 +105,7 @@ declare module "@lunarhue/gosolid" {
 export const route = defineRoute({
   meta: { auth: { session: "required" }, peek: { surface: "peek" } },
   search: v.object({ tab: v.optional(v.picklist(["overview", "logs"]), "overview") }),
-  data: { summary: cap("machine.get", { id: param("id") }), byTab: cap("machine.get", { id: query("tab") }) },
+  data: { summary: call("machine.get", { id: param("id") }), byTab: call("machine.get", { id: query("tab") }) },
   head: ({ data, search, context }) => ({
     title: \`\${data.summary.data()?.hostname ?? "Machine"} \${search().tab} \${context.auth.viewer.email}\`,
     meta: [{ name: "description", content: "A machine" }, { property: "og:type", content: "website" }],
@@ -116,7 +116,7 @@ export interface HostRead {
   readonly host: () => string | undefined;
 }
 export const adapted = defineRoute({
-  data: { summary: cap("machine.get", { id: param("id") }, (read): HostRead => ({ host: () => read.data()?.hostname })) },
+  data: { summary: call("machine.get", { id: param("id") }, (read): HostRead => ({ host: () => read.data()?.hostname })) },
   head: ({ data }) => ({ title: data.summary.host() ?? "Machine" }),
 });
 export const host = (data: InferData<{ route: typeof adapted }>): string | undefined => data.summary.host();
@@ -136,7 +136,7 @@ export const LazyWidget = clientOnly(() => Promise.resolve({ default: Widget }))
 export const widget = (): JSX.Element => LazyWidget({ label: "w", fallback: "loading" });
 export const boundary = (): JSX.Element => ClientOnly({ fallback: "loading", children: "live" });
 export const isHydrated = (): (() => boolean) => createHydrated();
-export const removeHooks = defineClientCapability("machine.get", { hydrate: (input, machine) => void [input.id, machine.hostname] });
+export const removeHooks = defineCallHooks("machine.get", { hydrate: (input, machine) => void [input.id, machine.hostname] });
 export const routes: ClientRoute[] = [{ id: "/machines/[id]", path: "/machines/{id}", page: () => Promise.resolve({ default: () => null }) }];
 export const cache = createSharedDataCache({ ttl: 5_000 });
 export const app = (): JSX.Element =>

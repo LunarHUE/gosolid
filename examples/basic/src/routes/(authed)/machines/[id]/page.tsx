@@ -1,13 +1,13 @@
-import { cap, defineRoute, param } from "@lunarhue/gosolid";
+import { call, defineRoute, param } from "@lunarhue/gosolid";
 import { Link } from "@lunarhue/gosolid/router";
 import { Loading, Show } from "solid-js";
 import type { PageProps } from "./$types";
 
 export const route = defineRoute({
   data: {
-    machine: cap("machine.get", { id: param("id") }),
+    machine: call("machine.get", { id: param("id") }),
     // Takes most of a second, so the page streams without waiting for it.
-    metrics: cap("machine.metrics", { id: param("id") }),
+    metrics: call("machine.metrics", { id: param("id") }),
   },
   head: ({ data }) => ({
     title: data.machine.data()?.hostname ?? "Machine",

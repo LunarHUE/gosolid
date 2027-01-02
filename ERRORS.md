@@ -32,7 +32,7 @@ Related: GS101
 
 ## GS103 Node built-in in server bundle
 Cause: The SSR bundle imports a Node built-in (`fs`, `node:path`, ...). QuickJS has none of them.
-Fix: Do the work in a Go capability and read it through `data`, or keep the import out of code the server entry reaches.
+Fix: Do the work in a Go server function and read it through `data`, or keep the import out of code the server entry reaches.
 Source: packages/vite/src/index.ts
 
 ## GS104 browser global read during SSR
@@ -118,7 +118,7 @@ Related: GS705
 
 ## GS306 data not an object
 Cause: `export const data` is not a plain object.
-Fix: Export an object of `cap(...)` descriptors.
+Fix: Export an object of `call(...)` descriptors.
 Source: packages/vite/src/manifest.ts
 
 ## GS307 empty data key
@@ -132,12 +132,12 @@ Fix: Rename the key.
 Source: packages/vite/src/manifest.ts
 
 ## GS309 data entry isn't a descriptor
-Cause: A `data` value is not `{ capability, input }`, or its `optional` is something other than `true`.
-Fix: Build each entry with `cap()` from `@lunarhue/gosolid`, wrapped in `optional()` if the page can do without it. `cap()` is typed by `.gosolid/capabilities.gen.d.ts`.
+Cause: A `data` value is not `{ call, input }`, or its `optional` is something other than `true`.
+Fix: Build each entry with `call()` from `@lunarhue/gosolid`, wrapped in `optional()` if the page can do without it. `call()` is typed by `.gosolid/server.d.ts`.
 Source: packages/vite/src/manifest.ts
 
-## GS310 invalid capability name
-Cause: A `data` descriptor names a capability that isn't a valid name.
+## GS310 invalid call name
+Cause: A `data` descriptor calls a server function by a name that isn't valid.
 Fix: Use the name the Go side passes to `app.Handle`.
 Source: packages/vite/src/manifest.ts
 Related: GS702
@@ -305,18 +305,18 @@ Cause: The data client ran where there is no global `fetch` and none was passed.
 Fix: Pass `fetch` in the data client options.
 Source: packages/router/src/data-client.ts
 
-## GS701 nil capability endpoint
+## GS701 nil endpoint
 Cause: `app.Handle(name, nil)`.
-Fix: Pass a capability built with `gosolid.NewLoader`, `NewLoaderNoInput` or `NewCapability`.
+Fix: Pass a server function built with `gosolid.NewLoader`, `NewLoaderNoInput`, `NewRawLoader` or `NewFunc`.
 Source: go/gosolid/app.go
 
-## GS702 invalid capability name
+## GS702 invalid call name
 Cause: `app.Handle` got a name that isn't valid.
 Fix: Use dot-separated parts of letters, digits, `_` and `-`, each starting with a letter, like `machine.get`.
 Source: go/gosolid/app.go
 Related: GS310
 
-## GS703 capability registered twice
+## GS703 call registered twice
 Cause: Two `app.Handle` calls used one name.
 Fix: Register each name once.
 Source: go/gosolid/app.go
@@ -338,19 +338,24 @@ Fix: Register each name once.
 Source: go/gosolid/app.go
 
 ## GS707 nil function in a constructor
-Cause: `NewLoader`, `NewLoaderNoInput`, `NewCapability` or `NewMiddleware` got a nil function.
+Cause: `NewFunc`, `NewLoader`, `NewLoaderNoInput`, `NewRawLoader` or `NewMiddleware` got a nil function.
 Fix: Pass the function.
-Source: go/gosolid/capability.go
+Source: go/gosolid/call.go
 
-## GS708 nil Loader, Capability or Middleware
-Cause: A nil or zero-value `Loader`, `Capability` or `Middleware` was registered.
-Fix: Build it with its constructor (`NewLoader`, `NewCapability`, `NewMiddleware`).
-Source: go/gosolid/capability.go
+## GS708 nil Func or Middleware
+Cause: A nil or zero-value `Func` or `Middleware` was registered.
+Fix: Build it with its constructor (`NewLoader`, `NewRawLoader`, `NewFunc`, `NewMiddleware`).
+Source: go/gosolid/call.go
 
 ## GS709 invalid client meta key
 Cause: `app.AllowClientMeta` got a key that isn't a valid name.
 Fix: Use dot-separated parts of letters, digits, `_` and `-`, each starting with a letter, like `machine.get`.
 Source: go/gosolid/middleware.go
+
+## GS710 unknown function kind
+Cause: `gosolid.WithKind` got a kind GoSolid doesn't have.
+Fix: Pass `gosolid.KindLoader` or `gosolid.KindRawLoader`.
+Source: go/gosolid/call.go
 
 ## GS801 WithDist has no build
 Cause: The `fs.FS` passed to `WithDist` doesn't hold a Vite build.
@@ -409,8 +414,8 @@ Cause: Every SSR engine was in use. `errors.Is(err, gosolid.ErrRuntimeBusy)`; th
 Fix: Raise `quickjs.Config.PoolSize`, or make renders faster. The client sees `Retry-After: 1`.
 Source: go/gosolid/ssr.go
 
-## GS812 undeclared capability
-Cause: SSR asked for a data key, or a view, that the route Go matched doesn't declare. `errors.Is(err, gosolid.ErrUndeclaredCapability)`.
+## GS812 undeclared call
+Cause: SSR asked for a data key, or a view, that the route Go matched doesn't declare. `errors.Is(err, gosolid.ErrUndeclaredCall)`.
 Fix: Add the key to the route's `data`, then rebuild, so `routes.json` and the SSR bundle agree.
 Source: go/gosolid/ssr.go
 
@@ -419,15 +424,15 @@ Cause: A page request arrived and the app has no SSR runtime (HTTP 503).
 Fix: Set `WithRuntimeFactory` or `WithRuntime`.
 Source: go/gosolid/ssr.go
 
-## GS814 unknown capability
-Cause: `routes.json` names a capability the Go app never registered. `errors.Is(err, gosolid.ErrUnknownCapability)`.
-Fix: Register it with `app.Handle`, then run `gosolid gen` to refresh `.gosolid/capabilities.gen.d.ts`.
-Source: go/gosolid/capability.go
+## GS814 unknown call
+Cause: `routes.json` names a server function the Go app never registered. `errors.Is(err, gosolid.ErrUnknownCall)`.
+Fix: Register it with `app.Handle`, then run `gosolid gen` to refresh `.gosolid/server.d.ts`.
+Source: go/gosolid/call.go
 
 ## GS815 unknown middleware
 Cause: A route's `meta` names a middleware the Go app never registered. `errors.Is(err, gosolid.ErrUnknownMiddleware)`.
 Fix: Register it with `app.Use`, or remove the `meta` key.
-Source: go/gosolid/capability.go
+Source: go/gosolid/call.go
 
 ## GS816 missing param
 Cause: A data input refers to a param the match didn't produce. `errors.Is(err, gosolid.ErrMissingParam)`.
@@ -437,7 +442,7 @@ Source: go/gosolid/router.go
 ## GS817 middleware failed
 Cause: A middleware returned an error that isn't `gosolid.Redirect` or `gosolid.Status`, or it returned `gosolid.ExternalRedirect` on a client navigation. `/_data` can't redirect to another origin, so that request ends with status 500.
 Fix: Return `gosolid.Redirect(...)` or `gosolid.Status(...)` to control the response, or fix the error the middleware wraps. For an external redirect, link to the route with a plain `<a>` instead of `<Link>`, or return `gosolid.Redirect` to a page on the same app that links out.
-Source: go/gosolid/capability.go
+Source: go/gosolid/call.go
 
 ## GS818 dev mode not compiled in
 Cause: `WithDevProxy` got a URL, but the binary was built without `-tags gosolid_dev`, so it has no dev proxy.
@@ -459,13 +464,13 @@ Related: GS101
 
 ## GS821 Node global read during SSR
 Cause: Server rendering in QuickJS threw a `ReferenceError` for a Node-only global (`process`, `Buffer`, `require`, `module`, `global`, `__dirname`, `__filename`). QuickJS has no Node runtime.
-Fix: Use `import.meta.env` for build-time config, `Uint8Array` / `TextEncoder` / `atob` instead of `Buffer`, and Go capabilities for server I/O.
+Fix: Use `import.meta.env` for build-time config, `Uint8Array` / `TextEncoder` / `atob` instead of `Buffer`, and Go server functions for server I/O.
 Source: go/gosolid/ssrhint.go
 Related: GS103
 
 ## GS822 omitted Web Platform global read during SSR
 Cause: Server rendering in QuickJS threw a `ReferenceError` for a Web API intentionally omitted by default (`fetch`, `Request`, `Response`, `Intl`, or Streams/Blob APIs).
-Fix: For data fetching (`fetch`/`Request`/`Response`), declare capabilities in `route.data` and load them in Go. For `Intl`, format values in Go or opt in with `@lunarhue/gosolid-intl` and `gosolid({ intl: { locales: [...] } })`.
+Fix: For data fetching (`fetch`/`Request`/`Response`), declare server functions in `route.data` and load them in Go. For `Intl`, format values in Go or opt in with `@lunarhue/gosolid-intl` and `gosolid({ intl: { locales: [...] } })`.
 Source: go/gosolid/ssrhint.go
 
 ## GS823 WithRedirect config
@@ -501,7 +506,7 @@ Fix: Redirect to a same-origin path, or use `ExternalRedirect` with an absolute 
 Source: go/gosolid/validate.go
 
 ## GS903 body too large
-Cause: A JSON body or a capability input passed `Limits.MaxBodyBytes`. An input built from the URL counts, such as a long `?q=` that a route passes with `query("q")`. `errors.Is(err, gosolid.ErrBodyTooLarge)`. When a required input of the page is too large, a cold load answers HTTP 413 if the shell hasn't gone out yet. On `/_data` the key fails with `loader_failed`. Both log at `WARN`.
+Cause: A JSON body or a server function input passed `Limits.MaxBodyBytes`. An input built from the URL counts, such as a long `?q=` that a route passes with `query("q")`. `errors.Is(err, gosolid.ErrBodyTooLarge)`. When a required input of the page is too large, a cold load answers HTTP 413 if the shell hasn't gone out yet. On `/_data` the key fails with `loader_failed`. Both log at `WARN`.
 Fix: Send less, or raise the limit with `WithLimits`. A `MaxBodyBytes` below `MaxURLLength` lets ordinary URLs reach it.
 Source: go/gosolid/validate.go
 
@@ -521,6 +526,6 @@ Fix: Use a 4xx or 5xx code. Use `Redirect` for 3xx.
 Source: go/gosolid/control.go
 
 ## GS907 bad input
-Cause: A capability input or middleware rule didn't decode into its Go type. `errors.Is(err, gosolid.ErrBadInput)`.
-Fix: Match the `cap()` input or `meta` rule to the Go struct. `gosolid gen` keeps the TS types in step.
-Source: go/gosolid/capability.go
+Cause: A server function input or middleware rule didn't decode into its Go type. `errors.Is(err, gosolid.ErrBadInput)`.
+Fix: Match the `call()` input or `meta` rule to the Go struct. `gosolid gen` keeps the TS types in step.
+Source: go/gosolid/call.go

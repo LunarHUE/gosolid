@@ -89,7 +89,7 @@ type Session struct {
 
 type server struct {
 	auth    *gosolid.Middleware[AuthRule, Session, AuthCtx]
-	machine *gosolid.Loader[MachineInput, Machine]
+	machine *gosolid.Func[MachineInput, Machine]
 }
 
 func newServer() *server {
@@ -106,7 +106,7 @@ func newServer() *server {
 func (s *server) register(app *gosolid.App) {
 	app.Handle("machine.get", s.machine)
 	app.Handle("fleet.ids", gosolid.NewLoaderNoInput(func(context.Context) ([]string, error) { return nil, nil }))
-	gql := gosolid.NewCapability(func(context.Context, struct {
+	gql := gosolid.NewRawLoader(func(context.Context, struct {
 		// Query is the GraphQL document.
 		Query     string         `json:"query"`
 		Variables map[string]any `json:"variables,omitempty"`

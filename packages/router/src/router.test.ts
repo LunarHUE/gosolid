@@ -4,7 +4,7 @@ import { createComponent, createContext, Errored, flush, merge, useContext, type
 import * as v from "valibot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appHead, routes as titledRoutes, titles } from "./fixtures/head-app.js";
-import { cap, clearClientCapabilities, defineClientCapability, param, type DataRead } from "./index.js";
+import { call, clearCallHooks, defineCallHooks, param, type DataRead } from "./index.js";
 import {
   createMemoryHistory,
   createSharedDataCache,
@@ -22,7 +22,7 @@ import {
   type ViewStatusProps,
 } from "./router.js";
 
-const machineData = { summary: cap("machine.get", { id: param("id") }) };
+const machineData = { summary: call("machine.get", { id: param("id") }) };
 
 function stream(id: string): Response {
   const lines = [
@@ -145,8 +145,8 @@ const homeRoute: ClientRoute = { id: "/", path: "/{$}", page: { default: Home } 
 const machineRoute: ClientRoute = { id: "/machines/[id]", path: "/machines/{id}", layouts: [themeLayout], page: machinePage };
 const routes: readonly ClientRoute[] = [homeRoute, machineRoute];
 
-beforeEach(() => clearClientCapabilities());
-afterEach(() => clearClientCapabilities());
+beforeEach(() => clearCallHooks());
+afterEach(() => clearCallHooks());
 
 describe("RouterView", () => {
   it("keeps a shared layout and an unchanged page mounted across navigations", async () => {
@@ -413,11 +413,11 @@ describe("Link and useNavigate", () => {
   });
 });
 
-describe("client capabilities in views", () => {
+describe("call hooks in views", () => {
   it("hands loaded values to hydrate with the call's input", async () => {
     const { fetch } = fakeFetch();
     const hydrate = vi.fn<(input: { readonly id: string }, payload: unknown) => void>();
-    defineClientCapability("machine.get", { hydrate });
+    defineCallHooks("machine.get", { hydrate });
     const view = mount({ routes, page: createMemoryHistory(["/machines/m1"]), fetch });
     await settle();
     expect(hydrate).toHaveBeenCalledWith({ id: "m1" }, { id: "m1", hostname: "m1.lab" });
@@ -435,7 +435,7 @@ describe("client capabilities in views", () => {
         retry: () => {},
       }),
     );
-    defineClientCapability("machine.get", { subscribe });
+    defineCallHooks("machine.get", { subscribe });
     const view = mount({ routes, page: createMemoryHistory(["/machines/m1"]), fetch });
     await settle();
     expect(view.text("page")).toBe("app|dark|m1|overview|live");

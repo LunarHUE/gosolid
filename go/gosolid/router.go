@@ -50,10 +50,10 @@ type RouteMatch struct {
 }
 
 // ResolvedData is a data descriptor whose input is ready to send to the
-// capability.
+// server function.
 type ResolvedData struct {
-	Key        string
-	Capability string
+	Key  string
+	Call string
 	// Input is nil when the descriptor has no input.
 	Input json.RawMessage
 	// Optional keeps a failure of the key on its own data read, without
@@ -77,11 +77,11 @@ type compiledRoute struct {
 }
 
 type dataTemplate struct {
-	key        string
-	capability string
-	input      any // decoded with UseNumber; nil when there is no input
-	hasInput   bool
-	optional   bool
+	key      string
+	call     string
+	input    any // decoded with UseNumber; nil when there is no input
+	hasInput bool
+	optional bool
 }
 
 // MatcherOption configures a [Matcher].
@@ -180,7 +180,7 @@ func compileRoute(entry RouteEntry, layoutMeta map[string]map[string]json.RawMes
 	addLevel(entry.Meta, metaOrder(&entry, fileKeys))
 	for _, key := range slices.Sorted(maps.Keys(entry.Data)) {
 		d := entry.Data[key]
-		t := dataTemplate{key: key, capability: d.Capability, optional: d.Optional}
+		t := dataTemplate{key: key, call: d.Call, optional: d.Optional}
 		if len(bytes.TrimSpace(d.Input)) > 0 {
 			dec := json.NewDecoder(bytes.NewReader(d.Input))
 			dec.UseNumber()
@@ -380,7 +380,7 @@ func (cr *compiledRoute) match(params map[string]string, query url.Values) (Rout
 		Data:      make([]ResolvedData, 0, len(cr.data)),
 	}
 	for _, t := range cr.data {
-		rd := ResolvedData{Key: t.key, Capability: t.capability, Optional: t.optional}
+		rd := ResolvedData{Key: t.key, Call: t.call, Optional: t.optional}
 		if t.hasInput {
 			v, err := bindRefs(t.input, params, query)
 			if err != nil {

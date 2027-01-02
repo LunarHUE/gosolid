@@ -16,7 +16,7 @@ const app: Readonly<Record<string, string>> = {
   "registries.ts": `
 export interface Viewer { readonly email: string }
 declare module "@lunarhue/gosolid" {
-  interface ServerCapabilities {
+  interface ServerCalls {
     "machine.get": { input: { id: string }; output: { hostname: string } };
     "machine.list": { input: { q: string; page?: string; limit: number }; output: { hostname: string }[] };
     "org.list": { input: { tab?: string }; output: { name: string }[] };
@@ -31,13 +31,13 @@ declare module "@lunarhue/gosolid" {
   }
 }
 `,
-  // An app's adapter over one capability for many documents.
+  // An app's adapter over one server function for many documents.
   "graphql.ts": `
-import { cap, type BoundInput } from "@lunarhue/gosolid";
+import { call, type BoundInput } from "@lunarhue/gosolid";
 export interface Query<Result> { result(): Result | undefined; stale(): boolean }
 export interface Document<Result> { readonly text: string; readonly result?: Result }
 export const run = <Result>(document: Document<Result>, variables: BoundInput<{ id: string }>) =>
-  cap("graphql", { query: document.text, ...variables }, (read): Query<Result> => ({
+  call("graphql", { query: document.text, ...variables }, (read): Query<Result> => ({
     result: () => read.data() as Result | undefined,
     stale: () => read.status() === "pending",
   }));
@@ -70,12 +70,12 @@ export default (props: LayoutProps): JSX.Element => {
 };
 `,
   "src/routes/(authed)/layout.ts": `
-import { cap, defineRoute, query } from "@lunarhue/gosolid";
+import { call, defineRoute, query } from "@lunarhue/gosolid";
 import { Org, run } from "../../../graphql";
 import type { LayoutProps } from "./$types";
 export const route = defineRoute({
   meta: { auth: { session: "required" } },
-  data: { orgs: cap("org.list", { tab: query("tab") }), org: run(Org, { id: query("org") }) },
+  data: { orgs: call("org.list", { tab: query("tab") }), org: run(Org, { id: query("org") }) },
   head: ({ data, context }) => {
     // @ts-expect-error the head reads the layout's own keys, not the page's
     void data.summary;
@@ -93,10 +93,10 @@ export default (props: LayoutProps) => {
 };
 `,
   "src/routes/(authed)/machines/page.ts": `
-import { cap, defineRoute, query } from "@lunarhue/gosolid";
+import { call, defineRoute, query } from "@lunarhue/gosolid";
 import type { PageProps } from "./$types";
 export const route = defineRoute({
-  data: { list: cap("machine.list", { q: query("q"), page: query("page"), limit: 20 }) },
+  data: { list: call("machine.list", { q: query("q"), page: query("page"), limit: 20 }) },
   head: { title: "Machines", meta: [{ name: "description", content: "Every machine" }] },
 });
 export default (props: PageProps) => {
@@ -107,9 +107,9 @@ export default (props: PageProps) => {
 };
 `,
   "src/routes/(authed)/machines/bad.ts": `
-import { cap, defineRoute, query } from "@lunarhue/gosolid";
+import { call, defineRoute, query } from "@lunarhue/gosolid";
 // @ts-expect-error limit is a number, so a query param can't fill it
-export const bad = cap("machine.list", { q: "x", limit: query("limit") });
+export const bad = call("machine.list", { q: "x", limit: query("limit") });
 // @ts-expect-error a meta tag with a name needs content
 export const noContent = defineRoute({ head: { meta: [{ name: "description" }] } });
 // @ts-expect-error not a session rule
@@ -117,11 +117,11 @@ export const badRule = defineRoute({ meta: { auth: { session: "sometimes" } } })
 `,
   "src/routes/(authed)/machines/[id]/page.ts": `
 import * as v from "valibot";
-import { cap, defineRoute, param } from "@lunarhue/gosolid";
+import { call, defineRoute, param } from "@lunarhue/gosolid";
 import { Host, run } from "../../../../../graphql";
 import type { PageProps } from "./$types";
 export const route = defineRoute({
-  data: { summary: cap("machine.get", { id: param("id") }), host: run(Host, { id: param("id") }) },
+  data: { summary: call("machine.get", { id: param("id") }), host: run(Host, { id: param("id") }) },
   search: v.object({ tab: v.optional(v.picklist(["overview", "logs"]), "overview") }),
   head: ({ data, search }) => {
     const tab: "overview" | "logs" = search().tab;
@@ -170,9 +170,9 @@ export default (props: PageProps) => {
 };
 `,
   "src/routes/docs/[[...slug]]/page.ts": `
-import { cap, defineRoute, href, param } from "@lunarhue/gosolid";
+import { call, defineRoute, href, param } from "@lunarhue/gosolid";
 import type { PageProps } from "./$types";
-export const route = defineRoute({ data: { page: cap("docs.page", { slug: param("slug") }) } });
+export const route = defineRoute({ data: { page: call("docs.page", { slug: param("slug") }) } });
 export const links: string[] = [
   href("/docs/[[...slug]]"),
   href("/docs/[[...slug]]", { params: {} }),

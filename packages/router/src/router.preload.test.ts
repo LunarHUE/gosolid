@@ -3,7 +3,7 @@
 import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, createSignal, flush, merge, type Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cap, clearClientCapabilities, defineClientCapability, defineRoute, param, query, type DataRead } from "./index.js";
+import { call, clearCallHooks, defineCallHooks, defineRoute, param, query, type DataRead } from "./index.js";
 import {
   createMemoryHistory,
   createSharedDataCache,
@@ -53,7 +53,7 @@ function MachinePage(props: { readonly data: { readonly summary: DataRead<{ read
   });
 }
 
-const machinePage: RouteModule = { default: MachinePage, route: defineRoute({ data: { summary: cap("machine.get", { id: param("id") }) } }) };
+const machinePage: RouteModule = { default: MachinePage, route: defineRoute({ data: { summary: call("machine.get", { id: param("id") }) } }) };
 const blank: RouteModule = { default: () => el("p", { children: "blank" }) };
 
 const captured: { preload?: Preload | undefined } = {};
@@ -180,7 +180,7 @@ afterEach(() => {
   vi.useRealTimers();
   FakeObserver.made.length = 0;
   vi.unstubAllGlobals();
-  clearClientCapabilities();
+  clearCallHooks();
 });
 
 describe("preload=intent", () => {
@@ -450,7 +450,7 @@ describe("preload={false} and defaultPreload", () => {
 describe("usePreload", () => {
   it("builds the path from the route and params and warms the shared cache", async () => {
     const hydrate = vi.fn<(input: { readonly id: string }, payload: unknown) => void>();
-    defineClientCapability("machine.get", { hydrate });
+    defineCallHooks("machine.get", { hydrate });
     const app = mount();
     await settle();
     await captured.preload?.("/machines/[id]", { params: { id: "m2" } });
@@ -561,7 +561,7 @@ function searchApp() {
           return props.data.list.data() ?? "loading";
         },
       }),
-    route: defineRoute({ data: { list: cap("machine.search", { q: query("q"), page: query("page"), limit: 10 }) } }),
+    route: defineRoute({ data: { list: call("machine.search", { q: query("q"), page: query("page"), limit: 10 }) } }),
   };
   const chunks: { readonly load: () => void; readonly fail: () => void }[] = [];
   const chunk = vi.fn<() => Promise<RouteModule>>(

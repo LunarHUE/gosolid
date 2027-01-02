@@ -145,7 +145,7 @@ func TestModeInput(t *testing.T) {
 			t.Errorf("Go decodes %s with error %v, want ok = %t", input, err, ok)
 		}
 		for gen, s := range schemas {
-			if err := conforms(capability(t, s, "mode").Input, parseJSON(t, input)); (err == nil) != ok {
+			if err := conforms(callSchema(t, s, "mode").Input, parseJSON(t, input)); (err == nil) != ok {
 				t.Errorf("%s: %s: type check says %v, want ok = %t", gen, input, err, ok)
 			}
 		}
@@ -167,7 +167,7 @@ func TestEnumNeedsStrings(t *testing.T) {
 		F owners.Fd     `json:"f"`
 		L xmodels.Level `json:"l" gosolid:"enum=low|high"`
 	}
-	for _, c := range []gosolid.CapabilityInfo{
+	for _, c := range []gosolid.CallInfo{
 		{Input: reflect.TypeFor[number]()},
 		{Output: reflect.TypeFor[number]()},
 		{Input: reflect.TypeFor[pointer]()},
@@ -176,7 +176,7 @@ func TestEnumNeedsStrings(t *testing.T) {
 		{Input: reflect.TypeFor[textOnly]()},
 	} {
 		c.Name, c.Kind = "x", gosolid.KindLoader
-		_, err := codegen.Generate(fakeRegistry{caps: []gosolid.CapabilityInfo{c}})
+		_, err := codegen.Generate(fakeRegistry{caps: []gosolid.CallInfo{c}})
 		if err == nil || !strings.HasSuffix(err.Error(), "gosolid enum applies only to string fields") {
 			t.Errorf("%v %v: err = %v", c.Input, c.Output, err)
 		}

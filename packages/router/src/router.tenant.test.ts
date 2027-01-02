@@ -4,7 +4,7 @@
 import { Dynamic, render, type JSX } from "@solidjs/web";
 import { createComponent, flush, merge, type Component } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defineClientCapability } from "./capabilities.js";
+import { defineCallHooks } from "./call-hooks.js";
 import type { AcquireOptions, DataCacheEntry, SharedDataCache } from "./cache.js";
 import type { DataErrorCode, DataRead, JsonValue } from "./index.js";
 import { createMemoryHistory, createSharedDataCache, RouterProvider, RouterView, useParams, useRouter, type ClientRoute, type RouteModule } from "./router.js";
@@ -29,7 +29,7 @@ const root: RouteModule = {
     el("header", { get children() { return props.data.site.data(); } }),
     props.children,
   ],
-  route: { data: { site: { capability: "site.info", input: { q: { $search: "q" } } } } },
+  route: { data: { site: { call: "site.info", input: { q: { $search: "q" } } } } },
 };
 
 const orgLayout = (input: Record<string, { readonly $param: string }>): RouteModule => ({
@@ -40,12 +40,12 @@ const orgLayout = (input: Record<string, { readonly $param: string }>): RouteMod
       props.children,
     ];
   },
-  route: { data: { current: { capability: "tenant.current", input } } },
+  route: { data: { current: { call: "tenant.current", input } } },
 });
 
 const page: RouteModule = {
   default: (props: { readonly data: { readonly own: DataRead<string> } }) => el("p", { get children() { return props.data.own.data(); } }),
-  route: { data: { own: { capability: "tenant.current", input: {} } } },
+  route: { data: { own: { call: "tenant.current", input: {} } } },
 };
 
 const files = ["src/routes/layout.tsx", "src/routes/orgs/[org]/layout.tsx"];
@@ -391,14 +391,14 @@ describe("a navigation the middleware stops", () => {
     ["the page's middleware, after the org was loaded", ["/orgs/b/x", "/orgs/a/x", "/orgs/b/secret"]],
   ])("takes the layout of another tenant off the screen: %s", async (_, paths) => {
     const seeded: [unknown, unknown][] = [];
-    cleanups.push(defineClientCapability("tenant.current", { hydrate: (given, value) => void seeded.push([given, value]) }));
+    cleanups.push(defineCallHooks("tenant.current", { hydrate: (given, value) => void seeded.push([given, value]) }));
     const app = await open("/orgs/a/x", { input });
     for (const path of paths) await app.go(path);
     expect(app.layout()).toBeUndefined();
     expect(app.page()).toBeUndefined();
     expect(app.site()).toBe("site ");
     expect(app.status()).toBe(`403 {"org":"${paths.at(-1)?.split("/")[2]}"}`);
-    // The page calls the capability with no input.
+    // The page calls the server function with no input.
     const layoutCalls = seeded.filter(([given]) => JSON.stringify(given) !== "{}");
     expect(layoutCalls).not.toHaveLength(0);
     for (const [given, value] of layoutCalls) expect(given).toEqual({ org: String(value).toLowerCase() });
@@ -418,7 +418,7 @@ describe("a navigation the middleware stops", () => {
 
   it("hands hydrate hooks the query the shared layout's data was loaded with", async () => {
     const seeded: [unknown, unknown][] = [];
-    cleanups.push(defineClientCapability("site.info", { hydrate: (given, value) => void seeded.push([given, value]) }));
+    cleanups.push(defineCallHooks("site.info", { hydrate: (given, value) => void seeded.push([given, value]) }));
     const app = await open("/orgs/a/x?q=1", { input });
     // Two in a row: the second stop starts from the first one's view.
     await app.go("/orgs/a/secret?q=2");
@@ -430,7 +430,7 @@ describe("a navigation the middleware stops", () => {
 
   it("keeps the old params with the old data and context in a layout it only guesses about, over repeated stops", async () => {
     const seeded: [unknown, unknown][] = [];
-    cleanups.push(defineClientCapability("tenant.current", { hydrate: (given, value) => void seeded.push([given, value]) }));
+    cleanups.push(defineCallHooks("tenant.current", { hydrate: (given, value) => void seeded.push([given, value]) }));
     const app = await open("/orgs/a/x", { input, ids: false });
     for (const org of ["b", "c"]) {
       await app.go(`/orgs/${org}/secret`);
@@ -457,7 +457,7 @@ const Outer = (props: LayoutProps): JSX.Element => {
 // hand-written ones without ids.
 const outer = (input: Record<string, { readonly $param: string }>): RouteModule => ({
   default: Outer,
-  route: { data: { current: { capability: "tenant.current", input } } },
+  route: { data: { current: { call: "tenant.current", input } } },
 });
 const outerIds = ["src/routes/layout.tsx", "src/routes/orgs/layout.tsx"];
 

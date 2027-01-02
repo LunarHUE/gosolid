@@ -13,8 +13,8 @@ type SiteInfo struct {
 	GoVersion string `json:"goVersion"`
 }
 
-// register adds the app's capabilities. gosolid gen reads these calls and
-// writes their types to .gosolid/capabilities.gen.d.ts, so cap("site.info", {}) in
+// register adds the app's server functions. gosolid gen reads these calls and
+// writes their types to .gosolid/server.d.ts, so call("site.info", {}) in
 // a route knows what it returns.
 func register(app *gosolid.App) {
 	app.Handle("site.info", gosolid.NewLoaderNoInput(func(context.Context) (SiteInfo, error) {

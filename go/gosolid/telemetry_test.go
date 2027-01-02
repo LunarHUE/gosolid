@@ -21,7 +21,7 @@ import (
 const telemetryRoutes = `{"version":1,"routes":[
   {"id":"machine","path":"/machines/{id}","params":["id"],"module":"m","layouts":[],
    "meta":{"auth":{"session":"required"}},
-   "data":{"summary":{"capability":"machine.get","input":{"id":{"$param":"id"}}}}},
+   "data":{"summary":{"call":"machine.get","input":{"id":{"$param":"id"}}}}},
   {"id":"admin","path":"/admin","params":[],"module":"a","layouts":[],
    "meta":{"auth":{"session":"forbidden"}},"data":{}}
 ]}`
@@ -127,7 +127,7 @@ func TestObserverSSR(t *testing.T) {
 	if len(ev.MiddlewareSteps) != 1 || ev.MiddlewareSteps[0].Name != "auth" || ev.MiddlewareSteps[0].Outcome != gosolid.StepNext {
 		t.Errorf("steps = %+v", ev.MiddlewareSteps)
 	}
-	if len(ev.Loaders) != 1 || ev.Loaders[0].Capability != "machine.get" || !ev.Loaders[0].OK || ev.Loaders[0].Duration < time.Millisecond {
+	if len(ev.Loaders) != 1 || ev.Loaders[0].Call != "machine.get" || !ev.Loaders[0].OK || ev.Loaders[0].Duration < time.Millisecond {
 		t.Errorf("loaders = %+v", ev.Loaders)
 	}
 	if ev.Redirect != "" || ev.BlockedBy != "" || ev.Aborted || ev.Err != nil {
@@ -166,7 +166,7 @@ func TestObserverData(t *testing.T) {
 	if s := ev.MiddlewareSteps; len(s) != 1 || s[0].Name != "auth" || s[0].Outcome != gosolid.StepNext || ev.Middleware < s[0].Duration {
 		t.Errorf("middleware %v, steps %+v", ev.Middleware, s)
 	}
-	want := gosolid.LoaderTiming{Key: "summary", Capability: "machine.get", OK: true}
+	want := gosolid.LoaderTiming{Key: "summary", Call: "machine.get", OK: true}
 	if len(ev.Loaders) != 1 {
 		t.Fatalf("loaders = %+v", ev.Loaders)
 	}

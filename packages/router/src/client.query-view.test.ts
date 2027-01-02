@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearClientCapabilities, defineClientCapability } from "./capabilities.js";
+import { clearCallHooks, defineCallHooks } from "./call-hooks.js";
 import { hydrateApp } from "./client.js";
 import { routes } from "./fixtures/query-view-app.js";
 import type { DataRead } from "./index.js";
@@ -72,7 +72,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  clearClientCapabilities();
+  clearCallHooks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
@@ -86,7 +86,7 @@ describe("hydrateApp with secondary views", () => {
     const read: DataRead<{ readonly name: string }> = { data: () => ({ name: "one" }), status: () => "success", error: () => undefined, retry: () => {} };
     const seed = vi.fn<(input: unknown, value: unknown) => void>();
     const subscribe = vi.fn<(input: unknown) => typeof read>(() => read);
-    defineClientCapability("item.get", { hydrate: seed, subscribe });
+    defineCallHooks("item.get", { hydrate: seed, subscribe });
     const { table, imported } = lazyRoutes();
     const original = input();
     const section = document.querySelector("section");

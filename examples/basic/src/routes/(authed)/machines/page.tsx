@@ -1,4 +1,4 @@
-import { cap, defineRoute } from "@lunarhue/gosolid";
+import { call, defineRoute } from "@lunarhue/gosolid";
 import { Link, useSearchParam } from "@lunarhue/gosolid/router";
 import { For } from "solid-js";
 import * as v from "valibot";
@@ -10,7 +10,7 @@ export const route = defineRoute({
     status: v.optional(v.picklist(["all", "online", "offline"]), "all"),
   }),
   data: {
-    machines: cap("machine.list", {}),
+    machines: call("machine.list", {}),
   },
   head: { title: "Machines" },
 });

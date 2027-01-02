@@ -1,9 +1,9 @@
 # peek-graphql
 
-A fleet dashboard that opens machines and alerts in peek drawers stacked over the page, and loads every route through a GraphQL capability. It shows three things the router core leaves to the app:
+A fleet dashboard that opens machines and alerts in peek drawers stacked over the page, and loads every route through a GraphQL server function. It shows three things the router core leaves to the app:
 
 - **Peeks.** The drawers live in the URL as `?p=` values. Each one is an ordinary `<RouterView>`, and the page behind them never renders again while they open, stack and close.
-- **A GraphQL adapter.** Go registers one `graphql` capability. On the client, `defineClientCapability("graphql", { hydrate })` merges every result into a normalized cache, so when a peek polls a machine, the table behind it updates too.
+- **A GraphQL adapter.** Go registers one `graphql` server function. On the client, `defineCallHooks("graphql", { hydrate })` merges every result into a normalized cache, so when a peek polls a machine, the table behind it updates too.
 - **A backend split.** The web server reaches the data only through a `Backend` interface: in process for the single production binary, or over HTTP to a separate API server in dev.
 
 ## Run it
@@ -63,9 +63,9 @@ export const route = defineRoute({
 });
 ```
 
-`gql()` is `cap("graphql", { query, ...variables })`. Go's input type is `map[string]string`: the document under `query` and each variable under its own name. Because variables are top-level strings, `param()` and `query()` can fill them. The data comes over the usual paths, streamed on a cold load and over `/_data` after that.
+`gql()` is `call("graphql", { query, ...variables })`. Go's input type is `map[string]string`: the document under `query` and each variable under its own name. Because variables are top-level strings, `param()` and `query()` can fill them. The data comes over the usual paths, streamed on a cold load and over `/_data` after that.
 
-`src/graphql.ts` is the adapter. Its `hydrate` hook gets every `graphql` value the router receives, whether from server rendering, a navigation or a preload. It merges each object that has a `__typename` and an `id` into one entry per entity. The function `gql()` passes to `cap()` is its read adapter: pages get `props.data.machine.result()`, typed by `MachineQuery` and with each entity's fields replaced by the newest the cache has, instead of a `DataRead<unknown>`. Variables are typed by the document too, so `gql(MachineQuery, { ID: param("id") })` doesn't compile. The **Live** checkbox on a machine revalidates its path every two seconds. The fleet table behind the peek then shows the new CPU without loading its own query again. The server skips the cache and renders from the payload, since a cache there would be shared by every request in the runtime.
+`src/graphql.ts` is the adapter. Its `hydrate` hook gets every `graphql` value the router receives, whether from server rendering, a navigation or a preload. It merges each object that has a `__typename` and an `id` into one entry per entity. The function `gql()` passes to `call()` is its read adapter: pages get `props.data.machine.result()`, typed by `MachineQuery` and with each entity's fields replaced by the newest the cache has, instead of a `DataRead<unknown>`. Variables are typed by the document too, so `gql(MachineQuery, { ID: param("id") })` doesn't compile. The **Live** checkbox on a machine revalidates its path every two seconds. The fleet table behind the peek then shows the new CPU without loading its own query again. The server skips the cache and renders from the payload, since a cache there would be shared by every request in the runtime.
 
 ## What's where
 
@@ -74,7 +74,7 @@ export const route = defineRoute({
 | `main.go` | The web binary: `//go:embed all:dist`, `WithDist`, `WithDevProxy(GOSOLID_DEV)`, the QuickJS factory, the logger, and `-api` / `API_URL` choosing the backend. |
 | `cmd/api/main.go` | A stand-alone GraphQL server over the same in-process backend. |
 | `backend/` | The `Backend` interface, `InProcessBackend` (graph-gophers/graphql-go over an in-memory fleet), `RemoteBackend` and the HTTP `Handler`. |
-| `webui/webui.go` | `webui.New(backend, opts...)`: the `?p=` views, the `graphql` capability and `AllowClientMeta("peek")`. `gosolid gen --pkg ./webui` reads it. |
+| `webui/webui.go` | `webui.New(backend, opts...)`: the `?p=` views, the `graphql` server function and `AllowClientMeta("peek")`. `gosolid gen --pkg ./webui` reads it. |
 | `src/routes/layout.tsx` | The root layout: the header, the page, one drawer per peek, and the contexts they share. |
 | `src/peek.ts` | `?p=` parsing, the peek histories, `PeekContext` and `PeekIndex`. |
 | `src/graphql.ts` | `gql()`, the `hydrate` hook, the normalized cache and `useQuery()`. |

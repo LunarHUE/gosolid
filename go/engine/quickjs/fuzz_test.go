@@ -124,7 +124,7 @@ func FuzzQuickJSRender(f *testing.F) {
 		}
 		loader := func(_ context.Context, _ int, key string) (any, error) {
 			if key != "data" {
-				return nil, gosolid.ErrUndeclaredCapability
+				return nil, gosolid.ErrUndeclaredCall
 			}
 			return json.RawMessage(data), nil
 		}

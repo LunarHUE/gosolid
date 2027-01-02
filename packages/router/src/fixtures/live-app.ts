@@ -1,4 +1,4 @@
-// An app whose routes read typed documents through one `graphql.run` capability,
+// An app whose routes read typed documents through one `graphql.run` server function,
 // with an adapter that keeps each result live. live-app.ssr.test.tsx renders
 // it into live-app.html, and router.adapter.test.ts hydrates that page and
 // navigates from it. Everything here is app code: the router knows only the
@@ -6,7 +6,7 @@
 // run the same code and allocate the same hydration ids.
 import { Dynamic, type JSX } from "@solidjs/web";
 import { createComponent, createEffect, createMemo, createSignal, Loading, merge, type Component } from "solid-js";
-import { cap, defineRoute, optional, param, query, type BoundInput, type CapabilityRef, type DataRead, type InferData } from "../index.js";
+import { call, defineRoute, optional, param, query, type BoundInput, type CallRef, type DataRead, type InferData } from "../index.js";
 import type { ClientRoute } from "../router.js";
 
 // ---------------------------------------------------------------------------
@@ -84,8 +84,8 @@ function live<Result>(read: DataRead<unknown>, operation: string): LiveRead<Resu
 export function run<Result, Vars extends Variables>(
   document: TypedDocument<Result, Vars>,
   variables: BoundInput<Vars>,
-): CapabilityRef<"graphql.run", LiveRead<Result>> {
-  return cap("graphql.run", { query: document.text, variables }, (read, input) => live<Result>(read, operationOf(document, input.variables)));
+): CallRef<"graphql.run", LiveRead<Result>> {
+  return call("graphql.run", { query: document.text, variables }, (read, input) => live<Result>(read, operationOf(document, input.variables)));
 }
 
 // ---------------------------------------------------------------------------

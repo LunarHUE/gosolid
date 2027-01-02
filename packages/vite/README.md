@@ -95,7 +95,7 @@ The plugin writes these, and rewrites a file only when its content changes, so `
 | `.gosolid/types/<folder>/$types.d.ts`  | `PageProps`, `LayoutProps`, `NotFoundProps` or `ErrorProps` for the files in that folder of `src/routes`. A folder with a page also gets its `RouteId`. |
 | `.gosolid/context.gen.d.ts`            | `InferContext`, re-exported from `@lunarhue/gosolid`, which the `$types` files use.                    |
 | `<name>.d.client.ts`, beside `<name>.client.tsx` | The component's `fallback` prop and `preload()`. See [Client components](#client-components). |
-| `.gosolid/capabilities.gen.d.ts`       | `ServerCapabilities` and `ServerMiddleware` from the Go registrations. `gosolid gen` writes it, not the plugin, though the `go` option runs it. |
+| `.gosolid/server.d.ts`                 | `ServerCalls` and `ServerMiddleware` from the Go registrations. `gosolid gen` writes it, not the plugin, though the `go` option runs it. |
 
 A page's `data` holds reads of the keys in its own `route.data`, and a layout's `data` those of its own: `LayoutProps["data"]` is `InferData<typeof Layout>`. In `routes.json` a layout's keys sit in the data of every route under it as `$layout[i].key`, `i` being the layout's index in `layouts`, so they never collide with the page's keys or another layout's. Keys starting with `$` are otherwise reserved, and the build fails on one.
 
@@ -177,7 +177,7 @@ QuickJS has no DOM. The plugin keeps browser code out of `ssr.js`, and server co
 3. Inline browser-only JSX goes inside `<ClientOnly fallback={...}>` (or checks `createHydrated()`).
 4. A component whose module reads browser globals at import time lives in a `*.client.tsx` file and is imported by its default.
 5. An entirely browser-rendered route is named `page.client.tsx`.
-6. Server-only code lives in `*.server.ts`, `src/root.tsx`, or a Go capability.
+6. Server-only code lives in `*.server.ts`, `src/root.tsx`, or a Go server function.
 
 ```tsx
 import { ClientOnly } from "@lunarhue/gosolid";
@@ -311,7 +311,7 @@ With the `go` option, `vite` runs the whole dev loop:
 gosolid({ go: { pkg: "./cmd/web", args: ["--addr", "127.0.0.1:8080"] } });
 ```
 
-Once Vite is listening, the dev server runs `gosolid gen` into `.gosolid/capabilities.gen.d.ts`, builds the package to `.gosolid/tmp/server` and starts it with `GOSOLID_DEV` set to Vite's bound address and `GOSOLID_LOG_FORMAT=json`. Go's log lines come out through Vite's logger (see [Dev logging](#dev-logging)). When a watched file changes it does all three again, sends the old server SIGTERM (SIGKILL after 5 seconds) and starts the new one. A failed build is logged and the old server keeps running. The server stops when Vite closes or gets SIGINT or SIGTERM.
+Once Vite is listening, the dev server runs `gosolid gen` into `.gosolid/server.d.ts`, builds the package to `.gosolid/tmp/server` and starts it with `GOSOLID_DEV` set to Vite's bound address and `GOSOLID_LOG_FORMAT=json`. Go's log lines come out through Vite's logger (see [Dev logging](#dev-logging)). When a watched file changes it does all three again, sends the old server SIGTERM (SIGKILL after 5 seconds) and starts the new one. A failed build is logged and the old server keeps running. The server stops when Vite closes or gets SIGINT or SIGTERM.
 
 While the server runs, its PID and binary path are in `.gosolid/tmp/server.pid`. If Vite dies without stopping it (`SIGKILL`, a closed terminal, a cancelled task), the server keeps the port and the next `vite` would fail with `bind: address already in use`. So before the first build, the plugin reads that file and stops the server it names, SIGTERM to its process group and SIGKILL after 5 seconds. It checks first that the PID still runs `.gosolid/tmp/server`, through `/proc/<pid>/exe` on Linux and `ps` elsewhere, so a PID the system has since given to another program is never signalled. `gosolid stop` does the same by hand. Neither works on Windows, where the plugin doesn't write the file.
 
@@ -343,7 +343,7 @@ Keep imported files and Go endpoints on distinct URLs. If a route imports `data/
 | `args`      | none             | Arguments for the Go server.                                                                                   |
 | `tags`      | none             | More Go build tags, as a list or a comma-separated string, for the server and for `gosolid gen`. The server also gets `gosolid_dev`, and `-tags` in `GOFLAGS` is kept, whether the environment or `go env -w` sets it. The plugin reads `GOFLAGS` once, so restart Vite after changing it. A string `gen` command doesn't get them. When you run `gosolid gen` yourself, set `GOFLAGS=-tags=...`. |
 | `watch`     | none             | More globs (`**`, `*`, `?`, `{a,b}`), folders or files, relative to `dir`, that rebuild, for files the server reads at runtime. The package graph is watched already (see below). Folders that `dir`'s `.gitignore` ignores, and anything under `.git`, `node_modules`, `.gosolid` or `dist`, are skipped, and symlinks are never followed. |
-| `gen`       | `true`           | `true` runs `gosolid gen` on `pkg` from the `PATH`, or through `go run` when it isn't there, into `.gosolid/capabilities.gen.d.ts`. `{ pkg, out }` runs the same command on another package, relative to `dir`, or into another file, relative to the Vite root. A string runs that shell command from the Vite root instead. `false` skips codegen. |
+| `gen`       | `true`           | `true` runs `gosolid gen` on `pkg` from the `PATH`, or through `go run` when it isn't there, into `.gosolid/server.d.ts`. `{ pkg, out }` runs the same command on another package, relative to `dir`, or into another file, relative to the Vite root. A string runs that shell command from the Vite root instead. `false` skips codegen. |
 | `external`  | none             | The URL of a Go server you run yourself, under Delve or `air`. Vite proxies to it and runs codegen, but doesn't build or start Go. |
 
 `GOSOLID_GO_SERVER=http://127.0.0.1:8080 vite` does what `external` does without touching the config, and turns the proxy on even when `go` isn't set. Start that server with `GOSOLID_DEV` pointing at Vite.
@@ -361,7 +361,7 @@ The plugin prints Vite, the Go supervisor, the Go server's `slog` records, JS `c
 ```text
   vite  ✓ ready in 567ms
   go    ○ building .gosolid/tmp/server...
-  go    ✓ gen .gosolid/capabilities.gen.d.ts in 614ms
+  go    ✓ gen .gosolid/server.d.ts in 614ms
   go    ✓ ready in 2.1s  (http://127.0.0.1:8080)
   go    INFO  listening  addr=http://127.0.0.1:8080 build=dev
   ssr   ✓ ready /machines/[id] in 99ms

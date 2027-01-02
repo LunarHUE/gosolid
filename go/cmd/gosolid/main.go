@@ -1,6 +1,6 @@
 // Command gosolid is the GoSolid CLI.
 //
-//	gosolid gen      write capabilities.gen.d.ts from the app's registrations
+//	gosolid gen      write server.d.ts from the app's registrations
 //	gosolid stop     stop the dev server the Vite plugin started
 //	gosolid version  print the version
 //	gosolid help     print usage
@@ -30,7 +30,7 @@ type command struct {
 
 func commands() []command {
 	return []command{
-		{"gen", "write capabilities.gen.d.ts from the app's registrations", runGen, true},
+		{"gen", "write server.d.ts from the app's registrations", runGen, true},
 		{"stop", "stop the dev server the Vite plugin started", runStop, true},
 		{"version", "print the version", runVersion, false},
 		{"help", "print usage, or help for one command", runHelp, false},

@@ -80,7 +80,7 @@ describe("parseGoList", () => {
       { Dir: "/usr/lib/go/src/fmt", Standard: true },
     ]);
     expect(parseGoList("")).toEqual([]);
-    expect(parseGoList("unchanged /app/web/.gosolid/capabilities.gen.d.ts\n")).toEqual([]);
+    expect(parseGoList("unchanged /app/web/.gosolid/server.d.ts\n")).toEqual([]);
   });
 });
 
@@ -220,7 +220,7 @@ describe("goWatchPlan", () => {
   });
 
   it("watches only the local package folders, one by one, with go.mod, go.sum and embeds", () => {
-    const plan = goWatchPlan({ goDir: dir, watch: [], packages: graph(dir), genOut: join(dir, "web/.gosolid/capabilities.gen.d.ts") });
+    const plan = goWatchPlan({ goDir: dir, watch: [], packages: graph(dir), genOut: join(dir, "web/.gosolid/server.d.ts") });
     const rel = (paths: readonly string[]) => new Set(paths.map((path) => (path === dir ? "." : path.slice(dir.length + 1))));
     expect(rel(plan.dirs)).toEqual(new Set([".", "cmd/api", "internal/web", "internal/web/static", "internal/web/static/img", "internal/web/templates"]));
     expect(plan.dirs.some((path) => path.includes("pkg/mod") || path.includes("go/src"))).toBe(false);
@@ -245,7 +245,7 @@ describe("goWatchPlan", () => {
       "internal/unused/unused.go",
       "docs/site/x.go",
       "cmd/api/go.mod",
-      "web/.gosolid/capabilities.gen.d.ts",
+      "web/.gosolid/server.d.ts",
     ];
     expect(files.filter((file) => plan.matches(join(dir, file)))).toEqual([
       "cmd/api/main.go",

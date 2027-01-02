@@ -205,10 +205,10 @@ func TestDataErrors(t *testing.T) {
 			case err == nil:
 				b, _ := json.Marshal(v)
 				got = string(b)
-			case errors.Is(err, gosolid.ErrUnknownCapability):
-				got = "unknown-capability"
-			case errors.Is(err, gosolid.ErrUndeclaredCapability):
-				got = "undeclared-capability"
+			case errors.Is(err, gosolid.ErrUnknownCall):
+				got = "unknown-call"
+			case errors.Is(err, gosolid.ErrUndeclaredCall):
+				got = "undeclared-call"
 			case errors.Is(err, context.DeadlineExceeded):
 				got = "deadline"
 			case errors.Is(err, context.Canceled):
@@ -236,9 +236,9 @@ func TestDataErrors(t *testing.T) {
 	err := c.Render(t.Context(), pageReq, func(_ context.Context, _ int, key string) (any, error) {
 		switch key {
 		case "unknown":
-			return nil, fmt.Errorf("call x: %w", gosolid.ErrUnknownCapability)
+			return nil, fmt.Errorf("call x: %w", gosolid.ErrUnknownCall)
 		case "undeclared":
-			return nil, fmt.Errorf("route r: %w", gosolid.ErrUndeclaredCapability)
+			return nil, fmt.Errorf("route r: %w", gosolid.ErrUndeclaredCall)
 		case "deadline":
 			return nil, context.DeadlineExceeded
 		case "canceled":
@@ -263,7 +263,7 @@ func TestDataErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "unknown=unknown-capability;undeclared=undeclared-capability;deadline=deadline;canceled=canceled;missing=not-found;forbidden=forbidden;" +
+	want := "unknown=unknown-call;undeclared=undeclared-call;deadline=deadline;canceled=canceled;missing=not-found;forbidden=forbidden;" +
 		"boom=error:boom;panic=panicked;func=error:json: unsupported type: func();big=too-large;nil=null;ok={\"n\":1};"
 	if out.String() != want {
 		t.Errorf("body\n got %s\nwant %s", out.String(), want)
@@ -656,7 +656,7 @@ func TestApp(t *testing.T) {
 			return busyErr{}
 		}
 		_, err := data(ctx, 0, "secret")
-		_, werr := fmt.Fprintf(out, "<p>%s undeclared=%t</p>", req.URL, errors.Is(err, gosolid.ErrUndeclaredCapability))
+		_, werr := fmt.Fprintf(out, "<p>%s undeclared=%t</p>", req.URL, errors.Is(err, gosolid.ErrUndeclaredCall))
 		return werr
 	}), ipc.ServerConfig{})
 	c := newClient(t, ipc.ClientConfig{Socket: path})

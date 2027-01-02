@@ -1,4 +1,4 @@
-// defineClientCapability hooks in a production build, as the dogfood report in
+// defineCallHooks hooks in a production build, as the dogfood report in
 // #246 counted them: `subscribe` once per view, `hydrate` once per value. The
 // spec builds a copy of examples/tailwind with a page that has one of each.
 import { execFileSync } from "node:child_process";
@@ -10,17 +10,17 @@ import { freePort, hydrated, startBinary, type StartedServer } from "../support.
 const EXAMPLE = join(import.meta.dirname, "..", "..", "examples", "tailwind");
 
 const files: Readonly<Record<string, string>> = {
-  "hooks.ts": `import { defineClientCapability } from "@lunarhue/gosolid";
+  "hooks.ts": `import { defineCallHooks } from "@lunarhue/gosolid";
 import { createSignal, onCleanup } from "solid-js";
 const log = (line: string) => ((globalThis as any).hookLog ??= []).push(line);
 export const [cached, setCached] = createSignal("empty");
-defineClientCapability("item.summary", {
+defineCallHooks("item.summary", {
   hydrate(_input, value) {
     log("hydrate");
     setCached("total " + value.total);
   },
 });
-defineClientCapability("workspace.info", {
+defineCallHooks("workspace.info", {
   subscribe() {
     log("subscribe");
     onCleanup(() => log("dispose"));
@@ -39,11 +39,11 @@ export default function HomePage() {
   return <Link to="/live" preload={false}>Live</Link>;
 }
 `,
-  "routes/live/page.tsx": `import { cap, defineRoute } from "@lunarhue/gosolid";
+  "routes/live/page.tsx": `import { call, defineRoute } from "@lunarhue/gosolid";
 import { Link, useRevalidator } from "@lunarhue/gosolid/router";
 import { cached, setCached } from "../../hooks";
 import type { PageProps } from "./$types";
-export const route = defineRoute({ data: { workspace: cap("workspace.info", {}), summary: cap("item.summary", {}) } });
+export const route = defineRoute({ data: { workspace: call("workspace.info", {}), summary: call("item.summary", {}) } });
 export default function LivePage(props: PageProps) {
   const revalidator = useRevalidator();
   return (
@@ -63,7 +63,7 @@ export default function LivePage(props: PageProps) {
 
 const hookLog = (page: Page): Promise<unknown> => page.evaluate(() => ("hookLog" in window ? window.hookLog : []));
 
-test.describe("capability hooks in a production build", () => {
+test.describe("call hooks in a production build", () => {
   // One worker, so the app builds once.
   test.describe.configure({ mode: "serial" });
 

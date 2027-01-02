@@ -21,7 +21,7 @@ type Order struct {
 	Number string `json:"number"`
 }
 
-func load[T any]() *gosolid.Loader[struct{}, T] {
+func load[T any]() *gosolid.Func[struct{}, T] {
 	return gosolid.NewLoaderNoInput(func(context.Context) (T, error) {
 		var v T
 		return v, nil

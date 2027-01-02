@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// A capability's `subscribe` hook in the browser: hydrating the pages
+// A server function's `subscribe` hook in the browser: hydrating the pages
 // subscribe.ssr.test.tsx rendered, then who subscribes and who cleans up.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -7,7 +7,7 @@ import { createMemo, createSignal, flush, onCleanup, untrack } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hydrateApp } from "./client.js";
 import { routes } from "./fixtures/subscribe-app.js";
-import { clearClientCapabilities, defineClientCapability, type DataRead, type DataStatus } from "./index.js";
+import { clearCallHooks, defineCallHooks, type DataRead, type DataStatus } from "./index.js";
 import { useRouter, type Router } from "./router.js";
 
 async function settle(): Promise<void> {
@@ -35,7 +35,7 @@ const log: string[] = [];
 let push: (value: string) => void = () => {};
 
 function subscribeWith(status: DataStatus, value?: string): void {
-  defineClientCapability("live.get", {
+  defineCallHooks("live.get", {
     subscribe(input): DataRead<string> {
       const { id } = input;
       const [state, setState] = createSignal({ status, value });
@@ -76,7 +76,7 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   flush();
-  clearClientCapabilities();
+  clearCallHooks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.replaceChildren();

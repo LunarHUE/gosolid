@@ -98,7 +98,7 @@ export interface Team {
   members: Member[] | null;
 }
 
-export interface GosolidCapabilities {
+export interface GosolidCalls {
   "child": {
     kind: "loader";
     input: IntegratedChild | null;
@@ -180,6 +180,6 @@ export interface GosolidMiddleware {
 }
 
 declare module "@lunarhue/gosolid" {
-  interface ServerCapabilities extends GosolidCapabilities {}
+  interface ServerCalls extends GosolidCalls {}
   interface ServerMiddleware extends GosolidMiddleware {}
 }

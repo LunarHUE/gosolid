@@ -345,7 +345,7 @@ func (m *mockVite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		m.routesOK++
 		path := map[int]string{1: "/a", 2: "/b"}[m.rev]
-		_, _ = fmt.Fprintf(w, `{"version":1,"routes":[{"id":"r%d","path":%q,"params":[],"module":"m","layouts":[],"meta":{},"data":{"d":{"capability":"cap"}}}]}`, m.rev, path)
+		_, _ = fmt.Fprintf(w, `{"version":1,"routes":[{"id":"r%d","path":%q,"params":[],"module":"m","layouts":[],"meta":{},"data":{"d":{"call":"cap"}}}]}`, m.rev, path)
 	case gosolid.DevSSRPath:
 		m.ssrFetch++
 		_, _ = fmt.Fprintf(w, "bundle-%d", m.rev)

@@ -3,17 +3,17 @@ import { describe, expectTypeOf, it } from "vitest";
 import type { Machine } from "./fixtures/app.js";
 import { FleetDocument, MachineDocument, run, type LiveRead } from "./fixtures/live-app.js";
 import {
-  cap,
+  call,
   defineRoute,
   optional,
   param,
   query,
   type BoundInput,
-  type CapabilityInput,
-  type CapabilityName,
-  type CapabilityRef,
-  type CapabilityWithoutInput,
-  type CapInput,
+  type CallInput,
+  type CallName,
+  type CallRef,
+  type CallWithoutInput,
+  type CallArg,
   type DataError,
   type DataErrorCode,
   type DataRead,
@@ -32,18 +32,18 @@ import {
 import type { RouteModule } from "./router.js";
 
 // Generic over the name, as an app's own helper is.
-const wrap = <Name extends CapabilityName>(name: Name, input: BoundInput<CapabilityInput<Name>>): CapabilityRef<Name> => cap(name, input);
+const wrap = <Name extends CallName>(name: Name, input: BoundInput<CallInput<Name>>): CallRef<Name> => call(name, input);
 
-describe("cap", () => {
-  it("takes a registered capability's input, with params for string fields", () => {
-    expectTypeOf(cap("machine.get", { id: param("id") })).toEqualTypeOf<CapabilityRef<"machine.get">>();
+describe("call", () => {
+  it("takes a registered server function's input, with params for string fields", () => {
+    expectTypeOf(call("machine.get", { id: param("id") })).toEqualTypeOf<CallRef<"machine.get">>();
     expectTypeOf(param("id")).toEqualTypeOf<ParamRef<"id">>();
-    // @ts-expect-error not a registered capability
-    cap("machine.delete", { id: "m1" });
+    // @ts-expect-error not a registered server function
+    call("machine.delete", { id: "m1" });
     // @ts-expect-error id is a string
-    cap("machine.get", { id: 1 });
+    call("machine.get", { id: 1 });
     // @ts-expect-error limit is a number, so a param can't fill it
-    cap("machine.list", { limit: param("limit") });
+    call("machine.list", { limit: param("limit") });
   });
 
   it("binds strings inside objects and arrays", () => {
@@ -53,61 +53,61 @@ describe("cap", () => {
 
   it("takes query params for string fields, optional ones included", () => {
     expectTypeOf(query("page")).toEqualTypeOf<QueryRef<"page">>();
-    expectTypeOf(cap("machine.search", { q: query("q"), page: query("page"), limit: 20 })).toEqualTypeOf<
-      CapabilityRef<"machine.search">
+    expectTypeOf(call("machine.search", { q: query("q"), page: query("page"), limit: 20 })).toEqualTypeOf<
+      CallRef<"machine.search">
     >();
-    cap("machine.search", { q: param("q"), limit: 20 });
-    cap("machine.get", { id: query("id") });
+    call("machine.search", { q: param("q"), limit: 20 });
+    call("machine.get", { id: query("id") });
     // @ts-expect-error limit is a number, so a query param can't fill it
-    cap("machine.search", { q: "x", limit: query("limit") });
+    call("machine.search", { q: "x", limit: query("limit") });
   });
 
-  it("lets a capability that takes no input leave it out", () => {
-    expectTypeOf(cap("site.info")).toEqualTypeOf<CapabilityRef<"site.info">>();
-    expectTypeOf(cap("site.info", undefined)).toEqualTypeOf<CapabilityRef<"site.info">>();
-    expectTypeOf(cap("site.info", {})).toEqualTypeOf<CapabilityRef<"site.info">>();
-    const adapted = cap("site.info", undefined, (read, input) => {
+  it("lets a server function that takes no input leave it out", () => {
+    expectTypeOf(call("site.info")).toEqualTypeOf<CallRef<"site.info">>();
+    expectTypeOf(call("site.info", undefined)).toEqualTypeOf<CallRef<"site.info">>();
+    expectTypeOf(call("site.info", {})).toEqualTypeOf<CallRef<"site.info">>();
+    const adapted = call("site.info", undefined, (read, input) => {
       expectTypeOf(read).toEqualTypeOf<DataRead<string>>();
       expectTypeOf(input).toEqualTypeOf<Record<string, never>>();
       return 1;
     });
-    expectTypeOf(adapted).toEqualTypeOf<CapabilityRef<"site.info", number>>();
+    expectTypeOf(adapted).toEqualTypeOf<CallRef<"site.info", number>>();
     // @ts-expect-error it takes no fields
-    cap("site.info", { id: "m1" });
+    call("site.info", { id: "m1" });
   });
 
   it("still requires every other input, all-optional ones included", () => {
     // @ts-expect-error id is required
-    cap("machine.get");
+    call("machine.get");
     // @ts-expect-error id is required
-    cap("machine.get", undefined);
+    call("machine.get", undefined);
     // @ts-expect-error id is required
-    cap("machine.get", {});
+    call("machine.get", {});
     // @ts-expect-error id is required
-    cap("machine.get", undefined, () => 1);
-    cap("filter.get", {});
+    call("machine.get", undefined, () => 1);
+    call("filter.get", {});
     // @ts-expect-error the input has fields, though each is optional
-    cap("filter.get");
+    call("filter.get");
     // @ts-expect-error the input has fields, though each is optional
-    cap("filter.get", undefined);
-    expectTypeOf<"machine.get" | "filter.get" | "graphql.run">().not.toExtend<CapabilityWithoutInput>();
+    call("filter.get", undefined);
+    expectTypeOf<"machine.get" | "filter.get" | "graphql.run">().not.toExtend<CallWithoutInput>();
     // A name that may be either kind needs an input.
-    expectTypeOf<undefined>().not.toExtend<CapInput<"site.info" | "machine.get">>();
+    expectTypeOf<undefined>().not.toExtend<CallArg<"site.info" | "machine.get">>();
   });
 
   it("compiles in a wrapper that is generic over the name", () => {
-    expectTypeOf(wrap("machine.get", { id: "m1" })).toEqualTypeOf<CapabilityRef<"machine.get">>();
+    expectTypeOf(wrap("machine.get", { id: "m1" })).toEqualTypeOf<CallRef<"machine.get">>();
   });
 });
 
 describe("optional", () => {
   it("keeps the reference's own type, and the read it gives", () => {
-    const ref = optional(cap("machine.get", { id: param("id") }));
-    expectTypeOf(ref).toEqualTypeOf<CapabilityRef<"machine.get"> & { readonly optional: true }>();
+    const ref = optional(call("machine.get", { id: param("id") }));
+    expectTypeOf(ref).toEqualTypeOf<CallRef<"machine.get"> & { readonly optional: true }>();
     const page = { route: defineRoute({ data: { summary: ref } }) };
     expectTypeOf<InferData<typeof page>["summary"]>().toEqualTypeOf<DataRead<Machine>>();
     // A typed adapter's own fields survive it.
-    interface Typed extends CapabilityRef<"machine.get"> {
+    interface Typed extends CallRef<"machine.get"> {
       readonly result: { readonly cpu: number };
     }
     expectTypeOf<ReturnType<typeof optional<Typed>>["result"]>().toEqualTypeOf<{ readonly cpu: number }>();
@@ -130,11 +130,11 @@ describe("defineRoute", () => {
     defineRoute({ meta: { peek: { surface: "modal" } } });
   });
 
-  it("takes only capability calls as data and a Standard Schema as search", () => {
-    expectTypeOf(defineRoute({ data: { list: cap("machine.list", { limit: 5 }) } }).data).toEqualTypeOf<
-      { readonly list: CapabilityRef<"machine.list"> } | undefined
+  it("takes only server function calls as data and a Standard Schema as search", () => {
+    expectTypeOf(defineRoute({ data: { list: call("machine.list", { limit: 5 }) } }).data).toEqualTypeOf<
+      { readonly list: CallRef<"machine.list"> } | undefined
     >();
-    // @ts-expect-error not a CapabilityRef
+    // @ts-expect-error not a CallRef
     defineRoute({ data: { summary: { id: "m1" } } });
     // @ts-expect-error not a Standard Schema
     defineRoute({ search: { parse: () => ({}) } });
@@ -143,7 +143,7 @@ describe("defineRoute", () => {
   it("types head's data and search from the keys beside it", () => {
     defineRoute({
       search: v.object({ tab: v.optional(v.picklist(["overview", "logs"]), "overview") }),
-      data: { summary: cap("machine.get", { id: param("id") }) },
+      data: { summary: call("machine.get", { id: param("id") }) },
       head: ({ data, search, params }) => {
         expectTypeOf(data.summary).toEqualTypeOf<DataRead<Machine>>();
         expectTypeOf(search()).toEqualTypeOf<{ tab: "overview" | "logs" }>();
@@ -182,12 +182,12 @@ describe("defineRoute", () => {
 describe("InferData and InferSearch", () => {
   const page = {
     route: defineRoute({
-      data: { summary: cap("machine.get", { id: param("id") }), list: cap("machine.list", { limit: 5 }) },
+      data: { summary: call("machine.get", { id: param("id") }), list: call("machine.list", { limit: 5 }) },
       search: v.object({ tab: v.optional(v.picklist(["overview", "logs"]), "overview") }),
     }),
   };
 
-  it("types each data key as a read of its capability's output", () => {
+  it("types each data key as a read of its server function's output", () => {
     expectTypeOf<InferData<typeof page>["summary"]>().toEqualTypeOf<DataRead<Machine>>();
     expectTypeOf<InferData<typeof page>["list"]>().toEqualTypeOf<DataRead<readonly Machine[]>>();
     expectTypeOf<ReturnType<DataRead<Machine>["data"]>>().toEqualTypeOf<Machine | undefined>();
@@ -220,13 +220,13 @@ describe("read adapters", () => {
   type MachineRead = LiveRead<{ readonly machine: { readonly name: string } }>;
   type FleetRead = LiveRead<{ readonly total: number }>;
 
-  it("types each declaration of one capability by its own adapter, in props and head", () => {
+  it("types each declaration of one server function by its own adapter, in props and head", () => {
     const route = defineRoute({
       data: {
         machine: run(MachineDocument, { id: param("id") }),
         fleet: run(FleetDocument, { org: query("org"), first: 5 }),
-        plain: cap("machine.get", { id: param("id") }),
-        raw: cap("graphql.run", { query: "raw", variables: {} }),
+        plain: call("machine.get", { id: param("id") }),
+        raw: call("graphql.run", { query: "raw", variables: {} }),
       },
       head: ({ data }) => {
         expectTypeOf(data.machine).toEqualTypeOf<MachineRead>();
@@ -248,7 +248,7 @@ describe("read adapters", () => {
   });
 
   it("checks variable names and types against the document", () => {
-    expectTypeOf(run(MachineDocument, { id: "m1" })).toEqualTypeOf<CapabilityRef<"graphql.run", MachineRead>>();
+    expectTypeOf(run(MachineDocument, { id: "m1" })).toEqualTypeOf<CallRef<"graphql.run", MachineRead>>();
     // @ts-expect-error a misspelled variable
     run(MachineDocument, { ID: param("id") });
     // @ts-expect-error id is missing
@@ -263,17 +263,17 @@ describe("read adapters", () => {
     run(MachineDocument, { id: "m1", first: 5 });
   });
 
-  it("gives the adapter the capability's output and its input with the params filled in", () => {
-    const ref = cap("machine.get", { id: param("id") }, (read, input) => {
+  it("gives the adapter the server function's output and its input with the params filled in", () => {
+    const ref = call("machine.get", { id: param("id") }, (read, input) => {
       expectTypeOf(read).toEqualTypeOf<DataRead<Machine>>();
       expectTypeOf(input).toEqualTypeOf<{ readonly id: string }>();
       return { hostname: () => read.data()?.hostname };
     });
-    expectTypeOf(ref).toEqualTypeOf<CapabilityRef<"machine.get", { hostname: () => string | undefined }>>();
+    expectTypeOf(ref).toEqualTypeOf<CallRef<"machine.get", { hostname: () => string | undefined }>>();
   });
 
   it("keeps the read through optional()", () => {
-    const route = defineRoute({ data: { machine: optional(run(MachineDocument, { id: "m1" })), plain: optional(cap("machine.get", { id: "m1" })) } });
+    const route = defineRoute({ data: { machine: optional(run(MachineDocument, { id: "m1" })), plain: optional(call("machine.get", { id: "m1" })) } });
     expectTypeOf<InferData<{ route: typeof route }>["machine"]>().toEqualTypeOf<MachineRead>();
     expectTypeOf<InferData<{ route: typeof route }>["plain"]>().toEqualTypeOf<DataRead<Machine>>();
   });

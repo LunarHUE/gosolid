@@ -1,6 +1,6 @@
 import { describe, expectTypeOf, it } from "vitest";
 import type { Machine } from "./fixtures/app.js";
-import { defineClientCapability, href, type HrefArgs, type HrefOptions, type InferContract, type JsonValue, type RouteContract, type RouteHasNoSearchSchema, type RouteId, type RouteMeta, type RouteParams, type RouteSearch } from "./index.js";
+import { defineCallHooks, href, type HrefArgs, type HrefOptions, type InferContract, type JsonValue, type RouteContract, type RouteHasNoSearchSchema, type RouteId, type RouteMeta, type RouteParams, type RouteSearch } from "./index.js";
 
 // Generic over the route, as an app's own link helper is.
 const link = <const Route extends RouteId>(route: Route, ...args: HrefArgs<Route>): string => href(route, ...args);
@@ -93,15 +93,15 @@ describe("RouteContract", () => {
   });
 });
 
-describe("defineClientCapability", () => {
-  it("types a registered capability's hooks from ServerCapabilities", () => {
-    const remove = defineClientCapability("machine.get", {
+describe("defineCallHooks", () => {
+  it("types a registered server function's hooks from ServerCalls", () => {
+    const remove = defineCallHooks("machine.get", {
       hydrate(input, payload) {
         expectTypeOf(input).toEqualTypeOf<{ readonly id: string }>();
         expectTypeOf(payload).toEqualTypeOf<Machine>();
       },
     });
-    defineClientCapability("graphql", {
+    defineCallHooks("graphql", {
       hydrate(input, payload) {
         expectTypeOf(input).toEqualTypeOf<{ readonly [key: string]: JsonValue }>();
         expectTypeOf(payload).toEqualTypeOf<unknown>();

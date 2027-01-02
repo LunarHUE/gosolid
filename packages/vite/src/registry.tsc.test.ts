@@ -378,8 +378,8 @@ const diagnosticsApp: Files = {
   "src/routes/docs/[[...slug]]/page.tsx": plainPage,
   // The loader reads q, but the route declares no search schema.
   "src/routes/data/page.tsx": `
-import { cap, defineRoute, query } from "@lunarhue/gosolid";
-export const route = defineRoute({ data: { site: cap("site.info"), items: cap("item.list", { q: query("q") }) } });
+import { call, defineRoute, query } from "@lunarhue/gosolid";
+export const route = defineRoute({ data: { site: call("site.info"), items: call("item.list", { q: query("q") }) } });
 ${plainPage}`,
   "src/routes/items/page.tsx": `
 import { defineRoute } from "@lunarhue/gosolid";
@@ -389,7 +389,7 @@ ${plainPage}`,
   "src/registries.ts": `
 import "@lunarhue/gosolid";
 declare module "@lunarhue/gosolid" {
-  interface ServerCapabilities {
+  interface ServerCalls {
     "site.info": { input: Record<string, never>; output: string };
     "item.list": { input: { q: string }; output: string[] };
   }
@@ -420,7 +420,7 @@ export const links = () => [
 `,
 };
 
-describe("link and cap errors", () => {
+describe("link and call errors", () => {
   it("accept every call that needs no schema or input", () => {
     expect(tsc(createApp(diagnosticsApp))).toBe("");
   }, 60_000);
@@ -446,17 +446,17 @@ ${call}
     expect(output).toContain("Type 'string' is not assignable to type 'RouteHasNoSearchSchema'");
   }, 60_000);
 
-  it("name the argument for a cap() call that leaves out a required input", () => {
+  it("name the argument for a call() call that leaves out a required input", () => {
     const root = createApp({
       ...diagnosticsApp,
-      "src/invalid.ts": `import { cap } from "@lunarhue/gosolid";
-cap("item.list");
-cap("item.list", {});
+      "src/invalid.ts": `import { call } from "@lunarhue/gosolid";
+call("item.list");
+call("item.list", {});
 `,
     });
     const output = tsc(root);
     expect(output.match(/error TS/g)).toHaveLength(2);
-    expect(output).toContain(`Argument of type '"item.list"' is not assignable to parameter of type '"item.list" & CapabilityNeedsInput'`);
+    expect(output).toContain(`Argument of type '"item.list"' is not assignable to parameter of type '"item.list" & CallNeedsInput'`);
     expect(output).toContain("Property 'q' is missing");
     expect(output).not.toContain("No overload matches");
   }, 60_000);

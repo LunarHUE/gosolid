@@ -1,10 +1,10 @@
-import { cap, defineRoute } from "@lunarhue/gosolid";
+import { call, defineRoute } from "@lunarhue/gosolid";
 import { Link } from "@lunarhue/gosolid/router";
 import type { PageProps } from "./$types";
 
 export const route = defineRoute({
   data: {
-    site: cap("site.info", {}),
+    site: call("site.info", {}),
   },
   head: ({ data }) => ({
     title: data.site.data()?.name ?? "GoSolid basic",

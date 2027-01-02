@@ -1,11 +1,11 @@
 // The GraphQL adapter. Routes load GraphQL through Go's `graphql`
-// capability like any other data, so it streams on a cold load and comes
+// server function like any other data, so it streams on a cold load and comes
 // over `/_data` on a navigation, and the router caches it per path. On top
 // of that, this file keeps a small normalized cache: every object with a
 // `__typename` and an `id` that comes in, from any view and any query, is
 // merged into one entry per entity. Reads go through `live()`, so when the
 // peek polls m1's cpu the background list's row for m1 moves too.
-import { cap, defineClientCapability, type BoundInput, type JsonValue } from "@lunarhue/gosolid";
+import { call, defineCallHooks, type BoundInput, type JsonValue } from "@lunarhue/gosolid";
 import { isServer } from "@solidjs/web";
 import { createSignal, runWithOwner, type Signal } from "solid-js";
 
@@ -36,7 +36,7 @@ export const graphql = <Result, Vars extends Variables = Record<string, never>>(
  * can fill them.
  */
 export function gql<Result, Vars extends Variables>(document: Document<Result, Vars>, variables: BoundInput<Vars>) {
-  return cap("graphql", { ...variables, query: document.query }, (read): Query<Result> => ({
+  return call("graphql", { ...variables, query: document.query }, (read): Query<Result> => ({
     result: () => {
       const value = read.data();
       // The server ran this document, so the payload has its shape.
@@ -81,9 +81,9 @@ function normalize(value: JsonValue): void {
 
 // The server renders straight from the payload, and its cache would be
 // shared by every request in the runtime, so only the browser keeps one.
-defineClientCapability("graphql", {
+defineCallHooks("graphql", {
   hydrate(_input, payload) {
-    // Go's graphql capability returns JSON.
+    // Go's graphql server function returns JSON.
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
     if (!isServer) normalize(payload as JsonValue);
   },

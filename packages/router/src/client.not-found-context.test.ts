@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearClientCapabilities, defineClientCapability } from "./capabilities.js";
+import { clearCallHooks, defineCallHooks } from "./call-hooks.js";
 import { hydrateApp } from "./client.js";
 import { routes, setCrashed } from "./fixtures/not-found-context-app.js";
 import type { DataRead, DataStatus } from "./index.js";
@@ -77,7 +77,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
-  clearClientCapabilities();
+  clearCallHooks();
   setCrashed(false);
   delete document.documentElement.dataset["hydrated"];
   Reflect.deleteProperty(globalThis, "_$HY");
@@ -86,10 +86,10 @@ afterEach(() => {
 
 /** Takes over the live key with a read of its own. */
 function subscribeWith(status: () => DataStatus, value?: { readonly name: string }): void {
-  // The hook of a capability Go doesn't declare is typed by the tests that do.
+  // The hook of a server function Go doesn't declare is typed by the tests that do.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion
   const read = { data: () => value, status, error: () => undefined, retry: () => {} } as unknown as DataRead<never>;
-  defineClientCapability("live.get", { subscribe: () => read });
+  defineCallHooks("live.get", { subscribe: () => read });
 }
 
 async function hydrate(file: string, url: string): Promise<void> {

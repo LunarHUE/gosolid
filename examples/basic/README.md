@@ -26,7 +26,7 @@ Sign in as `ada`, an admin, or `bob`, who isn't.
 | File | What it shows |
 | --- | --- |
 | `main.go` | `//go:embed all:dist` passed to `WithDist`, the QuickJS runtime factory, `GOSOLID_DEV`, the logger, and the login form's handler mounted next to the app. |
-| `app.go` | The `auth` and `audit` middlewares and the loaders. `gosolid gen` reads it to write `.gosolid/capabilities.gen.d.ts`. |
+| `app.go` | The `auth` and `audit` middlewares and the loaders. `gosolid gen` reads it to write `.gosolid/server.d.ts`. |
 | `src/routes/layout.tsx` | The root layout. It runs `auth` with `session: "optional"` for every page, so the header knows who is signed in. Without a `Document` export it gets the default `<html>`, and the app hydrates inside `#app`. |
 | `src/routes/(public)/` | `/` with a fast loader and a `head` that reads it, and `/login`. |
 | `src/routes/(public)/about/page.tsx` | A Solid `lazy()` component, rendered on the server from a chunk of its own. |

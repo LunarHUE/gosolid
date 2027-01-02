@@ -9,7 +9,7 @@
       "layouts": ["src/routes/layout.tsx"],
       "meta": {},
       "data": {
-        "summary": { "capability": "fleet.summary" }
+        "summary": { "call": "fleet.summary" }
       }
     },
     {
@@ -23,9 +23,9 @@
         "peek": { "surface": "peek" }
       },
       "data": {
-        "summary": { "capability": "machine.get", "input": { "id": { "$param": "id" } } },
+        "summary": { "call": "machine.get", "input": { "id": { "$param": "id" } } },
         "detail": {
-          "capability": "graphql",
+          "call": "graphql",
           "input": { "query": "query M($id: ID!) { machine(id: $id) { hostname } }", "variables": { "id": { "$param": "id" } } }
         }
       }

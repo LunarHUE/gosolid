@@ -1,11 +1,11 @@
-// An app whose capabilities have a `subscribe` hook. subscribe.ssr.test.tsx
+// An app whose server functions have a `subscribe` hook. subscribe.ssr.test.tsx
 // renders it into subscribe.html and subscribe-late.html, and
 // subscribe.test.ts hydrates those pages. Written with createComponent, not
 // JSX, so both builds of Solid run the same code and allocate the same
 // hydration ids.
 import { Dynamic, type JSX } from "@solidjs/web";
 import { createComponent, Loading, merge, type Component } from "solid-js";
-import { cap, defineRoute, param, type DataRead } from "../index.js";
+import { call, defineRoute, param, type DataRead } from "../index.js";
 import type { ClientRoute } from "../router.js";
 
 // Dynamic's props are generic over the tag.
@@ -31,7 +31,7 @@ interface PageProps {
 const show = (read: DataRead<string>): string => `${read.data() ?? "empty"} ${read.status()}`;
 
 // `plain` comes after `live`, so a hydration id `live` takes on one side only would show in it.
-const data = { live: cap("live.get", { id: param("id") }), plain: cap("plain.get", { id: param("id") }) };
+const data = { live: call("live.get", { id: param("id") }), plain: call("plain.get", { id: param("id") }) };
 const route = defineRoute({
   data,
   head: (props) => ({ title: props.data.live.data() ?? "empty" }),

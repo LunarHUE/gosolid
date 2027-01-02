@@ -18,9 +18,9 @@ import (
 // package's errors.
 var ErrRuntimeBusy = errors.New("gosolid[GS811]: runtime busy")
 
-// ErrUndeclaredCapability means the runtime asked for data that the
+// ErrUndeclaredCall means the runtime asked for data that the
 // route of the view it named doesn't declare. Test with errors.Is.
-var ErrUndeclaredCapability = errors.New("gosolid[GS812]: data not declared by the route")
+var ErrUndeclaredCall = errors.New("gosolid[GS812]: data not declared by the route")
 
 // isBusy reports whether err says the runtime was out of engines.
 func isBusy(err error) bool {
@@ -65,7 +65,7 @@ type rewrittenKey struct{}
 // view shows the request's own path, as /_data binds them.
 //
 // The runtime gets each view's route ID and params, and loads data by
-// view and key through a [DataFunc]: Go picks the capability and input
+// view and key through a [DataFunc]: Go picks the server function and input
 // from routes.json and runs it under that view's middleware context.
 //
 // Middlewares and loaders add response headers with [ResponseHeader]. A
@@ -300,7 +300,7 @@ func (a *App) serveRender(w http.ResponseWriter, r *http.Request) {
 }
 
 // viewData returns the DataFunc a render loads its data with. For view i
-// and key, it runs the capability matches[i]'s route declares under key,
+// and key, it runs the server function matches[i]'s route declares under key,
 // with the input Go bound from the route's params and query, under
 // ctxs[i], the view's middleware context. The runtime's ctx still decides
 // when a load is canceled. A key the route doesn't declare, or a view out
@@ -314,7 +314,7 @@ func (a *App) viewData(matches []ViewMatch, ctxs []context.Context, missing *not
 	return func(ctx context.Context, view int, key string) (any, error) {
 		if view < 0 || view >= len(matches) {
 			a.logger.WarnContext(ctx, "gosolid: runtime asked for data of a view that doesn't exist", "view", view, "key", key)
-			return nil, fmt.Errorf("%w: view %d", ErrUndeclaredCapability, view)
+			return nil, fmt.Errorf("%w: view %d", ErrUndeclaredCall, view)
 		}
 		if key == notFoundContextKey && matches[view].notFoundRoute.Route.ID != "" {
 			res, err := missing.run(view)
@@ -341,12 +341,12 @@ func (a *App) viewData(matches []ViewMatch, ctxs []context.Context, missing *not
 		}
 		if !ok {
 			a.logger.WarnContext(ctx, "gosolid: runtime asked for data the route doesn't declare", "route", matches[view].Match.Route.ID, "key", key)
-			return nil, fmt.Errorf("%w: route %q has no data %q", ErrUndeclaredCapability, matches[view].Match.Route.ID, key)
+			return nil, fmt.Errorf("%w: route %q has no data %q", ErrUndeclaredCall, matches[view].Match.Route.ID, key)
 		}
 		ctx = withValuesFrom(ctx, values)
 		start := time.Now()
 		v, err := a.loadJSON(ctx, d)
-		l := LoaderTiming{Capability: d.Capability, Duration: time.Since(start), OK: err == nil}
+		l := LoaderTiming{Call: d.Call, Duration: time.Since(start), OK: err == nil}
 		if err != nil {
 			canceled := errors.Is(ctx.Err(), context.Canceled)
 			if canceled || !observe(view, d, err) {
@@ -412,7 +412,7 @@ func (c *notFoundChains) stopped() error {
 	return c.err
 }
 
-// loadJSON calls d's capability and encodes what it returns. A panic
+// loadJSON calls d's server function and encodes what it returns. A panic
 // becomes an error.
 func (a *App) loadJSON(ctx context.Context, d ResolvedData) (b json.RawMessage, err error) {
 	defer func() {
@@ -420,7 +420,7 @@ func (a *App) loadJSON(ctx context.Context, d ResolvedData) (b json.RawMessage, 
 			b, err = nil, fmt.Errorf("panic: %v", p)
 		}
 	}()
-	v, err := a.Call(ctx, d.Capability, d.Input)
+	v, err := a.Call(ctx, d.Call, d.Input)
 	if err != nil {
 		return nil, err
 	}

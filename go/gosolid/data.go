@@ -40,7 +40,7 @@ const DevBuildID = "dev"
 // not-found page has beyond the route's run before that key's frame, which a
 // second context frame with their values precedes, and the page's own data
 // follows. A redirect or status from them ends the stream. A loader's same-origin redirect ends the stream with a
-// redirect frame instead. Only the capabilities the route declares ever run.
+// redirect frame instead. Only the server functions the route declares ever run.
 func (a *App) serveData(w http.ResponseWriter, r *http.Request) {
 	t := traceFrom(r.Context())
 	t.claim(KindData, "")
@@ -373,7 +373,7 @@ func (a *App) streamData(parent context.Context, r *http.Request, s *dataStream,
 				if !pending[d.Key] {
 					continue
 				}
-				a.logger.WarnContext(ctx, "gosolid: /_data loader timed out", "key", d.Key, "capability", d.Capability)
+				a.logger.WarnContext(ctx, "gosolid: /_data loader timed out", "key", d.Key, "call", d.Call)
 				f := failedFrame(d.Key, ErrCodeTimeout)
 				t.loader(loaderTiming(f, d, time.Since(start)))
 				if s.send(f) != nil {
@@ -386,7 +386,7 @@ func (a *App) streamData(parent context.Context, r *http.Request, s *dataStream,
 	return missing, true
 }
 
-// runData calls one descriptor's capability and returns its data frame. A
+// runData calls one descriptor's server function and returns its data frame. A
 // same-origin redirect becomes a redirect frame, and any other error or a
 // panic a failed frame whose code is all the client learns; the error itself
 // is logged.
@@ -405,7 +405,7 @@ func (a *App) runData(ctx context.Context, r *http.Request, d ResolvedData) Data
 
 // loaderTiming describes the loader of data, which produced the frame f.
 func loaderTiming(f DataStreamFrame, data ResolvedData, d time.Duration) LoaderTiming {
-	l := LoaderTiming{Key: data.Key, Capability: data.Capability, Duration: d, OK: f.OK != nil && *f.OK}
+	l := LoaderTiming{Key: data.Key, Call: data.Call, Duration: d, OK: f.OK != nil && *f.OK}
 	if f.Error != nil {
 		l.ErrCode = f.Error.Code
 	}
@@ -419,7 +419,7 @@ func (a *App) loaderFailed(ctx context.Context, r *http.Request, d ResolvedData,
 		if code != ErrCodeLoaderFailed || isInputTooLarge(err) {
 			level = slog.LevelWarn
 		}
-		a.logger.Log(ctx, level, "gosolid: /_data loader failed", "key", d.Key, "capability", d.Capability, "code", code, "err", err)
+		a.logger.Log(ctx, level, "gosolid: /_data loader failed", "key", d.Key, "call", d.Call, "code", code, "err", err)
 	}
 	return failedFrame(d.Key, code)
 }
@@ -436,7 +436,7 @@ func dataErrorCode(ctx context.Context, err error) ErrorCode {
 
 // LoaderErrorCode maps a loader error to the code a client sees: a 404
 // status stop such as [ErrNotFound] is not_found, 401, 403 and
-// [ErrUndeclaredCapability] are forbidden, a passed deadline is timeout, and
+// [ErrUndeclaredCall] are forbidden, a passed deadline is timeout, and
 // anything else is loader_failed. A [Runtime] uses it for the errors its
 // [DataFunc] returns.
 func LoaderErrorCode(err error) ErrorCode {
@@ -450,7 +450,7 @@ func LoaderErrorCode(err error) ErrorCode {
 		}
 	}
 	switch {
-	case errors.Is(err, ErrUndeclaredCapability):
+	case errors.Is(err, ErrUndeclaredCall):
 		return ErrCodeForbidden
 	case errors.Is(err, context.DeadlineExceeded):
 		return ErrCodeTimeout

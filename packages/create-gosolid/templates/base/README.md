@@ -14,7 +14,7 @@ bun run dev
 `bun run dev` starts Vite, which builds and runs the Go server and rebuilds
 it when a `.go` file changes. Open the URL Vite prints.
 
-- `app.go` registers the Go loaders pages read with `cap()`.
+- `app.go` registers the Go loaders pages read with `call()`.
 - `src/routes/` holds the pages: `page.tsx` is `/`, `layout.tsx` wraps
   every page, and `not-found.tsx` answers paths no route matches.
   To change `<html>`, `<head>` or `<body>`, export `function Document`

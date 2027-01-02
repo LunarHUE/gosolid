@@ -8,22 +8,22 @@ import (
 	"github.com/lunarhue/gosolid/go/gosolid"
 )
 
-// Schema is the language-neutral description of an app's capabilities
+// Schema is the language-neutral description of an app's server functions
 // and middlewares. [Generate] builds one by reflecting on a running app,
 // [AnalyzeDir] builds one from Go source, and [EmitSchema] renders it.
 // Both lists are sorted by name.
 type Schema struct {
-	Capabilities []CapabilitySchema
-	Middlewares  []MiddlewareSchema
+	Calls       []CallSchema
+	Middlewares []MiddlewareSchema
 }
 
-// CapabilitySchema describes a loader or capability.
-type CapabilitySchema struct {
+// CallSchema describes a server function.
+type CallSchema struct {
 	Name string
-	Kind gosolid.Kind
+	Kind gosolid.FuncKind
 	// Input is struct{} for loaders made with NewLoaderNoInput.
 	Input *Type
-	// Output is unknown for capabilities, whose handlers return
+	// Output is unknown for raw loaders, whose functions return
 	// json.RawMessage.
 	Output *Type
 	// Pos is where the analyzer found the registration. It is the zero
